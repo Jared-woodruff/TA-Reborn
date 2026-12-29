@@ -1,13 +1,15 @@
 //! The benchmark's scenes as the game's captions and the launcher's report name them: the world
-//! (a name: not translated), the moment, and three things each shows off. The settings a run
-//! recommends, as the launcher's report and the settings' OPTIMISE FOR THIS PC show them: each
-//! setting APPLY changes, before and after.
+//! (a name: not translated), the moment, and three things each shows off. The classes of computers,
+//! the road through them and the scales a score is shown on, the game's and the launcher's alike. The
+//! settings a run recommends, as the launcher's report and the settings' OPTIMISE FOR THIS PC show
+//! them: each setting APPLY changes, before and after.
 
-use egui::{RichText, Stroke, Ui, vec2};
-use ta_config::benchmark::Recommendation;
+use egui::{Color32, Painter, Rect, RichText, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use ta_config::benchmark::{Battle, Recommendation, Stats, Tier, paces};
 use ta_config::{Graphics, Preset, Quality, Reflections};
 
-use crate::i18n::{n, t, tf};
+use crate::i18n::{grouped, n, t, tf};
+use crate::steel::{self, Lamp, Works};
 use crate::theme::*;
 use crate::tooltip::TooltipExt as _;
 use crate::widgets::{self, ActionButton, caption};
@@ -27,21 +29,29 @@ pub const SCENES: [SceneInfo; 8] = [
     SceneInfo { id: "highland", title: "HIGHLAND RIFT", subtitle: n("A thunderstorm"), features: [n("Rain and lightning"), n("Burning woods"), n("Tower assault")] },
     SceneInfo { id: "space", title: "LAGRANGE STATION", subtitle: n("In the void"), features: [n("Space world"), n("Gantries"), n("Dogfights")] },
     SceneInfo { id: "build", title: "REDSTONE MESAS", subtitle: n("A base rising"), features: [n("Nano-lathes"), n("Desert sunset"), n("Construction")] },
-    SceneInfo { id: "swarm", title: "REACTOR GRID", subtitle: n("Twenty thousand"), features: [n("20,000 units"), n("Metal world"), n("Strategic zoom")] },
+    SceneInfo { id: "war", title: "REACTOR GRID", subtitle: n("A war that grows"), features: [n("Up to 20,000 units"), n("Metal world"), n("Strategic zoom")] },
     SceneInfo { id: "cinder", title: "CINDER BASIN", subtitle: n("Nightfall"), features: [n("Lava world"), n("Mass battle"), n("Nuclear strike")] },
     SceneInfo { id: "winter", title: "MIDNIGHT SQUARE", subtitle: n("Midnight"), features: [n("Fireworks"), n("Snowfall"), n("Night lights")] },
 ];
 
-/// The first benchmark's battles (its reports' parts) where they differ.
-const FIRST: [SceneInfo; 2] = [
-    SceneInfo { id: "sapphire", title: "SAPPHIRE REACH", subtitle: n("Dawn on the sea"), features: [n("Water reflections"), n("Battle fleets"), n("Air war")] },
-    SceneInfo { id: "highland", title: "HIGHLAND RIFT", subtitle: n("Rain on the river"), features: [n("Rain and lightning"), n("Burning woods"), n("Tower assault")] },
-];
+/// The first benchmark's storm, and the second's twenty thousand units at once, in the places of the
+/// scenes there are of those now.
+const FIRST_STORM: SceneInfo = SceneInfo { id: "highland", title: "HIGHLAND RIFT", subtitle: n("Rain on the river"), features: [n("Rain and lightning"), n("Burning woods"), n("Tower assault")] };
+const SECOND_SWARM: SceneInfo = SceneInfo { id: "swarm", title: "REACTOR GRID", subtitle: n("Twenty thousand"), features: [n("20,000 units"), n("Metal world"), n("Strategic zoom")] };
 
-/// A scene by its id (`first`: as the first benchmark had it).
-pub fn scene(id: &str, first: bool) -> Option<&'static SceneInfo> {
-    let older = if first { FIRST.iter().find(|s| s.id == id) } else { None };
-    older.or_else(|| SCENES.iter().find(|s| s.id == id))
+/// The scene in the place `k` of [`SCENES`] as the benchmark of a report had it (`content`: the
+/// report's, `ta_config::benchmark::CONTENT`).
+pub fn scene_at(k: usize, content: u32) -> &'static SceneInfo {
+    match (SCENES[k].id, content) {
+        ("highland", 0 | 1) => &FIRST_STORM,
+        ("war", 0..=2) => &SECOND_SWARM,
+        _ => &SCENES[k],
+    }
+}
+
+/// A scene by its id, as the benchmark of a report had it.
+pub fn scene(id: &str, content: u32) -> Option<&'static SceneInfo> {
+    (0..SCENES.len()).map(|k| scene_at(k, content)).find(|s| s.id == id)
 }
 
 /// What the effects test turns off, by name (to be translated).
@@ -66,8 +76,171 @@ pub fn part_title(id: &str) -> &'static str {
     match id {
         "settings" => crate::i18n::t("SETTINGS TEST"),
         "effects" => crate::i18n::t("EFFECTS TEST"),
-        id => scene(id, false).map_or("", |s| s.title),
+        "steady" => crate::i18n::t("STRESS TEST"),
+        id => SCENES.iter().chain([&SECOND_SWARM]).find(|s| s.id == id).map_or("", |s| s.title),
     }
+}
+
+// ---- The classes, and a score's scales ------------------------------------------------------
+
+/// The classes of computers, the least first: each with its medal (`mint::Piece::Class`).
+pub const CLASSES: [Tier; 6] = [Tier::Peewee, Tier::Hammer, Tier::Bulldog, Tier::Goliath, Tier::Commander, Tier::Krogoth];
+
+/// The parts of a score in light: the graphics card's, the processor's, the memory's.
+pub const GPU: Color32 = SKY;
+pub const CPU: Color32 = GREEN;
+pub const RAM: Color32 = CREAM;
+
+/// What lights that are out stand in.
+pub const SLOT: Color32 = Color32::from_rgb(4, 7, 3);
+
+/// A class's colour.
+pub fn tier_color(tier: Tier) -> Color32 {
+    match tier {
+        Tier::Peewee => STEEL_DIM,
+        Tier::Hammer => STEEL,
+        Tier::Bulldog => GREEN,
+        Tier::Goliath => SKY,
+        Tier::Commander => CREAM,
+        Tier::Krogoth => RED,
+    }
+}
+
+/// The score a class starts at.
+pub fn starts(class: usize) -> f32 {
+    class.checked_sub(1).and_then(|before| CLASSES[before].next_at()).map_or(0.0, |at| at as f32)
+}
+
+/// The score it is left at; the last one leads on to three times the reference computer's.
+fn ends(class: usize) -> f32 {
+    CLASSES[class].next_at().map_or(30_000.0, |at| at as f32)
+}
+
+/// How far along the road `score` is: the classes passed, and the share of the next one's.
+pub fn along(score: f32) -> f32 {
+    let class = Tier::of(score.max(0.0) as u32) as usize;
+    class as f32 + ((score - starts(class)) / (ends(class) - starts(class))).clamp(0.0, 0.9999)
+}
+
+/// The score that far along the road.
+pub fn score_at(along: f32) -> f32 {
+    let class = (along.max(0.0) as usize).min(CLASSES.len() - 1);
+    starts(class) + (ends(class) - starts(class)) * (along - class as f32).clamp(0.0, 1.0)
+}
+
+/// How much of the medal of `class` is cast with a score `along` the road: the one of the class reached and
+/// those before it all of it, the next as far as its class has come.
+pub fn cast(class: usize, along: f32) -> f32 {
+    if class == 0 { 1.0 } else { (along - (class - 1) as f32).clamp(0.0, 1.0) }
+}
+
+/// How far round an instrument `score` is, on a scale from 500 to 30,000 that doubles in equal steps.
+pub fn dialled(score: f32) -> f32 {
+    ((score.max(1.0) / 500.0).ln() / 60f32.ln()).clamp(0.0, 1.0)
+}
+
+/// How far along its lights a rate of `fps` frames a second is, a quarter of them for each doubling from 15 on: the 60
+/// the game aims for at their middle, 240 at their end.
+pub fn paced(fps: f32) -> f32 {
+    ((fps.max(1.0) / 15.0).log2() / 4.0).clamp(0.0, 1.0)
+}
+
+/// How far along the scale of battles one of so many `units` is: a fifth of it for each size of the war that grows, the
+/// twenty thousand at its end.
+pub fn sized(units: f32) -> f32 {
+    ((units.max(1.0) / 625.0).log2() / 5.0).clamp(0.0, 1.0)
+}
+
+/// The size of a battle in figures: about so many units, fewer than the least it was tried with, or more than the most.
+pub fn battle_words(battle: Option<Battle>) -> String {
+    match battle {
+        Some(Battle::Under(units)) => tf("under {n}", &[("n", &grouped(u64::from(units)))]),
+        Some(Battle::About(units)) => grouped(u64::from(units)),
+        Some(Battle::Over(units)) => format!("{}+", grouped(u64::from(units))),
+        None => "–".to_string(),
+    }
+}
+
+/// How far along its lights a battle's size is; one that is smaller than any it was tried with, half as far as the least.
+pub fn battle_share(battle: Option<Battle>) -> f32 {
+    match battle {
+        Some(Battle::Under(units)) => sized(units as f32) * 0.5,
+        Some(battle) => sized(battle.units() as f32),
+        None => 0.0,
+    }
+}
+
+/// A row of lights in a slim frame, `share` of them on in this `colour`, and over it where the reference computer is.
+pub fn gauge(painter: &Painter, rect: Rect, share: f32, colour: Color32) {
+    let lamp = if colour == GREEN { Lamp::Green } else { Lamp::Own(colour) };
+    marked_lights(painter, rect, dialled(10_000.0), |works, lights| { works.lights(lights, share, lamp, 0.0); });
+}
+
+/// The battles a computer keeps up with, in lights: green as far as they are `smooth` ([`battle_share`]), amber on to the
+/// largest that can be `played`; over them where the reference computer's smooth ones end.
+pub fn battle_gauge(painter: &Painter, rect: Rect, smooth: f32, played: f32) {
+    marked_lights(painter, rect, sized(ta_config::benchmark::REFERENCE_BATTLE as f32), |works, lights| {
+        works.lights_by(lights, |k, count| {
+            let on = |share: f32| (share * count as f32 - k as f32).clamp(0.0, 1.0);
+            if on(smooth) > 0.0 { (Lamp::Green, on(smooth), 0.0) } else { (Lamp::Amber, on(played), 0.0) }
+        });
+    });
+}
+
+/// A stress test is steady where the computer kept this share of its best pace all along.
+pub const STEADY: f32 = 0.97;
+
+/// A stress test's rounds across `area`: a column of lights each, no wider than `widest`, as high as its frames a second,
+/// those over its slowest frames' dimmer; amber where the computer had lost some of its pace ([`paces`]). They come one
+/// after the other, `come` of the way there (0 to 1).
+pub fn round_lights(ui: &Ui, area: Rect, rounds: &[Stats], widest: f32, come: f32) {
+    let most = rounds.iter().map(|round| round.fps).fold(0.0f32, f32::max);
+    if most <= 0.0 {
+        return;
+    }
+    let sharp = ui.ctx().pixels_per_point();
+    let whole = |points: f32| (points * sharp).round() / sharp;
+    let step = (area.width() / rounds.len() as f32).min(widest);
+    let wide = whole((step - if widest > 30.0 { 3.0 } else { 2.0 }).max(1.0));
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.of(area.expand(4.0));
+    for (k, (round, pace)) in rounds.iter().zip(paces(rounds)).enumerate() {
+        let own = (come * 1.35 - 0.35 * k as f32 / rounds.len() as f32).clamp(0.0, 1.0) / most;
+        let light = if pace < STEADY { Lamp::Amber } else { Lamp::Green };
+        let column = Rect::from_min_size(pos2(whole(area.min.x + k as f32 * step), area.min.y), vec2(wide, area.height()));
+        works.lights_by(column, |k, count| {
+            let reached = |fps: f32| (fps * own * count as f32 - k as f32).clamp(0.0, 1.0);
+            (light, reached(round.low1).max(0.38 * reached(round.fps)), 0.0)
+        });
+    }
+    ui.painter().add(works.done());
+}
+
+/// Lights in a slim frame (`add`), and over them, so far `along`, where the reference computer is.
+fn marked_lights(painter: &Painter, rect: Rect, along: f32, add: impl FnOnce(&mut Works, Rect)) {
+    let mut works = Works::new(painter.ctx(), 0.62);
+    works.of(rect).fill(rect.shrink(2.0), SLOT);
+    let lights = rect.shrink(steel::SLIM_INSET - 0.5);
+    add(&mut works, lights);
+    works.slim(rect);
+    painter.add(works.done());
+    let tip = pos2(egui::lerp(lights.x_range(), along), rect.min.y + 1.5);
+    for (off, colour) in [(Vec2::splat(1.0), Color32::from_black_alpha(200)), (Vec2::ZERO, CREAM_BRIGHT)] {
+        painter.add(Shape::convex_polygon([vec2(0.0, 0.0), vec2(-3.6, -5.5), vec2(3.6, -5.5)].map(|corner| tip + corner + off).to_vec(), colour, Stroke::NONE));
+    }
+}
+
+/// A processor's name as its maker gives it, less what says nothing (`(R)`, `(TM)`, `CPU`,
+/// `Processor`, its count of cores and its clock): "AMD Ryzen 9 5950X 16-Core Processor" is an
+/// "AMD Ryzen 9 5950X". (The whole name is in the computer's card.)
+pub fn short_cpu(name: &str) -> String {
+    let name = name.replace("(R)", "").replace("(r)", "").replace("(TM)", "").replace("(tm)", "");
+    let name = name.split(" @ ").next().unwrap_or(&name).to_string();
+    name.split_whitespace()
+        .filter(|w| !w.eq_ignore_ascii_case("CPU") && !w.eq_ignore_ascii_case("Processor"))
+        .filter(|w| !(w.to_ascii_lowercase().ends_with("-core") && w[..w.len() - 5].chars().all(|c| c.is_ascii_digit())))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // ---- The settings a run recommends ---------------------------------------------------------
@@ -434,6 +607,49 @@ fn actions<A>(ui: &mut Ui, wide: Option<f32>, asked: &mut A, link: impl FnOnce(&
 mod tests {
     use super::*;
     use ta_config::benchmark::Note;
+
+    #[test]
+    fn processors_names_lose_what_says_nothing() {
+        assert_eq!(short_cpu("AMD Ryzen 9 5950X 16-Core Processor"), "AMD Ryzen 9 5950X");
+        assert_eq!(short_cpu("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz"), "Intel Core i7-9700K");
+        assert_eq!(short_cpu("12th Gen Intel(R) Core(TM) i5-12400F"), "12th Gen Intel Core i5-12400F");
+        assert_eq!(short_cpu("Apple M2"), "Apple M2");
+    }
+
+    /// A rate's lights: half of them at the 60 the game aims for, a quarter more or less for twice or half that.
+    /// Each size of the war that grows is a fifth of the scale further on; a battle smaller than any that was tried is told
+    /// so, and has fewer lights than the least of them.
+    #[test]
+    fn a_battle_has_its_lights() {
+        for (k, units) in ta_config::benchmark::WAR.into_iter().enumerate() {
+            assert!((sized(units as f32) - (k + 1) as f32 / 5.0).abs() < 1e-4, "{units}");
+        }
+        assert_eq!((sized(0.0), sized(60_000.0)), (0.0, 1.0));
+        assert_eq!([Some(Battle::Under(1_250)), Some(Battle::About(7_400)), Some(Battle::Over(20_000)), None].map(battle_words), ["under 1,250", "7,400", "20,000+", "–"]);
+        assert!(battle_share(None) == 0.0 && battle_share(Some(Battle::Under(1_250))) < battle_share(Some(Battle::About(1_250))) && battle_share(Some(Battle::Over(20_000))) == 1.0);
+    }
+
+    #[test]
+    fn a_rate_has_its_lights() {
+        for (fps, share) in [(0.0, 0.0), (15.0, 0.0), (30.0, 0.25), (60.0, 0.5), (120.0, 0.75), (240.0, 1.0), (900.0, 1.0)] {
+            assert!((paced(fps) - share).abs() < 1e-4, "{fps}: {}", paced(fps));
+        }
+    }
+
+    /// The road goes from class to class with the score and back again, each medal cast as its class begins.
+    #[test]
+    fn the_road_follows_the_score() {
+        for score in [1.0, 700.0, 1_499.0, 1_500.0, 4_200.0, 7_499.0, 8_623.0, 9_999.0, 10_000.0, 13_623.0, 29_000.0] {
+            let at = along(score);
+            assert_eq!(at as usize, Tier::of(score as u32) as usize, "{score}");
+            assert!((score_at(at) - score).abs() < 3.0, "{score}: {}", score_at(at));
+        }
+        assert!(along(99_999.0) < 6.0);
+        let commander = along(8_750.0);
+        assert_eq!((0..6).map(|class| cast(class, commander)).collect::<Vec<_>>(), [1.0, 1.0, 1.0, 1.0, 1.0, commander - 4.0]);
+        assert!((cast(5, commander) - 0.5).abs() < 1e-3);
+        assert_eq!((0..6).map(|class| cast(class, along(0.0))).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    }
 
     /// A run's recommendation: Medium, 2x antialiasing, vertical sync, a limit of 5,000 units.
     fn medium() -> Recommendation {

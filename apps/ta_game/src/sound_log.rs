@@ -37,9 +37,9 @@
 //!   taken by a more important sound, or a loop gone out of earshot). One-shots that play out
 //!   just end.
 //! * A film's score (the credits' song, `credits_song.rs`; the logging engine plays no music
-//!   itself): each span of it a `play` of the kind `music` (`bus` music) when it comes, `at` the
-//!   seconds into the track it starts from and `fade` the crossfade it comes in over, and a
-//!   `stop` over the crossfade before the next span, as the game's score stream plays them; at
+//!   itself): a `play` of the kind `music` (`bus` music) when it comes, `at` the seconds into the
+//!   track it starts from and `fade` how long it comes in over, and a `stop` as it goes; a score
+//!   made of several spans of its track has such a pair for each, over their crossfades; at
 //!   their exact times, `frame` then fractional on a capture's fixed clock (`frame / fps` is `t`),
 //!   so `scratch/fan/sfx/mix.py --with music` joins the spans to the sample. Ids from 2^40.
 

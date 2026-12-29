@@ -227,6 +227,15 @@ pub(super) fn build_over(painter: &Painter, rect: Rect, t: f32) {
 
 /// A plaque of the credits: a role over its names, its mark on a worn plate; a line under them (`detail`), brighter
 /// with `link` (the plaque is then a link to it).
+/// What a press on a plaque opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Opens {
+    /// A page on the web.
+    Page,
+    /// A dialog that tells more.
+    Dialog,
+}
+
 pub(super) struct Plaque<'a> {
     pub mark: Mark,
     /// The role, translated.
@@ -234,30 +243,33 @@ pub(super) struct Plaque<'a> {
     /// The names, as credited.
     pub names: Vec<&'a str>,
     pub detail: Option<&'a str>,
-    pub link: Option<&'a str>,
+    pub opens: Option<Opens>,
     /// What a screen reader says of it.
     pub spoken: String,
     /// Its tooltip (a link's is its address).
     pub tip: Option<&'a str>,
 }
 
-/// The room a plaque `width` across has for its words.
+/// The room a plaque `width` across has for its words, clear of the arrow of one that opens something.
 pub(super) fn plaque_room(width: f32) -> f32 {
-    (width - PLAQUE_IN - PLAQUE_MARK - 14.0 - 16.0).max(1.0)
+    (width - PLAQUE_IN - PLAQUE_MARK - 14.0 - PLAQUE_ARROW - 12.0).max(1.0)
 }
 
 /// How large a plaque's mark is, on its plate, and how far in from its frame.
 const PLAQUE_MARK: f32 = 38.0;
 const PLAQUE_IN: f32 = 18.0;
+/// How far in from its right edge the arrow of one that opens something stands.
+const PLAQUE_ARROW: f32 = 20.0;
 
 /// Draws `plaque` filling `size`, its names `name_size` (every plaque of a roll alike), built in
-/// as far as `built` says. A plaque with a link lights under the pointer, a gleam crossing it, as the Play page's
-/// bays do; the others stand still.
+/// as far as `built` says. A plaque that opens something has an arrow at its end and lights under the pointer, a gleam
+/// crossing it, as the Play page's bays do; the others stand still.
 pub(super) fn plaque(ui: &mut Ui, plaque: &Plaque, size: Vec2, name_size: f32, built: f32) -> Response {
-    let link = plaque.link.is_some();
+    let link = plaque.opens.is_some();
     let (rect, response) = ui.allocate_exact_size(size, if link { Sense::click() } else { Sense::hover() });
     let spoken = plaque.spoken.clone();
-    response.widget_info(|| WidgetInfo::labeled(if link { WidgetType::Link } else { WidgetType::Label }, true, spoken.clone()));
+    let kind = match plaque.opens { Some(Opens::Page) => WidgetType::Link, Some(Opens::Dialog) => WidgetType::Button, None => WidgetType::Label };
+    response.widget_info(|| WidgetInfo::labeled(kind, true, spoken.clone()));
     if link {
         widgets::reveal_focus(ui, &response);
         if response.clicked() {
@@ -278,6 +290,10 @@ pub(super) fn plaque(ui: &mut Ui, plaque: &Plaque, size: Vec2, name_size: f32, b
     }
     let mark = pos2(r.min.x + PLAQUE_IN + PLAQUE_MARK / 2.0, r.center().y);
     mark_plate(&painter, plaque.mark, mark, PLAQUE_MARK, hot);
+    if link {
+        let at = pos2(r.max.x - PLAQUE_ARROW, r.center().y + if down { 1.0 } else { 0.0 });
+        widgets::paint_glyph(&painter, widgets::Glyph::Right, at, 0.8, STEEL_DIM.lerp_to_gamma(CREAM_BRIGHT, hot));
+    }
     // The words: the role, the names (smaller when they would not fit), the line under them.
     let left = mark.x + PLAQUE_MARK / 2.0 + 14.0;
     let room = plaque_room(r.width());

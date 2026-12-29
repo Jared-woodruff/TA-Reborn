@@ -469,7 +469,7 @@ mod tests {
         let source = format!(r#"
 {}
 {}
-struct Frame {{ night: vec4<f32>, celestial: vec4<f32>, world: vec4<f32>, liquid: vec4<f32>, }};
+struct Frame {{ night: vec4<f32>, celestial: vec4<f32>, world: vec4<f32>, liquid: vec4<f32>, rain: vec4<f32>, }};
 var<private> frame: Frame;
 {}
 @group(0) @binding(0) var<storage, read_write> results: array<vec4<f32>>;

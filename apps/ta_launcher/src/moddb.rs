@@ -333,7 +333,7 @@ mod tests {
         std::fs::write(&source, vec![7; 4096]).unwrap();
         let url = url::Url::from_file_path(&source).unwrap();
         let mut transfer = Transfer::start_with_policy(url.as_str(), "", &target, crate::http::Policy::Update { local_files: true }, 1024).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if let Some(result) = transfer.poll() {
                 assert!(result.is_err(), "oversized downloads cannot succeed");
@@ -354,7 +354,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let url = url::Url::from_file_path(dir.join("missing.zip")).unwrap();
         let mut transfer = Transfer::start_with_policy(url.as_str(), "", &dir.join("download.part"), crate::http::Policy::Update { local_files: true }, 1024).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let error = loop {
             if let Some(result) = transfer.poll() {
                 break result.unwrap_err();

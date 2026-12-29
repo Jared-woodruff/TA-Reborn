@@ -62,14 +62,15 @@ struct Room {
     steam: vec4<f32>,
     // xy = 1 / the picture's size in pixels, z = near, w = far
     pixel: vec4<f32>,
-    // x = the season (0 none, 1 Christmas, 2 New Year)
+    // x = the season (0 none, 1 Christmas, 2 New Year); yzw = the light through the window against the moon's (the baked
+    // bounce of it in its colour)
     season: vec4<f32>,
     // The season's lights: xyz = place, w = reach (0: not there); rgb = radiance at a metre
     festive: array<vec4<f32>, 3>,
     festive_color: array<vec4<f32>, 3>,
     // Fireworks: x = along the sky (z), y = up it, z = age (0..1; below 0: none), w = hue
     bursts: array<vec4<f32>, 4>,
-    // The fireworks' light through the window (rgb)
+    // The fireworks' light through the window (rgb); w = how white the tube flares as it comes on and goes off
     flash: vec4<f32>,
 }
 
@@ -752,10 +753,15 @@ fn vs_surface(in: VIn) -> VOut {
     return out;
 }
 
+// How far the morning has come.
+fn dawn() -> f32 {
+    return room.lava_color.w;
+}
+
 // The light the bakes left at a point (the moon's bounce as bright as the moon is now, each of
 // the tube's quarters in its colour, the lava lamp's), and its occlusion.
 fn baked(in: VOut) -> vec3<f32> {
-    let bounce = in.light.rgb * in.light.rgb * room.scales.x * (room.moon_dir.w / 3.0);
+    let bounce = in.light.rgb * in.light.rgb * room.scales.x * (room.moon_dir.w / 3.0) * room.season.yzw;
     let t = in.tube * in.tube * room.scales.y;
     let tube = room.quarters[0].rgb * t.x + room.quarters[1].rgb * t.y + room.quarters[2].rgb * t.z + room.quarters[3].rgb * t.w;
     let lava = in.lava.rgb * in.lava.rgb * room.scales.z * room.lava.w;
@@ -813,13 +819,15 @@ fn fs_surface(in: VOut) -> @location(0) vec4<f32> {
             } else if (room.season.x > 0.5) {
                 sky += vec3<f32>(0.022, 0.02, 0.03) * (1.0 - up * 0.5);
             }
-            return vec4<f32>(sky, 1.0);
+            // By morning: gold over the roofs, rose above it, the blue of the day over that.
+            let day = mix(mix(vec3<f32>(2.6, 1.25, 0.45), vec3<f32>(1.2, 0.62, 0.55), smoothstep(0.0, 0.35, up)), vec3<f32>(0.36, 0.5, 0.86), smoothstep(0.3, 1.0, up));
+            return vec4<f32>(mix(sky, day, dawn()), 1.0);
         }
         case MOON: {
-            return vec4<f32>(m.emissive.rgb * 0.5, 1.0);
+            return vec4<f32>(m.emissive.rgb * mix(0.5, 0.04, dawn()), 1.0);
         }
         case BACKDROP: {
-            return vec4<f32>(m.base.rgb, 1.0);
+            return vec4<f32>(m.base.rgb * mix(vec3<f32>(1.0), vec3<f32>(9.0, 6.5, 6.0), dawn()), 1.0);
         }
         default: {}
     }
@@ -1084,7 +1092,7 @@ fn fs_screen(in: ScreenOut) -> @location(0) vec4<f32> {
         }
     }
     // While it warms up (or cools off), the line and the opening picture flare.
-    let flare = (1.0 - open) * line * 4.0;
+    let flare = (1.0 - open) * line * 4.0 * room.flash.w;
     shown = shown_as((shown * in_y * in_x + vec3<f32>(0.85, 0.9, 1.0) * flare * in_y * in_x) * room.screen_normal.w);
     // A faint flicker; the phosphor's own dim glow when there is no picture.
     shown *= 0.985 + 0.015 * sin(t * 377.0);

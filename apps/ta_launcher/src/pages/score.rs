@@ -1,19 +1,21 @@
 //! The plate at the head of the Benchmark page: what this computer came to, over the scenes it was measured
-//! on. Its class is a medal that turns to the pointer (`crate::foundry`), with the score beside it and the
-//! three parts of that under them, each a row of lights; along the foot runs the road through the classes, lit
+//! on. Its class is a medal (`crate::foundry`), with the score beside it and the
+//! three parts of that under them, each a row of lights, and the battles it keeps smooth; along the foot runs the road through the classes, lit
 //! as far as the score has come, the medal of the next one built as far as that. The scenes are the pictures the
 //! run took, the one looked at large on the plate, all eight in bays under it.
 //!
-//! A run that has just ended arrives, once: the score climbs, its lights with it and those of the road from medal
-//! to medal, the medal is struck anew for each class it passes, the scenes light up and go by; it is over
-//! in three seconds, and a click or a key has it over at once. With reduced motion it is there from the start.
+//! A run that has just ended arrives, once. The game has shown its score climb already (its `benchmark/ending.rs`), so
+//! that stands: the scenes light up one after another, and what only the launcher knows, how it compares with the
+//! runs before it, is stamped on. It is over in a second and a half, and a click or a key has it over at once. With
+//! reduced motion it is there from the start.
 
 use std::path::{Path, PathBuf};
 
 use egui::emath::TSTransform;
-use egui::{Color32, Context, CornerRadius, Id, Mesh, Painter, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use ta_config::benchmark::{Mode, Part, Report, TARGET_FPS, Tier};
-use ta_ui::benchmark::SCENES;
+use egui::{Color32, Context, CornerRadius, Id, Mesh, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use ta_config::benchmark::{Battle, LEAST_FPS, Mode, Part, REFERENCE_BATTLE, Report, Stats, TARGET_FPS};
+pub(super) use ta_ui::benchmark::{CLASSES, CPU, GPU, RAM, along, dialled, gauge, tier_color};
+use ta_ui::benchmark::{SCENES, SLOT, battle_gauge, battle_share, battle_words, cast, scene_at, score_at, starts};
 use ta_ui::i18n::{grouped, n, t, tf};
 use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
@@ -30,68 +32,12 @@ use crate::library::screen::{self, by};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// What lights that are out stand in.
-const SLOT: Color32 = Color32::from_rgb(4, 7, 3);
 /// How high the scales of its three parts stand under the picture, where nothing stands beside that.
 const STRIP: f32 = 54.0;
 /// Narrower than this inside, what is told of the run stands on the picture and not beside it.
 const BESIDE: f32 = 600.0;
-/// The classes of computers, the least first.
-pub(super) const CLASSES: [Tier; 6] = [Tier::Peewee, Tier::Hammer, Tier::Bulldog, Tier::Goliath, Tier::Commander, Tier::Krogoth];
 /// The worlds the scenes are staged on, by their maps' names, in [`SCENES`]'s order.
 pub(super) const WORLDS: [&str; 8] = ["Sapphire Reach", "Greenmantle", "Highland Rift", "Lagrange Station", "Redstone Mesas", "Reactor Grid", "Cinder Basin", "Midnight Square"];
-
-/// A class's colour.
-pub(super) fn tier_color(tier: Tier) -> Color32 {
-    match tier {
-        Tier::Peewee => STEEL_DIM,
-        Tier::Hammer => STEEL,
-        Tier::Bulldog => GREEN,
-        Tier::Goliath => SKY,
-        Tier::Commander => CREAM,
-        Tier::Krogoth => RED,
-    }
-}
-
-/// The parts of a score: the colours of the graphics card's, the processor's, the memory's.
-pub(super) const GPU: Color32 = SKY;
-pub(super) const CPU: Color32 = GREEN;
-pub(super) const RAM: Color32 = CREAM;
-
-// ---- The road through the classes ------------------------------------------------------------
-
-/// The score a class starts at.
-fn starts(class: usize) -> f32 {
-    class.checked_sub(1).and_then(|before| CLASSES[before].next_at()).map_or(0.0, |at| at as f32)
-}
-
-/// The score it is left at; the last one leads on to three times the reference computer's.
-fn ends(class: usize) -> f32 {
-    CLASSES[class].next_at().map_or(30_000.0, |at| at as f32)
-}
-
-/// How far along the road `score` is: the classes passed, and the share of the next one's.
-pub(super) fn along(score: f32) -> f32 {
-    let class = Tier::of(score.max(0.0) as u32) as usize;
-    class as f32 + ((score - starts(class)) / (ends(class) - starts(class))).clamp(0.0, 0.9999)
-}
-
-/// The score that far along the road.
-fn score_at(along: f32) -> f32 {
-    let class = (along.max(0.0) as usize).min(CLASSES.len() - 1);
-    starts(class) + (ends(class) - starts(class)) * (along - class as f32).clamp(0.0, 1.0)
-}
-
-/// How much of the medal of `class` is cast with a score `along` the road: the one of the class reached and
-/// those before it all of it, the next as far as its class has come.
-fn cast(class: usize, along: f32) -> f32 {
-    if class == 0 { 1.0 } else { (along - (class - 1) as f32).clamp(0.0, 1.0) }
-}
-
-/// How far round an instrument `score` is, on a scale from 500 to 30,000 that doubles in equal steps.
-pub(super) fn dialled(score: f32) -> f32 {
-    ((score.max(1.0) / 500.0).ln() / 60f32.ln()).clamp(0.0, 1.0)
-}
 
 // ---- What it tells ---------------------------------------------------------------------------
 
@@ -108,7 +54,8 @@ pub(super) struct Run<'a> {
 pub(super) enum Tells<'a> {
     Run(Run<'a>),
     /// A run is under way: what and for how long, what is to be known of it, and whether it can be stopped yet.
-    UnderWay { what: String, how: &'a str, stops: bool },
+    /// (`from`: the scene it begins with, on show until its own pictures come.)
+    UnderWay { what: String, how: &'a str, stops: bool, from: usize },
     /// There has been none yet: what it is, and why there can be none now.
     Nothing { what: &'a str, why: Option<&'a str> },
 }
@@ -144,10 +91,11 @@ struct Plan {
     film: bool,
     scenes: [Rect; 8],
     rows: usize,
-    /// What is told of the run, the medal in it, and the scales of its three parts.
+    /// What is told of the run, the medal in it, and the scales of its three parts; after them, where there is room for
+    /// it, that of the battles it keeps smooth.
     told: Rect,
     medal: Rect,
-    scales: [Rect; 3],
+    scales: Vec<Rect>,
     /// The road through the classes, along the foot.
     road: Rect,
     /// How large the score is written, and its class.
@@ -156,8 +104,9 @@ struct Plan {
 }
 
 impl Plan {
-    /// A plate `width` across, no taller than `tall` where that leaves its parts what they need.
-    fn of(width: f32, tall: f32, weight: f32) -> Plan {
+    /// A plate `width` across, no taller than `tall` where that leaves its parts what they need; `battles`: the run
+    /// has the size of those to be told.
+    fn of(width: f32, tall: f32, weight: f32, battles: bool) -> Plan {
         let edge = steel::half(weight).ceil();
         let road = (width * 0.064).clamp(46.0, 74.0).round();
         let beside = width >= BESIDE;
@@ -179,13 +128,16 @@ impl Plan {
         let told = Rect::from_min_max(pos2(edge, edge), pos2(if beside { screen.min.x + screen.width() * 0.14 } else { edge + width * 0.66 }, screen.max.y - edge));
         let pad = if beside { by(weight, 12.0, 18.0) } else { 10.0 };
         // The scales one under another below what is told; or beside each other under the picture.
-        let scales_high = if beside { (told.height() * 0.30).clamp(84.0, 114.0).round() } else { STRIP };
+        let across = width - 2.0 * (edge + pad) + 14.0;
+        let count = if battles && (if beside { told.height() >= 270.0 } else { across / 4.0 >= 118.0 }) { 4 } else { 3 };
+        let share = if count == 4 { 0.36 } else { 0.30 };
+        let scales_high = if beside { (told.height() * share).clamp(28.0 * count as f32, 38.0 * count as f32).round() } else { STRIP };
         let scales = if beside {
-            let each = scales_high / 3.0;
-            std::array::from_fn(|k| Rect::from_min_size(pos2(told.min.x + pad, told.max.y - pad * 0.5 - scales_high + k as f32 * each), vec2(told.width() - pad - 6.0, each - 6.0)))
+            let each = scales_high / count as f32;
+            (0..count).map(|k| Rect::from_min_size(pos2(told.min.x + pad, told.max.y - pad * 0.5 - scales_high + k as f32 * each), vec2(told.width() - pad - 6.0, each - 6.0))).collect::<Vec<_>>()
         } else {
-            let each = (width - 2.0 * (edge + pad) + 14.0) / 3.0;
-            std::array::from_fn(|k| Rect::from_min_size(pos2(edge + pad + k as f32 * each, screen.max.y + 11.0), vec2(each - 14.0, STRIP - 22.0)))
+            let each = across / count as f32;
+            (0..count).map(|k| Rect::from_min_size(pos2(edge + pad + k as f32 * each, screen.max.y + 11.0), vec2(each - 14.0, STRIP - 22.0))).collect()
         };
         let film_top = screen.max.y + strip;
         let scenes = std::array::from_fn(|k| Rect::from_min_size(pos2((k % a_row) as f32 * small.x, film_top + (k / a_row) as f32 * small.y), small));
@@ -232,28 +184,27 @@ impl Plan {
 /// How far a run that arrives has come.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Moment {
-    /// How much of the way up (0 to 1), how many of its scenes are lit, and how far what is said of it is
-    /// stamped on its plate (0 to 1).
-    climbed: f32,
+    /// How many of its scenes are lit, and how far what has come of it since the runs before is stamped on
+    /// its plate (0 to 1).
     lit: f32,
     stamped: f32,
 }
 
 impl Moment {
-    const OVER: Moment = Moment { climbed: 1.0, lit: f32::INFINITY, stamped: 1.0 };
-    /// How long it is dark at first, and how long the stamp takes with what follows it.
+    const OVER: Moment = Moment { lit: f32::INFINITY, stamped: 1.0 };
+    /// How long the scenes are dark at first, how long after one another they light up, and how long the stamp
+    /// takes with what follows it.
     const DARK: f32 = 0.22;
-    const ENDS: f32 = 0.55;
+    const EACH: f32 = 0.09;
+    const ENDS: f32 = 0.45;
 
-    /// `at` seconds on, for a run that comes to `along` the road with this many `scenes`.
-    fn of(at: f32, along: f32, scenes: usize) -> Moment {
-        // (The further up, the longer the way: each class is seen for a third of a second and more.)
-        let climb = 0.9 + 0.32 * along;
-        let up = motion::clamp01((at - Moment::DARK) / climb);
-        if at >= Moment::DARK + climb + Moment::ENDS {
+    /// `at` seconds on, for a run of this many `scenes`.
+    fn of(at: f32, scenes: usize) -> Moment {
+        let lights = Moment::EACH * scenes as f32;
+        if at >= Moment::DARK + lights + Moment::ENDS {
             return Moment::OVER;
         }
-        Moment { climbed: motion::smooth(up), lit: up * scenes as f32 * 1.02, stamped: motion::clamp01((at - Moment::DARK - climb) / 0.16) }
+        Moment { lit: motion::clamp01((at - Moment::DARK) / lights.max(Moment::EACH)) * (scenes as f32 + 0.5), stamped: motion::clamp01((at - Moment::DARK - lights) / 0.16) }
     }
 }
 
@@ -263,17 +214,13 @@ struct Arrival {
     /// When its page was there to be looked at, and when it began: once its pictures were.
     asked: f64,
     since: Option<f64>,
-    /// The class passed last, and when.
-    class: usize,
-    struck: f64,
-    /// It has been told of its end.
+    /// Its stamp has been heard.
     landed: bool,
 }
 
-/// How long the medal takes to come round as the page opens, to be struck for another class, to turn over to
-/// another run's, and a picture to give way to the next.
+/// How long the medal takes to come round as the page opens, to turn over to another run's, and a picture to give
+/// way to the next.
 const SWING: f32 = 0.55;
-const STRUCK: f32 = 0.24;
 const TURNS: f32 = 0.42;
 const PASSES: f32 = 0.18;
 
@@ -299,7 +246,7 @@ pub(crate) struct Scoreboard {
 impl Scoreboard {
     /// The run whose report is `file` has just ended: it arrives, the next time it is shown.
     pub(crate) fn arrives(&mut self, file: PathBuf) {
-        self.arrival = Some(Arrival { of: file, asked: f64::NAN, since: None, class: 0, struck: f64::NEG_INFINITY, landed: false });
+        self.arrival = Some(Arrival { of: file, asked: f64::NAN, since: None, landed: false });
     }
 
     /// The scene that is looked at.
@@ -313,18 +260,17 @@ impl Scoreboard {
         self.arrival.is_some()
     }
 
-    /// How far the run on the plate has come, `along` the road at its end, and the class it is at with when
-    /// that was reached; over at once where nothing `moves`, and with the player at the mouse or the keys.
-    fn moment(&mut self, ctx: &Context, now: f64, run: &Run, along: f32, scenes: usize, loading: bool, moves: bool) -> (Moment, usize, f64) {
-        let last = along as usize;
+    /// How far the run on the plate has come, one of this many `scenes`; over at once where nothing `moves`, and with
+    /// the player at the mouse or the keys.
+    fn moment(&mut self, ctx: &Context, now: f64, run: &Run, scenes: usize, loading: bool, moves: bool) -> Moment {
         let Some(arrival) = self.arrival.as_mut().filter(|arrival| arrival.of == run.file) else {
             self.arrival = None;
-            return (Moment::OVER, last, f64::NEG_INFINITY);
+            return Moment::OVER;
         };
         let hurried = ctx.input(|i| i.pointer.any_pressed() || i.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, .. })));
         if !moves || (hurried && !arrival.asked.is_nan()) {
             self.arrival = None;
-            return (Moment::OVER, last, f64::NEG_INFINITY);
+            return Moment::OVER;
         }
         ctx.request_repaint();
         if arrival.asked.is_nan() {
@@ -335,21 +281,14 @@ impl Scoreboard {
         if arrival.since.is_none() && (!loading || now - arrival.asked > PATIENCE) {
             arrival.since = Some(now);
         }
-        let moment = Moment::of(arrival.since.map_or(0.0, |since| (now - since) as f32), along, scenes);
-        let class = ((moment.climbed * along) as usize).min(last);
-        if class > arrival.class {
-            (arrival.class, arrival.struck) = (class, now);
-            ta_ui::sound::play(ctx, ta_ui::sound::UiSound::Tab);
-        }
-        if moment.stamped > 0.0 && !arrival.landed {
-            (arrival.landed, arrival.struck) = (true, now);
+        let moment = Moment::of(arrival.since.map_or(0.0, |since| (now - since) as f32), scenes);
+        if moment.stamped > 0.0 && !std::mem::replace(&mut arrival.landed, true) && run.best {
             ta_ui::sound::play(ctx, ta_ui::sound::UiSound::Achievement);
         }
-        let struck = arrival.struck;
         if moment == Moment::OVER {
             self.arrival = None;
         }
-        (moment, class, struck)
+        moment
     }
 
     /// Looks at `scene` from now on.
@@ -369,7 +308,8 @@ impl Scoreboard {
         // (Its fittings stand out over it and under it.)
         let weight = screen::weight(&ctx);
         let out = steel::reach(weight).ceil();
-        let plan = Plan::of(ui.available_width(), tall - 2.0 * out, weight);
+        let battle = match tells { Tells::Run(run) => run.report.battle(TARGET_FPS), _ => None };
+        let plan = Plan::of(ui.available_width(), tall - 2.0 * out, weight, battle.is_some());
         let (whole, plate) = ui.allocate_exact_size(plan.size + vec2(0.0, 2.0 * out), Sense::hover());
         let rect = whole.shrink2(vec2(0.0, out));
         let place = |part: Rect| part.translate(rect.min.to_vec2());
@@ -393,12 +333,12 @@ impl Scoreboard {
         }
 
         // Which scenes there is something of to be seen, and the one looked at until another is.
-        let part = |k: usize| run.and_then(|run| run.report.part(SCENES[k].id));
+        let part = |k: usize| run.and_then(|run| part_at(run.report, k));
         let there: Vec<usize> = match tells {
             Tells::Run(_) => (0..8).filter(|&k| part(k).is_some()).collect(),
             // (Those the run has come by; before the first the first there will be.)
-            Tells::UnderWay { .. } => match (0..8).filter(|&k| seen.taken.picture(SCENES[k].id).is_some()).collect::<Vec<_>>() {
-                none if none.is_empty() => vec![0],
+            Tells::UnderWay { from, .. } => match (0..8).filter(|&k| taken_at(seen.taken, k).is_some()).collect::<Vec<_>>() {
+                none if none.is_empty() => vec![*from],
                 come => come,
             },
             Tells::Nothing { .. } => (0..8).collect(),
@@ -411,14 +351,9 @@ impl Scoreboard {
         // How far it has come.
         let scores = run.map(|run| run.report.scores());
         let reached = scores.map(|scores| along(scores.overall as f32));
-        let (moment, class, struck) = match (run, reached) {
-            (Some(run), Some(reached)) => self.moment(&ctx, now, run, reached, there.len(), seen.taken.loading(), moves),
-            _ => (Moment::OVER, 0, f64::NEG_INFINITY),
-        };
+        let class = reached.map_or(0, |reached| reached as usize);
+        let moment = run.map_or(Moment::OVER, |run| self.moment(&ctx, now, run, there.len(), seen.taken.loading(), moves));
         let arriving = moment != Moment::OVER;
-        if arriving && !there.is_empty() && !motion::reduced_flashes(&ctx) {
-            self.look(there[(moment.lit as usize).min(there.len() - 1)], now);
-        }
         if let Tells::UnderWay { .. } = tells && let Some(&last) = there.last() {
             // (The last one the run has put down, unless another is being looked at.)
             if !ui.rect_contains_pointer(rect) {
@@ -436,7 +371,7 @@ impl Scoreboard {
         glass.of(rect.expand(out)).glass(rect, PANEL);
         painter.add(glass.done());
         let screen = place(plan.screen);
-        if self.screen(ui, plate.id, screen, run, seen, &plan, arriving && moment.climbed <= 0.0) {
+        if self.screen(ui, plate.id, screen, run, seen, &plan) {
             let picture = self.looks.and_then(|(k, ..)| part(k)).and_then(|part| part.picture.as_deref());
             asked = run.zip(picture).map(|(run, name)| Asked::Picture(ta_config::benchmark::pictures_dir(run.file).join(name)));
         }
@@ -463,7 +398,7 @@ impl Scoreboard {
 
         // What is told.
         let medal = place(plan.medal);
-        let stance = foundry::follows(ui, plate.id.with("stance"), medal, rect);
+        let stance = foundry::gleams(ui, plate.id.with("stance"), ui.rect_contains_pointer(medal));
         let come = if moves { motion::progress(now, self.came, SWING) } else { 1.0 };
         if come < 1.0 {
             ctx.request_repaint();
@@ -471,16 +406,15 @@ impl Scoreboard {
         let told = place(plan.told);
         let mut large = None;
         match (tells, scores, reached) {
-            (Tells::Run(run), Some(scores), Some(reached)) => {
-                let label = [CLASSES[class].name().to_string(), grouped(u64::from(scores.overall)), format!("{} {}", t("GRAPHICS CARD"), grouped(u64::from(scores.gpu))), format!("{} {}", t("PROCESSOR"), grouped(u64::from(scores.cpu))), format!("{} {}", t("MEMORY"), grouped(u64::from(scores.ram)))];
+            (Tells::Run(run), Some(scores), Some(_)) => {
+                let mut label = vec![CLASSES[class].name().to_string(), grouped(u64::from(scores.overall)), format!("{} {}", t("GRAPHICS CARD"), grouped(u64::from(scores.gpu))), format!("{} {}", t("PROCESSOR"), grouped(u64::from(scores.cpu))), format!("{} {}", t("MEMORY"), grouped(u64::from(scores.ram)))];
+                if battle.is_some() { label.push(format!("{} {}", t("SMOOTH BATTLES"), battle_words(battle))); }
                 plate.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, label.join(", ")));
                 let glide = |name: &str, to: u32| motion::glide(&ctx, plate.id.with(name), to as f32, if moves { 0.35 } else { 0.0 });
                 let overall = glide("overall", scores.overall);
-                let overall = if arriving { score_at(moment.climbed * reached) } else { overall };
-                let spin = self.side * (1.0 - motion::out_back(come, 1.1)) - std::f32::consts::FRAC_PI_2 * (1.0 - motion::out_cubic(motion::progress(now, struck, STRUCK)));
-                let spin = if arriving && moment.stamped > 0.0 { 0.0 } else if arriving { spin.min(0.0) } else { spin };
+                let spin = self.side * (1.0 - motion::out_back(come, 1.1));
                 let (mut of, mut turned) = (class, 0.0);
-                if let Some((was, since)) = self.turns.filter(|_| moves && !arriving) {
+                if let Some((was, since)) = self.turns.filter(|_| moves) {
                     let over = motion::progress(now, since, TURNS);
                     if over < 1.0 {
                         ctx.request_repaint();
@@ -490,39 +424,42 @@ impl Scoreboard {
                 }
                 self.class = class;
                 let stance = Stance { right: stance.right + spin + self.side * std::f32::consts::PI * turned, ..stance };
-                if moment.climbed > 0.0 || !arriving {
-                    self.medal(ui, foundry, medal, of, stance, now, struck);
-                    large = Some((of, stance));
-                }
+                self.medal(ui, foundry, medal, of, stance);
+                large = Some((of, stance));
                 words(ui, plate.id, told, medal, run, overall, class, moment, &plan);
-                let sweep = if arriving { moment.climbed } else { motion::out_cubic(come) };
+                let sweep = motion::out_cubic(come);
                 let parts = [("gpu", n("GRAPHICS CARD"), scores.gpu, GPU), ("cpu", n("PROCESSOR"), scores.cpu, CPU), ("ram", n("MEMORY"), scores.ram, RAM)];
-                for ((name, title, score, colour), at) in parts.into_iter().zip(plan.scales) {
+                for ((name, title, score, colour), at) in parts.into_iter().zip(&plan.scales) {
                     let shown = glide(name, score);
-                    let (shown, share) = (if arriving { shown * moment.climbed } else { shown }, dialled(shown) * sweep);
-                    scale(ui, plate.id.with(name), place(at), t(title), shown, share, colour, &lines_of(run.report, name));
+                    let share = dialled(shown) * sweep;
+                    let mut lines = lines_of(run.report, name);
+                    lines.push(t("The reference computer scores 10,000").to_string());
+                    scale(ui, plate.id.with(name), place(*at), &Scale { name: t(title), figure: grouped(shown.round().max(0.0) as u64), lights: Lights::Score(share, colour), lines });
+                }
+                if let (Some(at), Some(smooth)) = (plan.scales.get(3), battle) {
+                    let played = run.report.battle(LEAST_FPS);
+                    let mut lines = battle_lines(run.report);
+                    lines.push(tf("The reference computer: {n} units", &[("n", &grouped(u64::from(REFERENCE_BATTLE)))]));
+                    scale(ui, plate.id.with("battle"), place(*at), &Scale { name: t("SMOOTH BATTLES"), figure: battle_words(Some(smooth)), lights: Lights::Battles(battle_share(battle) * sweep, battle_share(played) * sweep), lines });
                 }
             }
-            (Tells::UnderWay { what, how, stops }, ..) => asked = under_way(ui, told, what, how, *stops, &plan).or(asked),
+            (Tells::UnderWay { what, how, stops, .. }, ..) => asked = under_way(ui, told, what, how, *stops, &plan).or(asked),
             (Tells::Nothing { what, why }, ..) => asked = nothing_yet(ui, told, what, *why, &plan).or(asked),
             _ => {}
         }
-        let on_road = reached.map(|reached| if arriving { moment.climbed * reached } else { along(motion::glide(&ctx, plate.id.with("road"), score_at(reached), if moves { 0.35 } else { 0.0 })) });
-        // (How far it is to the next class is told once it is there.)
-        let score = scores.map(|scores| scores.overall).filter(|_| !arriving || moment.stamped > 0.0);
+        let on_road = reached.map(|reached| along(motion::glide(&ctx, plate.id.with("road"), score_at(reached), if moves { 0.35 } else { 0.0 })));
+        let score = scores.map(|scores| scores.overall);
         road(ui, foundry, plate.id, place(plan.road), on_road, reached.map(|_| class), large, score);
         asked
     }
 
-    /// The scene looked at, on `screen`, with what the run made of it; dark still where it is to be. Whether
-    /// its picture was asked for.
-    #[allow(clippy::too_many_arguments)]
-    fn screen(&self, ui: &mut Ui, id: Id, screen: Rect, run: Option<&Run>, seen: &Seen, plan: &Plan, dark: bool) -> bool {
-        let Some((k, before, since)) = self.looks.filter(|_| !dark) else { return false };
+    /// The scene looked at, on `screen`, with what the run made of it. Whether its picture was asked for.
+    fn screen(&self, ui: &mut Ui, id: Id, screen: Rect, run: Option<&Run>, seen: &Seen, plan: &Plan) -> bool {
+        let Some((k, before, since)) = self.looks else { return false };
         let (ctx, painter) = (ui.ctx().clone(), ui.painter().with_clip_rect(ui.clip_rect().intersect(screen)));
         let clear = Rect::from_min_max(pos2(if plan.beside { screen.min.x + screen.width() * 0.16 } else { screen.min.x + screen.width() * 0.66 }, screen.min.y), screen.max);
-        let part = run.and_then(|run| run.report.part(SCENES[k].id));
-        let opens = part.is_some_and(|part| part.picture.is_some()) && seen.taken.picture(SCENES[k].id).is_some();
+        let part = run.and_then(|run| part_at(run.report, k));
+        let opens = part.is_some_and(|part| part.picture.is_some()) && taken_at(seen.taken, k).is_some();
         let response = ui.interact(clear, id.with("screen"), if opens { Sense::click() } else { Sense::hover() });
         // The one before it goes as it comes.
         let passes = if motion::reduced(&ctx) || motion::still(&ctx) { 1.0 } else { motion::progress(ctx.input(|i| i.time), since, PASSES) };
@@ -530,11 +467,10 @@ impl Scoreboard {
             ctx.request_repaint();
         }
         let hot = ctx.animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), if motion::reduced(&ctx) { 0.0 } else { 0.25 });
-        let lean = if motion::reduced(&ctx) { Vec2::ZERO } else { posters::leaning(ui, &response, screen, response.hovered()) };
         for (scene, share) in [(before.filter(|_| passes < 1.0), 1.0), (Some(k), motion::smooth(passes))] {
             let Some(scene) = scene else { continue };
             if let Some((picture, light)) = picture_of(&ctx, seen, scene, part_of(run, scene)) {
-                let uv = deck::window(picture.size_vec2(), screen, 0.97 - 0.05 * motion::smooth(hot), lean);
+                let uv = deck::window(picture.size_vec2(), screen, 1.0, Vec2::ZERO);
                 painter.image(picture.id(), screen, uv, Color32::from_gray((255.0 * light) as u8).gamma_multiply(share));
             }
         }
@@ -560,13 +496,13 @@ impl Scoreboard {
         }
         match part {
             Some(part) => {
-                let (fps, low) = (format!("{:.0}", part.stats.fps), tf("1% low {low}", &[("low", &format!("{:.0}", part.stats.low1))]));
-                let unit = painter.layout_no_wrap(t("FPS").to_string(), strong(11.0), Color32::PLACEHOLDER);
-                let figure = widgets::galley(ui, RichText::new(fps).font(display(if large { 40.0 } else { 31.0 })));
+                let (figure, unit, low, slow) = figures_of(run, part);
+                let unit = painter.layout_no_wrap(unit.to_string(), strong(11.0), Color32::PLACEHOLDER);
+                let figure = widgets::galley(ui, RichText::new(figure).font(display(if large { 40.0 } else { 31.0 })));
                 let low = painter.layout_no_wrap(low, strong(12.5), Color32::PLACEHOLDER);
                 let (top, base) = metal::cap_band(&figure);
                 let low_at = foot - low.size().y;
-                metal::outlined(&painter, pos2(right - low.size().x, low_at), low.clone(), if part.stats.low1 < TARGET_FPS * 0.9 { RED } else { TEXT });
+                metal::outlined(&painter, pos2(right - low.size().x, low_at), low.clone(), if slow { RED } else { TEXT });
                 let y = low_at - 2.0 - (base - top);
                 metal::outlined(&painter, pos2(right - unit.size().x, y + base - top - metal::cap_band(&unit).1), unit.clone(), CREAM_BRIGHT);
                 let x = right - unit.size().x - 5.0 - figure.size().x;
@@ -615,7 +551,7 @@ impl Scoreboard {
         response.widget_info(|| {
             let name = format!("{}, {}", SCENES[k].title, t(scene_moment(k, run)));
             let said = match (part, run) {
-                (Some(part), _) => format!("{name}: {}, {}", tf("{fps} FPS", &[("fps", &format!("{:.0}", part.stats.fps))]), tf("1% low {low}", &[("low", &format!("{:.0}", part.stats.low1))])),
+                (Some(part), _) => { let (figure, unit, low, _) = figures_of(run, part); format!("{name}: {figure} {unit}, {low}") }
                 (None, Some(_)) => format!("{name}: {}", t("A full run plays it")),
                 (None, None) => name,
             };
@@ -627,15 +563,16 @@ impl Scoreboard {
         let hot = ctx.animate_bool_with_time(response.id.with("hot"), looked || response.hovered() || response.has_focus(), if motion::reduced(ctx) { 0.0 } else { 0.14 });
         if let Some((picture, light)) = picture_of(ctx, seen, k, part.map(|_| ())) {
             let light = light * egui::lerp(0.74..=1.0, hot) * egui::lerp(0.12..=1.0, lit);
-            painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0 - 0.06 * hot, Vec2::ZERO), Color32::from_gray((255.0 * light) as u8));
+            painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0, Vec2::ZERO), Color32::from_gray((255.0 * light) as u8));
         }
         let inside = rect.shrink(steel::rib_half(weight) + 1.0);
         if let Some(part) = part {
             // (A shade in the corner of its figure, and a glow there as it lights up.)
-            let figure = painter.layout_no_wrap(format!("{:.0}", part.stats.fps), strong(if rect.width() >= 120.0 { 15.0 } else { 12.5 }), Color32::PLACEHOLDER);
+            let (figure, _, _, slow) = figures_of(run, part);
+            let figure = painter.layout_no_wrap(figure, strong(if rect.width() >= 120.0 { 15.0 } else { 12.5 }), Color32::PLACEHOLDER);
             let foot = Rect::from_min_max(pos2(inside.min.x, inside.max.y - figure.size().y - 5.0), inside.max);
             painter.add(metal::vgrad(foot, Color32::TRANSPARENT, Color32::from_black_alpha((190.0 * lit) as u8)));
-            metal::outlined(painter, pos2(inside.max.x - figure.size().x - 5.0, inside.max.y - figure.size().y - 2.0), figure, (if part.stats.low1 < TARGET_FPS * 0.9 { WARN } else { TEXT_BRIGHT }).gamma_multiply(lit));
+            metal::outlined(painter, pos2(inside.max.x - figure.size().x - 5.0, inside.max.y - figure.size().y - 2.0), figure, (if slow { WARN } else { TEXT_BRIGHT }).gamma_multiply(lit));
         }
         if response.clicked() {
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
@@ -643,32 +580,52 @@ impl Scoreboard {
         (response.on_hover_cursor(egui::CursorIcon::PointingHand), if looked { 1.0 } else { hot * 0.6 } * lit)
     }
 
-    /// The medal of the class, with the flash it is struck in.
+    /// The medal of the class.
     #[allow(clippy::too_many_arguments)]
-    fn medal(&self, ui: &Ui, foundry: &mut Foundry, rect: Rect, class: usize, stance: Stance, now: f64, struck: f64) {
+    fn medal(&self, ui: &Ui, foundry: &mut Foundry, rect: Rect, class: usize, stance: Stance) {
         let colour = tier_color(CLASSES[class]);
         widgets::soft_glow(ui.painter(), rect.center(), 0.0, rect.width() * 0.62, colour.gamma_multiply(0.13));
-        let flash = 1.0 - motion::progress(now, struck, 0.45);
-        if flash > 0.0 && struck.is_finite() && !motion::reduced_flashes(ui.ctx()) {
-            widgets::soft_glow(ui.painter(), rect.center(), rect.width() * 0.2, rect.width() * (0.66 + 0.24 * (1.0 - flash)), colour.lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(0.55 * flash * flash));
-        }
         foundry.paint(ui, ui.painter(), rect, Piece::Class(class), stance, 1.0, 1.0);
     }
 }
 
 /// A scene's moment, as the benchmark of the run had it.
 fn scene_moment(k: usize, run: Option<&Run>) -> &'static str {
-    ta_ui::benchmark::scene(SCENES[k].id, run.is_some_and(|run| run.report.first())).map_or("", |scene| scene.subtitle)
+    scene_at(k, run.map_or(ta_config::benchmark::CONTENT, |run| run.report.content)).subtitle
+}
+
+/// What a run made of a scene in large and small: its frames a second and its slowest ones', and whether those are too
+/// slow; of the war that grows the largest battle that is smooth (the rate of all its sizes together says nothing).
+fn figures_of(run: Option<&Run>, part: &Part) -> (String, &'static str, String, bool) {
+    match run.and_then(|run| run.report.battle(TARGET_FPS)).filter(|_| part.id == "war") {
+        Some(battle) => (battle_words(Some(battle)), t("UNITS"), tf("at {fps} frames a second", &[("fps", &format!("{TARGET_FPS:.0}"))]), matches!(battle, Battle::Under(_))),
+        None => (format!("{:.0}", part.stats.fps), t("FPS"), tf("1% low {low}", &[("low", &format!("{:.0}", part.stats.low1))]), part.stats.low1 < TARGET_FPS * 0.9),
+    }
+}
+
+/// How large the battles are that a run's computer keeps up with, in lines.
+pub(super) fn battle_lines(report: &Report) -> Vec<String> {
+    [TARGET_FPS, LEAST_FPS].into_iter().filter_map(|fps| Some(tf("{units} units at {fps} frames a second", &[("units", &battle_words(Some(report.battle(fps)?))), ("fps", &format!("{fps:.0}"))]))).collect()
+}
+
+/// What a run made of the scene in the place `k`, as its benchmark had it.
+pub(super) fn part_at(report: &Report, k: usize) -> Option<&Part> {
+    report.part(scene_at(k, report.content).id)
+}
+
+/// The picture a run took of the scene in the place `k`, whichever benchmark's it was.
+pub(super) fn taken_at(taken: &Pictures, k: usize) -> Option<(&TextureHandle, f64)> {
+    taken.picture(SCENES[k].id).or_else(|| taken.picture(scene_at(k, 2).id))
 }
 
 fn part_of(run: Option<&Run>, k: usize) -> Option<()> {
-    run.and_then(|run| run.report.part(SCENES[k].id)).map(|_| ())
+    run.and_then(|run| part_at(run.report, k)).map(|_| ())
 }
 
 /// The picture of the scene `k` and how light it is: the run's own; else the world it is staged on, darker
 /// where the run has it (`played`) but no picture of it, and darker still where it was not played.
 fn picture_of<'a>(ctx: &Context, seen: &'a Seen, k: usize, played: Option<()>) -> Option<(&'a TextureHandle, f32)> {
-    if let Some((picture, since)) = seen.taken.picture(SCENES[k].id) {
+    if let Some((picture, since)) = taken_at(seen.taken, k) {
         return Some((picture, posters::come(ctx, since)));
     }
     let (picture, come) = seen.worlds[k].as_ref()?;
@@ -698,19 +655,35 @@ fn tip(ui: &mut Ui, k: usize, run: Option<&Run>, part: Option<&Part>, opens: boo
     let info = &SCENES[k];
     ui.label(RichText::new(format!("{} · {}", info.title, t(scene_moment(k, run)))).font(strong(13.0)).color(TEXT_BRIGHT));
     ui.label(RichText::new(info.features.map(t).join(" · ")).color(CREAM_BRIGHT));
-    if let Some(part) = part {
-        let s = part.stats;
-        ui.label(RichText::new(tf("{fps} frames a second · 1% low {low1} · 0.1% low {low01}", &[("fps", &format!("{:.0}", s.fps)), ("low1", &format!("{:.0}", s.low1)), ("low01", &format!("{:.0}", s.low01))])).color(TEXT));
-        ui.label(RichText::new(tf("Processor {cpu} ms · graphics card {gpu} ms a frame", &[("cpu", &format!("{:.1}", s.cpu_ms)), ("gpu", &format!("{:.1}", s.gpu_ms))])).color(TEXT));
-        ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units at most", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &grouped(u64::from(s.units)))])).color(STEEL));
-        if s.hitches > 0 {
-            ui.label(RichText::new(tf("{n} stutters", &[("n", &s.hitches)])).color(WARN));
+    let war = run.map(|run| run.report).filter(|report| !report.war.is_empty() && part.is_some_and(|part| part.id == "war"));
+    if let Some(report) = war {
+        for size in report.war.iter().filter(|size| size.stats.frames > 0) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.add_sized(vec2(48.0, 16.0), egui::Label::new(RichText::new(grouped(u64::from(size.units))).font(strong(13.0)).color(TEXT_BRIGHT)));
+                ui.label(RichText::new(tf("{fps} FPS · 1% low {low}", &[("fps", &format!("{:.0}", size.stats.fps)), ("low", &format!("{:.0}", size.stats.low1))])).color(TEXT));
+            });
         }
+        for line in battle_lines(report) {
+            ui.label(RichText::new(line).color(CREAM_BRIGHT));
+        }
+    } else if let Some(part) = part {
+        stats_told(ui, &part.stats);
     } else if run.is_some() {
-        ui.label(RichText::new(t("A quick run plays the storm's first seconds and the twenty thousand: a full run plays all eight scenes.")).color(STEEL));
+        ui.label(RichText::new(t("A quick run plays the storm's first seconds and the war that grows: a full run plays all eight scenes.")).color(STEEL));
     }
     if opens {
         ui.label(RichText::new(t("Open the picture")).color(STEEL));
+    }
+}
+
+/// What was measured, in lines for a tooltip.
+pub(super) fn stats_told(ui: &mut Ui, s: &Stats) {
+    ui.label(RichText::new(tf("{fps} frames a second · 1% low {low1} · 0.1% low {low01}", &[("fps", &format!("{:.0}", s.fps)), ("low1", &format!("{:.0}", s.low1)), ("low01", &format!("{:.0}", s.low01))])).color(TEXT));
+    ui.label(RichText::new(tf("Processor {cpu} ms · graphics card {gpu} ms a frame", &[("cpu", &format!("{:.1}", s.cpu_ms)), ("gpu", &format!("{:.1}", s.gpu_ms))])).color(TEXT));
+    ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units at most", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &grouped(u64::from(s.units)))])).color(STEEL));
+    if s.hitches > 0 {
+        ui.label(RichText::new(tf("{n} stutters", &[("n", &s.hitches)])).color(WARN));
     }
 }
 
@@ -747,9 +720,7 @@ fn words(ui: &Ui, id: Id, told: Rect, medal: Rect, run: &Run, overall: f32, clas
     let (gap, under) = (plan.score * 0.20, plan.score * 0.20);
     let tall = name_foot - name_top + gap + score_foot - score_top + since.as_ref().map_or(0.0, |since| under + since.0.size().y.max(BADGE));
     let mut y = medal.center().y - tall / 2.0;
-    if moment.climbed > 0.0 || moment == Moment::OVER {
-        metal::embossed(painter, pos2(x, y - name_top), name.clone(), tier_color(tier));
-    }
+    metal::embossed(painter, pos2(x, y - name_top), name.clone(), tier_color(tier));
     y += name_foot - name_top + gap;
     metal::embossed(painter, pos2(x, y - score_top), score.clone(), TEXT_BRIGHT);
     let score_at = Rect::from_min_size(pos2(x, y), vec2(score.size().x, score_foot - score_top));
@@ -825,11 +796,13 @@ pub(super) fn lines_of(report: &Report, part: &str) -> Vec<String> {
             ]
         }
         "cpu" => {
-            let big = report.largest();
-            let name = super::benchmark::known(&super::benchmark::short_cpu(&s.cpu));
+            // (The tick its score is worked out from; of a run before the war grew, its largest battle's.)
+            let at = ta_config::benchmark::COMPARED_AT;
+            let (tick_ms, units) = report.tick_at(at).map_or_else(|| { let big = report.largest(); (big.tick_ms, big.units) }, |ms| (ms, at as u32));
+            let name = super::benchmark::known(&ta_ui::benchmark::short_cpu(&s.cpu));
             vec![
                 if s.threads > 0 { tf("{cpu} · {threads} threads", &[("cpu", &name), ("threads", &s.threads)]) } else { name },
-                tf("{ms} ms a simulation tick for {units} units", &[("ms", &ms(big.tick_ms)), ("units", &grouped(u64::from(big.units)))]),
+                tf("{ms} ms a simulation tick for {units} units", &[("ms", &ms(tick_ms)), ("units", &grouped(u64::from(units)))]),
                 tf("{ms} ms of other work a frame", &[("ms", &ms(r.prep_ms()))]),
             ]
         }
@@ -846,41 +819,44 @@ pub(super) fn lines_of(report: &Report, part: &str) -> Vec<String> {
 
 // ---- The scales ------------------------------------------------------------------------------
 
-/// A part of the score in `cell`: its `name` and what it came to, over a row of lights, `share` of them on.
-#[allow(clippy::too_many_arguments)]
-fn scale(ui: &Ui, id: Id, cell: Rect, name: &str, score: f32, share: f32, colour: Color32, lines: &[String]) {
+/// The lights of a scale: of a score, so much of them in its part's colour; or of the battles that are smooth, and that
+/// can be played.
+enum Lights {
+    Score(f32, Color32),
+    Battles(f32, f32),
+}
+
+struct Scale<'a> {
+    name: &'a str,
+    figure: String,
+    lights: Lights,
+    /// What there is to know of it: the first line the one that counts, the last what it compares with.
+    lines: Vec<String>,
+}
+
+/// A part of what a run came to, in `cell`: its name and its figure over a row of lights.
+fn scale(ui: &Ui, id: Id, cell: Rect, of: &Scale) {
     let painter = ui.painter();
-    let large = cell.height() >= 30.0;
-    let figure = painter.layout_no_wrap(grouped(score.round().max(0.0) as u64), strong(if large { 17.0 } else { 15.0 }), Color32::PLACEHOLDER);
+    let (large, name) = (cell.height() >= 30.0, of.name);
+    let figure = painter.layout_no_wrap(of.figure.clone(), strong(if large { 17.0 } else { 15.0 }), Color32::PLACEHOLDER);
     let caption = widgets::fitted_galley(ui, |size| RichText::new(name).font(label(size)), if large { 12.2 } else { 11.0 }, cell.width() - figure.size().x - 10.0, 0.66);
     let high = (cell.height() * 0.46).clamp(12.0, 16.0).round();
     let lights = Rect::from_min_max(pos2(cell.min.x, cell.max.y - high), cell.max);
     let foot = lights.min.y - 4.0;
     metal::outlined(painter, screen::standing_on(&figure, cell.max.x - figure.size().x, foot), figure, TEXT_BRIGHT);
     metal::outlined(painter, screen::standing_on(&caption, cell.min.x, foot), caption, STEEL);
-    gauge(painter, lights, share, colour);
+    let colour = match of.lights {
+        Lights::Score(share, colour) => { gauge(painter, lights, share, colour); colour }
+        Lights::Battles(smooth, played) => { battle_gauge(painter, lights, smooth, played); GREEN }
+    };
     let response = ui.interact(cell.expand(2.0), id, Sense::hover());
     response.hover_tip_ui(|ui| {
         ui.label(RichText::new(name).font(strong(11.0)).color(colour));
-        for (k, line) in lines.iter().enumerate() {
-            ui.label(if k == 0 { RichText::new(line).font(strong(13.5)).color(TEXT_BRIGHT) } else { RichText::new(line).color(TEXT) });
+        for (k, line) in of.lines.iter().enumerate() {
+            let line = RichText::new(line);
+            ui.label(if k == 0 { line.font(strong(13.5)).color(TEXT_BRIGHT) } else { line.color(if k + 1 == of.lines.len() { STEEL } else { TEXT }) });
         }
-        ui.label(RichText::new(t("The reference computer scores 10,000")).color(STEEL));
     });
-}
-
-/// A row of lights in a slim frame, `share` of them on in this `colour`, and over it where the reference computer is.
-pub(super) fn gauge(painter: &Painter, rect: Rect, share: f32, colour: Color32) {
-    let mut works = Works::new(painter.ctx(), 0.62);
-    works.of(rect).fill(rect.shrink(2.0), SLOT);
-    let lights = rect.shrink(steel::SLIM_INSET - 0.5);
-    works.lights(lights, share, if colour == GREEN { Lamp::Green } else { Lamp::Own(colour) }, 0.0);
-    works.slim(rect);
-    painter.add(works.done());
-    let tip = pos2(egui::lerp(lights.x_range(), dialled(10_000.0)), rect.min.y + 1.5);
-    for (off, colour) in [(Vec2::splat(1.0), Color32::from_black_alpha(200)), (Vec2::ZERO, CREAM_BRIGHT)] {
-        painter.add(Shape::convex_polygon([vec2(0.0, 0.0), vec2(-3.6, -5.5), vec2(3.6, -5.5)].map(|corner| tip + corner + off).to_vec(), colour, Stroke::NONE));
-    }
 }
 
 // ---- The road --------------------------------------------------------------------------------
@@ -933,7 +909,7 @@ fn road(ui: &Ui, foundry: &mut Foundry, id: Id, rect: Rect, along: Option<f32>, 
         let response = ui.interact(cell.shrink(side * 0.08), id.with(("class", k)), Sense::hover());
         let own = match large {
             Some((of, stance)) if of == k => stance,
-            _ => foundry::follows(ui, response.id.with("stance"), cell, cell),
+            _ => foundry::gleams(ui, response.id.with("stance"), response.hovered()),
         };
         let poured = along.map_or(0.0, |along| cast(k, along));
         foundry.paint(ui, painter, cell, Piece::Class(k), own, poured, 1.0);
@@ -1057,15 +1033,17 @@ mod tests {
     /// its foot is in sight where there is any height to speak of.
     #[test]
     fn the_plate_fits_every_page() {
-        for (width, tall, weight) in [(1600.0, 1130.0, 1.0), (1344.0, 592.0, 1.0), (1156.0, 560.0, 1.0), (1100.0, 560.0, 1.0), (851.0, 412.0, 0.74), (684.0, 291.0, 0.62), (640.0, 400.0, 0.62), (560.0, 330.0, 0.62), (480.0, 200.0, 0.62), (400.0, 260.0, 0.62), (320.0, 260.0, 0.62)] {
-            let plan = Plan::of(width, tall, weight);
+        let pages = [(1600.0, 1130.0, 1.0), (1344.0, 592.0, 1.0), (1156.0, 560.0, 1.0), (1100.0, 560.0, 1.0), (851.0, 412.0, 0.74), (684.0, 291.0, 0.62), (640.0, 400.0, 0.62), (560.0, 330.0, 0.62), (480.0, 200.0, 0.62), (400.0, 260.0, 0.62), (320.0, 260.0, 0.62)];
+        for ((width, tall, weight), battles) in pages.into_iter().flat_map(|page| [(page, false), (page, true)]) {
+            let plan = Plan::of(width, tall, weight, battles);
+            assert_eq!(plan.scales.len(), if battles && (plan.beside && plan.told.height() >= 270.0 || !plan.beside && width >= 500.0) { 4 } else { 3 }, "{width}x{tall}");
             let whole = Rect::from_min_size(Pos2::ZERO, plan.size);
             let edge = steel::half(weight);
             let scenes = plan.scenes.iter().fold(Rect::NOTHING, |all, scene| all | *scene);
             for (what, part) in [("picture", plan.screen), ("scenes", scenes), ("road", plan.road)] {
                 assert!(whole.expand(0.1).contains_rect(part), "{width}x{tall}: the {what} at {part:?} is out of {whole:?}");
             }
-            for (what, part) in [("told", plan.told), ("medal", plan.medal.shrink(plan.medal.width() * 0.1))].into_iter().chain(plan.scales.map(|scale| ("scale", scale))) {
+            for (what, part) in [("told", plan.told), ("medal", plan.medal.shrink(plan.medal.width() * 0.1))].into_iter().chain(plan.scales.iter().map(|scale| ("scale", *scale))) {
                 assert!(whole.shrink(edge - 0.1).contains_rect(part), "{width}x{tall}: the {what} at {part:?} is under the steel of {whole:?}");
             }
             assert!(plan.screen.max.y <= scenes.min.y && scenes.max.y <= plan.road.min.y, "{width}x{tall}: {plan:?}");
@@ -1084,92 +1062,66 @@ mod tests {
         }
     }
 
-    /// The road goes from class to class with the score and back again, each medal cast as its class begins.
-    #[test]
-    fn the_road_follows_the_score() {
-        for score in [1.0, 700.0, 1_499.0, 1_500.0, 4_200.0, 7_499.0, 8_623.0, 9_999.0, 10_000.0, 13_623.0, 29_000.0] {
-            let at = along(score);
-            assert_eq!(at as usize, Tier::of(score as u32) as usize, "{score}");
-            assert!((score_at(at) - score).abs() < 3.0, "{score}: {}", score_at(at));
-        }
-        assert!(along(99_999.0) < 6.0);
-        let commander = along(8_750.0);
-        assert_eq!((0..6).map(|class| cast(class, commander)).collect::<Vec<_>>(), [1.0, 1.0, 1.0, 1.0, 1.0, commander - 4.0]);
-        assert!((cast(5, commander) - 0.5).abs() < 1e-3);
-        assert_eq!((0..6).map(|class| cast(class, along(0.0))).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-    }
-
     /// A run arrives from nothing to all of it, without ever going back, in good time.
     #[test]
     fn a_run_arrives_in_good_time() {
-        for (reached, scenes) in [(0.4, 2), (2.7, 8), (4.45, 8), (5.99, 8)] {
-            let mut last = Moment::of(0.0, reached, scenes);
-            assert_eq!((last.climbed, last.stamped), (0.0, 0.0));
-            let mut seen = std::collections::BTreeSet::new();
-            let mut at = 0.0;
+        for scenes in [2, 8] {
+            let mut last = Moment::of(0.0, scenes);
+            assert_eq!((last.lit, last.stamped), (0.0, 0.0));
+            let (mut at, mut stamped) = (0.0, None);
             while last != Moment::OVER {
                 at += 1.0 / 60.0;
-                let next = Moment::of(at, reached, scenes);
-                assert!(next.climbed >= last.climbed && next.lit >= last.lit && next.stamped >= last.stamped, "{at}: {last:?}, {next:?}");
-                if next != Moment::OVER {
-                    seen.insert((next.lit as usize).min(scenes - 1));
+                let next = Moment::of(at, scenes);
+                assert!(next.lit >= last.lit && next.stamped >= last.stamped, "{at}: {last:?}, {next:?}");
+                if next.stamped > 0.0 && stamped.is_none() {
+                    assert!(next.lit >= scenes as f32, "its scenes are lit when it is stamped: {next:?}");
+                    stamped = Some(at);
                 }
                 last = next;
             }
-            assert!((1.2..3.7).contains(&at), "{reached}: {at} seconds");
-            assert_eq!(seen.len(), scenes, "each of its scenes is seen");
+            assert!((0.7..1.6).contains(&at) && stamped.is_some_and(|stamped| stamped < at - 0.3), "{scenes}: {at} seconds, stamped at {stamped:?}");
         }
     }
 
     pub(super) fn report(when: u64) -> Report {
         let stats = ta_config::benchmark::Stats { frames: 100, fps: 90.0, low1: 60.0, gpu_ms: 6.0, tick_ms: 15.0, cpu_ms: 8.0, ..Default::default() };
+        let war = ta_config::benchmark::WAR.map(|units| ta_config::benchmark::WarStep { units, stats: ta_config::benchmark::Stats { units, tick_ms: 7.5 * units as f32 / 10_000.0, frame_p90: 8.0 + units as f32 / 1_000.0, ..stats } });
         Report {
-            when, format: 2, content: 2, width: 1920, height: 1080, reference_scale: 1.0, tested_msaa: 4, gpu_timed: true, reference: stats,
+            when, format: ta_config::benchmark::FORMAT, content: ta_config::benchmark::CONTENT, width: 1920, height: 1080, reference_scale: 1.0, tested_msaa: 4, gpu_timed: true, reference: stats, war: war.to_vec(),
             parts: SCENES.iter().map(|scene| Part { id: scene.id.into(), stats, ..Default::default() }).collect(),
             memory: ta_config::benchmark::Memory { peak_mb: 0, bandwidth_gbs: 39.0, latency_ns: 96.0 },
             ..Default::default()
         }
     }
 
-    /// A run that arrives climbs from class to class and lands, once; a click has it there at once, and with
-    /// reduced motion it is there from the start.
+    /// A run that arrives does so once; a click has it there at once, and with reduced motion it is there from the
+    /// start.
     #[test]
     fn a_run_arrives_once() {
         let file = PathBuf::from("run.json");
         let report = report(5);
         let run = Run { report: &report, file: &file, before: None, best: false };
-        let reached = along(report.scores().overall as f32);
-        assert!(reached > 3.0, "{reached}");
         let ctx = Context::default();
         let sees = |board: &mut Scoreboard, now: f64, events: Vec<egui::Event>, moves: bool| {
             let mut told = None;
-            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| told = Some(board.moment(ui.ctx(), now, &run, reached, 8, false, moves))).drop_without_applying_deltas();
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| told = Some(board.moment(ui.ctx(), now, &run, 8, false, moves))).drop_without_applying_deltas();
             told.expect("drawn")
         };
         let mut board = Scoreboard::default();
-        assert_eq!(sees(&mut board, 1.0, vec![], true).0, Moment::OVER, "one that was there before is there");
+        assert_eq!(sees(&mut board, 1.0, vec![], true), Moment::OVER, "one that was there before is there");
         board.arrives(file.clone());
-        let mut classes = vec![];
-        for k in 0..400 {
-            let (moment, class, _) = sees(&mut board, 1.0 + k as f64 / 60.0, vec![], true);
-            if classes.last() != Some(&class) {
-                classes.push(class);
-            }
-            if moment == Moment::OVER {
-                break;
-            }
-        }
-        assert_eq!(classes, (0..=reached as usize).collect::<Vec<_>>());
+        let frames = (0..400).take_while(|&k| sees(&mut board, 1.0 + f64::from(k) / 60.0, vec![], true) != Moment::OVER).count();
+        assert!((60..120).contains(&frames), "{frames} frames");
         assert!(!board.arriving(), "and only once");
         let click = || vec![egui::Event::PointerButton { pos: pos2(5.0, 5.0), button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }];
         board.arrives(file.clone());
-        assert_ne!(sees(&mut board, 20.0, vec![], true).0, Moment::OVER);
-        assert_eq!(sees(&mut board, 20.1, click(), true), (Moment::OVER, reached as usize, f64::NEG_INFINITY));
+        assert_ne!(sees(&mut board, 20.0, vec![], true), Moment::OVER);
+        assert_eq!(sees(&mut board, 20.1, click(), true), Moment::OVER);
         board.arrives(file.clone());
-        assert_eq!(sees(&mut board, 30.0, vec![], false).0, Moment::OVER, "nothing moves");
+        assert_eq!(sees(&mut board, 30.0, vec![], false), Moment::OVER, "nothing moves");
         // (Another run was picked before it could.)
         board.arrives(PathBuf::from("another.json"));
-        assert_eq!(sees(&mut board, 40.0, vec![], true).0, Moment::OVER);
+        assert_eq!(sees(&mut board, 40.0, vec![], true), Moment::OVER);
         assert!(!board.arriving());
     }
 

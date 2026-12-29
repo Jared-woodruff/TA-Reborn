@@ -14,6 +14,7 @@ mod experience;
 pub mod hardware;
 pub mod keys;
 pub mod maps;
+pub mod pictures;
 pub mod profiles;
 pub mod records;
 pub mod running;
@@ -404,8 +405,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// 158: the D-gun's ball ends at its range (`WeaponType::ends_at_range`).
 /// 159: aircraft fly past the map's edges, and construction aircraft come round and glide to their work.
 /// 160: computer players' bases leave their units a way out.
-/// 161: units cross the sea bed as steep as their movement class's `MaxWaterSlope` allows.
-pub const SIMULATION_VERSION: u32 = 161;
+/// 161: idle aircraft wait a second before they land.
+/// 162: units cross the sea bed as steep as their movement class's `MaxWaterSlope` allows.
+pub const SIMULATION_VERSION: u32 = 162;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
@@ -468,6 +470,8 @@ pub struct Launcher {
     pub seasonal_theme: SeasonalTheme,
     /// Crisp contextual Reborn pointers; off preserves the system accessibility pointer.
     pub themed_cursor: bool,
+    /// The Play page shows battles of the player's own game, which it photographs by itself (`pictures`).
+    pub battle_pictures: bool,
     /// The window's inside when the launcher last closed (points), and whether it was
     /// maximised (as a handheld's first start puts it: [`Config::set_up_for`]); None: the size
     /// it comes at.
@@ -491,6 +495,7 @@ impl Default for Launcher {
             seasonal_effects: true,
             seasonal_theme: SeasonalTheme::default(),
             themed_cursor: true,
+            battle_pictures: true,
             window: None,
             maximized: false,
             seen_version: String::new(),
@@ -2282,7 +2287,7 @@ mod preset_tests {
     #[test]
     fn the_launcher_takes_the_shared_keys_and_only_those() {
         // (Every field set apart from its default: a new one has to be set here too.)
-        let other = Launcher { on_play: OnPlay::Close, skip_intro: true, seasonal_effects: false, seasonal_theme: SeasonalTheme::Halloween, themed_cursor: false,
+        let other = Launcher { on_play: OnPlay::Close, skip_intro: true, seasonal_effects: false, seasonal_theme: SeasonalTheme::Halloween, themed_cursor: false, battle_pictures: false,
             window: Some([800.0, 600.0]), maximized: true, seen_version: "9.9.9".into(), experimental_features: true };
         let mut mine = Launcher::default();
         mine.take_shared(&other);

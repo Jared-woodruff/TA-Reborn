@@ -21,7 +21,7 @@ use ta_ui::{badges, metal, motion};
 use super::plate::{self, Asked};
 use super::service::{share, to_go};
 use crate::app::LauncherApp;
-use crate::foundry::{self, Foundry, Piece};
+use crate::foundry::{self, Foundry, Piece, Stance};
 use crate::library::screen::{self, Screen, Stand, by, lettered};
 use crate::library::{self, Empty, Layout, Section};
 use crate::theme::*;
@@ -37,9 +37,8 @@ const NAME: (f32, f32) = (45.0, 56.0);
 /// How tall what there is to say of a medal is as a strip under the case, and how tall in a low page.
 const STRIP: f32 = 86.0;
 const LOW_STRIP: f32 = 58.0;
-/// How far the light goes that follows the pointer over the case, and how much light the medals have away from it.
-const REACH: f32 = 210.0;
-const DUSK: f32 = 0.74;
+/// How much of their light the medals have with the pointer not on them.
+const RESTING: f32 = 0.95;
 /// How long the case takes to light up as it is opened, and how far that has gone on in a second.
 const LIGHTS: f32 = 0.3;
 const RUNS: f32 = 2200.0;
@@ -329,8 +328,8 @@ impl LauncherApp {
         asked
     }
 
-    /// The medal told of, at `rect`, `shows` of it (0 to 1), turning to the pointer wherever that is in the page. Its metal
-    /// rises as its words come up.
+    /// The medal told of, at `rect`, `shows` of it (0 to 1). Its metal rises as its words come up, and the light goes round
+    /// it once.
     fn large_medal(&mut self, ui: &Ui, painter: &egui::Painter, rect: Rect, medal: &Medal, since: f64, shows: f32) {
         let ctx = ui.ctx();
         let still = motion::reduced(ctx) || motion::still(ctx) || self.capture.is_some();
@@ -342,7 +341,7 @@ impl LauncherApp {
             return;
         }
         let cast = if medal.earned { 1.0 } else { medal.cast * motion::out_cubic(come) };
-        let stance = foundry::follows(ui, Id::new("medal_told_of"), rect, crate::app::FramePlan::of(ctx).page.union(rect));
+        let stance = if still { Stance::STILL } else { foundry::lit_round(ctx, since) };
         self.foundry.paint(ui, painter, rect, medal.piece(), stance, cast, shows);
     }
 }
@@ -483,7 +482,7 @@ fn moment(ui: &mut Ui, rect: Rect, path: &Path, index: usize, rests: Option<f64>
     let painter = ui.painter_at(rect);
     match picture {
         Picture::Ready(texture) => {
-            let uv = super::deck::window(texture.size_vec2(), rect, 1.0 - 0.05 * hot, Vec2::ZERO);
+            let uv = super::deck::window(texture.size_vec2(), rect, 1.0, Vec2::ZERO);
             painter.image(texture.id(), rect, uv, Color32::from_gray(egui::lerp(104.0..=255.0, hot) as u8).gamma_multiply(come));
         }
         Picture::Reading => {}
@@ -528,18 +527,6 @@ impl Case {
         let reveal = std::mem::take(&mut self.reach).then(|| medals.iter().position(|medal| Some(medal.index) == self.chosen)).flatten()
             .or(offset.map(|offset| ((offset / layout.card.y) as usize * layout.columns).min(medals.len() - 1)));
 
-        // A light goes with the pointer, and comes on and goes out by degrees: the last place it was.
-        let id = Id::new("medal_light");
-        let pointer = ctx.pointer_hover_pos().filter(|_| !quiet && ui.rect_contains_pointer(view));
-        let on = motion::smooth(ctx.animate_bool_with_time(id, pointer.is_some(), if quiet { 0.0 } else { 0.25 }));
-        let lamp = pointer.or_else(|| ui.data(|d| d.get_temp::<Pos2>(id)));
-        if let Some(lamp) = pointer {
-            ui.data_mut(|d| d.insert_temp(id, lamp));
-        }
-        let light = |at: Pos2| {
-            let near = lamp.map_or(0.0, |lamp| (1.0 - (at.distance(lamp) / REACH).powi(2)).max(0.0).powi(2));
-            egui::lerp(0.95..=(DUSK + (1.0 - DUSK) * near), on)
-        };
         // As it is opened the light runs over it from where the page's parts are chosen.
         let since = ((ui.input(|i| i.time) - self.opened) as f32).max(0.0);
         let opened = |at: Pos2| if quiet { 1.0 } else { motion::smooth(motion::clamp01((since - at.distance(pos2(view.center().x, view.min.y)) / RUNS) / LIGHTS)) };
@@ -565,7 +552,7 @@ impl Case {
                 pressed = Some(medal.index);
             }
             if ui.is_rect_visible(rect) {
-                lie(ui, foundry, rect, medal, light(rect.center()) * (0.16 + 0.84 * opened(rect.center())), chosen == Some(medal.index), weight, &response);
+                lie(ui, foundry, rect, medal, RESTING * (0.16 + 0.84 * opened(rect.center())), chosen == Some(medal.index), weight, &response);
             }
             response.on_hover_cursor(egui::CursorIcon::PointingHand)
         });

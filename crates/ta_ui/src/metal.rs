@@ -574,12 +574,19 @@ pub fn halo(painter: &Painter, radius: f32, strength: f32, shape: impl Fn(egui::
     painter.add(Shape::Vec(shapes));
 }
 
+/// The dark edge under letters, `alpha` of black: less of it while they come or go. (It lies under them several times
+/// over: faded only as they are, it would show dark through them.)
+fn edge(painter: &Painter, alpha: u8) -> Color32 {
+    let shown = painter.opacity().clamp(0.0, 1.0);
+    Color32::from_black_alpha((f32::from(alpha) * shown * shown).round() as u8)
+}
+
 /// A title in worn metal of `color`: blotched and scratched as old paint on steel is, its edge black, its shadow under
 /// it. (Small lettering is worn less, and plain where it would not read.)
 pub fn embossed(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color32) {
-    painter.galley_with_override_text_color(pos + vec2(2.0, 3.0), galley.clone(), Color32::from_black_alpha(120));
+    painter.galley_with_override_text_color(pos + vec2(2.0, 3.0), galley.clone(), edge(painter, 120));
     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 2.0), (1.0, 1.0)] {
-        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(200));
+        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), edge(painter, 200));
     }
     match worn(&galley, color) {
         Some(worn) => painter.galley(pos, worn, color),
@@ -695,9 +702,9 @@ pub fn railed_bar(rect: Rect, share: f32, colour: Color32) -> Shape {
 /// A word in letters of light, as TA writes its stores' names: its colour changes down the letters through `stops` (each
 /// how far down the capitals, 0 to 1, and its colour), its edge black.
 pub fn graded(painter: &Painter, pos: Pos2, galley: Arc<Galley>, stops: &[(f32, Color32)]) {
-    painter.galley_with_override_text_color(pos + vec2(1.5, 2.0), galley.clone(), Color32::from_black_alpha(130));
+    painter.galley_with_override_text_color(pos + vec2(1.5, 2.0), galley.clone(), edge(painter, 130));
     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] {
-        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(215));
+        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), edge(painter, 215));
     }
     let (top, foot) = cap_band(&galley);
     let tall = (foot - top).max(1.0);
@@ -761,9 +768,9 @@ pub fn embossed_galley(ui: &mut Ui, galley: Arc<Galley>, color: Color32) -> Resp
 /// Small letters straight on a picture or a battle, at `pos`: a thin dark rim round each of them and a soft shadow, so
 /// that they read over pale ground and what passes under them.
 pub fn outlined(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color32) {
-    painter.galley_with_override_text_color(pos + vec2(0.5, 1.5), galley.clone(), Color32::from_black_alpha(120));
+    painter.galley_with_override_text_color(pos + vec2(0.5, 1.5), galley.clone(), edge(painter, 120));
     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(150));
+        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), edge(painter, 150));
     }
     painter.galley_with_override_text_color(pos, galley, color);
 }

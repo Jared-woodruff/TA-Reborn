@@ -250,6 +250,13 @@ impl Memory {
     pub fn ghosts(&self) -> impl Iterator<Item = &Remembered> {
         self.seen.values()
     }
+
+    /// The structures remembered that `in_sight` does not show: those in the world's view. One in
+    /// sight is drawn itself; its ghost over it, posed as it stood a third of a second ago, gave an
+    /// enemy's extractor a second, jerking mill.
+    pub fn ghosts_out_of_sight<'a>(&'a self, in_sight: impl Fn(UnitId) -> bool) -> impl Iterator<Item = &'a Remembered> {
+        self.seen.iter().filter(move |&(&(slot, generation), _)| !in_sight(UnitId { slot, generation })).map(|(_, r)| r)
+    }
 }
 
 #[cfg(test)]
@@ -356,10 +363,13 @@ mod tests {
         let ghosts: Vec<_> = memory.ghosts().collect();
         assert_eq!(ghosts.len(), 1, "the enemy's structure is remembered, the viewer's own is not");
         assert!((ghosts[0].pos.x - 500.0).abs() < 32.0 && ghosts[0].type_id == tower, "where it stands (on its footprint's grid), what it is");
+        let shown = |sim: &Sim, memory: &Memory| memory.ghosts_out_of_sight(|id| sim.unit(id).is_some_and(|u| sim.seen_by(u, 0) == Seen::Visible)).count();
+        assert_eq!(shown(&sim, &memory), 0, "in sight it is drawn itself, with no ghost over it");
         // Out of sight again: it stays where it was last seen, even destroyed out there.
         sim.remove_unit(first);
         watch(&mut sim);
         memory.update(&sim, Some(0));
+        assert_eq!(shown(&sim, &memory), 1, "out of sight its ghost is drawn");
         assert_eq!(memory.ghosts().count(), 1, "out of sight it is remembered as it was");
         assert_eq!((memory.type_of(structure), memory.type_of(first)), (Some(tower), None), "what it was, by its unit; a unit of the viewer's own is none");
         sim.remove_unit(structure);

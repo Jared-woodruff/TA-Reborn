@@ -1,20 +1,25 @@
 //! The benchmark (`--benchmark <file>`, which the launcher starts; `--benchmark-mode quick` for
-//! the quick run): staged scenes on TA Reborn's own worlds (`benchmark/*.toml`, written by
-//! `tools/benchmark/scenes.py`) at the player's settings, the frame rate unlimited, each showing
-//! off what the game draws there. After the storm (`highland`) come two tests from a copy of its
-//! battle at [`TEST_FROM`]: the settings test, those seconds again at each graphics level and then
-//! at High with about 1080p's pixels drawn for the graphics card's score (all with the
-//! antialiasing the game started with: it changes only then); and the effects test, at High
-//! with one effect turned off at a time (what each costs). A quick run plays the storm to the
-//! copy, the settings test and the twenty thousand: the scores' own measurements.
+//! the quick run, `stress` for the stress test): staged scenes on TA Reborn's own worlds
+//! (`benchmark/*.toml`, written by `tools/benchmark/scenes.py`) at the player's settings, the frame
+//! rate unlimited, each showing off what the game draws there. After the storm (`highland`) come two
+//! tests from a copy of its battle at [`TEST_FROM`]: the settings test, those seconds again at each
+//! graphics level and then at High with about 1080p's pixels drawn for the graphics card's score (all
+//! with the antialiasing the game started with: it changes only then); and the effects test, at High
+//! with one effect turned off at a time (what each costs). In the growing war (`war`) twice as many
+//! units come in every six seconds, and it is measured at each of its sizes ([`War`]); it ends early
+//! on a computer that is far behind. A quick run plays the storm to the copy, the settings test and
+//! that war: the scores' own measurements. The stress test plays the storm to the copy, then the
+//! seconds after it over and over at the player's settings, for [`STRESS_FOR`].
 //!
 //! Every frame is measured (its time, the processor's work, the graphics card's and each of its
 //! passes', the simulation's); each scene's picture is taken (that frame not measured) and kept
-//! beside the report; at the end the report (`ta_config::benchmark::Report`) goes to the file
-//! and the game closes. The quit key stops it, with no report.
+//! beside the report; at the end the report (`ta_config::benchmark::Report`) goes to the file, and
+//! what the computer came to is shown over the last scene ([`ending`]), before the game closes. The
+//! quit key stops it, with no report.
 //!
 //! The scenes play the same battle on every computer (the simulation is deterministic, and a
-//! scene's orders and camera keep to its own clock): what differs is how fast it is drawn.
+//! scene's orders and camera keep to its own clock): what differs is how fast it is drawn. What is
+//! shown of the run meanwhile is [`panels`]'s.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -22,10 +27,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use ta_config::Preset;
-use ta_config::benchmark::{self as report, Effect, EffectRun, Frame, LEVELS, LevelRun, Memory, Mode, Part, PassTime, Report, Stats};
-use ta_ui::i18n::n;
+use ta_config::benchmark::{self as report, Effect, EffectRun, Frame, LEVELS, LevelRun, Memory, Mode, Part, PassTime, Report, Stats, WAR, WarStep};
 
 use crate::stage::{Stage, StageRun};
+
+mod ending;
+mod panels;
 
 /// A scene of the benchmark: its id (its part's in the report, and its caption's in
 /// `ta_ui::benchmark`), its file, how long it plays (seconds of its own clock), and when its
@@ -40,7 +47,7 @@ pub struct SceneDef {
 impl SceneDef {
     /// What its caption says.
     pub fn info(&self) -> &'static ta_ui::benchmark::SceneInfo {
-        ta_ui::benchmark::scene(self.id, false).expect("every benchmark scene has its caption")
+        ta_ui::benchmark::scene(self.id, report::CONTENT).expect("every benchmark scene has its caption")
     }
 }
 
@@ -50,8 +57,8 @@ pub const SCENES: [SceneDef; 8] = [
     SceneDef { id: "cockpit", text: include_str!("../benchmark/cockpit.toml"), seconds: 25.0, picture_at: 12.5 },
     SceneDef { id: "highland", text: include_str!("../benchmark/highland.toml"), seconds: 30.0, picture_at: 21.0 },
     SceneDef { id: "space", text: include_str!("../benchmark/space.toml"), seconds: 25.0, picture_at: 11.0 },
-    SceneDef { id: "build", text: include_str!("../benchmark/build.toml"), seconds: 25.0, picture_at: 6.0 },
-    SceneDef { id: "swarm", text: include_str!("../benchmark/swarm.toml"), seconds: 30.0, picture_at: 8.5 },
+    SceneDef { id: "build", text: include_str!("../benchmark/build.toml"), seconds: 25.0, picture_at: 17.0 },
+    SceneDef { id: "war", text: include_str!("../benchmark/war.toml"), seconds: 32.0, picture_at: 22.5 },
     SceneDef { id: "cinder", text: include_str!("../benchmark/cinder.toml"), seconds: 25.0, picture_at: 20.3 },
     SceneDef { id: "winter", text: include_str!("../benchmark/winter.toml"), seconds: 25.0, picture_at: 19.0 },
 ];
@@ -68,10 +75,23 @@ const EFFECT_MEASURE: f32 = 2.4;
 /// A scene whose clock falls far behind (the simulation slower than its battle) ends after this
 /// many times its length of real time, measured as far as it got.
 const WALL_FACTOR: f32 = 3.0;
-/// A scene's caption: when it comes in, how long it stays.
-const CAPTION_IN: f32 = 0.4;
-const CAPTION_FOR: f32 = 4.5;
-/// The telemetry's graph: this many seconds of frames.
+/// The growing war: a size is measured from so long after its armies came (once they are all in the
+/// game and march), the first sooner.
+const WAR_SETTLE: f32 = 2.0;
+const WAR_FIRST_SETTLE: f32 = 1.5;
+/// It is measured until this long before the next armies come: they are put down a moment early, some hundreds a tick.
+const WAR_CLEAR: f32 = 0.2;
+/// A size that takes longer than so many times its length of real time is the last.
+const WAR_PATIENCE: f32 = 2.5;
+/// And so is one played at fewer frames a second than this, or fewer of the simulation's ticks a
+/// second (of its thirty): the next is twice as large.
+const WAR_LEAST_FPS: f32 = 8.0;
+const WAR_LEAST_TICKS: f32 = 15.0;
+/// The stress test: each round is so long (seconds of the storm), measured after the settling of the
+/// effects test's passes; and rounds are played for so long (seconds).
+const ROUND: f32 = 10.0;
+const STRESS_FOR: f32 = 600.0;
+/// The instruments' graph: this many seconds of frames.
 const GRAPH_SECONDS: f32 = 6.0;
 /// A scene's picture: this wide (px; no wider than it was drawn), as a JPEG of this quality. The launcher shows
 /// it large on its Benchmark page, and on the card a score is shared as.
@@ -86,6 +106,19 @@ static ICONS: AtomicBool = AtomicBool::new(false);
 fn qa_shots() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("TA_BENCHMARK_SHOTS").is_ok_and(|v| v == "1"))
+}
+
+/// `TA_BENCHMARK_ENDING` (QA): `0`, the game closes as soon as the report is written; a report's file, what that came to
+/// is shown at once, nothing measured.
+fn ending_asked() -> Option<&'static str> {
+    static ASKED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| std::env::var("TA_BENCHMARK_ENDING").ok().filter(|asked| !asked.is_empty())).as_deref()
+}
+
+/// How long the stress test plays its rounds; `TA_BENCHMARK_STRESS=<seconds>` (QA) so long.
+fn stress_for() -> f32 {
+    static FOR: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *FOR.get_or_init(|| std::env::var("TA_BENCHMARK_STRESS").ok().and_then(|v| v.parse().ok()).unwrap_or(STRESS_FOR))
 }
 
 /// Whether a benchmark is running (the battle's interface stays hidden).
@@ -123,10 +156,12 @@ pub enum Next {
     /// The effects test: High with this effect off ([`Effect::apply`]), and the copied battle
     /// again.
     Effect(Effect),
+    /// The stress test: another round, the copied battle again, at once (with nothing over it).
+    Again,
     /// The scene's picture: the next frame read back (and not measured), then
     /// [`Benchmark::picture`].
     Picture,
-    /// The report is due ([`Benchmark::report`]): the game writes it and closes.
+    /// The report is due ([`Benchmark::report`]): the game writes it, shows what came of it and closes.
     Finish,
 }
 
@@ -138,6 +173,8 @@ enum Step {
     Scene { scene: usize, until: f32, copy: bool },
     Settings,
     Effects,
+    /// The stress test's rounds.
+    Steady,
 }
 
 impl Step {
@@ -146,6 +183,7 @@ impl Step {
             Step::Scene { scene, .. } => SCENES[scene].id,
             Step::Settings => "settings",
             Step::Effects => "effects",
+            Step::Steady => "steady",
         }
     }
 }
@@ -168,15 +206,82 @@ fn steps(mode: Mode) -> Vec<Step> {
         .map(|(i, &id)| match id {
             "settings" => Step::Settings,
             "effects" => Step::Effects,
+            "steady" => Step::Steady,
             id => {
                 let scene = scene_index(id);
-                // (The storm copied for the tests; a quick run goes to them from the copy.)
-                let copy = mode.parts().get(i + 1) == Some(&"settings");
-                let until = if copy && mode == Mode::Quick { TEST_FROM } else { SCENES[scene].seconds };
+                // (The storm copied for the tests; only a full run plays it out before them.)
+                let copy = mode.parts().get(i + 1).is_some_and(|next| report::TESTS.contains(next));
+                let until = if copy && mode != Mode::Full { TEST_FROM } else { SCENES[scene].seconds };
                 Step::Scene { scene, until, copy }
             }
         })
         .collect()
+}
+
+/// The growing war as it is measured: at each of its sizes, from when its armies march until the next
+/// ones come.
+#[derive(Default)]
+struct War {
+    /// The seconds of the scene each size ([`WAR`]) comes at.
+    comes: Vec<f32>,
+    /// The size playing, its frames so far, and how long it has taken (seconds of real time).
+    size: usize,
+    frames: Vec<Frame>,
+    took: f32,
+    /// What each size came to.
+    steps: Vec<WarStep>,
+    /// It ends at the size it has come to: too much for this computer.
+    over: bool,
+}
+
+impl War {
+    fn of(stage: &Stage) -> War {
+        War { comes: stage.arrivals().into_iter().map(|(at, _)| at).collect(), ..War::default() }
+    }
+
+    /// When the size `k` ends, in a scene of `length` seconds.
+    fn ends(&self, k: usize, length: f32) -> f32 {
+        self.comes.get(k + 1).copied().unwrap_or(length)
+    }
+
+    /// The seconds of the scene from which a size is measured.
+    fn measured_from(&self, k: usize) -> f32 {
+        self.comes.get(k).copied().unwrap_or(0.0) + if k == 0 { WAR_FIRST_SETTLE } else { WAR_SETTLE }
+    }
+
+    /// A frame at `seconds` of the scene (`length` long), `measured` with the scene's.
+    fn frame(&mut self, f: Frame, seconds: f32, length: f32, measured: bool) {
+        if self.over || self.size >= WAR.len() {
+            return;
+        }
+        let ends = self.ends(self.size, length);
+        if seconds >= ends {
+            // (This frame is the next size's already.)
+            self.close();
+            self.took = 0.0;
+        } else {
+            if measured && (self.measured_from(self.size)..ends - WAR_CLEAR).contains(&seconds) {
+                self.frames.push(f);
+            }
+            self.took += f.ms / 1000.0;
+            if self.took > (ends - self.comes[self.size]) * WAR_PATIENCE {
+                log::info!("benchmark: the war ends at {} units: {seconds:.1} s of it took too long", WAR[self.size]);
+                self.close();
+                self.over = true;
+            }
+        }
+    }
+
+    /// The size playing is done: what it came to, and whether the next can be played at all.
+    fn close(&mut self) {
+        let stats = report::summarize(&std::mem::take(&mut self.frames));
+        if stats.frames > 0 {
+            log::info!("benchmark: {} units: {:.0} fps, {:.2} ms a tick, {:.0} ticks a second", stats.units, stats.fps, stats.tick_ms, stats.ticks_per_second);
+            self.steps.push(WarStep { units: WAR[self.size], stats });
+            self.over |= stats.fps < WAR_LEAST_FPS || stats.ticks_per_second < WAR_LEAST_TICKS;
+        }
+        self.size += 1;
+    }
 }
 
 /// Sums of each pass's time while a part is measured.
@@ -230,6 +335,10 @@ pub struct Benchmark {
     effects: Vec<EffectRun>,
     /// The effects the effects test turns off (ray tracing only where it is on).
     effect_list: Vec<Effect>,
+    /// The growing war; the stress test's rounds, and when it began (on the run's clock).
+    war: War,
+    rounds: Vec<Stats>,
+    stressed_from: f32,
     /// The graphics card's newest timing taken (its frame).
     gpu_frame: u64,
     /// Each part's picture: asked for (the next frame read back, not measured), and its file.
@@ -241,9 +350,14 @@ pub struct Benchmark {
     memory: Memory,
     /// The player's settings, while the tests play.
     pub saved: Option<ta_config::Graphics>,
-    /// The last frames (for the telemetry): seconds of the run's real time, and the frame.
+    /// The last frames, for the instruments: seconds of the run's real time, and the frame; and what those say of them.
     recent: VecDeque<(f32, Frame)>,
+    reading: panels::Reading,
     started: Instant,
+    /// The processor's time, and when, as the first scene began: what other programs took of it is told with the scores.
+    worked_from: Option<(Instant, ta_config::hardware::ProcessorTime)>,
+    /// What it came to, once it is over ([`Benchmark::end`]).
+    ending: Option<ending::Ending>,
 }
 
 impl Benchmark {
@@ -263,8 +377,13 @@ impl Benchmark {
         if !left_out.is_empty() {
             log::warn!("benchmark: not installed, left out of the scenes: {}", left_out.join(", "));
         }
+        let war = War::of(&scenes[scene_index("war")]);
         let steps = steps(mode);
         let effect_list = Effect::ALL.into_iter().filter(|&e| e != Effect::RayTracing || ray_tracing).collect();
+        let ending = match ending_asked().filter(|asked| *asked != "0") {
+            Some(file) => Some(ending::Ending::new(serde_json::from_str(&std::fs::read_to_string(file)?)?)),
+            None => None,
+        };
         RUNNING.store(true, Ordering::Relaxed);
         let mut b = Benchmark {
             out,
@@ -287,6 +406,9 @@ impl Benchmark {
             reference: Stats::default(),
             effects: Vec::new(),
             effect_list,
+            war,
+            rounds: Vec::new(),
+            stressed_from: 0.0,
             gpu_frame: 0,
             picture_asked: false,
             picture_taken: false,
@@ -294,7 +416,10 @@ impl Benchmark {
             memory: Memory::default(),
             saved: None,
             recent: VecDeque::new(),
+            reading: panels::Reading::default(),
             started: Instant::now(),
+            worked_from: None,
+            ending,
         };
         b.scene_shown();
         Ok(b)
@@ -335,6 +460,9 @@ impl Benchmark {
     pub fn loaded(&mut self) {
         self.loading = false;
         self.began = None;
+        if self.worked_from.is_none() {
+            self.worked_from = ta_config::hardware::processor_time().map(|time| (Instant::now(), time));
+        }
         self.scene_shown();
     }
 
@@ -391,6 +519,7 @@ impl Benchmark {
         while self.recent.front().is_some_and(|(t, _)| now - t > GRAPH_SECONDS) {
             self.recent.pop_front();
         }
+        self.reading.keep(&self.recent, now);
         let Some(seconds) = seconds.filter(|_| !self.loading) else { return Next::On };
         // (The frame that read the picture back is not measured.)
         if std::mem::take(&mut self.picture_asked) {
@@ -398,20 +527,27 @@ impl Benchmark {
         }
         match self.steps[self.step] {
             Step::Scene { scene, until, copy } => {
-                if (SETTLE..until).contains(&seconds) {
+                let measured = (SETTLE..until).contains(&seconds);
+                if measured {
                     self.record(f, passes);
+                }
+                let war = SCENES[scene].id == "war";
+                if war {
+                    self.war.frame(f, seconds, until, measured);
                 }
                 if copy && !self.copied && seconds >= TEST_FROM {
                     return Next::Copy;
                 }
-                let picture_at = if qa_shots() { CAPTION_IN + 2.0 } else { SCENES[scene].picture_at.min(until - 1.0) };
-                if !self.picture_taken && seconds >= picture_at {
+                let picture_at = if qa_shots() { panels::CAPTION_IN + 2.0 } else { SCENES[scene].picture_at.min(until - 1.0) };
+                // (A war that ends early is pictured at the size it came to.)
+                let over = war && self.war.over;
+                if !self.picture_taken && (seconds >= picture_at || over) {
                     self.picture_taken = true;
                     self.picture_asked = true;
                     return Next::Picture;
                 }
                 let began = *self.began.get_or_insert_with(Instant::now);
-                let late = began.elapsed().as_secs_f32() > SCENES[scene].seconds * WALL_FACTOR;
+                let late = over || !war && began.elapsed().as_secs_f32() > SCENES[scene].seconds * WALL_FACTOR;
                 if late {
                     log::warn!("benchmark: {} ended at {seconds:.1} s of {until} (its battle runs slower than its clock)", SCENES[scene].id);
                 }
@@ -466,6 +602,21 @@ impl Benchmark {
                     None => self.advance(),
                 }
             }
+            Step::Steady => {
+                let from = self.copy_at + EFFECT_SETTLE;
+                if (from..from + ROUND).contains(&seconds) {
+                    let f = self.record(f, passes);
+                    self.pass_frames.push(f);
+                }
+                if seconds < from + ROUND {
+                    return Next::On;
+                }
+                let stats = report::summarize(&std::mem::take(&mut self.pass_frames));
+                self.pass += 1;
+                log::info!("benchmark: stress test, round {}: {:.1} fps, 1% low {:.1}", self.pass, stats.fps, stats.low1);
+                self.rounds.push(stats);
+                if self.clock - self.stressed_from < stress_for() { Next::Again } else { self.advance() }
+            }
         }
     }
 
@@ -483,6 +634,11 @@ impl Benchmark {
             }
             Some(Step::Settings) => Next::Level(LEVELS[0]),
             Some(Step::Effects) => Next::Effect(self.effect_list[0]),
+            // (Its first round goes on from the copy's own moment.)
+            Some(Step::Steady) => {
+                self.stressed_from = self.clock;
+                Next::On
+            }
         }
     }
 
@@ -497,25 +653,72 @@ impl Benchmark {
         f
     }
 
+    /// The run is over and its report written: what it came to is shown over the last scene, until the game
+    /// [`closes`](Benchmark::closes).
+    pub fn end(&mut self, report: Report) {
+        let mut ending = ending::Ending::new(report);
+        ending.closes = ending_asked() == Some("0");
+        self.ending = Some(ending);
+    }
+
+    /// Whether it is over: nothing is measured any more, and the pointer and the keys are its page's.
+    pub fn ended(&self) -> bool {
+        self.ending.is_some()
+    }
+
+    /// The way on was taken from what it came to, or came by itself.
+    pub fn closes(&self) -> bool {
+        self.ending.as_ref().is_some_and(|e| e.closes)
+    }
+
+    /// The wall of what it came to hides the scene, all of it.
+    pub fn walled(&self) -> bool {
+        self.ending.as_ref().is_some_and(|e| e.walled)
+    }
+
+    /// The pointer is of use over it.
+    pub fn pointed(&self) -> bool {
+        self.ending.as_ref().is_some_and(|e| e.lit)
+    }
+
+    /// Whether every picture of what it came to is made (captures wait for them).
+    pub fn ready(&self) -> bool {
+        self.ending.as_ref().is_none_or(|e| e.ready())
+    }
+
+    /// The battle playing is a heavy one for this computer: something moving over it would not move smoothly.
+    pub fn labours(&self) -> bool {
+        self.reading.fps() < 45.0
+    }
+
     /// The report: the parts, the run's timeline, the tests, the memory.
     pub fn report(&self, system: report::System, graphics: &ta_config::Graphics, unit_skin: &str, enemy_unit_skin: &str, gameplay: &ta_config::Gameplay, size: (u32, u32), refresh_hz: f32, tested_msaa: u32) -> Report {
-        let parts = self
+        let war = |step: &Step| matches!(step, Step::Scene { scene, .. } if SCENES[*scene].id == "war");
+        let parts: Vec<Part> = self
             .steps
             .iter()
             .enumerate()
             .map(|(i, step)| {
                 let frames: Vec<Frame> = self.frames.iter().filter(|(p, _)| *p as usize == i).map(|&(_, f)| f).collect();
+                let mut stats = report::summarize(&frames);
+                if war(step) {
+                    // (A frame among twenty thousand is no stutter for being longer than one among a thousand.)
+                    stats.hitches = self.war.steps.iter().map(|size| size.stats.hitches).sum();
+                }
                 Part {
                     id: step.id().to_string(),
                     start: frames.first().map_or(0.0, |f| f.t),
                     seconds: frames.iter().map(|f| f.ms).sum::<f32>() / 1000.0,
-                    stats: report::summarize(&frames),
+                    stats,
                     passes: self.passes[i].averages(),
                     picture: self.pictures[i].clone(),
                 }
             })
             .collect();
-        let scenes = |p: u8| matches!(self.steps.get(p as usize), Some(Step::Scene { .. }));
+        // The scenes together: not the tests, and not the war, whose every size is told by itself.
+        let together = |p: usize| self.steps.get(p).is_some_and(|step| matches!(step, Step::Scene { .. }) && !war(step));
+        let scenes: Vec<Frame> = self.frames.iter().filter(|(p, _)| together(*p as usize)).map(|&(_, f)| f).collect();
+        let all = Stats { hitches: parts.iter().enumerate().filter(|(p, _)| together(*p)).map(|(_, part)| part.stats.hitches).sum(), ..report::summarize(&scenes) };
         Report {
             format: report::FORMAT,
             content: report::CONTENT,
@@ -535,14 +738,17 @@ impl Benchmark {
             timeline: report::timeline(&self.frames),
             levels: self.levels.clone(),
             effects: self.effects.clone(),
-            histogram: report::histogram(self.frames.iter().filter(|(p, _)| scenes(*p)).map(|(_, f)| f.ms)),
-            all: report::summarize(&self.frames.iter().filter(|(p, _)| scenes(*p)).map(|&(_, f)| f).collect::<Vec<_>>()),
+            war: self.war.steps.clone(),
+            rounds: self.rounds.clone(),
+            histogram: report::histogram(scenes.iter().map(|f| f.ms)),
+            all,
             reference: self.reference,
             reference_scale: report::reference_scale(size.0, size.1),
             tested_msaa,
             memory: Memory { peak_mb: ta_config::hardware::process_memory_mb().map_or(0, |(_, peak)| peak), ..self.memory },
             gpu_timed: self.frames.iter().any(|(_, f)| f.gpu_ms.is_some()),
             left_out: self.left_out.clone(),
+            others: self.worked_from.zip(ta_config::hardware::processor_time()).map(|((from, before), now)| now.others_since(before, from.elapsed().as_secs_f64())),
         }
     }
 
@@ -554,6 +760,7 @@ impl Benchmark {
                 Step::Scene { until, .. } => *until,
                 Step::Settings => (LEVELS.len() + 1) as f32 * (TEST_SETTLE + TEST_MEASURE),
                 Step::Effects => self.effect_list.len() as f32 * (EFFECT_SETTLE + EFFECT_MEASURE),
+                Step::Steady => stress_for(),
             })
             .collect()
     }
@@ -566,199 +773,10 @@ impl Benchmark {
             Some(Step::Scene { .. }) => seconds,
             Some(Step::Settings) => self.pass as f32 * (TEST_SETTLE + TEST_MEASURE) + (seconds - self.copy_at).clamp(0.0, TEST_SETTLE + TEST_MEASURE),
             Some(Step::Effects) => self.pass as f32 * (EFFECT_SETTLE + EFFECT_MEASURE) + (seconds - self.copy_at).clamp(0.0, EFFECT_SETTLE + EFFECT_MEASURE),
+            Some(Step::Steady) => self.clock - self.stressed_from,
             None => length,
         };
         (here / length).clamp(0.0, 1.0)
-    }
-
-    /// The panels over the run (none on a frame whose picture is taken): the plate in the
-    /// corner (the part, the run's way through its parts, how to stop it: `stop`, the quit key's
-    /// name), a scene's caption as it begins, and the telemetry (the frame rate, the frames'
-    /// times, the processor's, the graphics card's and the simulation's work, the units).
-    pub fn overlay(&self, ctx: &egui::Context, seconds: Option<f32>, fps: f32, stop: &str) {
-        if self.picture_asked && !qa_shots() {
-            return;
-        }
-        self.plate(ctx, seconds, stop);
-        if let (Some(Step::Scene { scene, .. }), Some(s), false) = (self.steps.get(self.step), seconds, self.loading) {
-            self.caption(ctx, SCENES[*scene].info(), s);
-        }
-        self.telemetry(ctx, fps);
-    }
-
-    fn plate(&self, ctx: &egui::Context, seconds: Option<f32>, stop: &str) {
-        use crate::theme::*;
-        use ta_ui::i18n::{t, tf};
-        let step = self.steps.get(self.step.min(self.steps.len() - 1)).copied().unwrap_or(Step::Settings);
-        let (title, subtitle) = match step {
-            Step::Scene { scene, .. } => (SCENES[scene].info().title.to_string(), t(SCENES[scene].info().subtitle).to_string()),
-            Step::Settings => {
-                let pass = self.pass.min(LEVELS.len());
-                let name = LEVELS.get(pass).map_or_else(|| t("Graphics card"), |l| t(l.label()));
-                (t("SETTINGS TEST").to_string(), tf("{level} · {n} of {count}", &[("level", &name), ("n", &(pass + 1)), ("count", &(LEVELS.len() + 1))]))
-            }
-            Step::Effects => {
-                let effect = self.effect_list[self.pass.min(self.effect_list.len() - 1)];
-                let what = if effect == Effect::High { t("High, everything on").to_string() } else { tf("High, {effect} off", &[("effect", &t(ta_ui::benchmark::effect_label(effect)))]) };
-                (t("EFFECTS TEST").to_string(), tf("{what} · {n} of {count}", &[("what", &what), ("n", &(self.pass + 1)), ("count", &self.effect_list.len())]))
-            }
-        };
-        let progress = seconds.map_or(0.0, |s| self.part_progress(s));
-        let mode = match self.mode {
-            Mode::Full => n("BENCHMARK"),
-            Mode::Quick => n("QUICK BENCHMARK"),
-        };
-        egui::Area::new(egui::Id::new("benchmark_plate")).anchor(egui::Align2::LEFT_TOP, egui::vec2(20.0, 20.0)).interactable(false).show(ctx, |ui| {
-            let background = ui.painter().add(egui::Shape::Noop);
-            let shown = egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 18, top: 10, bottom: 16 }).show(ui, |ui| {
-                ui.set_min_width(320.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let (lamp, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
-                    ui.painter().add(ta_ui::metal::lamp(lamp.center(), 3.5, LIVE, 1.0));
-                    ui.label(ta_ui::widgets::caption(mode).color(CREAM_BRIGHT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let n = self.step.min(self.steps.len() - 1) + 1;
-                        ui.label(egui::RichText::new(tf("{n} / {count}", &[("n", &n), ("count", &self.steps.len())])).font(strong(12.0)).color(STEEL_DIM));
-                    });
-                });
-                ui.add_space(2.0);
-                ta_ui::metal::embossed_label(ui, egui::RichText::new(title).font(display(22.0)), TEXT_BRIGHT);
-                ui.label(egui::RichText::new(subtitle).font(body(14.0)).color(TEXT));
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(tf("{key} stops it", &[("key", &stop)])).font(body(12.0)).color(STEEL_DIM));
-            });
-            let r = shown.response.rect;
-            // The run's parts along the foot: those done lit, the one playing filling.
-            let foot = egui::Rect::from_min_max(egui::pos2(r.left() + 6.0, r.bottom() - 7.0), egui::pos2(r.right() - 6.0, r.bottom() - 4.0));
-            let lengths = self.lengths();
-            let total: f32 = lengths.iter().sum::<f32>().max(0.01);
-            let mut shapes = vec![
-                egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(140) }.as_shape(r, 0.0).into(),
-                egui::Shape::rect_filled(r.expand(1.0), 0.0, ta_ui::metal::STEEL_EDGE),
-                ta_ui::metal::plate(ctx, r, PANEL),
-                egui::Shape::hline(r.x_range().shrink(1.0), r.top() + 1.0, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(20))),
-            ];
-            let mut x = foot.left();
-            for (i, length) in lengths.iter().enumerate() {
-                let w = foot.width() * length / total;
-                let seg = egui::Rect::from_min_max(egui::pos2(x + 1.0, foot.top()), egui::pos2(x + w - 1.0, foot.bottom()));
-                shapes.push(egui::Shape::rect_filled(seg, 0.0, egui::Color32::from_black_alpha(130)));
-                let done = if i < self.step { 1.0 } else if i == self.step { progress } else { 0.0 };
-                if done > 0.0 {
-                    shapes.push(egui::Shape::rect_filled(egui::Rect::from_min_size(seg.min, egui::vec2(seg.width() * done, seg.height())), 0.0, if i < self.step { LIVE.gamma_multiply(0.7) } else { LIVE }));
-                }
-                x += w;
-            }
-            ui.painter().set(background, egui::Shape::Vec(shapes));
-        });
-    }
-
-    /// A scene's caption as it begins: the world, the moment, what it shows; in, held, out.
-    fn caption(&self, ctx: &egui::Context, scene: &ta_ui::benchmark::SceneInfo, seconds: f32) {
-        use crate::theme::*;
-        use ta_ui::i18n::t;
-        let shown = ((seconds - CAPTION_IN) / 0.5).clamp(0.0, 1.0) * (1.0 - ((seconds - CAPTION_IN - CAPTION_FOR) / 0.8).clamp(0.0, 1.0));
-        if shown <= 0.0 {
-            return;
-        }
-        let slide = (1.0 - shown) * 16.0;
-        egui::Area::new(egui::Id::new("benchmark_caption")).anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(40.0 - slide, -48.0)).interactable(false).fade_in(false).show(ctx, |ui| {
-            ui.set_opacity(shown);
-            let rect = ui.max_rect();
-            let bar = egui::Rect::from_min_size(rect.min, egui::vec2(4.0, 74.0));
-            ui.painter().rect_filled(bar, 0.0, CREAM);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ta_ui::metal::embossed_label(ui, egui::RichText::new(scene.title).font(display(34.0)), TEXT_BRIGHT);
-                    ui.label(egui::RichText::new(t(scene.subtitle)).font(body(17.0)).color(TEXT));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        for f in scene.features {
-                            egui::Frame::new().fill(egui::Color32::from_black_alpha(150)).stroke(egui::Stroke::new(1.0, CREAM_DIM.gamma_multiply(0.6))).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
-                                ui.label(egui::RichText::new(t(f)).font(strong(12.0)).color(CREAM_BRIGHT));
-                            });
-                        }
-                    });
-                });
-            });
-        });
-    }
-
-    /// The telemetry in the other corner: the frame rate; the last seconds' frames as a graph
-    /// (60 frames a second marked); the processor's, the graphics card's and the simulation's
-    /// work a frame; the units.
-    fn telemetry(&self, ctx: &egui::Context, fps: f32) {
-        use crate::theme::*;
-        use ta_ui::i18n::{t, tf};
-        let Some(&(_, last)) = self.recent.back() else { return };
-        let n = self.recent.len().max(1) as f32;
-        let avg = |f: &dyn Fn(&Frame) -> f32| self.recent.iter().map(|(_, fr)| f(fr)).sum::<f32>() / n;
-        let gpu: Vec<f32> = self.recent.iter().filter_map(|(_, f)| f.gpu_ms).collect();
-        let gpu_ms = (!gpu.is_empty()).then(|| gpu.iter().sum::<f32>() / gpu.len() as f32);
-        let cpu_ms = avg(&|f| f.cpu_ms);
-        let ticks: u32 = self.recent.iter().map(|(_, f)| f.ticks).sum();
-        let tick_ms = if ticks > 0 { self.recent.iter().map(|(_, f)| f.tick_ms).sum::<f32>() / ticks as f32 } else { 0.0 };
-        egui::Area::new(egui::Id::new("benchmark_telemetry")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20.0, 20.0)).interactable(false).show(ctx, |ui| {
-            let background = ui.painter().add(egui::Shape::Noop);
-            let shown = egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 12 }).show(ui, |ui| {
-                ui.set_width(250.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(format!("{:.0}", fps.max(0.0))).font(display(30.0)).color(TEXT_BRIGHT));
-                    ui.vertical(|ui| {
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(t("FPS")).font(strong(12.0)).color(CREAM));
-                        ui.label(egui::RichText::new(tf("{ms} ms", &[("ms", &format!("{:.1}", last.ms))])).font(body(12.0)).color(STEEL_DIM));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                        ui.vertical(|ui| {
-                            ui.add_space(4.0);
-                            ui.label(egui::RichText::new(format!("{}", last.units)).font(strong(15.0)).color(TEXT_BRIGHT));
-                            ui.label(egui::RichText::new(t("UNITS")).font(strong(10.0)).color(STEEL_DIM));
-                        });
-                    });
-                });
-                ui.add_space(4.0);
-                // The frames' times, the newest on the right; 60 a second marked.
-                let (graph, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::hover());
-                let p = ui.painter();
-                p.rect_filled(graph, 0.0, egui::Color32::from_black_alpha(110));
-                let top_ms = 50.0f32;
-                let y = |ms: f32| graph.bottom() - (ms / top_ms).clamp(0.0, 1.0) * graph.height();
-                p.hline(graph.x_range(), y(1000.0 / 60.0), egui::Stroke::new(1.0, GREEN.gamma_multiply(0.45)));
-                let now = self.recent.back().map_or(0.0, |r| r.0);
-                let points: Vec<egui::Pos2> = self.recent.iter().map(|(at, f)| egui::pos2(graph.right() - (now - at) / GRAPH_SECONDS * graph.width(), y(f.ms))).collect();
-                if points.len() > 1 {
-                    p.add(egui::Shape::line(points, egui::Stroke::new(1.4, LIVE)));
-                }
-                ui.add_space(6.0);
-                // The work a frame: bars against 33 ms.
-                let rows = [(t("Processor"), Some(cpu_ms), GREEN), (t("Graphics card"), gpu_ms, SKY), (t("Simulation tick"), Some(tick_ms), CREAM)];
-                for (name, ms, colour) in rows {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(name).font(body(12.0)).color(TEXT));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(ms.map_or_else(|| "–".to_string(), |ms| tf("{ms} ms", &[("ms", &format!("{ms:.1}"))]))).font(strong(12.0)).color(TEXT_BRIGHT));
-                        });
-                    });
-                    let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 3.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, 0.0, egui::Color32::from_black_alpha(120));
-                    let share = ms.map_or(0.0, |ms| (ms / 33.3).clamp(0.0, 1.0));
-                    ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * share, bar.height())), 0.0, colour);
-                }
-            });
-            let r = shown.response.rect;
-            ui.painter().set(
-                background,
-                egui::Shape::Vec(vec![
-                    egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(140) }.as_shape(r, 0.0).into(),
-                    egui::Shape::rect_filled(r.expand(1.0), 0.0, ta_ui::metal::STEEL_EDGE),
-                    ta_ui::metal::plate(ctx, r, PANEL),
-                ]),
-            );
-        });
     }
 }
 
@@ -779,11 +797,18 @@ mod tests {
     /// Plays a run as the game would, frames 10 ms apart on each part's clock, doing what each
     /// `Next` asks (as far as the benchmark sees it): the parts it went through in order.
     fn play(b: &mut Benchmark) -> Vec<Next> {
+        play_with(b, |_, _| frame(10.0))
+    }
+
+    /// The same, each frame as `drawn` has it at this second of the part of this id: the battle's clock keeps up
+    /// with ten frames a second, and falls behind fewer.
+    fn play_with(b: &mut Benchmark, drawn: impl Fn(&str, f32) -> Frame) -> Vec<Next> {
         let mut seen = Vec::new();
         let mut seconds = 0.0f32;
         for _ in 0..200_000 {
-            let next = b.frame(frame(10.0), None, Some(seconds));
-            seconds += 0.01;
+            let f = drawn(b.steps[b.step].id(), seconds);
+            let next = b.frame(f, None, Some(seconds));
+            seconds += (f.ms / 1000.0).min(0.1);
             match next {
                 Next::On | Next::Picture => {}
                 Next::Copy => {
@@ -795,7 +820,7 @@ mod tests {
                     b.loaded();
                     seconds = 0.0;
                 }
-                Next::Level(_) | Next::Reference | Next::Effect(_) => seconds = b.copy_at,
+                Next::Level(_) | Next::Reference | Next::Effect(_) | Next::Again => seconds = b.copy_at,
                 Next::Finish => {
                     seen.push(next);
                     return seen;
@@ -844,14 +869,14 @@ mod tests {
         assert!((498..=501).contains(&r.reference.frames), "{:?}", r.reference);
         assert_eq!(r.reference_scale, 0.75);
         assert!(r.timeline.len() > 100);
-        // The scenes' frames in the histogram and together, the tests' not: all at 100 a second.
-        assert_eq!(r.histogram[1], r.scenes().map(|p| p.stats.frames).sum::<u32>());
+        // The scenes' frames in the histogram and together, the tests' and the growing war's not: all at 100 a second.
+        assert_eq!(r.histogram[1], r.scenes().filter(|p| p.id != "war").map(|p| p.stats.frames).sum::<u32>());
         assert_eq!(r.overall().frames, r.histogram[1]);
         // A picture asked of every scene.
         assert_eq!(seen.iter().filter(|n| **n == Next::Picture).count(), SCENES.len());
     }
 
-    /// A quick run: the storm to the copy, the settings test, the twenty thousand; no ray
+    /// A quick run: the storm to the copy, the settings test, the war that grows; no ray
     /// tracing, no effects test.
     #[test]
     fn a_quick_run_measures_what_the_scores_are_made_of() {
@@ -867,6 +892,77 @@ mod tests {
         assert!(r.effects.is_empty() && r.levels.len() == LEVELS.len());
         assert!(r.largest().frames > 0);
         assert_eq!(seen.iter().filter(|n| **n == Next::Picture).count(), 2);
+    }
+
+    /// A frame of the war in these tests, among so many units that take so long `each`; the simulation at its full speed.
+    fn among(units: u32, each: f32) -> Frame {
+        let ms = 2.0 + units as f32 * each;
+        let ticks = ((ms / 1000.0 * 30.0).round() as u32).max(1);
+        Frame { ms, units, ticks, tick_ms: ticks as f32 * units as f32 / 1000.0, ..frame(1.0) }
+    }
+
+    /// How many units there are at `seconds` of the war: the next armies are put down a moment before their second.
+    fn armies(seconds: f32) -> u32 {
+        scene_stage(&SCENES[scene_index("war")]).arrivals().into_iter().rev().find(|(at, _)| seconds + 0.1 >= *at).map_or(0, |(_, units)| units)
+    }
+
+    /// The war is measured at each of the sizes the report speaks of, by its own frames alone: neither those among
+    /// the armies that come next nor their count are taken for its own, and a slow frame among the most units is no
+    /// stutter.
+    #[test]
+    fn the_war_is_measured_at_each_of_its_sizes() {
+        let arrivals = scene_stage(&SCENES[scene_index("war")]).arrivals();
+        assert_eq!(arrivals.iter().map(|(_, units)| *units).collect::<Vec<_>>(), report::WAR);
+        let mut b = Benchmark::new(std::env::temp_dir().join("bench.json"), Mode::Quick, false, |_| true).unwrap();
+        let sizes: Vec<(f32, u32)> = (0..400).map(|k| k as f32 * 0.1).map(|at| (at, armies(at))).collect();
+        let there = |seconds: f32| sizes.iter().rev().find(|(at, _)| *at <= seconds).map_or(0, |(_, units)| *units);
+        play_with(&mut b, |part, seconds| if part == "war" { among(there(seconds), 0.003) } else { frame(10.0) });
+        let r = report(&b);
+        assert_eq!(r.war.iter().map(|size| (size.units, size.stats.units)).collect::<Vec<_>>(), report::WAR.map(|units| (units, units)));
+        for size in &r.war {
+            assert!((size.stats.frame_ms - among(size.units, 0.003).ms).abs() < 0.01 && size.stats.frames > 40, "{size:?}");
+        }
+        // (62 ms among the twenty thousand: three times and more what the most of the war's frames took.)
+        assert_eq!(r.part("war").unwrap().stats.hitches, 0);
+        // The scenes together leave it out.
+        assert!((r.overall().fps - 100.0).abs() < 0.5 && r.overall().frames == r.part("highland").unwrap().stats.frames, "{:?}", r.overall());
+        assert_eq!(r.histogram.iter().sum::<u32>(), r.overall().frames);
+    }
+
+    /// Where the war grows to be too much for the computer it ends there, and is pictured as it is then; the run
+    /// goes on to its report.
+    #[test]
+    fn a_war_that_is_too_much_ends_early() {
+        let mut b = Benchmark::new(std::env::temp_dir().join("bench.json"), Mode::Quick, false, |_| true).unwrap();
+        let sizes: Vec<(f32, u32)> = (0..400).map(|k| k as f32 * 0.1).map(|at| (at, armies(at))).collect();
+        let there = |seconds: f32| sizes.iter().rev().find(|(at, _)| *at <= seconds).map_or(0, |(_, units)| *units);
+        // (27 ms among the first, 202 among ten thousand: under eight frames a second.)
+        let seen = play_with(&mut b, |part, seconds| if part == "war" { among(there(seconds), 0.02) } else { frame(10.0) });
+        assert_eq!(seen.last(), Some(&Next::Finish));
+        assert_eq!(seen.iter().filter(|n| **n == Next::Picture).count(), 2);
+        let r = report(&b);
+        assert_eq!(r.war.iter().map(|size| size.units).collect::<Vec<_>>(), report::WAR[..4]);
+        assert!(r.battle(60.0) == Some(report::Battle::Under(1_250)) && matches!(r.battle(30.0), Some(report::Battle::About(units)) if (1_250..2_500).contains(&units)), "{:?} {:?}", r.battle(60.0), r.battle(30.0));
+    }
+
+    /// A stress test plays the storm to its copy, then the same seconds of it round after round, each measured.
+    #[test]
+    fn a_stress_test_goes_round_and_round() {
+        let mut b = Benchmark::new(std::env::temp_dir().join("bench.json"), Mode::Stress, false, |_| true).unwrap();
+        // (Slower by a tenth from its fourth minute on.)
+        let since = std::cell::Cell::new(0.0f32);
+        let seen = play_with(&mut b, |part, _| {
+            let f = frame(if since.get() > 240.0 { 11.0 } else { 10.0 });
+            since.set(since.get() + if part == "steady" { f.ms / 1000.0 } else { 0.0 });
+            f
+        });
+        let rounds = (STRESS_FOR / ROUND) as usize;
+        assert!(seen.iter().filter(|n| **n == Next::Again).count() + 1 >= rounds, "{}", seen.len());
+        let r = report(&b);
+        assert_eq!(r.parts.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), report::STRESS_PARTS);
+        assert!(r.rounds.len() >= rounds && r.rounds.iter().all(|round| round.frames > 900), "{}", r.rounds.len());
+        assert!((r.steadiness().unwrap() - 10.0 / 11.0).abs() < 0.005, "{:?}", r.steadiness());
+        assert!(r.war.is_empty() && r.levels.is_empty());
     }
 
     /// Every scene reads, and leaves out what an install without the expansions lacks.

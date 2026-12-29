@@ -239,16 +239,23 @@ do = "move"
 at = [5470, 3000]
 [[camera.key]]
 t = 0
-eye = [5110, 2930]
-height = 12
-look = [4940, 2950]
+eye = [4862, 3030]
+height = 8
+look = [4962, 2920]
+look_height = 30
+fov = 50
+[[camera.key]]
+t = 3.2
+eye = [4900, 3090]
+height = 16
+look = [4930, 2950]
 look_height = 24
 fov = 50
 [[camera.key]]
-t = 3.5
+t = 5.5
 eye = [5010, 3110]
 height = 20
-look = [4870, 2985]
+look = [4880, 2985]
 look_height = 14
 fov = 50
 [[camera.key]]

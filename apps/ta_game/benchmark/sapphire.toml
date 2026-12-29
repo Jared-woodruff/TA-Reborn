@@ -437,26 +437,40 @@ look = [3650, 5860]
 look_height = 12
 fov = 50
 [[camera.key]]
-t = 6
-eye = [4500, 6560]
-height = 60
-look = [4650, 5860]
+t = 5.5
+eye = [4430, 6560]
+height = 56
+look = [4570, 5860]
 look_height = 14
 fov = 48
 [[camera.key]]
+t = 5.51
+eye = [5760, 4860]
+height = 26
+look = [5920, 4400]
+look_height = 22
+fov = 52
+[[camera.key]]
 t = 11
-eye = [5350, 5650]
-height = 240
-look = [5650, 4200]
+eye = [5640, 4800]
+height = 84
+look = [5960, 4260]
+look_height = 14
+fov = 50
+[[camera.key]]
+t = 11.01
+eye = [6000, 7500]
+height = 300
+look = [7230, 8850]
 look_height = 0
 fov = 46
 [[camera.key]]
-t = 15
-eye = [6250, 7350]
-height = 230
-look = [7250, 8900]
-look_height = 10
-fov = 46
+t = 15.5
+eye = [6530, 8110]
+height = 82
+look = [7330, 8920]
+look_height = 14
+fov = 48
 [[camera.key]]
 t = 20
 eye = [6750, 8300]

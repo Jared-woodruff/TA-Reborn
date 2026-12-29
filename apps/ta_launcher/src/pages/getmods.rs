@@ -255,22 +255,21 @@ pub(super) struct Plate<'a> {
 }
 
 /// A mod's picture filling `rect` (cropped to it, its middle as near as may be to that of the `clear` part of
-/// it, where no words lie), or shown `whole` in it, in bars where it is shaped otherwise: nearer by a little as
-/// the pointer comes (`near`, 0 to 1), leaning with it (`lean`, each axis -1 to 1), in the light `tint` gives it.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn paint_picture(painter: &egui::Painter, rect: Rect, clear: Rect, texture: &TextureHandle, whole: bool, lean: egui::Vec2, near: f32, tint: Color32) {
+/// it, where no words lie), or shown `whole` in it, in bars where it is shaped otherwise, in the light `tint` gives it.
+pub(super) fn paint_picture(painter: &egui::Painter, rect: Rect, clear: Rect, texture: &TextureHandle, whole: bool, tint: Color32) {
     let size = texture.size_vec2();
     painter.rect_filled(rect, 0.0, INSET);
     if whole {
-        // (Composed for its frame: every bit of it is shown, whatever the pointer does.)
+        // (Composed for its frame: every bit of it is shown.)
         let scale = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
         painter.image(texture.id(), Rect::from_center_size(rect.center(), size * scale), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
     } else {
-        let zoom = 0.97 - 0.06 * near;
-        let seen = super::deck::window(size, rect, zoom, egui::Vec2::ZERO);
+        // (A touch nearer than it need be: room to have its middle where it is seen.)
+        const ZOOM: f32 = 0.97;
+        let seen = super::deck::window(size, rect, ZOOM, egui::Vec2::ZERO);
         let (off, room) = ((rect.center().y - clear.center().y) / rect.height().max(1.0) * seen.height(), (1.0 - seen.height()) * 0.5);
-        let pan = vec2(lean.x, if room > 0.001 { off / room } else { 0.0 } + lean.y * 0.5);
-        painter.image(texture.id(), rect, super::deck::window(size, rect, zoom, pan), tint);
+        let pan = vec2(0.0, if room > 0.001 { off / room } else { 0.0 });
+        painter.image(texture.id(), rect, super::deck::window(size, rect, ZOOM, pan), tint);
     }
 }
 

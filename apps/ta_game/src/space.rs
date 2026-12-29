@@ -107,7 +107,7 @@
 //!
 //! [[body]]                      # an asteroid: one of TA Reborn's 3D rocks, cratered
 //! kind = "asteroid"
-//! model = "boulder_angular"     # boulder_round, boulder_flat, boulder_angular, boulder_tall
+//! model = "asteroid_angular"    # asteroid_round, asteroid_flat, asteroid_angular, asteroid_tall
 //! position = [0, -20, 60]       # and velocity, radius, axis, spin, turn as a planet's
 //! craters = 1.0                 # (1: some seventy)
 //! lumps = 1.0
@@ -124,7 +124,7 @@
 //! spin = [5, 30]                # slowest and fastest
 //! velocity = [0, 0, 0]          # all together
 //! scatter = 1.0                 # each its own way too, up to this fast
-//! models = ["boulder_round", "boulder_angular"]
+//! models = ["asteroid_round", "asteroid_angular"]
 //! craters = 1.0                 # and lumps, detail (2), colour, texture as an asteroid's; seed
 //!
 //! [[camera]]                    # where the camera is at `t` (keys; a key's missing fields keep
@@ -538,6 +538,12 @@ pub struct Scene {
     fades: Vec<(f32, [f32; 1])>,
 }
 
+/// The stone an asteroid starts from, by its name in a scene (`boulder_*`: as they were called
+/// while the ground's boulders were the same models).
+fn rock_model(name: &str) -> String {
+    name.strip_prefix("boulder_").map_or_else(|| name.to_string(), |kind| format!("asteroid_{kind}"))
+}
+
 impl Scene {
     pub fn parse(text: &str) -> Result<Scene> {
         let file: SceneFile = toml::from_str(text)?;
@@ -643,7 +649,7 @@ impl Scene {
                 }
                 "asteroid" => {
                     shapes.push(RockShape {
-                        model: b.model.clone().unwrap_or_else(|| "boulder_angular".into()),
+                        model: rock_model(b.model.as_deref().unwrap_or("asteroid_angular")),
                         seed: b.seed.unwrap_or(i as u64 * 131 + 5) as u32,
                         craters: b.craters.unwrap_or(1.0),
                         lumps: b.lumps.unwrap_or(1.0),
@@ -660,13 +666,13 @@ impl Scene {
         anyhow::ensure!(spheres.len() <= ta_render::space::MAX_SPHERES, "at most {} planets and moons", ta_render::space::MAX_SPHERES);
         for (i, f) in file.field.iter().enumerate() {
             let mut rng = Rng(f.seed as u64 * 0x9e37 + i as u64 * 7 + 1);
-            let models = f.models.clone().unwrap_or_else(|| ["boulder_round", "boulder_angular", "boulder_tall", "boulder_flat"].map(String::from).to_vec());
+            let models = f.models.clone().unwrap_or_else(|| ["asteroid_round", "asteroid_angular", "asteroid_tall", "asteroid_flat"].map(String::from).to_vec());
             anyhow::ensure!(!models.is_empty(), "field {}: no models", i + 1);
             let first = shapes.len();
             let kinds = (f.count as usize).clamp(1, 6);
             for k in 0..kinds {
                 shapes.push(RockShape {
-                    model: models[k % models.len()].clone(),
+                    model: rock_model(&models[k % models.len()]),
                     seed: f.seed.wrapping_mul(31).wrapping_add(k as u32 * 7 + 3),
                     craters: f.craters.unwrap_or(1.0),
                     lumps: f.lumps.unwrap_or(1.0),
@@ -878,6 +884,12 @@ mod tests {
         let f = scene.frame(5.0);
         assert_eq!(f.spheres.len(), 2);
         assert!(f.fade == 1.0 && f.fov_y > 0.5);
+    }
+
+    #[test]
+    fn asteroids_go_by_their_old_names_too() {
+        assert_eq!(rock_model("boulder_round"), "asteroid_round");
+        assert_eq!(rock_model("asteroid_tall"), "asteroid_tall");
     }
 
     /// The example at the top of this file is a scene that reads, with every name it shows.

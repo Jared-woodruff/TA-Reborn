@@ -1,0 +1,1433 @@
+# The credits' act three (tools/credits/acts.py writes it; credits_show.rs plays it): the works at dusk
+map = "Foundry Deck"
+time = [[0, 17], [14, 17.6], [36, 18.6]]
+seed = 23
+missing = "skip"
+
+[act]
+part = "three"
+lead = 5
+title = "The night shift"
+
+[[player]]
+index = 0
+invulnerable = true
+
+[[player]]
+index = 1
+invulnerable = true
+
+[[clear]]
+at = [2552, 824]
+radius = 430
+
+[[shot]]
+t = 5
+until = 8.411
+at = [2552, 824]
+facing = 270
+room = [250, 96]
+foot = 30
+come = "nano"
+whole = 5.81
+go = "topple"
+leave = 7.981
+
+[[shot.key]]
+t = 3.465
+eye = [240.275, 40.462, 135.27]
+look = [0, 53.815, 0]
+fov = 45
+
+[[shot.key]]
+t = 5
+eye = [154.269, 30, 183.851]
+look = [0, 58, 0]
+fov = 45
+
+[[shot.key]]
+t = 6.364
+eye = [77.819, 20.7, 227.033]
+look = [0, 61.72, 0]
+fov = 45
+
+[[shot.key]]
+t = 8.411
+eye = [25.087, 15, 238.685]
+look = [0, 64, 0]
+fov = 45
+
+[[shot.key]]
+t = 9.946
+eye = [-14.463, 10.725, 247.424]
+look = [0, 65.71, 0]
+fov = 45
+
+[[unit]]
+type = "ARMVP"
+side = 0
+at = [2622, 634]
+heading = 270
+label = "plant"
+arrive = 1
+
+[[order]]
+t = 2
+units = "plant"
+do = "produce"
+type = "ARMSTUMP"
+seconds = 5
+
+[[unit]]
+type = "CORVP"
+side = 1
+at = [2632, 1019]
+heading = 270
+label = "works"
+arrive = 1
+
+[[order]]
+t = 2
+units = "works"
+do = "produce"
+type = "CORRAID"
+seconds = 5
+
+[[unit]]
+type = "ARMCV"
+side = 0
+at = [2492, 704]
+heading = 153
+label = "u1"
+arrive = 3
+
+[[unit]]
+type = "CORCV"
+side = 1
+at = [2488, 954]
+heading = 27
+label = "u2"
+arrive = 3
+
+[[clear]]
+at = [1272, 3992]
+radius = 430
+
+[[shot]]
+t = 8.411
+until = 11.882
+at = [1272, 3992]
+facing = 250
+room = [250, 96]
+foot = 30
+come = "forge"
+whole = 9.282
+go = "blast"
+leave = 11.441
+lamps = 0.4
+
+[[shot.key]]
+t = 6.849
+eye = [386.786, 50.071, 193.214]
+look = [93.214, 31, 0]
+fov = 57.357
+roll = -8.75
+
+[[shot.key]]
+t = 8.411
+eye = [225, 34, 205]
+look = [45, 46, 0]
+fov = 52
+roll = -5
+
+[[shot.key]]
+t = 9.869
+eye = [74, 19, 216]
+look = [0, 60, 0]
+fov = 47
+roll = -1.5
+
+[[shot.key]]
+t = 11.882
+eye = [-22, 14, 218]
+look = [0, 66, 0]
+fov = 46
+
+[[shot.key]]
+t = 13.444
+eye = [-96.483, 10.121, 219.552]
+look = [0, 70.655, 0]
+fov = 45.224
+roll = 1.164
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [1241, 4099]
+heading = 340
+label = "u3"
+arrive = 6.411
+
+[[order]]
+t = 6.451
+units = "u3"
+do = "move"
+by = [-130, -357]
+formation = false
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [1261, 4156]
+heading = 340
+label = "u4"
+arrive = 6.411
+
+[[order]]
+t = 6.451
+units = "u4"
+do = "move"
+by = [-130, -357]
+formation = false
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [1282, 4212]
+heading = 340
+label = "u5"
+arrive = 6.411
+
+[[order]]
+t = 6.451
+units = "u5"
+do = "move"
+by = [-130, -357]
+formation = false
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [1302, 4268]
+heading = 340
+label = "u6"
+arrive = 6.411
+
+[[order]]
+t = 6.451
+units = "u6"
+do = "move"
+by = [-130, -357]
+formation = false
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [1323, 4325]
+heading = 340
+label = "u7"
+arrive = 6.411
+
+[[order]]
+t = 6.451
+units = "u7"
+do = "move"
+by = [-130, -357]
+formation = false
+
+[[clear]]
+at = [3736, 5320]
+radius = 430
+
+[[shot]]
+t = 11.882
+until = 15.342
+at = [3736, 5320]
+facing = 285
+room = [250, 100]
+foot = 16
+come = "nano"
+whole = 12.742
+go = "drop"
+leave = 14.913
+lamps = 0.4
+
+[[shot.key]]
+t = 10.325
+eye = [-290, 372.5, 415]
+look = [0, -5, 90]
+fov = 55
+
+[[shot.key]]
+t = 11.882
+eye = [-160, 190, 330]
+look = [0, 30, 40]
+fov = 50
+
+[[shot.key]]
+t = 13.128
+eye = [-56, 44, 262]
+look = [0, 58, 0]
+fov = 46
+
+[[shot.key]]
+t = 15.342
+eye = [-14, 16, 226]
+look = [0, 65, 0]
+fov = 45
+
+[[shot.key]]
+t = 16.899
+eye = [15.531, -3.687, 200.688]
+look = [0, 69.922, 0]
+fov = 44.297
+
+[[unit]]
+type = "ARMCOM"
+side = 0
+at = [3742, 5166]
+heading = 181
+label = "u8"
+arrive = 9.882
+
+[[unit]]
+type = "CORCOM"
+side = 1
+at = [3664, 5456]
+heading = 29
+label = "u9"
+arrive = 9.882
+
+[[clear]]
+at = [4776, 4872]
+radius = 430
+
+[[shot]]
+t = 15.342
+until = 18.814
+at = [4776, 4872]
+facing = 245
+room = [250, 96]
+foot = 38
+come = "slam"
+whole = 16.213
+go = "blast"
+leave = 18.384
+lamps = 0.5
+
+[[shot.key]]
+t = 13.78
+eye = [290, 530, 415]
+look = [0, -5, 90]
+fov = 55
+
+[[shot.key]]
+t = 15.342
+eye = [160, 260, 330]
+look = [0, 30, 40]
+fov = 50
+
+[[shot.key]]
+t = 16.592
+eye = [56, 44, 262]
+look = [0, 58, 0]
+fov = 46
+
+[[shot.key]]
+t = 18.814
+eye = [14, 16, 226]
+look = [0, 65, 0]
+fov = 45
+
+[[shot.key]]
+t = 20.376
+eye = [-15.531, -3.687, 200.688]
+look = [0, 69.922, 0]
+fov = 44.297
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4665, 4800]
+heading = 245
+label = "u10"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u10"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4712, 4778]
+heading = 245
+label = "u11"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u11"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4759, 4756]
+heading = 245
+label = "u12"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u12"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4807, 4734]
+heading = 245
+label = "u13"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u13"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4854, 4712]
+heading = 245
+label = "u14"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u14"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4901, 4690]
+heading = 245
+label = "u15"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u15"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4948, 4668]
+heading = 245
+label = "u16"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u16"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4689, 4851]
+heading = 245
+label = "u17"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u17"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4736, 4829]
+heading = 245
+label = "u18"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u18"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4783, 4807]
+heading = 245
+label = "u19"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u19"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4830, 4785]
+heading = 245
+label = "u20"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u20"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4877, 4763]
+heading = 245
+label = "u21"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u21"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4925, 4741]
+heading = 245
+label = "u22"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u22"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4972, 4719]
+heading = 245
+label = "u23"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u23"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4713, 4902]
+heading = 245
+label = "u24"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u24"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4760, 4880]
+heading = 245
+label = "u25"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u25"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4807, 4858]
+heading = 245
+label = "u26"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u26"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4854, 4836]
+heading = 245
+label = "u27"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u27"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4901, 4814]
+heading = 245
+label = "u28"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u28"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4948, 4792]
+heading = 245
+label = "u29"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u29"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4995, 4770]
+heading = 245
+label = "u30"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u30"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4736, 4952]
+heading = 245
+label = "u31"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u31"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4783, 4930]
+heading = 245
+label = "u32"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u32"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4830, 4908]
+heading = 245
+label = "u33"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u33"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4878, 4886]
+heading = 245
+label = "u34"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u34"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4925, 4864]
+heading = 245
+label = "u35"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u35"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4972, 4842]
+heading = 245
+label = "u36"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u36"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [5019, 4820]
+heading = 245
+label = "u37"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u37"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4760, 5003]
+heading = 245
+label = "u38"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u38"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4807, 4981]
+heading = 245
+label = "u39"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u39"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4854, 4959]
+heading = 245
+label = "u40"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u40"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4901, 4937]
+heading = 245
+label = "u41"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u41"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4948, 4915]
+heading = 245
+label = "u42"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u42"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [4996, 4893]
+heading = 245
+label = "u43"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u43"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [5043, 4871]
+heading = 245
+label = "u44"
+arrive = 13.742
+
+[[order]]
+t = 13.782
+units = "u44"
+do = "move"
+by = [-381, 177]
+formation = false
+
+[[clear]]
+at = [840, 3544]
+radius = 430
+
+[[shot]]
+t = 18.814
+until = 22.273
+at = [840, 3544]
+facing = 295
+room = [250, 96]
+foot = 26
+come = "spring"
+whole = 19.684
+go = "drop"
+leave = 21.844
+lamps = 0.6
+
+[[shot.key]]
+t = 17.257
+eye = [-129.7, 6.55, 190.1]
+look = [0, 55.95, 0]
+fov = 60
+
+[[shot.key]]
+t = 18.814
+eye = [-100, 7, 182]
+look = [0, 60, 0]
+fov = 60
+
+[[shot.key]]
+t = 22.273
+eye = [-34, 8, 164]
+look = [0, 69, 0]
+fov = 60
+
+[[shot.key]]
+t = 23.83
+eye = [-4.3, 8.45, 155.9]
+look = [0, 73.05, 0]
+fov = 60
+
+[[unit]]
+type = "CORHLT"
+side = 1
+at = [703, 3673]
+heading = 64
+label = "u45"
+arrive = 15.814
+
+[[unit]]
+type = "CORLLT"
+side = 1
+at = [830, 3352]
+heading = 166
+label = "u46"
+arrive = 15.814
+
+[[unit]]
+type = "ARMFLASH"
+side = 0
+at = [887, 3610]
+heading = 205
+label = "u47"
+arrive = 17.414
+
+[[order]]
+t = 17.454
+units = "u47"
+do = "move"
+by = [-135, 290]
+formation = false
+
+[[unit]]
+type = "ARMFLASH"
+side = 0
+at = [911, 3557]
+heading = 205
+label = "u48"
+arrive = 17.414
+
+[[order]]
+t = 17.454
+units = "u48"
+do = "move"
+by = [-135, 290]
+formation = false
+
+[[unit]]
+type = "ARMFLASH"
+side = 0
+at = [936, 3505]
+heading = 205
+label = "u49"
+arrive = 17.414
+
+[[order]]
+t = 17.454
+units = "u49"
+do = "move"
+by = [-135, 290]
+formation = false
+
+[[unit]]
+type = "ARMFLASH"
+side = 0
+at = [960, 3452]
+heading = 205
+label = "u50"
+arrive = 17.414
+
+[[order]]
+t = 17.454
+units = "u50"
+do = "move"
+by = [-135, 290]
+formation = false
+
+[[unit]]
+type = "ARMFLASH"
+side = 0
+at = [985, 3400]
+heading = 205
+label = "u51"
+arrive = 17.414
+
+[[order]]
+t = 17.454
+units = "u51"
+do = "move"
+by = [-135, 290]
+formation = false
+
+[[clear]]
+at = [3384, 4904]
+radius = 430
+
+[[shot]]
+t = 22.273
+until = 25.733
+at = [3384, 4904]
+facing = 270
+room = [250, 96]
+foot = 30
+come = "rise"
+whole = 23.144
+go = "sink"
+leave = 25.304
+lamps = 0.7
+
+[[shot.key]]
+t = 20.716
+eye = [326.552, 40.462, -0.539]
+look = [0, 53.815, 0]
+fov = 45
+
+[[shot.key]]
+t = 22.273
+eye = [211.907, 30, 112.673]
+look = [0, 58, 0]
+fov = 45
+
+[[shot.key]]
+t = 23.657
+eye = [110.001, 20.7, 213.307]
+look = [0, 61.72, 0]
+fov = 45
+
+[[shot.key]]
+t = 25.733
+eye = [25.087, 15, 238.685]
+look = [0, 64, 0]
+fov = 45
+
+[[shot.key]]
+t = 27.29
+eye = [-38.599, 10.725, 257.719]
+look = [0, 65.71, 0]
+fov = 45
+
+[[unit]]
+type = "ARMCA"
+side = 0
+at = [3444, 4574]
+heading = 183
+label = "u52"
+arrive = 21.073
+airborne = true
+altitude = 60
+
+[[unit]]
+type = "ARMCA"
+side = 0
+at = [3401, 4512]
+heading = 183
+label = "u53"
+arrive = 21.073
+airborne = true
+altitude = 60
+
+[[unit]]
+type = "ARMCA"
+side = 0
+at = [3493, 4516]
+heading = 183
+label = "u54"
+arrive = 21.073
+airborne = true
+altitude = 60
+
+[[unit]]
+type = "ARMFARK"
+side = 0
+at = [3314, 4844]
+heading = 180
+label = "u55"
+arrive = 20.673
+
+[[order]]
+t = 20.713
+units = "u55"
+do = "move"
+by = [0, 330]
+formation = false
+
+[[unit]]
+type = "ARMFARK"
+side = 0
+at = [3314, 4796]
+heading = 180
+label = "u56"
+arrive = 20.673
+
+[[order]]
+t = 20.713
+units = "u56"
+do = "move"
+by = [0, 330]
+formation = false
+
+[[unit]]
+type = "ARMFARK"
+side = 0
+at = [3314, 4748]
+heading = 180
+label = "u57"
+arrive = 20.673
+
+[[order]]
+t = 20.713
+units = "u57"
+do = "move"
+by = [0, 330]
+formation = false
+
+[[unit]]
+type = "ARMFARK"
+side = 0
+at = [3314, 4700]
+heading = 180
+label = "u58"
+arrive = 20.673
+
+[[order]]
+t = 20.713
+units = "u58"
+do = "move"
+by = [0, 330]
+formation = false
+
+[[clear]]
+at = [2824, 5768]
+radius = 430
+
+[[shot]]
+t = 25.733
+until = 29.193
+at = [2824, 5768]
+facing = 235
+room = [250, 96]
+foot = 40
+come = "gather"
+whole = 26.604
+go = "topple"
+leave = 28.752
+lamps = 0.8
+
+[[shot.key]]
+t = 24.176
+eye = [-62.871, 12, 300.29]
+look = [0, 52.919, 0]
+fov = 42.823
+
+[[shot.key]]
+t = 25.733
+eye = [-44, 12, 264]
+look = [0, 58, 0]
+fov = 45
+
+[[shot.key]]
+t = 27.878
+eye = [-18, 12, 214]
+look = [0, 65, 0]
+fov = 48
+
+[[shot.key]]
+t = 29.193
+eye = [-8, 11, 128]
+look = [0, 88, 0]
+fov = 60
+
+[[shot.key]]
+t = 30.75
+eye = [3.842, 9.816, 26.158]
+look = [0, 115.237, 0]
+fov = 74.211
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [2764, 5752]
+heading = 235
+label = "u59"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u59"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [2818, 5714]
+heading = 235
+label = "u60"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u60"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [2872, 5676]
+heading = 235
+label = "u61"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u61"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [2926, 5638]
+heading = 235
+label = "u62"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u62"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [2980, 5600]
+heading = 235
+label = "u63"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u63"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMLATNK"
+side = 0
+at = [2796, 5851]
+heading = 235
+label = "u64"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u64"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMLATNK"
+side = 0
+at = [2841, 5820]
+heading = 235
+label = "u65"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u65"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMLATNK"
+side = 0
+at = [2885, 5789]
+heading = 235
+label = "u66"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u66"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMLATNK"
+side = 0
+at = [2929, 5758]
+heading = 235
+label = "u67"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u67"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMLATNK"
+side = 0
+at = [2973, 5727]
+heading = 235
+label = "u68"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u68"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[unit]]
+type = "ARMLATNK"
+side = 0
+at = [3018, 5696]
+heading = 235
+label = "u69"
+arrive = 24.133
+
+[[order]]
+t = 24.173
+units = "u69"
+do = "move"
+by = [-344, 241]
+formation = false
+
+[[clear]]
+at = [2760, 3944]
+radius = 430
+
+[[shot]]
+t = 29.193
+until = 33.502
+at = [2760, 3944]
+facing = 280
+room = [250, 96]
+foot = 30
+come = "slam"
+whole = 30.064
+go = "blast"
+leave = 33.082
+lamps = 0.9
+
+[[shot.key]]
+t = 27.254
+eye = [85, 17, 247.75]
+look = [-190, 62, -110]
+fov = 34
+
+[[shot.key]]
+t = 29.193
+eye = [70, 17, 244]
+look = [-190, 62, -110]
+fov = 34
+
+[[shot.key]]
+t = 29.71
+eye = [66, 17, 243]
+look = [-190, 62, -110]
+fov = 34
+
+[[shot.key]]
+t = 30.27
+eye = [56, 16, 238]
+look = [0, 58, 0]
+fov = 46
+
+[[shot.key]]
+t = 33.502
+eye = [12, 18, 222]
+look = [0, 65, 0]
+fov = 45
+
+[[shot.key]]
+t = 35.441
+eye = [-14.4, 19.2, 212.4]
+look = [0, 69.2, 0]
+fov = 44.4
+
+[[unit]]
+type = "ARMVULC"
+side = 0
+at = [2901, 3776]
+heading = 190
+label = "u70"
+arrive = 25.193
+
+[[order]]
+t = 27.193
+units = "u70"
+do = "attack"
+at = [2795, 5473]
+
+[[unit]]
+type = "CORBUZZ"
+side = 1
+at = [2853, 4164]
+heading = 10
+label = "u71"
+arrive = 25.193
+
+[[order]]
+t = 27.193
+units = "u71"
+do = "attack"
+at = [3316, 2519]

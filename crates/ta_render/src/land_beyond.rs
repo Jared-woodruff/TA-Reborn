@@ -332,7 +332,7 @@ mod tests {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         let source = format!(
             "{}\n{}",
-            crate::terrain::shader_source_for(true),
+            crate::terrain::shader_source_for(crate::terrain::GroundKind { beyond: true, shores: false, plated: false }),
             r#"
 @group(2) @binding(20) var<storage, read> points: array<vec2<f32>>;
 @group(2) @binding(21) var<storage, read_write> heights: array<f32>;

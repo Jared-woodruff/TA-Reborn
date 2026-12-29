@@ -8,7 +8,7 @@ use crate::battles::Record;
 use egui::vec2;
 use std::time::{Duration, Instant, SystemTime};
 
-fn record(path: &str, title: &str, hours: u64) -> Record {
+pub(super) fn record(path: &str, title: &str, hours: u64) -> Record {
     Record { path: path.into(), title: title.into(), length: 754, when: SystemTime::now() - Duration::from_secs(3600 * hours), autosave: path.contains("autosave"), playable: true, current: true, mods: None }
 }
 

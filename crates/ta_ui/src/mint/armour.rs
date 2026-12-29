@@ -87,14 +87,21 @@ impl Letter {
             let side = (*b - *a).perp_dot(at - *a);
             if a.y <= at.y && b.y > at.y && side > 0.0 { 1 } else if a.y > at.y && b.y <= at.y && side < 0.0 { -1 } else { 0 }
         }).sum::<i32>();
-        let mut outline = Vec::new();
+        let mut outline: Vec<(Vec2, Vec2, Vec2)> = Vec::new();
         for &(a, b) in &all {
             let along = b - a;
             let mut cuts = vec![0.0, 1.0];
             for &(c, d) in &all {
                 let other = d - c;
                 let across = along.perp_dot(other);
-                if across.abs() < 1e-4 { continue; }
+                if across.abs() < 1e-3 * along.length() * other.length() {
+                    // (Lying along each other in part: where the other one begins and ends on it.)
+                    for end in [c, d] {
+                        let here = (end - a).dot(along) / along.length_squared();
+                        if here > 1e-4 && here < 1.0 - 1e-4 && (a + along * here).distance(end) < 2e-2 { cuts.push(here); }
+                    }
+                    continue;
+                }
                 let (here, there) = ((c - a).perp_dot(other) / across, (c - a).perp_dot(along) / across);
                 if (-1e-4..=1.0 + 1e-4).contains(&there) && here > 1e-4 && here < 1.0 - 1e-4 { cuts.push(here); }
             }
@@ -104,11 +111,14 @@ impl Letter {
                 let (from, to) = (a + along * cut[0], a + along * cut[1]);
                 if from.distance(to) < 1e-2 { continue; }
                 let middle = from.midpoint(to);
-                match (wound(middle + faces * 0.04) != 0, wound(middle - faces * 0.04) != 0) {
-                    (false, true) => outline.push((from, to, faces)),
-                    (true, false) => outline.push((from, to, -faces)),
-                    _ => {}
-                }
+                let faces = match (wound(middle + faces * 0.04) != 0, wound(middle - faces * 0.04) != 0) {
+                    (false, true) => faces,
+                    (true, false) => -faces,
+                    _ => continue,
+                };
+                // (Of two that lie on each other, one.)
+                let same = |other: &(Vec2, Vec2, Vec2)| (other.0.distance(from) < 2e-2 && other.1.distance(to) < 2e-2) || (other.0.distance(to) < 2e-2 && other.1.distance(from) < 2e-2);
+                if !outline.iter().any(same) { outline.push((from, to, faces)); }
             }
         }
         outline
@@ -558,6 +568,226 @@ impl Sheet {
             }
         }
     }
+}
+
+// ---- Its plates by themselves ----------------------------------------------------------------
+
+/// A corner of a plate, and whether its edge from there to the next is a seam, a cut through the letter, or the letter's
+/// own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corner {
+    pub at: Vec2,
+    pub seam: bool,
+}
+
+/// A plate of a line of letters, for whoever makes solid ones of them.
+#[derive(Clone, Debug)]
+pub struct Piece {
+    /// Round it, and round each hole in it. Down being greater, what is solid lies to the right of every edge as one goes
+    /// along it: `(to - from).perp_dot(solid - from) > 0`.
+    pub loops: Vec<Vec<Corner>>,
+    /// Which letter of the line it is of.
+    pub letter: usize,
+    /// How light it is beside the others, and which way it leans a little.
+    pub tone: f32,
+    pub leans: Vec2,
+    pub rivets: Vec<Vec2>,
+}
+
+/// A line of letters as the plates it is put together of, in units: from none on to the right, its capitals' heads at
+/// none and their feet at [`Line::CAPITALS`].
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub wide: f32,
+    /// How far up its tallest letter goes (an accent over a capital: less than none), and how far down its lowest.
+    pub head: f32,
+    pub foot: f32,
+    pub pieces: Vec<Piece>,
+}
+
+impl Line {
+    pub const CAPITALS: f32 = CAPITALS;
+}
+
+/// The least of a letter a plate is (square units): what a cut would leave smaller stays with the rest.
+const LEAST: f32 = 260.0;
+
+/// `words` cut out of plate in one line, each letter into plates about `tile` units each way (`f32::INFINITY`: whole).
+/// Nothing where the system has no letters for them.
+pub fn pieces(words: &str, tile: f32) -> Option<Line> {
+    let letters = set(words, &faces())?;
+    let (head, foot) = letters.iter().fold((0.0f32, CAPITALS), |(head, foot), l| (head.min(l.min.y), foot.max(l.max.y)));
+    let wide = letters.iter().map(|l| l.max.x).fold(0.0, f32::max);
+    let mut chance = Chance(words.chars().fold(0x811c_9dc5u32, |sum, sign| (sum ^ sign as u32).wrapping_mul(0x0100_0193)));
+    let mut rivets = Vec::new();
+    let round = vec![vec2(-1.0, head - 1.0), vec2(wide + 1.0, head - 1.0), vec2(wide + 1.0, foot + 1.0), vec2(-1.0, foot + 1.0)];
+    let sheet = Sheet::cut(round, tile, &mut chance, Plate::Whole, &mut rivets, &mut Vec::new());
+    let mut pieces = Vec::new();
+    for (letter, shape) in letters.iter().enumerate() {
+        let mut parts = Vec::new();
+        parted(border(shape), &sheet, &mut parts);
+        for (part, tile) in parts {
+            for loops in apart(joined(part)) {
+                // (Rivets, whole on it and no two on each other, where it is large enough to be held by some.)
+                let large = loops.iter().map(|l| round_area(l)).sum::<f32>() > LEAST * 4.0;
+                let clear = |at: Vec2| within(&loops, at) && loops.iter().all(|l| l.iter().zip(l.iter().cycle().skip(1)).all(|(a, b)| off(at, a.at, b.at) > HEAD + 3.0));
+                let mut held: Vec<Vec2> = Vec::new();
+                for rivet in rivets.iter().filter(|_| large) {
+                    if clear(*rivet) && held.iter().all(|other| other.distance(*rivet) > 12.0) { held.push(*rivet); }
+                }
+                pieces.push(Piece { loops, letter, tone: tile.tone, leans: tile.leans, rivets: held });
+            }
+        }
+    }
+    Some(Line { wide, head, foot, pieces })
+}
+
+/// How far `at` is from the edge between two corners.
+fn off(at: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let along = b - a;
+    at.distance(a + along * ((at - a).dot(along) / along.length_squared().max(1e-6)).clamp(0.0, 1.0))
+}
+
+/// The edges round what is solid, in no order: from, to, and whether it is a seam.
+type Border = Vec<(Vec2, Vec2, bool)>;
+
+/// A letter's own, all of them going the same way round it, meeting where they meet.
+fn border(letter: &Letter) -> Border {
+    let mut corners: Vec<Vec2> = Vec::new();
+    let mut corner = |at: Vec2| match corners.iter().find(|c| c.distance_squared(at) < 0.06 * 0.06) {
+        Some(known) => *known,
+        None => {
+            corners.push(at);
+            at
+        }
+    };
+    letter.outline().into_iter().filter_map(|(from, to, faces)| {
+        let (from, to) = (corner(from), corner(to));
+        if from == to { return None; }
+        Some(if (to - from).perp_dot(-faces) > 0.0 { (from, to, false) } else { (to, from, false) })
+    }).collect()
+}
+
+/// How much there is inside of it (square units).
+fn area(border: &Border) -> f32 {
+    border.iter().map(|(a, b, _)| a.perp_dot(*b)).sum::<f32>() / 2.0
+}
+
+/// How much there is within a way round it: less than none round a hole.
+fn round_area(corners: &[Corner]) -> f32 {
+    corners.iter().zip(corners.iter().cycle().skip(1)).map(|(a, b)| a.at.perp_dot(b.at)).sum::<f32>() / 2.0
+}
+
+/// What of it is on either side of a cut, the cut closing both: nearer than `at` along `faces`, and farther.
+fn split(border: &Border, faces: Vec2, at: f32) -> (Border, Border) {
+    // (Through no corner of it: a hair farther then.)
+    let mut at = at;
+    for _ in 0..32 {
+        if border.iter().all(|(a, ..)| (faces.dot(*a) - at).abs() > 0.02) { break; }
+        at += 0.047;
+    }
+    let along = faces.perp();
+    let (mut near, mut far, mut through) = (Vec::new(), Vec::new(), Vec::new());
+    for &(a, b, seam) in border {
+        let (from, to) = (faces.dot(a) - at, faces.dot(b) - at);
+        if from < 0.0 && to < 0.0 {
+            near.push((a, b, seam));
+        } else if from >= 0.0 && to >= 0.0 {
+            far.push((a, b, seam));
+        } else {
+            let middle = a.lerp(b, from / (from - to));
+            let (first, then) = if from < 0.0 { (&mut near, &mut far) } else { (&mut far, &mut near) };
+            first.push((a, middle, seam));
+            then.push((middle, b, seam));
+            through.push(middle);
+        }
+    }
+    // Along the cut it is solid from the first edge met to the second, from the third to the fourth.
+    through.sort_by(|a, b| along.dot(*a).total_cmp(&along.dot(*b)));
+    for pair in through.chunks_exact(2) {
+        near.push((pair[0], pair[1], true));
+        far.push((pair[1], pair[0], true));
+    }
+    (near, far)
+}
+
+/// A letter cut as `sheet` is, each part with its plate's looks.
+fn parted(border: Border, sheet: &Sheet, out: &mut Vec<(Border, Tile)>) {
+    match sheet {
+        Sheet::Whole(tile) => out.push((border, *tile)),
+        Sheet::Cut { faces, at, near, far } => {
+            let (a, b) = split(&border, *faces, *at);
+            let (of_a, of_b) = (area(&a), area(&b));
+            if of_a < LEAST || of_b < LEAST {
+                parted(border, if of_a < of_b { far } else { near }, out);
+            } else {
+                parted(a, near, out);
+                parted(b, far, out);
+            }
+        }
+    }
+}
+
+/// Edges put one after the other: every way round.
+fn joined(mut border: Border) -> Vec<Vec<Corner>> {
+    let mut loops = Vec::new();
+    while let Some((from, to, seam)) = border.pop() {
+        let (mut round, mut here, mut goes) = (vec![Corner { at: from, seam }], to, to - from);
+        while here != from {
+            // (Where two parts touch in a corner, the sharpest turn to the right: each stays itself.)
+            let next = (0..border.len()).filter(|k| border[*k].0 == here).max_by(|a, b| {
+                let turn = |k: usize| goes.angle_to(border[k].1 - border[k].0);
+                turn(*a).total_cmp(&turn(*b))
+            });
+            let Some(next) = next else { break };
+            let (a, b, seam) = border.swap_remove(next);
+            round.push(Corner { at: a, seam });
+            (here, goes) = (b, b - a);
+        }
+        if here == from { loops.push(simple(round)); }
+    }
+    loops.retain(|l| l.len() >= 3 && round_area(l).abs() > 1.0);
+    loops
+}
+
+/// A way round without corners that are none: on the line from the one before to the one after, or on top of them.
+fn simple(mut round: Vec<Corner>) -> Vec<Corner> {
+    loop {
+        let count = round.len();
+        if count < 4 { return round; }
+        let spare = (0..count).find(|&k| {
+            let (before, this, after) = (round[(k + count - 1) % count], round[k], round[(k + 1) % count]);
+            let (come, go) = (this.at - before.at, after.at - this.at);
+            go.length() < 0.35 || (before.seam == this.seam && come.dot(go) > 0.0 && off(this.at, before.at, after.at) < 0.06)
+        });
+        match spare {
+            Some(k) => { round.remove(k); }
+            None => return round,
+        }
+    }
+}
+
+/// Whether `at` is inside of it, its holes left out.
+fn within(loops: &[Vec<Corner>], at: Vec2) -> bool {
+    let mut over = false;
+    for (a, b) in loops.iter().flat_map(|l| l.iter().zip(l.iter().cycle().skip(1))) {
+        let (a, b) = (a.at, b.at);
+        if (a.y <= at.y) != (b.y <= at.y) && at.x < a.x + (b.x - a.x) * (at.y - a.y) / (b.y - a.y) { over = !over; }
+    }
+    over
+}
+
+/// Ways round sorted into what hangs together: each way round something solid with those round the holes in it.
+fn apart(loops: Vec<Vec<Corner>>) -> Vec<Vec<Vec<Corner>>> {
+    let (mut solid, holes): (Vec<_>, Vec<_>) = loops.into_iter().partition(|l| round_area(l) > 0.0);
+    solid.sort_by(|a, b| round_area(a).total_cmp(&round_area(b)));
+    let mut parts: Vec<Vec<Vec<Corner>>> = solid.into_iter().map(|l| vec![l]).collect();
+    for hole in holes {
+        // (The smallest it is in. By the middle of an edge: a corner may touch.)
+        let at = hole[0].at.midpoint(hole[1].at);
+        if let Some(part) = parts.iter_mut().find(|part| within(&part[..1], at)) { part.push(hole); }
+    }
+    parts
 }
 
 // ---- What is seen of it ----------------------------------------------------------------------
@@ -1030,6 +1260,57 @@ mod tests {
     }
 
     /// A picture of what it makes, for the eye (`TA_LOOK_OUT=<folder>`; `TA_LOOK_WORDS=a,b`).
+    /// Cut into plates by themselves, a letter is all there, once: every place in it is in one plate and no more, every
+    /// plate is closed, and holds its rivets.
+    #[test]
+    fn a_letters_plates_are_the_whole_letter_once() {
+        const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&.,'-/()!?:ÄÖÜÉÈÊÀÂÇÑÍÓÚÃÕĄĆĘŁŃŚŹŻİĞŞБГДЖЗИЙЛПФЦЧШЩЪЫЬЭЮЯЄІЇҐabcdefghijklmnopqrstuvwxyz";
+        let own = faces();
+        for sign in LETTERS.chars() {
+            let whole = set(&sign.to_string(), &own[..1]).unwrap_or_else(|| panic!("{sign} is the interface's own")).remove(0);
+            let whole = whole.moved(vec2(-whole.min.x, 0.0));
+            let round = border(&whole);
+            for (from, ..) in &round {
+                let (out, back) = (round.iter().filter(|e| e.0 == *from).count(), round.iter().filter(|e| e.1 == *from).count());
+                assert_eq!(out, back, "{sign}: its border is open at {from}");
+            }
+            let all = area(&round);
+            assert!(all > 60.0, "{sign}: {all}");
+            for tile in [38.0, 62.0, TILE, f32::INFINITY] {
+                let line = pieces(&sign.to_string(), tile).unwrap();
+                let sum: f32 = line.pieces.iter().flat_map(|p| &p.loops).map(|l| round_area(l)).sum();
+                assert!((sum - all).abs() < all * 0.004 + 0.5, "{sign} in plates of {tile}: {sum} of {all}");
+                for piece in &line.pieces {
+                    assert!(piece.loops.iter().all(|l| l.len() >= 3) && round_area(&piece.loops[0]) > 0.0, "{sign}");
+                    assert!(piece.loops[1..].iter().all(|l| round_area(l) < 0.0), "{sign}");
+                    assert!(piece.rivets.iter().all(|r| within(&piece.loops, *r)), "{sign}: a rivet beside its plate");
+                }
+                let mut chance = Chance(7 + sign as u32);
+                for _ in 0..160 {
+                    let at = vec2(chance.between(whole.min.x, whole.max.x), chance.between(whole.min.y, whole.max.y));
+                    // (Not on an edge, where it is a matter of the last digit.)
+                    let near = |a: Vec2, b: Vec2| off(at, a, b) < 0.6;
+                    if round.iter().any(|(a, b, _)| near(*a, *b)) || line.pieces.iter().flat_map(|p| &p.loops).any(|l| l.iter().zip(l.iter().cycle().skip(1)).any(|(a, b)| near(a.at, b.at))) { continue; }
+                    let inside = round.iter().filter(|(a, b, _)| (a.y <= at.y) != (b.y <= at.y) && at.x < a.x + (b.x - a.x) * (at.y - a.y) / (b.y - a.y)).count() % 2 == 1;
+                    let held = line.pieces.iter().filter(|p| within(&p.loops, at)).count();
+                    assert_eq!(held, usize::from(inside), "{sign} in plates of {tile}: {at} is in {held}");
+                }
+            }
+        }
+    }
+
+    /// Smaller plates are more of them; whole letters are one each, but for what stands by itself (an accent, a dot).
+    #[test]
+    fn plates_are_as_large_as_asked() {
+        let count = |tile: f32| pieces("PROJECT LEAD", tile).unwrap().pieces.len();
+        assert_eq!(count(f32::INFINITY), 11);
+        let more = [200.0, 150.0, TILE, 50.0].map(count);
+        assert!(more[0] > 14 && more.windows(2).all(|w| w[1] > w[0]) && more[3] < 260, "{more:?}");
+        let line = pieces("ÉTÉ", f32::INFINITY).unwrap();
+        assert_eq!((line.pieces.len(), line.head < -10.0, line.foot), (5, true, CAPITALS));
+        assert!(line.pieces.iter().any(|p| p.letter == 2) && line.wide > 200.0);
+    }
+
     #[test]
     #[ignore = "writes pictures"]
     fn great_words_on_a_sheet() {

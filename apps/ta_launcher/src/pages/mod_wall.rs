@@ -33,11 +33,9 @@ pub(super) struct Seen {
     pub room: Rect,
     /// The chosen mod's, large; else a card's or a row's.
     pub large: bool,
-    /// The pointer (or the keys) are on it; how far it has come forward for that (0 to 1), and where on it
-    /// the pointer is (each axis -1 to 1).
+    /// The pointer (or the keys) are on it, and how far it has lit up for that (0 to 1).
     pub on: bool,
-    pub near: f32,
-    pub lean: Vec2,
+    pub hot: f32,
     /// How many are before it on the page: as that is first opened, their lights come on before its own.
     pub turn: usize,
     /// So far lit (0 to 1), whether the mod is on or not: a mod set's card, lit as one.
@@ -49,13 +47,12 @@ pub(super) struct Seen {
 impl Seen {
     /// A small one, in a row: nothing of it moves.
     pub(super) fn small(frame: Rect, turn: usize) -> Seen {
-        Seen { room: frame.shrink2(frame.size() * vec2(0.05, 0.08)), large: false, on: false, near: 0.0, lean: Vec2::ZERO, turn, lit: None, unmarked: false }
+        Seen { room: frame.shrink2(frame.size() * vec2(0.05, 0.08)), large: false, on: false, hot: 0.0, turn, lit: None, unmarked: false }
     }
 
     /// [`small`](Self::small), as the pointer or the keys on `response` have it, `lit` for them so far (0 to 1).
-    fn looked_at(ui: &Ui, frame: Rect, response: &Response, lit: f32, turn: usize) -> Seen {
-        let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, response, frame, response.hovered()) };
-        Seen { on: response.hovered() || response.has_focus(), near: motion::smooth(lit), lean, ..Seen::small(frame, turn) }
+    fn looked_at(frame: Rect, response: &Response, lit: f32, turn: usize) -> Seen {
+        Seen { on: response.hovered() || response.has_focus(), hot: motion::smooth(lit), ..Seen::small(frame, turn) }
     }
 }
 
@@ -103,10 +100,10 @@ impl LauncherApp {
         let light = |lights: Lights| {
             let lit = 0.5 * (lights.lamps + lights.floods);
             let rest = if item.installed { motion::lerp(0.26, 0.94, lit) } else { 0.66 };
-            super::bay::in_light(motion::lerp(rest, 1.0, 0.5 * seen.near))
+            super::bay::in_light(motion::lerp(rest, 1.0, 0.5 * seen.hot))
         };
         if let Some((texture, next)) = moving {
-            getmods::paint_picture(painter, place, seen.room, &texture, whole, Vec2::ZERO, 0.0, Color32::WHITE);
+            getmods::paint_picture(painter, place, seen.room, &texture, whole, Color32::WHITE);
             let next = Duration::from_secs_f32(next.max(0.01));
             // (Asked for with motion reduced, it plays though idle animations hold still.)
             if reduced { ctx.request_repaint_after(next); } else { motion::next_frame(ctx, next); }
@@ -115,27 +112,27 @@ impl LauncherApp {
         let stands = if item.installed && banner.is_none() { self.mod_faces.borrow_mut().stands(&item.id, seen.large) } else { Stands::Nobody };
         let picture = banner.or_else(|| item.catalogue.filter(|_| matches!(stands, Stands::Nobody)).and_then(|entry| self.media.pictures.get(entry.id)).cloned());
         if let Some(texture) = picture {
-            getmods::paint_picture(painter, place, seen.room, &texture, whole, seen.lean, seen.near, light(lights));
+            getmods::paint_picture(painter, place, seen.room, &texture, whole, light(lights));
             return shown;
         }
         let face = match &stands { Stands::There(face) => Some(face), _ => None };
         if let Some(land) = face.filter(|face| !face.cut) {
             painter.rect_filled(frame, 0.0, INSET);
             let come = posters::come(ctx, land.since);
-            getmods::paint_picture(painter, frame, seen.room, &land.picture, false, seen.lean, seen.near, light(lights).gamma_multiply(come));
+            getmods::paint_picture(painter, frame, seen.room, &land.picture, false, light(lights).gamma_multiply(come));
             return shown;
         }
         // (Pointed at, a dark bay's lights glimmer: something stands there.)
         let hue = Colours::of(&item.id, own.map_or("", |info| &info.manifest.theme.look.accent)).hue;
         // (One that is still empty is kept lit a little, for whoever is to come; the chosen one's more, to be
         // looked at.)
-        let glimmer = if item.installed && !seen.large { 0.36 * seen.near } else { (if seen.large { 0.24 } else { 0.16 }) + 0.30 * seen.near };
+        let glimmer = if item.installed && !seen.large { 0.36 * seen.hot } else { (if seen.large { 0.24 } else { 0.16 }) + 0.30 * seen.hot };
         let lights = Lights { lamps: lights.lamps.max(glimmer), floods: lights.floods.max(glimmer) };
-        self.hangar.paint(painter, frame, seen.room, &Bay { face, hue, lights, lean: seen.lean, near: seen.near });
+        self.hangar.paint(painter, frame, seen.room, &Bay { face, hue, lights });
         if matches!(stands, Stands::Nobody) && !seen.unmarked {
             let plate = getmods::Plate { name: &item.name, kind: item.kind(&self.mods), icon: icon.as_ref() };
-            let side = (seen.room.height() * 0.84).min(seen.room.width() * 0.5).clamp(18.0, 132.0) * (1.0 + 0.05 * seen.near);
-            let lit = if item.installed { 0.3 + 0.7 * lights.lamps } else { 0.8 + 0.2 * seen.near };
+            let side = (seen.room.height() * 0.84).min(seen.room.width() * 0.5).clamp(18.0, 132.0);
+            let lit = if item.installed { 0.3 + 0.7 * lights.lamps } else { 0.8 + 0.2 * seen.hot };
             getmods::paint_mark(&painter.with_clip_rect(ui.clip_rect().intersect(frame)), seen.room.center(), side, &plate, hue, lit);
         }
         shown
@@ -185,14 +182,13 @@ impl LauncherApp {
         let response = ui.interact(frame, id, Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &item.name));
         let (over, reduced) = (response.hovered(), motion::reduced(&ctx));
-        // (It comes up out of the dark as it is chosen, from a step farther off.)
+        // (It comes up out of the dark as it is chosen.)
         let since = chosen_since(&ctx, &item.id);
         let come = if reduced { 1.0 } else { motion::out_cubic(motion::progress(ctx.input(|i| i.time), since, 0.4)) };
         if come < 1.0 { ctx.request_repaint(); }
-        let near = ctx.animate_bool_with_time(id.with("near"), over, if reduced { 0.0 } else { 0.35 });
-        let lean = if reduced { Vec2::ZERO } else { posters::leaning(ui, &response, frame, over) };
+        let hot = ctx.animate_bool_with_time(id.with("hot"), over, if reduced { 0.0 } else { 0.35 });
         let room = Rect::from_min_max(frame.min + vec2(14.0, 10.0), pos2(frame.max.x - 14.0, frame.max.y));
-        let shown = self.mod_picture(ui, frame, item, &Seen { room, large: true, on: over, near: motion::smooth(near) - 0.8 * (1.0 - come), lean, turn: 0, lit: None, unmarked: false });
+        let shown = self.mod_picture(ui, frame, item, &Seen { room, large: true, on: over, hot: motion::smooth(hot), turn: 0, lit: None, unmarked: false });
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(frame));
         painter.rect_filled(frame, 0.0, Color32::from_black_alpha((215.0 * (1.0 - come)) as u8));
         painter.add(metal::shade_inside(frame, 13.0 * weight(&ctx), 0.75));
@@ -255,7 +251,7 @@ pub(super) struct Words<'a> {
 /// where its picture is.
 pub(super) fn card(ui: &mut Ui, id: Id, rect: Rect, well: f32, words: &Words<'_>, picture: impl FnOnce(&Ui, Rect, &Seen)) -> (Response, Rect) {
     let card = library::Card { title: words.name, detail: words.line, ink: words.ink, selected: words.chosen, dim: words.dim, spoken: words.spoken, keep: words.keep, ..Default::default() };
-    let response = library::card_seen(ui, id, rect, well, card, |ui, frame, response, lit| picture(ui, frame, &Seen::looked_at(ui, frame, response, lit, words.turn)));
+    let response = library::card_seen(ui, id, rect, well, card, |ui, frame, response, lit| picture(ui, frame, &Seen::looked_at(frame, response, lit, words.turn)));
     (response, rect.with_max_y(rect.min.y + well))
 }
 
@@ -276,7 +272,7 @@ pub(super) fn row(ui: &mut Ui, id: Id, rect: Rect, words: &Words<'_>, picture: i
     let shown = lit.max(if words.chosen { 1.0 } else { 0.0 });
     let on = if words.chosen { 1.0 } else { 0.42 * lit };
     if on > 0.01 { ui.painter().add(wash(rect.with_min_x(frame.max.x), on)); }
-    picture(ui, frame, &Seen::looked_at(ui, frame, &response, lit, words.turn));
+    picture(ui, frame, &Seen::looked_at(frame, &response, lit, words.turn));
     library::dimmed(ui, frame, shown, words.dim);
     ui.painter().add(metal::shade_inside(frame, 13.0 * k, 0.8));
 
