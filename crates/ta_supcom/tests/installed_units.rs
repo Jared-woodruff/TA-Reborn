@@ -249,7 +249,7 @@ fn every_unit_is_made_a_model_the_same_twice() {
         let lod0 = &u.display.lods[0];
         let mesh = scm::parse(&files.read(&lod0.mesh).unwrap().unwrap()).unwrap();
         let paint: Vec<Vec<u8>> = [&lod0.albedo, &lod0.specular, &lod0.normals].iter().map(|p| files.read(p).unwrap().map(|b| textures::texture(&b).unwrap()).unwrap_or_default()).collect();
-        let material = Material { name: u.id.to_ascii_lowercase(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: textures::mean(&paint[0]) };
+        let material = Material { name: u.id.to_ascii_lowercase(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: textures::mean(&paint[0]), finish: Default::default() };
         let near = model::convert(&mesh, u.display.uniform_scale, material.clone()).unwrap();
         uvs.0 += near.uvs_moved;
         uvs.1 += near.uvs_straddling;
@@ -655,7 +655,7 @@ fn walks_end_where_they_start() {
         if apart > 5.0 {
             out_of_step.push(format!("{} {apart:.0}°", u.id));
         }
-        let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3] };
+        let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3], finish: Default::default() };
         let near = model::convert(&mesh, u.display.uniform_scale, material).unwrap();
         let clips = ta_supcom::factions::anims::anims(&mesh, &near.bones, u.display.uniform_scale * 32.0, Some(&anim), &[], &[]);
         let Some(walk) = clips.clip("walk") else { continue };
@@ -696,7 +696,7 @@ fn buildings_at_work() {
         let faction: Vec<&unit::UnitBlueprint> = playable.iter().copied().filter(|o| o.faction == u.faction).collect();
         let upgrades = faction::upgrade_of(u, &faction).is_some();
         let mesh = scm::parse(&files.read(&u.display.lods[0].mesh).unwrap().unwrap()).unwrap();
-        let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3] };
+        let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3], finish: Default::default() };
         let near = model::convert(&mesh, u.display.uniform_scale, material).unwrap();
         let pixels = u.display.uniform_scale * 32.0;
         let mut read = Vec::new();
@@ -788,7 +788,7 @@ fn the_units_that_move_play_their_states() {
             continue;
         }
         let mesh = scm::parse(&files.read(&u.display.lods[0].mesh).unwrap().unwrap()).unwrap();
-        let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3] };
+        let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3], finish: Default::default() };
         let near = model::convert(&mesh, u.display.uniform_scale, material).unwrap();
         let animations: Vec<(String, sca::Animation)> = wanted.paths().into_iter().filter_map(|p| Some((p.clone(), sca::parse(&files.read(&p).ok()??).ok()?))).collect();
         let made = states::states(&wanted, &mesh, &near.bones, u.display.uniform_scale * 32.0, &animations);
@@ -1005,7 +1005,7 @@ fn factories_roll_off_weapons_unpack_and_anti_air_shoots_aircraft_alone() {
             };
             let animation = sca::parse(&bytes).unwrap();
             let mesh = scm::parse(&files.read(&u.display.lods[0].mesh).unwrap().unwrap()).unwrap();
-            let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3] };
+            let material = Material { name: "m".into(), albedo: "a".into(), specular: "s".into(), normals: "n".into(), mean: [0; 3], finish: Default::default() };
             let near = model::convert(&mesh, u.display.uniform_scale, material).unwrap();
             let Some(made) = make::unpacking(w, &[(path.clone(), animation.clone())], &mesh, &near.bones, u.display.uniform_scale * 32.0) else {
                 eprintln!("{} {}: its unpack animation moves nothing", u.id, w.label);

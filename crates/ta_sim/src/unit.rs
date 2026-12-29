@@ -660,6 +660,10 @@ pub struct Unit {
     /// under the rule "modern movement", it still goes to its own place in the group's shape, but
     /// at its own speed, not held to the group's pace nor waited for.
     pub free_moving: bool,
+    /// The closing point of a patrol queued behind orders that don't say where they end, as
+    /// guessed when it was given: made where the unit is as it sets out on the patrol
+    /// (`Sim::update_patrol_order`).
+    pub patrol_guess: Option<FxVec3>,
     /// The way to turn to once it stands (its formation's, on arriving; for units that turn
     /// standing).
     pub face: Option<i32>,
@@ -820,6 +824,7 @@ impl Unit {
             rng: unit_rng(0, id),
             formations: Vec::new(),
             free_moving: false,
+            patrol_guess: None,
             face: None,
             toggled: false,
             remote_view: None,
@@ -993,6 +998,12 @@ impl Unit {
         self.approach_best = Fx::MAX;
         self.approach_idle = 0;
         self.head_on_idle = 0;
+    }
+
+    /// Whether its nano-lathe is out: building, repairing, reclaiming, capturing or resurrecting,
+    /// from the moment it sets to it (not on its way there).
+    pub fn lathing(&self) -> bool {
+        self.build.is_some_and(|job| job.started)
     }
 
     /// Points weapon `slot` at `target` (or at nothing). Its aims so far were for something
@@ -1184,6 +1195,10 @@ pub struct Economy {
     pub(crate) energy_demand_next: Fx,
     /// Fraction (0..=1) of requested build resources granted this tick.
     pub build_factor: Fx,
+    /// The same for each resource alone: what a job that takes only one of them goes by
+    /// ([`Economy::pace`]).
+    pub metal_factor: Fx,
+    pub energy_factor: Fx,
     /// What was asked for over the last tick, per second, paid or not: builders and stockpiles
     /// at their full pace, upkeep, cloaking and shots. With a store empty only what comes in is
     /// paid, so the expense equals the income; the interface shows this as the use instead, by
@@ -1199,6 +1214,14 @@ pub struct Economy {
 }
 
 impl Economy {
+    /// The share of its full pace a job priced at `metal` and `energy` goes at this tick: held back
+    /// by a shortage of what it takes alone. A metal maker, which costs no metal, is built at full
+    /// pace with the metal store empty.
+    pub fn pace(&self, metal: Fx, energy: Fx) -> Fx {
+        let of = |price: Fx, factor: Fx| if price > Fx::ZERO { factor } else { Fx::ONE };
+        of(metal, self.metal_factor).min(of(energy, self.energy_factor))
+    }
+
     /// Pay for the affordable part of a construction tick. Prices are differences of
     /// cumulative shares, so fractional work never rounds into an unpaid discount.
     /// The caller supplies the stall factor for the resources its job consumes.

@@ -395,14 +395,11 @@ impl LoadingHost {
     /// responsibility; no game input is retained and played back after loading finishes.
     pub fn event(&mut self, event: &WindowEvent) {
         self.interface_event(event);
-        match event {
-            WindowEvent::Resized(size) => self.gpu.resize(size.width, size.height),
-            WindowEvent::ScaleFactorChanged { .. } => {
-                let size = self.window.inner_size();
-                self.gpu.resize(size.width, size.height);
-            }
-            WindowEvent::Occluded(occluded) => self.occluded = *occluded,
-            _ => {}
+        // (Its next frame is drawn at the size the window has then. A window going into full screen as the game starts
+        // tells one or two others on the way there: its pictures replaced for each, while the loader makes pipelines,
+        // NVIDIA's driver stood still now and then, `ta_render::compiling`.)
+        if let WindowEvent::Occluded(occluded) = event {
+            self.occluded = *occluded;
         }
     }
 
@@ -641,6 +638,8 @@ pub(crate) fn ui_renderer(device: &wgpu::Device, format: wgpu::TextureFormat, op
 fn loading_context(scale: f32) -> egui::Context {
     let ctx = egui::Context::default();
     crate::theme::install_compact(&ctx);
+    // (Its wall is the menus': the same plates, before and after.)
+    ta_ui::title::set_pages(&ctx, crate::menu::on_the_wall);
     ctx.options_mut(|options| options.zoom_factor = if scale.is_finite() { scale.clamp(0.5, 3.0) } else { 1.0 });
     ctx
 }

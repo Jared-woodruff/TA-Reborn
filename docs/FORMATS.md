@@ -485,7 +485,7 @@ model, of the same name. Little-endian:
 | --- | --- |
 | 0 | `TASURF`, two zero bytes; the version (1); the number of materials; of pieces (u32 each) |
 | 20 | the far model's name: a u16 length and that many bytes of UTF-8 (none: 0) |
-| materials | each: its name, its colour map's path, its specular map's, its normal map's (each a u16 length and UTF-8), its colour on average (sRGB, 3 bytes) and a byte unused |
+| materials | each: its name, its colour map's path, its specular map's, its normal map's (each a u16 length and UTF-8), its colour on average (sRGB, 3 bytes) and its finish (a byte, below) |
 | pieces | in the 3DO's order (depth first, as `Model3do::parse` lists them): the piece's number of vertices (u32, its own), then for each vertex its texture coordinates (two f32: u from the picture's left, v from its top) and normal (three i16 of 32,767ths, in the 3DO's axes as its vertices are, and one unused): 16 bytes |
 
 * A primitive whose texture name is one of the surface's materials (any case) is painted with it;
@@ -497,10 +497,16 @@ model, of the same name. Little-endian:
   in alpha and y in green (z made up), x along u and y along v down the picture, as Direct3D's are.
   Each is drawn at its own size, 512 or (with HD surfaces) 1024 texels a side (see DDS textures
   below): a material's three may differ.
+* The finish says what the maps do not (`surface::Finish`; a byte it does not know, and the 0 of a
+  file written before 1.1.7, is paint). 0, paint: the player's colour is laid on as paint, and what
+  mirrors its surroundings (the red) is metal in its paint's tint. 1, a lustre (the Seraphim's):
+  what mirrors them is black chrome, and the player's colour is light playing over it, by how it is
+  turned to the eye. 2, lights (the CZAR's): paint with small lights running through it where the
+  colour map's alpha is cut out (0; so its colour map keeps an alpha: DXT5, or DXT1's one bit).
 * How the channels are lit goes by the art style (docs/SUPCOM_UNITS.md, "Light"): Enhanced Classic
   as Forged Alliance lights them (the green a broad, cool sheen); Reborn as a physically based
   finish (the green, over some six texels round each, how glossy its paint is; where it is glossier
-  than round about, an edge worn to bare metal; strong red polished metal).
+  than round about, an edge worn to bare metal).
 * `far`: a lighter model (a 3DO with its own surface, of the same pieces in the same order) drawn
   in this one's place when it is under 48 pixels across on screen; a model drawn as itself the
   frame before stays so down to 42 (no swapping back and forth as the camera shakes). Its surface
@@ -596,7 +602,7 @@ take up to all 32 bits of a texel.
 * Linear units: 16.16 model units (BOS `[1]` = 163840 = 2.5 px). Angles: 65536 = 360°.
   Speeds are per second.
 * `Killed(severity, corpsetype)`: severity = killing blow as % of max health; scripts pick
-  corpse 1 (wreck), 2 (heap) or 3 (none).
+  corpse 1 (wreck), 2 (heap) or 3 (none). A submarine sunk by another's hand always leaves 1.
 * **`dont-cache <piece>` lets a piece's animated textures play, `cache <piece>` holds them on
   their first frame**, where every piece starts. TA's scripts `dont-cache` the pieces whose
   flashing lamps and glows should play and `cache` them again to stop them: the Arm metal
@@ -625,8 +631,14 @@ take up to all 32 bits of a texel.
     in its frame. 37 of the 45 scripts that have it turn their hull by that (about 3°, at
     19114 a second) and back at 5461 a second, as `RockUnit`'s do. Read as angles of up to
     45°, hits tipped tanks and radar vehicles half over and up to 17 px into the ground.
-  * `SetSFXoccupy(state)`: what the unit moves over, when it changes: 4 land, 1 shallow
-    water (up to 8 px deep), 2 deep water, 0 carried. Amphibians change to swim at 2.
+  * `SetSFXoccupy(state)`: what the unit moves over, when it changes: 4 land (or the air), 1 on
+    the water, or in it up to 8 px deep, 2 in deeper water, 3 wholly under it, 0 carried (the list
+    in TA: Escalation's makers' notes: "being transported", "on the water", "partially submerged",
+    "totally underwater", "totally over land"; `Sim::occupies`). 22 of TA's 278 scripts have it: the
+    twelve hovercraft ask for 1 and 2, the Pelican swims at 2 and walks at 1 or 4, the Gimp's bubbles
+    rise at 2 and 3, the eight seaplanes' at 3 (TA Reborn's sit on the water, never under it). Mods
+    ask more of 3: TA: Escalation's Triton, Croc and Gimp armour themselves there, Total Mayhem's
+    Mammoth aims its torpedoes only there, its amphibious construction sub changes its shape.
   * `TargetCleared(weapon)`: a weapon (1 to 8) lost its target.
   * `QueryNanoPiece(piece)`: while building, the piece the spray leaves from (factories
     alternate between two nozzles on each call).
@@ -668,7 +680,8 @@ take up to all 32 bits of a texel.
     building it.
   * Done, `StopBuilding` goes through every id for a finished unit of the module's height
     (`UNIT_HEIGHT`, the highest point of its model at rest, exactly: TM's `[29.2]` is
-    4,784,128, its `ARMGEOUP`'s; ESC's Sentinel's 1,269,760 its `ARMHLT_UPGRADE`'s) within a few
+    4,784,128, its `ARMGEOUP`'s; ESC's Sentinel's 1,269,760 its `ARMHLT_UPGRADE`'s; ESC's Courier
+    knows its cargo's weights by 187 such heights, 175 of them those of its units here) within a few
     paces of one of its pieces (TM's 20 px, ESC's 5 px) and `attach-unit`s it to its pad. A unit
     that carries none takes on its own player's finished, loose units so. On its building a
     module makes and stores what its file says (ESC's fusion reactors' +250 energy, its heavy
@@ -864,6 +877,11 @@ take up to all 32 bits of a texel.
   teeth, fortifications, scars) and the unit wrecks (`corpses`) go anywhere. Green and water
   worlds also use urban features. Categories include `trees`, `foliage`, `rocks`, `spires`,
   `metal`, `steamvents`, `arm_corpses`/`core_corpses`, `heaps`, `buildings`, `scars`.
+* **`hitdensity`** says how many in a hundred of the shots into a feature hit it, `height` how tall
+  it stands. TA Reborn goes by them for the rock nothing destroys (`indestructible`, `blocking`,
+  `hitdensity=100`, 40 px or taller: the `spires`): shots go off on it, in the
+  shape its painting and its 3D stand-in have together (`ta_sim`'s `spires.rs`). They fly through every other
+  feature, whatever its file says.
 * Categories carry tech tags `LEVEL1`..`LEVEL3` (advanced factories are `LEVEL2`, nuke silos
   and anti-nukes `LEVEL3`). Nukes: `stockpile=1 commandfire=1 targetable=1`, 180,000 E +
   2,000 M per missile over `reloadtime` 180 s, `areaofeffect=512`; anti-nukes
@@ -981,10 +999,44 @@ take up to all 32 bits of a texel.
   level ground is v² / g (`gravity` 112 px/s² on most maps). The Guardian's and the
   battleships' 1,250, the Punisher's 1,200 and the cruisers' 1,300 are past the 1,094 their
   350 px/s shells carry: TA Reborn's guns pick targets their shells reach.
-* Submarines are the ships with a `WaterLine` (ARMSUB 20, CORSSUB 25, ARMSUBK and CORSHARK
-  20; category `UNDERWATER`); surface ships have none. Only `waterweapon=1` weapons
-  (torpedoes, depth charges) reach a submarine, or a unit on the sea bed with the water over
-  its top; no stock weapon sets `firesubmersed`.
+* **Submarines** are the ships that do not float (`defs::dives_to`). Every surface ship of TA's, of the
+  mods' and of Supreme Commander's says `Floater=1`, none of the submarines does. A submarine's
+  `WaterLine` is how deep it runs (ARMSUB 20, CORSSUB 25, ARMSUBK and CORSHARK 20), a floater's its
+  draft: TA's Sea Serpents say 3 and are `NOTSUB` by their category, Total Mayhem's capital ships 1. (One
+  that would lie wholly under its own waterline is taken for a submarine all the same.)
+  Total Mayhem's submarines say neither `Floater` nor `WaterLine`, as TA's amphibians and underwater
+  buildings: in TA they go along the sea bed. In TA Reborn they run as deep as their `MinWaterDepth` (15
+  to 25), at least wholly under the water, and lie on the sea bed where the water is less deep than that
+  (`UnitType::surface`): their class lets them into 15 px of it. Its two capital submarines float
+  `Upright`, as the amphibians below, and ask for 25 px of water: they too. These are 31 px tall and may go
+  where it is 18 deep: aground there with their tops out of the water they are seen and fired on as a wading
+  unit is. Only `waterweapon=1` weapons (torpedoes, depth charges) reach a submarine as deep as it runs, or a
+  unit on the sea bed with the water over its top; no stock weapon sets `firesubmersed`.
+* **What is a ship** goes by the movement class before the unit's own file, as its depths and slopes do
+  (`defs::is_ship`). `Floater=1` alone does not make one. TA's floaters are all ships, on classes that
+  ask for 3 or 15 px of water (`MinWaterDepth`; their own files say 6 to 30); the mods' amphibians float
+  too, on the classes of TA's amphibious tanks (TANKDH3: no `MinWaterDepth`, a `MaxWaterDepth` of 100,
+  the mods' 255), and drive on land and along the sea bed. TA: Escalation's makers say what the tags are
+  for ("use together: Floater=1; allows for fast movement under water; digger=1; activates shadow;
+  Upright=1; forces units to follow terrain in water"): its Triton, Croc, Gimp, Ark and Courier have
+  them, with no depths of their own, and Total Mayhem's Mammoth and amphibious construction subs. On such
+  a vehicle `Upright` does not mean that it stands level on a slope (`defs::stands_upright`): TA's own
+  Triton and Crock, the same tanks, lie on theirs. The walkers among them do stand: the kbots, and what
+  has legs by its model's pieces (the Courier's `Leg1-0`), whatever its `TEDClass` (the Courier is a
+  `TANK`).
+* **Ships that go ashore** have a class with a `MinWaterDepth` under 0: how high over the sea they still
+  go ("Walking Ships: use MinWaterDepth tag in Moveinfo - add modest negative value", the same notes).
+  TA has none; TA: Escalation's Monitor, Rancor and Inferno go up to 40 px ("walks on low terrain"), on
+  slopes of 16 at most. They ride at the water's height or the ground's and tilt with the beach
+  (`UnitType::goes_ashore`); ashore, sonar does not see them and an acid sea does not eat at them.
+  Their scripts ask whether they are ashore, ten times a second: whether the ground is higher than the
+  unit's base (`GROUND_HEIGHT(PIECE_XZ(base)) - PIECE_Y(base) > 0`); then they bring out the legs and
+  raise the hull onto them, and back at sea they fold them in and lower it. So the base must lie a
+  little under the ground on land, as it does where TA keeps all that floats at the height of the sea:
+  2 px (`defs::KEEL_ASHORE`), as far as the ground can fall within a pixel or two on the steepest beach
+  their class climbs. Modelled standing on their legs, they lower the hull only once they have been
+  ashore; one fresh from its yard is drawn lower by as much as it hangs over the water (14 to 17 px:
+  the game's `scene.rs`, `floats_on`).
 * TA's buildings in the water come in two kinds. Those on the water give a `WaterLine`, how deep
   the model's base sits (the floating towers ARMFRT 0.3 and CORFRT 4, the floating heavy lasers 3,
   metal makers 4 and 22 and dragon's teeth 6 and 1, the torpedo launchers 10, the advanced ones 30

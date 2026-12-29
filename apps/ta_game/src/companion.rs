@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use ta_render::compiling;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::monitor::MonitorHandle;
@@ -472,6 +473,8 @@ impl Companion {
         // (Only for another size: a window tells the one it has again as it is shown, and the
         // surface is configured no more than it must be, `Gpu::fit_surface`.)
         if (self.config.width, self.config.height) != (size.width, size.height) {
+            // (Nor while the driver makes pipelines, a battle loading: with its next frame.)
+            let Some(_alone) = compiling::replacing() else { return (None, Duration::ZERO) };
             (self.config.width, self.config.height) = (size.width, size.height);
             self.surface.configure(&self.device, &self.config);
         }
@@ -513,19 +516,23 @@ impl Companion {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
+                if let Some(_alone) = compiling::replacing() {
+                    self.surface.configure(&self.device, &self.config);
+                }
                 None
             }
             // (A lost surface configured again stays lost: one made again from the window, the
             // lost one gone before it is configured, as the battle's own, `Gpu::acquire`.)
             wgpu::CurrentSurfaceTexture::Lost => {
-                match self.instance.create_surface(self.window.clone()) {
-                    Ok(surface) => {
-                        self.surface = surface.into();
-                        self.surface.configure(&self.device, &self.config);
-                        log::warn!("companion screen: its surface was lost and has been made again");
+                if let Some(_alone) = compiling::replacing() {
+                    match self.instance.create_surface(self.window.clone()) {
+                        Ok(surface) => {
+                            self.surface = surface.into();
+                            self.surface.configure(&self.device, &self.config);
+                            log::warn!("companion screen: its surface was lost and has been made again");
+                        }
+                        Err(e) => log::error!("companion screen: its surface was lost and could not be made again: {e}"),
                     }
-                    Err(e) => log::error!("companion screen: its surface was lost and could not be made again: {e}"),
                 }
                 None
             }

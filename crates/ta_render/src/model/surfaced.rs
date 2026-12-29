@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 use ta_formats::dds;
 use ta_formats::model3do::{FIXED_ONE, Model3do};
-use ta_formats::surface::{Material, Surface};
+use ta_formats::surface::{Finish, Material, Surface};
 
 use super::{FAR_FROM_EDGES, ModelId, ModelInfo, ModelLibrary, ModelVertex, PALETTE_FACE, PieceInfo, TextureRef, f16_bits, face_normal, polygon_uvs, unflagged_ground_plate};
 use crate::occlusion::Footprint;
@@ -48,9 +48,11 @@ pub(super) const FAR_HAS: u8 = 1;
 pub(super) const FAR_IS: u8 = 2;
 /// A material's textures: colour, specular and team colour, normals.
 pub const LAYERS: u32 = 3;
-/// A table word for a texture not read; and the bit of one in the fine array (its layer below).
+/// A table word for a texture not read; the bit of one in the fine array (its layer below); and
+/// where a material's finish (`ta_formats::surface::Finish`) is, two bits of its second word.
 const NOT_READ: u32 = u32::MAX;
 pub const FINE: u32 = 1 << 31;
+const FINISH_SHIFT: u32 = 29;
 /// The most of a frame's time spent putting the paint the workers made in the arrays (at least one
 /// material a frame; the rest the next).
 pub const FRAME_SHARE: Duration = Duration::from_millis(2);
@@ -221,7 +223,7 @@ impl PaintArray {
 /// The materials of the models with surfaces, and their paint as far as it is read.
 pub struct SurfaceTextures {
     entries: Vec<Entry>,
-    by_textures: HashMap<(String, String, String), u32>,
+    by_textures: HashMap<(String, String, String, Finish), u32>,
     loader: Option<Loader>,
     workers: Option<Workers>,
     /// What the workers made, waiting for room in a frame.
@@ -289,10 +291,10 @@ impl SurfaceTextures {
         }
     }
 
-    /// The slot of `material` (one for every material of the same three textures): what the
+    /// The slot of `material` (one for every material of the same three textures and finish): what the
     /// vertices of its faces name.
     pub fn register(&mut self, material: &Material) -> u32 {
-        let key = (material.albedo.to_ascii_lowercase(), material.specular.to_ascii_lowercase(), material.normals.to_ascii_lowercase());
+        let key = (material.albedo.to_ascii_lowercase(), material.specular.to_ascii_lowercase(), material.normals.to_ascii_lowercase(), material.finish);
         if let Some(&slot) = self.by_textures.get(&key) {
             return slot;
         }
@@ -418,6 +420,7 @@ impl SurfaceTextures {
             rebind |= grown;
             match words {
                 Some(words) => {
+                    let words = finished(words, self.entries[slot].material.finish);
                     self.entries[slot].words = Some(words);
                     queue.write_buffer(&self.table, slot as u64 * LAYERS as u64 * 4, bytemuck::cast_slice(&words));
                 }
@@ -553,6 +556,11 @@ fn make_paint(loader: &Loader, paths: &[String; 3], compressed: bool, fine: bool
         layers.push(Layer { side, levels });
     }
     Ok(layers)
+}
+
+/// A material's table words with its finish in the second one's two spare bits.
+fn finished([colour, specular, normals]: [u32; 3], finish: Finish) -> [u32; 3] {
+    [colour, specular | (finish as u32) << FINISH_SHIFT, normals]
 }
 
 /// A layer's bytes of `side` with its mip levels (BC3, or plain colour).
@@ -742,6 +750,7 @@ impl ModelLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiling::Pipelines as _;
     use ta_formats::model3do::{Piece, Primitive};
     use ta_formats::surface;
 
@@ -766,7 +775,7 @@ mod tests {
     }
 
     fn material(albedo: &str, specular: &str, normals: &str) -> Material {
-        Material { name: "paint".into(), albedo: albedo.into(), specular: specular.into(), normals: normals.into(), mean: [10, 20, 30] }
+        Material { name: "paint".into(), albedo: albedo.into(), specular: specular.into(), normals: normals.into(), mean: [10, 20, 30], finish: Default::default() }
     }
 
     /// The bytes of each level of a layer of `side` (BC3, or plain colour).
@@ -795,6 +804,30 @@ mod tests {
         assert!(missing.contains("gone.dds"), "{missing}");
     }
 
+    /// A material's finish rides in its second table word, apart from the layer and the fine array's
+    /// bit, and the shader reads it there by the same numbers.
+    #[test]
+    fn the_shader_reads_a_materials_finish() {
+        let layers = [FINE | 2047, FINE | 2046, 7];
+        for finish in [Finish::Paint, Finish::Lustre, Finish::Energy] {
+            let words = finished(layers, finish);
+            assert_eq!((words[0], words[2]), (layers[0], layers[2]));
+            assert_eq!((words[1] >> FINISH_SHIFT) & 3, finish as u32);
+            assert_eq!(words[1] & ((1 << FINISH_SHIFT) - 1), 2046, "its layer as it was");
+            assert_eq!(words[1] & FINE, FINE);
+            assert!(words.iter().all(|&w| w != NOT_READ));
+        }
+        let shader = include_str!("../shaders/unit.wgsl");
+        for says in [
+            format!("const SLOT_LAYER: u32 = {:#X}u;", (1u32 << FINISH_SHIFT) - 1).replace("0X", "0x"),
+            format!("const LUSTRE: u32 = {}u;", Finish::Lustre as u32),
+            format!("const ENERGY: u32 = {}u;", Finish::Energy as u32),
+            format!("return (word >> {FINISH_SHIFT}u) & 3u;"),
+        ] {
+            assert!(shader.contains(&says), "{says}");
+        }
+    }
+
     /// A material's paint is made on the workers and put in the arrays within the frame's share of
     /// time, room made a step at a time (a fine texture in the fine array); one whose textures are
     /// not there stays in its colour on average; the paint is let go between battles, and when it
@@ -812,6 +845,7 @@ mod tests {
         let a = paint.register(&material("fine.dds", "small.dds", "whole.dds"));
         let b = paint.register(&material("whole.dds", "gone.dds", "whole.dds"));
         assert_eq!(paint.register(&material("FINE.dds", "small.dds", "whole.dds")), a, "one slot for the same textures");
+        assert_ne!(paint.register(&Material { finish: Finish::Lustre, ..material("fine.dds", "small.dds", "whole.dds") }), a, "one of its own for another finish");
         paint.want(a);
         assert!(paint.workers.is_none(), "nothing read without the game's files");
         paint.set_loader(loader());
@@ -827,7 +861,7 @@ mod tests {
         paint.want(b);
         assert!(!paint.painted(&[a]), "on the way");
         settle(&mut paint);
-        assert_eq!(paint.counts(), (2, 1));
+        assert_eq!(paint.counts(), (3, 1));
         let fine = if compressed { [FINE, 0, 1] } else { [0, 1, 2] };
         assert_eq!((paint.entries[a as usize].words, paint.entries[b as usize].failed), (Some(fine), true));
         assert_eq!((paint.painted(&[a]), paint.painted(&[a, b]), paint.painted(&[])), (true, false, true), "painted: in the arrays");
@@ -889,7 +923,7 @@ mod tests {
         let output = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let readback = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let layout = pipeline.get_bind_group_layout(0);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -911,55 +945,137 @@ mod tests {
         bytemuck::cast_slice::<u8, [f32; 4]>(&data).to_vec()
     }
 
-    /// Reborn's finish of a model's own surface (`surfaced_finish` in unit.wgsl, run as it is in
-    /// a compute shader): a blue-grey paint's cast mostly gone and it matte; painted highlights
-    /// brought down on a shoulder; the player's colour where the alpha says, a little darker;
-    /// strong mirroring polished, bright metal; the gloss map's outlines brighter, smoother metal
-    /// edges; burnt out, rough and no metal.
+    /// The finishes of a model's own surface (`surfaced_finish`, Reborn's, and `surfaced_as_painted`,
+    /// Enhanced Classic's, in unit.wgsl, run as they are in a compute shader).
+    /// Reborn's: a blue-grey paint's cast mostly gone and it matte; painted highlights brought down on
+    /// a shoulder; the player's colour half as bright again where the mark is whole (none brighter than
+    /// white paint), and laid on in the paint's own measure where it is half; what mirrors its surroundings a cool silver metal, a
+    /// white one no more than white; the gloss map's outlines brighter, smoother metal edges; burnt
+    /// out, rough and no metal. A lustre's (the Seraphim's): a near black chrome that gives no light,
+    /// its marks near white square on, the player's colour as they turn, deep slantwise and bright
+    /// again at the edge, a black player's still seen; burnt out, dark. Enhanced Classic's: the paint
+    /// as it is, polished alike.
     #[test]
     #[ignore = "requires a GPU; run with --ignored"]
-    fn reborn_finishes_a_surfaces_paint() {
+    fn a_surfaces_paint_is_finished() {
         let unit = include_str!("../shaders/unit.wgsl");
-        let (start, end) = (unit.find("struct SurfacedFinish {").unwrap(), unit.find("fn model_surface(").unwrap());
+        let part = |from: &str, to: &str| {
+            let start = unit.find(from).unwrap_or_else(|| panic!("no {from}"));
+            &unit[start..start + unit[start..].find(to).unwrap_or_else(|| panic!("no {to}"))]
+        };
         let source = format!(
-            "{}\nstruct Case {{ paint: vec4<f32>, finish: vec4<f32>, wide: vec4<f32>, player: vec4<f32> }};
+            "{}
+{}
+{}
+struct Case {{ paint: vec4<f32>, map: vec4<f32>, wide: vec4<f32>, player: vec4<f32>, how: vec4<f32> }};
 @group(0) @binding(0) var<storage, read> cases: array<Case>;
-@group(0) @binding(1) var<storage, read_write> results: array<vec4<f32>, 12>;
+@group(0) @binding(1) var<storage, read_write> results: array<vec4<f32>, ROWS>;
 @compute @workgroup_size(1)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
     let c = cases[id.x];
-    let f = surfaced_finish(c.paint.rgb, c.finish, c.wide, c.player.rgb, c.player.a);
-    results[id.x] = vec4<f32>(f.albedo, 0.0);
-    results[id.x + 6u] = vec4<f32>(f.material, 0.0, 0.0);
+    var p: SurfacedPaint;
+    p.paint = c.paint.rgb;
+    p.map = c.map;
+    p.wide = c.wide;
+    p.player = c.player.rgb;
+    p.burnt = c.player.a;
+    p.squarely = c.how.x;
+    p.finish = u32(c.how.y);
+    var f: SurfacedFinish;
+    if (c.how.z > 0.5) {{ f = surfaced_as_painted(p); }} else {{ f = surfaced_finish(p); }}
+    results[id.x * 2u] = vec4<f32>(f.albedo, f.material.x);
+    results[id.x * 2u + 1u] = vec4<f32>(f.glow, f.material.y);
 }}",
-            &unit[start..end]
+            part("const LUSTRE: u32", "\nconst ENERGY"),
+            part("fn srgb_to_linear(", "// `TA_SHOW_BACKS=1`"),
+            part("struct SurfacedFinish {", "// The lights that run through a great hull")
         );
-        let grey = [0.10f32, 0.12, 0.16, 0.0];
-        let (plain, flat, player) = ([0.13f32, 0.27, 0.0, 0.0], [0.13f32, 0.27, 0.0, 0.0], [0.03f32, 0.1, 0.7, 0.0]);
-        let cases: [[[f32; 4]; 4]; 6] = [
-            [grey, plain, flat, player],
-            [[0.4, 0.4, 0.4, 0.0], plain, flat, player],
-            [grey, [0.13, 0.27, 0.0, 1.0], flat, player],
-            [grey, [1.0, 0.8, 0.0, 0.0], [1.0, 0.8, 0.0, 0.0], player],
-            [grey, [0.13, 0.9, 0.0, 0.0], flat, player],
-            [grey, [0.13, 0.9, 0.0, 0.0], flat, [0.03, 0.1, 0.7, 1.0]],
+        let srgb = |c: [f32; 3]| c.map(|l| if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 });
+        let linear = |c: [f32; 3]| c.map(|s| if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) });
+        let (grey, blue, black) = ([0.10f32, 0.12, 0.16], [0.03f32, 0.1, 0.7], [0.02f32, 0.02, 0.02]);
+        struct Case {
+            paint: [f32; 3],
+            // The specular map's texel: mirror, gloss, glow, the player's mark.
+            map: [f32; 4],
+            player: [f32; 3],
+            burnt: f32,
+            squarely: f32,
+            finish: Finish,
+            classic: bool,
+        }
+        let plain = || Case { paint: grey, map: [0.13, 0.27, 0.0, 0.0], player: blue, burnt: 0.0, squarely: 0.8, finish: Finish::Paint, classic: false };
+        let hull = || Case { paint: [0.004; 3], map: [0.98, 0.76, 0.0, 0.0], finish: Finish::Lustre, ..plain() };
+        let line = |squarely: f32| Case { map: [0.98, 0.76, 0.0, 1.0], squarely, ..hull() };
+        let cases = [
+            plain(),
+            Case { paint: [0.4; 3], ..plain() },
+            Case { map: [0.13, 0.27, 0.0, 1.0], ..plain() },
+            Case { map: [0.13, 0.27, 0.0, 0.5], ..plain() },
+            Case { map: [1.0, 0.27, 0.0, 0.0], ..plain() },
+            Case { map: [1.0, 0.27, 0.0, 0.0], paint: [0.95; 3], ..plain() },
+            // (An outline: glossier than round about, where the map is 0.27.)
+            Case { map: [0.13, 0.9, 0.0, 0.0], ..plain() },
+            Case { map: [0.13, 0.9, 0.0, 0.0], burnt: 1.0, ..plain() },
+            hull(),
+            line(1.0),
+            line(0.8),
+            line(0.6),
+            line(0.02),
+            Case { player: black, ..line(0.8) },
+            Case { burnt: 1.0, ..line(0.8) },
+            Case { classic: true, ..plain() },
+            Case { classic: true, map: [1.0, 0.27, 0.0, 0.0], ..plain() },
+            Case { classic: true, ..line(0.8) },
+            Case { classic: true, map: [0.13, 0.27, 0.0, 1.0], player: black, ..plain() },
         ];
-        let out = run_fixture("surfaced finish fixture", source, bytemuck::cast_slice(&cases), cases.len() as u32, 12);
-        let (albedo, material) = (&out[..6], &out[6..]);
-        let chroma = |c: [f32; 4]| (c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])) / c[0].max(c[1]).max(c[2]);
-        let lum = |c: [f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let rows: Vec<[[f32; 4]; 5]> = cases
+            .iter()
+            .map(|c| {
+                let ([r, g, b], [x, y, z]) = (srgb(c.paint), c.player);
+                [[r, g, b, 0.0], c.map, [c.map[0], 0.27, c.map[2], c.map[3]], [x, y, z, c.burnt], [c.squarely, c.finish as u32 as f32, c.classic as u32 as f32, 0.0]]
+            })
+            .collect();
+        let source = source.replace("ROWS", &(cases.len() * 2).to_string());
+        let out = run_fixture("surfaced finish fixture", source, bytemuck::cast_slice(&rows), cases.len() as u32, cases.len() as u64 * 2);
+        let albedo = |i: usize| [out[i * 2][0], out[i * 2][1], out[i * 2][2]];
+        let glow = |i: usize| [out[i * 2 + 1][0], out[i * 2 + 1][1], out[i * 2 + 1][2]];
+        let (rough, metal) = (|i: usize| out[i * 2][3], |i: usize| out[i * 2 + 1][3]);
+        let chroma = |c: [f32; 3]| (c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])) / c[0].max(c[1]).max(c[2]);
+        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 2e-3);
         // A blue-grey paint: greyer, as bright, matte, no metal.
-        assert!(chroma(albedo[0]) < chroma(grey) * 0.4 && (lum(albedo[0]) - lum(grey)).abs() < 0.02, "{:?}", albedo[0]);
-        assert!((0.55..0.75).contains(&material[0][0]) && material[0][1] < 0.01, "{:?}", material[0]);
+        assert!(chroma(albedo(0)) < chroma(grey) * 0.4 && (lum(albedo(0)) - lum(grey)).abs() < 0.02, "{:?}", albedo(0));
+        assert!((0.55..0.75).contains(&rough(0)) && metal(0) < 0.01, "{} {}", rough(0), metal(0));
         // A painted highlight: brought down.
-        assert!(lum(albedo[1]) < 0.4 * 0.8, "{:?}", albedo[1]);
-        // The player's colour, a little darker.
-        assert!((0..3).all(|k| (albedo[2][k] - player[k] * 0.85).abs() < 1e-3), "{:?}", albedo[2]);
-        // Polished metal: bright, smooth, metal.
-        assert!(lum(albedo[3]) > 0.4 && material[3][0] < 0.2 && material[3][1] > 0.85, "{:?} {:?}", albedo[3], material[3]);
+        assert!(lum(albedo(1)) < 0.4 * 0.8, "{:?}", albedo(1));
+        // The player's colour, as bright as it can be in its own hue; marked by half, halfway between as they are
+        // painted, not as light is.
+        let worn = blue.map(|c| c * 0.9 / 0.7);
+        assert!(near(albedo(2), worn), "{:?}", albedo(2));
+        let (under, over) = (srgb(albedo(0)), srgb(worn));
+        let half = linear([0, 1, 2].map(|k| (under[k] + over[k]) / 2.0));
+        assert!(near(albedo(3), half), "{:?}, {half:?} looked for", albedo(3));
+        // What mirrors: a cool silver, more than twice as bright, a smooth metal; a white one no more than white.
+        assert!(lum(albedo(4)) > lum(albedo(0)) * 2.0 && albedo(4)[2] > albedo(4)[0], "{:?}", albedo(4));
+        assert!((rough(4) - 0.31).abs() < 0.01 && metal(4) > 0.6, "{} {}", rough(4), metal(4));
+        assert!((0.8..1.1).contains(&lum(albedo(5))), "{:?}", albedo(5));
         // An outline: brighter than the paint round it, smoother, metal; burnt out, none of that.
-        assert!(lum(albedo[4]) > lum(albedo[0]) && material[4][0] < material[0][0] - 0.2 && material[4][1] > 0.7, "{:?} {:?}", albedo[4], material[4]);
-        assert!((material[5][0] - 0.9).abs() < 1e-3 && material[5][1] == 0.0 && lum(albedo[5]) < lum(albedo[4]), "{:?} {:?}", albedo[5], material[5]);
+        assert!(lum(albedo(6)) > lum(albedo(0)) && rough(6) < rough(0) - 0.2 && metal(6) > 0.7, "{:?} {} {}", albedo(6), rough(6), metal(6));
+        assert!((rough(7) - 0.9).abs() < 1e-3 && metal(7) == 0.0 && lum(albedo(7)) < lum(albedo(6)), "{:?} {} {}", albedo(7), rough(7), metal(7));
+        // A lustre's hull: near black, a smooth metal, no light of its own.
+        assert!(lum(albedo(8)) < 0.05 && rough(8) < 0.25 && metal(8) > 0.85 && glow(8) == [0.0; 3], "{:?} {:?}", albedo(8), glow(8));
+        // Its marks: whitened square on; the player's colour as they turn; deep, not out, slantwise; bright again at the edge.
+        assert!(chroma(glow(9)) < chroma(glow(10)) * 0.85 && glow(9)[0] > glow(10)[0] * 5.0, "{:?} {:?}", glow(9), glow(10));
+        assert!(glow(10)[2] > glow(10)[0] * 5.0 && lum(glow(10)) < lum(glow(9)), "{:?}", glow(10));
+        assert!(lum(glow(11)) > 0.0 && lum(glow(11)) < lum(glow(10)) * 0.6 && lum(glow(12)) > lum(glow(11)) * 1.5, "{:?} {:?}", glow(11), glow(12));
+        // A black player's are still seen, a dull gold; burnt out, no light.
+        assert!(lum(glow(13)) > 0.03 && glow(13)[0] > glow(13)[2] * 1.5, "{:?}", glow(13));
+        assert!(glow(14) == [0.0; 3] && (rough(14) - 0.9).abs() < 1e-3 && metal(14) == 0.0, "{:?}", glow(14));
+        // Enhanced Classic: the paint as it is, no metal; polished and lit alike.
+        assert!(near(albedo(15), grey) && metal(15) < 0.01, "{:?}", albedo(15));
+        assert!(near(albedo(18), black.map(|c| c * 1.5)), "a dark colour half as bright again: {:?}", albedo(18));
+        assert!(lum(albedo(16)) > lum(grey) * 2.0 && metal(16) > 0.6, "{:?}", albedo(16));
+        assert_eq!(glow(17), glow(10));
     }
 
     /// A film of rain water on a model's own surface (`rain_film` in unit.wgsl, run as it is in a
@@ -1039,7 +1155,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
         };
         let vertex = |u: f32| surface::Vertex { uv: [u, 0.5], normal: [0, 0, 32767] };
         let surface = Surface {
-            materials: vec![Material { name: "paint".into(), albedo: "a.dds".into(), specular: "s.dds".into(), normals: "n.dds".into(), mean: [10, 20, 30] }],
+            materials: vec![Material { name: "paint".into(), albedo: "a.dds".into(), specular: "s.dds".into(), normals: "n.dds".into(), mean: [10, 20, 30], finish: Default::default() }],
             pieces: vec![surface::Piece { vertices: vec![vertex(0.0); 3] }, surface::Piece { vertices: vec![vertex(0.0), vertex(1.0), vertex(0.25)] }],
             far: String::new(),
         };

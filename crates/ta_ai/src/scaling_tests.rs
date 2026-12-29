@@ -20,6 +20,8 @@ fn game(units: &[(&str, &str)], options: &[(&str, &[&str])]) -> Sim {
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; SightDistance=100; {health} {cost} {keys} }}")).unwrap();
     }
     std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
+    std::fs::create_dir_all(dir.join("gamedata")).unwrap();
+    std::fs::write(dir.join("gamedata/moveinfo.tdf"), "[CLASS0] { Name=TANKDH3; FootprintX=3; FootprintZ=3; MaxWaterDepth=255; MaxSlope=16; }").unwrap();
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_mod_dir(&dir, "test").unwrap();
     let mut data = GameData::load(&vfs);
@@ -104,11 +106,20 @@ fn the_next_best_plant_goes_up_where_the_best_finds_no_room() {
     assert!(matches!(task, Some(Task::Build(t, _)) if t == id(&sim, "POWER")), "{task:?}");
 }
 
-/// A factory on dry land makes no unit the simulation takes for a ship (one that floats with no
-/// depth it keeps to: TA: Escalation's amphibious tanks and kbots): it could never leave the yard,
-/// and the factory waited for it for good; a shipyard still launches them. Nor does such a unit,
-/// however big, keep the factory from a site on dry land (TA: Escalation's Core gantry went up
-/// nowhere).
+/// What a factory was told to make.
+fn made(out: &[ta_ai_api::Command], factory: UnitId) -> Vec<usize> {
+    out.iter()
+        .filter_map(|c| match c {
+            ta_ai_api::Command::Produce { factory: f, type_id, .. } if *f == factory => Some(*type_id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A factory on dry land makes no unit the simulation takes for a ship (one that floats, and
+/// nothing says where it goes): it could never leave the yard, and the factory waited for it for
+/// good; a shipyard still launches them. Nor does such a unit, however big, keep the factory from
+/// a site on dry land.
 #[test]
 fn factories_on_dry_land_send_out_no_ships() {
     let mut sim = game(
@@ -127,17 +138,29 @@ fn factories_on_dry_land_send_out_no_ships() {
     assert!(ai.info[floater].value > ai.info[tank].value, "the better unit by far");
     let mut out = Vec::new();
     ai.run_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
-    let made = |f: UnitId| -> Vec<usize> {
-        out.iter()
-            .filter_map(|c| match c {
-                ta_ai_api::Command::Produce { factory, type_id, .. } if *factory == f => Some(*type_id),
-                _ => None,
-            })
-            .collect()
-    };
-    assert_eq!(made(lab), vec![tank]);
+    assert_eq!(made(&out, lab), vec![tank]);
     assert!(!ai.launches_ships(&w(&sim), lab_type) && ai.launches_ships(&w(&sim), yard), "a yard in the water launches what sails");
     assert!(ai.exit_open(&w(&sim), w(&sim).types.get(lab_type), FxVec3::from_ints(900, 60, 900)), "open ground: the tank drives out");
+}
+
+/// The mods' amphibious tanks float by their tags and drive all the same (their movement class asks for
+/// no water): a factory on dry land sends them out as any other unit (TA: Escalation's Triton and Croc
+/// stood for ever in the vehicle plant that had made them, and it made nothing more).
+#[test]
+fn a_factory_on_dry_land_sends_out_a_tank_that_floats() {
+    let mut sim = game(
+        &[
+            ("LAB", "Builder=1; WorkerTime=30; FootprintX=4; FootprintZ=4; BuildTime=100;"),
+            ("CROC", "CanMove=1; MaxVelocity=2; Floater=1; Upright=1; Digger=1; MovementClass=TANKDH3; TEDClass=TANK; Weapon1=GUN; MaxDamage=20000; FootprintX=3; FootprintZ=3;"),
+            ("TANK", "CanMove=1; MaxVelocity=2; Weapon1=GUN;"),
+        ],
+        &[("LAB", &["CROC", "TANK"])],
+    );
+    let lab = put(&mut sim, "LAB", 400, 400);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
+    let mut out = Vec::new();
+    ai.run_factories(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+    assert_eq!(made(&out, lab), vec![id(&sim, "CROC")], "the better unit by far");
 }
 
 /// Builders help a factory of a higher tier before a nearer one of a lower (two helpers a tier

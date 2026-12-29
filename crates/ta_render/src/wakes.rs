@@ -18,6 +18,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
+
 /// How long (seconds) a wake lasts: the game keeps a way's points this long (the shader fades
 /// the wake out over its last third).
 pub const WAKE_LIFE: f32 = 14.0;
@@ -89,7 +91,7 @@ impl WakeRenderer {
     pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Self {
         let shader = crate::util::shader(device, "wakes", &shader_source());
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("wakes"), bind_group_layouts: &[Some(frame_layout)], immediate_size: 0 });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("wakes"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

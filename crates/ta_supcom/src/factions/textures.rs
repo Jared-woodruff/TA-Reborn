@@ -8,6 +8,7 @@
 //! ([`texture_as_painted`]): the game enlarges it as it reads it.
 
 use ta_formats::dds;
+use ta_formats::surface::Finish;
 
 use crate::Result;
 
@@ -52,23 +53,38 @@ fn sided(bytes: &[u8], side: u32) -> Result<Vec<u8>> {
 /// bright as the texel, its mirrored sky on top) and the Seraphim's `Seraphim` the shadows' light
 /// alone (their look the sky they mirror). TA Reborn lights a colour map as the colour of what is
 /// painted (its sun and sky together bringing a lit face to about 1.3 times its colour, in light's
-/// own measure): these bring a lit face of each as bright as Forged Alliance draws it.
-pub fn paint_gain(shader: &str) -> u32 {
+/// own measure): these bring a lit face of each as bright as Forged Alliance draws it. For red,
+/// green and blue: `Insect` lays a dark red-brown sheen (`insectlookup.dds`) over what the sun
+/// strikes, which leaves the Cybran's grey paint a warm brown-black (measured over their units as
+/// Forged Alliance draws them: a fifth more red than blue in the middle tones).
+pub fn paint_gain(shader: &str) -> [u32; 3] {
     match shader.to_ascii_lowercase().as_str() {
-        "unit" | "metal" => 371,
-        "insect" => 512,
-        _ => 256,
+        "unit" | "metal" => [371; 3],
+        "insect" => [576, 512, 452],
+        _ => [256; 3],
     }
 }
 
-/// A paint texture (a DDS of BC3 levels, as [`texture`] makes them) brightened by `gain` 256ths:
-/// each block's two colour ends multiplied, short of white, which brightens every texel the block
-/// gives as much (its other two colours are blends of the ends); the alpha as it is. Forged
-/// Alliance's blocks stay as they were made, and the ends keep their order.
-pub fn brightened(texture: &[u8], gain: u32) -> Vec<u8> {
+/// How a paint is finished, by the shader its unit is drawn with: the Seraphim's player's colour a
+/// play of light over black chrome (`Seraphim`), the CZAR's hull run through by lights
+/// (`AeonCZAR`), every other's paint.
+pub fn finish(shader: &str) -> Finish {
+    match shader.to_ascii_lowercase().as_str() {
+        "seraphim" => Finish::Lustre,
+        "aeonczar" => Finish::Energy,
+        _ => Finish::Paint,
+    }
+}
+
+/// A paint texture (a DDS of BC3 levels, as [`texture`] makes them) brightened by `gain` 256ths
+/// (red's, green's and blue's): each block's two colour ends multiplied, short of white, which
+/// brightens every texel the block gives as much (its other two colours are blends of the ends);
+/// the alpha as it is. Forged Alliance's blocks stay as they were made, and the ends keep their
+/// order.
+pub fn brightened(texture: &[u8], gain: [u32; 3]) -> Vec<u8> {
     let mut out = texture.to_vec();
     let Ok(header) = dds::Header::parse(texture) else { return out };
-    if gain == 256 || header.format != dds::Format::Dxt5 {
+    if gain == [256; 3] || header.format != dds::Format::Dxt5 {
         return out;
     }
     for level in 0..header.levels {
@@ -87,20 +103,20 @@ pub fn brightened(texture: &[u8], gain: u32) -> Vec<u8> {
 /// white, and the block encoded again. (An end held at white would darken the blends towards the
 /// other end: most of all in a block of three colours held as four (`ta_formats::dds`), its moved
 /// end far past the colours it gives.)
-fn brighten_block(colour: &mut [u8], gain: u32) {
+fn brighten_block(colour: &mut [u8], [red, green, blue]: [u32; 3]) {
     let past_white = |c: u16| {
-        let over = |v: u16, most: u32| (v as u32 * gain + 128) >> 8 > most;
-        over(c >> 11, 31) || over((c >> 5) & 63, 63) || over(c & 31, 31)
+        let over = |v: u16, gain: u32, most: u32| (v as u32 * gain + 128) >> 8 > most;
+        over(c >> 11, red, 31) || over((c >> 5) & 63, green, 63) || over(c & 31, blue, 31)
     };
     if past_white(u16::from_le_bytes([colour[0], colour[1]])) || past_white(u16::from_le_bytes([colour[2], colour[3]])) {
-        let up = |v: u8| ((v as u32 * gain + 128) >> 8).min(255) as u8;
-        let bright = dds::decode_colour_block(colour, false).map(|[r, g, b, a]| [up(r), up(g), up(b), a]);
+        let up = |v: u8, gain: u32| ((v as u32 * gain + 128) >> 8).min(255) as u8;
+        let bright = dds::decode_colour_block(colour, false).map(|[r, g, b, a]| [up(r, red), up(g, green), up(b, blue), a]);
         colour.copy_from_slice(&dds::encode_colour_block(&bright));
         return;
     }
     let scale = |c: u16| -> u16 {
-        let up = |v: u16, most: u32| ((v as u32 * gain + 128) >> 8).min(most) as u16;
-        (up(c >> 11, 31) << 11) | (up((c >> 5) & 63, 63) << 5) | up(c & 31, 31)
+        let up = |v: u16, gain: u32, most: u32| ((v as u32 * gain + 128) >> 8).min(most) as u16;
+        (up(c >> 11, red, 31) << 11) | (up((c >> 5) & 63, green, 63) << 5) | up(c & 31, blue, 31)
     };
     let (c0, c1) = (u16::from_le_bytes([colour[0], colour[1]]), u16::from_le_bytes([colour[2], colour[3]]));
     let (mut n0, mut n1) = (scale(c0), scale(c1));
@@ -116,17 +132,11 @@ fn brighten_block(colour: &mut [u8], gain: u32) {
     colour[4..].copy_from_slice(&bits.to_le_bytes());
 }
 
-/// How much the Seraphim's player's colour glows, in 255ths of the specular map's blue (their
-/// lights): Forged Alliance draws them (`UnitFalloff`) with a ramp of colour added over their paint
-/// as light where their colour map's alpha says, which the converter makes the player's colour
-/// ([`team_from_alpha`]); laid on as paint alone, their markings were flat yellow or green paint
-/// on the chrome.
-pub const SERAPHIM_GLOW: u32 = 64;
-
 /// A paint texture of BC3 levels (as [`texture`] makes them) as BC1 (DXT1), the same colours in
 /// half the bytes: each block's colour half, its alpha left out (a colour map's alpha is not
-/// drawn: the Seraphim's, their player's colour, is moved into their specular map's first,
-/// [`team_from_alpha`]). BC1 reads a block whose first end is not the greater with three colours
+/// drawn, but where its finish is [`Finish::Energy`]; the Seraphim's, their player's colour, is
+/// moved into their specular map's first, [`team_from_alpha`]). BC1 reads a block whose first end
+/// is not the greater with three colours
 /// and a see-through black, where BC3 reads four: such a block's ends are swapped and each index
 /// turned to the same colour, or, both ends the same colour, every texel given the first.
 pub fn opaque(texture: &[u8]) -> Vec<u8> {
@@ -154,11 +164,10 @@ pub fn opaque(texture: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A specular map with the player's colour where an albedo's alpha says (both the paint's):
-/// how the Seraphim's are painted (their specular maps' alpha empty), as the others' are, glowing
-/// as far as `glow` 255ths of it says (their lights, the blue, at least that much of the alpha).
+/// A specular map with the player's colour where an albedo's alpha says (both the paint's): how
+/// the Seraphim's are marked (their specular maps' alpha empty), as the others' are.
 /// (The albedo taken at the specular map's size where the two differ.)
-pub fn team_from_alpha(specular: &[u8], albedo: &[u8], glow: u32) -> Result<Vec<u8>> {
+pub fn team_from_alpha(specular: &[u8], albedo: &[u8]) -> Result<Vec<u8>> {
     let mut spec = dds::decode(specular, 0)?;
     let colour = {
         let header = dds::Header::parse(albedo)?;
@@ -167,7 +176,6 @@ pub fn team_from_alpha(specular: &[u8], albedo: &[u8], glow: u32) -> Result<Vec<
     };
     for (s, c) in spec.rgba.iter_mut().zip(&colour.rgba) {
         s[3] = c[3];
-        s[2] = s[2].max(((c[3] as u32 * glow + 127) / 255) as u8);
     }
     let (w, h) = (spec.width, spec.height);
     let levels = dds::bc3_levels(spec);
@@ -280,9 +288,9 @@ mod tests {
             file.extend_from_slice(&[texel[2], texel[1], texel[0], texel[3]]);
         }
         let paint = texture(&file).unwrap();
-        let bright = brightened(&paint, 384);
+        let bright = brightened(&paint, [384; 3]);
         assert_eq!(bright.len(), paint.len());
-        assert_eq!(brightened(&paint, 256), paint, "no gain, no change");
+        assert_eq!(brightened(&paint, [256; 3]), paint, "no gain, no change");
         let (before, after) = (dds::decode(&paint, 0).unwrap(), dds::decode(&bright, 0).unwrap());
         for (b, a) in before.rgba.iter().zip(&after.rgba) {
             assert_eq!(a[3], b[3], "alpha untouched");
@@ -295,7 +303,21 @@ mod tests {
         let header = dds::Header::parse(&bright).unwrap();
         let last = header.levels - 1;
         assert_ne!(header.level_data(&bright, last), header.level_data(&paint, last));
-        assert_eq!((paint_gain("Unit"), paint_gain("INSECT"), paint_gain("Aeon"), paint_gain("Seraphim")), (371, 512, 256, 256));
+        assert_eq!((paint_gain("Unit"), paint_gain("INSECT"), paint_gain("Aeon"), paint_gain("Seraphim")), ([371; 3], [576, 512, 452], [256; 3], [256; 3]));
+    }
+
+    /// The Cybran's paint brightened more in red than in blue: grey becomes a warm grey.
+    #[test]
+    fn a_colour_map_is_warmed() {
+        let warm = brightened(&plain([60, 60, 60, 255]), paint_gain("Insect"));
+        let [r, g, b] = mean(&warm);
+        assert!(r.abs_diff(135) <= 9 && g.abs_diff(120) <= 5 && b.abs_diff(106) <= 9 && r > g && g > b, "{r} {g} {b}");
+    }
+
+    /// How each faction's paint is finished, whatever the shader's name's case.
+    #[test]
+    fn a_shader_says_its_finish() {
+        assert_eq!(["Seraphim", "AEONCZAR", "Aeon", "Unit", "Insect", ""].map(finish), [Finish::Lustre, Finish::Energy, Finish::Paint, Finish::Paint, Finish::Paint, Finish::Paint]);
     }
 
     /// A block whose ends brightening would turn round (both reds run past white, the second's
@@ -311,7 +333,7 @@ mod tests {
         block[2..4].copy_from_slice(&c1.to_le_bytes());
         block[4..].copy_from_slice(&0b11_10_01_00u32.to_le_bytes());
         let mut bright = block;
-        brighten_block(&mut bright, 512);
+        brighten_block(&mut bright, [512; 3]);
         let (n0, n1) = (u16::from_le_bytes([bright[0], bright[1]]), u16::from_le_bytes([bright[2], bright[3]]));
         assert!(n0 > n1, "{n0:#x} {n1:#x}");
         let (before, after) = (dds::decode_colour_block(&block, false), dds::decode_colour_block(&bright, false));
@@ -339,7 +361,7 @@ mod tests {
         let before = dds::decode_colour_block(&block, false);
         assert_eq!([before[0][0], before[1][0], before[2][0]], [99, 165, 231]);
         let mut bright = block;
-        brighten_block(&mut bright, 512);
+        brighten_block(&mut bright, [512; 3]);
         let after = dds::decode_colour_block(&bright, false);
         for (b, a) in before.iter().zip(&after) {
             for k in 0..3 {
@@ -352,26 +374,23 @@ mod tests {
         block[..2].copy_from_slice(&c0.to_le_bytes());
         block[2..4].copy_from_slice(&c1.to_le_bytes());
         let mut bright = block;
-        brighten_block(&mut bright, 512);
+        brighten_block(&mut bright, [512; 3]);
         let up = |c: u16| (((c >> 11) * 2) << 11) | ((((c >> 5) & 63) * 2) << 5) | ((c & 31) * 2);
         assert_eq!((u16::from_le_bytes([bright[0], bright[1]]), u16::from_le_bytes([bright[2], bright[3]])), (up(c0), up(c1)));
         assert_eq!(bright[4..], block[4..]);
     }
 
-    /// The Seraphim's team colour, from the albedo's alpha into the specular map's, glowing as far
-    /// as asked, whatever the albedo's size.
+    /// The Seraphim's team colour, from the albedo's alpha into the specular map's, whatever the
+    /// albedo's size.
     #[test]
     fn a_specular_map_takes_its_team_colour_from_the_albedo() {
         let (specular, albedo) = (plain([10, 200, 30, 0]), plain([90, 90, 90, 255]));
-        let both = team_from_alpha(&specular, &albedo, 0).unwrap();
+        let both = team_from_alpha(&specular, &albedo).unwrap();
         let texel = dds::decode(&both, 0).unwrap().rgba[100];
         assert_eq!(texel[3], 255);
         assert!(texel[1].abs_diff(200) <= 4 && texel[2].abs_diff(30) <= 4, "{texel:?}");
         assert_eq!(dds::Header::parse(&both).unwrap().levels, 10);
-        // (Glowing: its blue at least the glow's share of its alpha; none where there is none.)
-        let glowing = dds::decode(&team_from_alpha(&specular, &albedo, SERAPHIM_GLOW).unwrap(), 0).unwrap().rgba[100];
-        assert!(glowing[2].abs_diff(SERAPHIM_GLOW as u8) <= 4 && glowing[1].abs_diff(200) <= 4, "{glowing:?}");
-        let unmarked = dds::decode(&team_from_alpha(&specular, &plain([90, 90, 90, 0]), SERAPHIM_GLOW).unwrap(), 0).unwrap().rgba[100];
+        let unmarked = dds::decode(&team_from_alpha(&specular, &plain([90, 90, 90, 0])).unwrap(), 0).unwrap().rgba[100];
         assert!(unmarked[2].abs_diff(30) <= 4 && unmarked[3] == 0, "{unmarked:?}");
         // A colour map of 1024 (its alpha a 0 and a 255 half) over a specular map of 512.
         let mut big = dds::header(1024, 1024, 1, None);
@@ -380,7 +399,7 @@ mod tests {
                 big.extend_from_slice(&[90, 90, 90, if x < 512 { 0 } else { 255 }]);
             }
         }
-        let both = team_from_alpha(&specular, &texture(&big).unwrap(), 0).unwrap();
+        let both = team_from_alpha(&specular, &texture(&big).unwrap()).unwrap();
         let spec = dds::decode(&both, 0).unwrap();
         assert_eq!((spec.width, spec.height), (512, 512));
         assert_eq!((spec.rgba[100][3], spec.rgba[400][3]), (0, 255), "the left half none, the right all");

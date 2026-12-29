@@ -51,6 +51,21 @@ pub(super) struct Plan {
     pub upright: f32,
 }
 
+/// The most players there are to a battle: rows in the table.
+const MOST: f32 = 10.0;
+
+/// Where the page has words straight on the menus' wall in `window`, however many play: its name and the headings over the
+/// table; the battlefield's name, wherever a longer table or a shorter one leaves it; the rules' heading.
+pub fn on_the_wall(window: Rect) -> Vec<Rect> {
+    let (few, many) = (Plan::of(window, 1.0), Plan::of(window, MOST));
+    let letters = by(few.weight, 15.0, 21.0);
+    vec![
+        Rect::from_min_max(few.title.min - vec2(4.0, 4.0), pos2(few.title.max.x, few.table.path.min.y)),
+        Rect::from_min_max(pos2(few.named.x, few.named.y - letters), pos2(few.table.path.max.x, many.named.y + 6.0)),
+        Rect::from_min_max(pos2(few.rules[0].min.x, few.ruled - letters), pos2(few.rules[0].max.x, few.rules[0].min.y)),
+    ]
+}
+
 impl Plan {
     /// The page in `window` with `rows` rows in its table (between two whole numbers while one is coming in or going).
     pub fn of(window: Rect, rows: f32) -> Plan {
@@ -184,6 +199,24 @@ mod tests {
             }
             assert!(!plan.sign.intersects(plan.rules[0]) || plan.sign.max.x <= plan.rules[0].min.x + 1.0, "the sign at {:?} is clear of the plates in {window:?}", plan.sign);
         }
+    }
+
+    /// The menus' wall has no seam through the page's words, however many play.
+    #[test]
+    fn the_wall_is_whole_behind_its_words() {
+        let ctx = egui::Context::default();
+        ta_ui::title::set_pages(&ctx, on_the_wall);
+        let mut through = 0;
+        for (window, rows, plan) in plans() {
+            let stands = ta_ui::title::stands(&ctx, window);
+            let words = parts(&plan).into_iter().filter(|(name, _)| ["the title", "the headings", "the battlefield's name"].contains(&name.as_str())).map(|(_, rect)| rect);
+            let ruled = Rect::from_min_max(pos2(plan.rules[0].min.x, plan.ruled - 11.0), pos2(plan.rules[0].max.x, plan.ruled));
+            for words in words.chain([ruled]) {
+                assert!(!stands.ends_across(window, words), "a seam through {words:?} in {window:?} with {rows} rows");
+                through += usize::from(ta_ui::hall::Stands::default().ends_across(window, words));
+            }
+        }
+        assert!(through > 20, "and one that knows nothing of them has: {through}");
     }
 
     /// Nothing is too small to read or to press: rows, plates, buttons, the battlefield.

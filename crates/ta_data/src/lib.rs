@@ -87,7 +87,13 @@ pub struct MoveClass {
     pub max_water_depth: f64,
     pub min_water_depth: f64,
     pub max_slope: f64,
+    /// The steepest sea bed it crosses (as on land when the class says nothing).
     pub max_water_slope: f64,
+}
+
+impl MoveClass {
+    /// The `MinWaterDepth` of a class that gives none: it needs no water.
+    pub const ANY_DEPTH: f64 = -10000.0;
 }
 
 /// A playable side from `gamedata/sidedata.tdf`.
@@ -307,14 +313,15 @@ impl GameData {
         if let Some(doc) = read_tdf(vfs, "gamedata/moveinfo.tdf") {
             for s in &doc.sections {
                 let Some(name) = s.get("Name") else { continue };
+                let max_slope = s.get_f64_or("MaxSlope", 255.0);
                 let mc = MoveClass {
                     name: name.trim().to_ascii_uppercase(),
                     footprint_x: footprint_side(s, "FootprintX"),
                     footprint_z: footprint_side(s, "FootprintZ"),
                     max_water_depth: s.get_f64_or("MaxWaterDepth", 10000.0),
-                    min_water_depth: s.get_f64_or("MinWaterDepth", -10000.0),
-                    max_slope: s.get_f64_or("MaxSlope", 255.0),
-                    max_water_slope: s.get_f64_or("MaxWaterSlope", 255.0),
+                    min_water_depth: s.get_f64_or("MinWaterDepth", MoveClass::ANY_DEPTH),
+                    max_slope,
+                    max_water_slope: s.get_f64_or("MaxWaterSlope", max_slope),
                 };
                 move_index.insert(mc.name.clone(), move_classes.len());
                 move_classes.push(mc);

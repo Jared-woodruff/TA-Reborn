@@ -135,12 +135,12 @@ impl Cockpit {
             Locomotion::Static => Cockpit::Emplacement,
             Locomotion::Air if t.is_plane() => Cockpit::Canopy,
             Locomotion::Air => Cockpit::Gunship,
-            Locomotion::Naval if t.def.water_line > 0.0 => Cockpit::Periscope,
-            Locomotion::Naval => Cockpit::Bridge,
+            Locomotion::Naval if t.waterline.is_zero() => Cockpit::Bridge,
+            Locomotion::Naval => Cockpit::Periscope,
             Locomotion::Hover => Cockpit::Hover,
             Locomotion::Ground if t.def.is_commander => Cockpit::Commander,
-            Locomotion::Ground if t.def.upright && t.max_health >= Fx::from_int(TITAN_HEALTH) => Cockpit::Titan,
-            Locomotion::Ground if t.def.upright => Cockpit::Walker,
+            Locomotion::Ground if t.stands_upright && t.max_health >= Fx::from_int(TITAN_HEALTH) => Cockpit::Titan,
+            Locomotion::Ground if t.stands_upright => Cockpit::Walker,
             Locomotion::Ground => Cockpit::Vehicle,
         }
     }
@@ -770,6 +770,14 @@ impl Perspective {
         self.leaving = true;
         self.dive = Some(Dive::Out);
         self.release_control(game);
+    }
+
+    /// Looks that way on the compass (degrees: 0 north, 90 east), however the unit faces: a staged ride's look. (An aircraft's
+    /// view goes with its nose.)
+    pub fn face(&mut self, degrees: f32) {
+        if !self.cockpit.flies() {
+            self.look_yaw = (180.0 - degrees).to_radians();
+        }
     }
 
     /// The camera the map view goes back to: as it was, over where the unit is now.

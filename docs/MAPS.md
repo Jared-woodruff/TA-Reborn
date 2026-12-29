@@ -12,19 +12,18 @@ target/release/ta-tools mapgen <id>|all assets/reborn --preview scratch/maps
 cargo test --release -p ta_tools mapgen
 ```
 
-`all` takes about ten minutes. The previews: `_art.png` (the map's art, a pixel for every 4 or
-8), `_art_detail.png` (a stretch at full size, `MAPGEN_DETAIL=x,y` for where) beside
-`_painted_detail.png` (the same stretch as painted, before the tiles were shared), and
+`all` takes about five minutes. The previews: `_art.png` (the map's art, a pixel for every 4 or
+8), `_art_detail.png` (a stretch at full size, `MAPGEN_DETAIL=x,y` for where) and
 `_layout.png` (heights, features, tracks and starts, the water in the bands that matter to what
 crosses it: up to 12 deep a tank wades, to 15 a light ship sails, from 15 battleships, from
 30 a shipyard stands). Submarines need 20–25 units of depth, depending on their draft.
 
 The tests hold the committed maps to their recipes: `the_built_in_maps_are_the_generators`
-makes every map's land again (the heights and the OTA, about ten seconds for all of them) and
-fails on any map the generator no longer makes as committed. After changing the generator,
-make the maps it names again (`mapgen <id>`) and commit them with the change. It runs where the
-maps are made, on Windows x64 with the install (another maths library may round a cell
-differently).
+makes every map's land again (the heights, the features and the OTA, half a minute for all of
+them; not the art) and fails on any map the generator no longer makes as committed. After changing the
+generator, make the maps it names again (`mapgen <id>`) and commit them with the change. It runs where
+the maps are made, on Windows x64 with the install (another maths library may round a cell
+differently). `TA_REBORN_ASSETS=<folder>` holds maps made into a scratch folder to all of them.
 
 ## The maps
 
@@ -48,8 +47,8 @@ differently).
 | Obsidian Wastes | 28 x 28 | 8 | Lava | A continent of basalt in a sea of fire, spires and young flows |
 | Foundry Deck | 12 x 12 | 2 | Metal | Decks of plating over coolant channels, ramps and bunkers |
 | Reactor Grid | 20 x 20 | 6 | Metal | Armoured blocks on two levels of plating, cut by coolant canals |
-| Hammerfall Works | 28 x 28 | 8 | Metal | Decks stacked four high over canals, towers and pipework |
-| Rift Belt | 12 x 12 | 2 | Asteroid Belt | Two rocks adrift in the void, gantries between them, outcrops |
+| Hammerfall Works | 28 x 28 | 8 | Metal | Decks stacked three high over canals, towers and pipework |
+| Rift Belt | 12 x 12 | 2 | Asteroid Belt | Two great rocks adrift in the void, a ring of gantries over smaller ones between them |
 | Lagrange Station | 20 x 20 | 6 | Asteroid Belt | Six rocks round a station rock, gantries spoked out to them |
 | Starfall Expanse | 28 x 28 | 8 | Asteroid Belt | A field of rocks adrift, a web of gantries between them |
 | Frostfall Hollow | 16 x 16 | 2 | Ice | Christmas: a snowbound valley, a frozen river and pond, two villages round their great firs |
@@ -60,12 +59,10 @@ differently).
 | United States | 32 x 18 | 8 | Earth | Sea to sea: the Rockies and the Sierra, the south-west's deserts, the Great Plains, the Great Lakes, the eastern forests |
 | The World | 40 x 20 | 10 | Earth | The world from the Arctic's ice to the Southern Ocean, a base on every inhabited continent |
 
-The first three are made as they were first made (the `Classic` painter, no symmetry, no
-tracks): their land and art come out byte for byte the same (the menu's film, the benchmark and
-the trailers are staged on them), their features as the maps' QA left them (the same deposit kinds
-by every base, none where no extractor fits, the trees kept off the ground a geothermal plant
-stands on round each vent); the rest are made with what follows, the last three from rasters of
-real places ([Real places](#real-places)).
+All are made with what follows, the last three from rasters of real places
+([Real places](#real-places)); the first three have no symmetry and no tracks. The menu's film, the
+credits, the benchmark and the launcher's pictures are staged on some of them: `filmed.rs` names
+the places where, which the weathering (step 6) leaves as they were laid out.
 
 ## How a map is made
 
@@ -74,15 +71,24 @@ real places ([Real places](#real-places)).
    map: islands where they are wanted, a lagoon) and rings (a caldera's rim, an atoll); hills,
    ripples and ridged peaks; dunes on the lowest tier; a river with lakes and fords, or a dry
    river bed, or an ocean; shoals (a sand bar a tank wades) and bridges (rock over a river of
-   fire); pools in the hollows. Metal worlds are built instead (`decks.rs`): a grid of blocks,
-   each a deck at one of a few levels (a smooth noise ranked into them, through the symmetry),
-   canals of coolant where a ridged noise runs, vertical walls between decks and straight ramps
-   across some of the borders a level apart, armoured bunkers on the decks; their starts are not
-   levelled (the decks are). Worlds in space (`space`): the land below the ocean's share is void
-   (TA's void cells, `0xFFFC`: impassable to all but aircraft), craters pocked into the rocks,
-   their rims falling away to it; gantries laid across it (a profile from the rock at one end to
-   the rock at the other, eased as the ramps are, the roads over the rock to them graded in and
-   kept clear), and more where a rock is cut off from the first start's. Winter worlds
+   fire); pools in the hollows. Ground by a shore never lies at the water's own level (`whole`,
+   `stored`): the game draws the water's edge where the ground crosses it, and level ground lying
+   right at it drew that edge along the sides of its cells. Metal worlds are built instead
+   (`decks.rs`): a grid of blocks, each a deck at one of a few levels 64 apart (a smooth noise ranked
+   into them, through the symmetry), their corners cut off, canals of coolant where a ridged noise
+   runs, steep walls between decks and straight ramps across some of the borders a level apart, and
+   on the decks bunkers, silos, domes, stepped towers and wells of coolant; all of it keeps to
+   panels of 8 x 8 cells (4 x 4 tiles), so that what one stretch of wall shows does for every other
+   like it; their starts are not levelled (the decks are). Worlds in space (`space`): the land
+   below the ocean's share is void (TA's void cells, `0xFFFC`: impassable to all but aircraft), on
+   Starfall Expanse broken up further by winding clefts (`shatter`), what is too thin to stand on
+   left out (`rocks`: necks under some 8 cells across), craters pocked into the rocks, their rims
+   falling away to the void; each base on a platform. Gantries (`gantries.rs`) cross it: level decks
+   10 cells wide that run straight, along the map's axes or aslant at 45 degrees (the game draws
+   a cell as two triangles, so only such an edge is straight; any other runs in steps), each the
+   best of all the straight ways between two rocks on which both have room for its whole width,
+   the roads over the rock to them graded in and kept clear; and more where a rock is cut off from the
+   first start's. Winter worlds
    (`frozen`): the water frozen once the starts and ramps are laid round it, level ice where it
    was, a unit above its height (`Land::ice`; the map then has no sea, and every unit crosses the
    ice). Real places are grown from rasters of their land, relief and biomes (`geo.rs`, below);
@@ -133,12 +139,15 @@ real places ([Real places](#real-places)).
    with harbours to it: from each base's yard each submarine reaches at least half of the water
    it sails in the sea that yard's battleships sail.
 4. **Tracks** (`tracks.rs`): the cheapest ways (slope, water, forest, a wander) from each base to
-   the middle, to its neighbour and to the nearest ford, later tracks joining the first, smoothed;
-   painted, and kept clear of features so they are passages through the woods.
+   the middle, to its neighbour and to the nearest ford, found in 16 directions and eased into long
+   bends, never onto ground a tank cannot cross; a later track runs along those there are and forks
+   from them, so no two lie side by side; on a symmetric map each runs on into its twin. Painted,
+   and kept clear of features so they are passages through the woods.
 5. **What stands on the land** (`place.rs`): metal by every base (six on the new maps, turned
    out of a track's way, the same kinds by every base: deposits hold 56 to 223 a cell; on a
-   symmetric map each base's turned round into its twin's) and in fields, every deposit where an
-   extractor fits over it (dry, no steeper than 8, as the game's 10 with a little to spare); vents,
+   symmetric map each base's turned round into its twin's) and in fields (in space, by the area of
+   each rock), every deposit where an extractor fits over it (dry, no steeper than 8, as the game's
+   10 with a little to spare); vents,
    the ground a geothermal plant stands on (4 x 4) kept clear round each, level and dry on the new
    maps; forests with glades and a clearing round each base, rocks on the broken ground,
    landmarks, ruins, palm groves round oases; in the sea, reefs of coral and anemones (passable)
@@ -150,59 +159,115 @@ real places ([Real places](#real-places)).
    cottages with gaps for the lanes to the road, lanterns round the square and along the roads
    near it, snowmen, presents, ice sculptures, a sleigh, fireworks and strings of lanterns for
    the New Year, decorated firs where the forest opens round it. A middle village's centrepiece
-   stands on the line between the halves, its own twin.
-6. **The art** (`paint.rs`, `paint/`): painted in TA's oblique view, by one of the painters:
-   `wild` (temperate and tropical land, coral reefs in the shallows), `desert`, `volcanic`
-   (basalt jointed in polygons, ash, cinder, young flows, scorched and glowing shores, sulphur
-   round the vents; the melt painted bright at the shore and deep red out, as the game reads
-   lava, which draws its own crust over it), `metal` (a patchwork of plates of 128, 64 and 32
-   pixels on a grid 16 pixels off the tiles', so their seams never draw the tile grid: plain,
-   tread, grates, hatches, vents, conduits, lamps; each deck its own steel; hazard stripes on
-   the lips, tread on the ramps, grime and rust, armoured bunkers, ribbed walls, landing pads
-   at the bases), `space` (grey regolith in regions, pitted, strewn with stones, the craters'
-   bowls in shade and rims bright, boulders, dark rock faces at the rims, the roads packed dark,
-   plating on the gantries and round each base, the void painted as the stars for the classic
-   view and the minimap), `snow` (snow rippled across the wind in powder and crust of the one
-   colour, glints, blue in its shade bands, rock breaking through on the steep slopes with snow on
-   its ledges, needles fallen in the woods, the ice pale and swept dark in broad stretches,
-   cracked, snow streaked over it and heaped at its shore, roads of packed snow with ruts of
-   slush, the villages' squares cobbled, bare ground round the vents), `earth` (a real place's
-   grounds, each by the painter of its biome, below), and the first maps' `Classic`.
-7. **Tiles** (`tiles.rs`): the art cut into 32-pixel tiles, alike ones shared to fit the budget,
-   each place then picking the shared tile that meets its neighbours as the painting does, the
-   tiles' edges settled, dithered into TA's palette.
+   stands on the line between the halves, its own twin. Last, ways through the woods
+   (`open_ways`): where the ground alone joins a base, a deposit or a vent to the others and a tank
+   cannot get there round what stands on it, the trees and small stones on the way that costs the
+   fewest of them go, and their twins (Greenmantle's forests give up 792 of them: on the map as first
+   made 37 of its 202 deposits could not be reached).
+6. **The land weathered** (`weather.rs`): what the steps above lay out has cliffs as wide
+   everywhere as they are anywhere, their lips and the shores as smooth as the noise they follow.
+   Rock and water break them up: the lines of the cliffs jagged, buttresses and gullies, notches
+   in the rims, crests, scree at their feet; coves and points along the shores, rocks standing off
+   them; and in the open what its world has there (`Weather`, by recipe): rounded hills, tors,
+   crags and buttes, pools, craters, a lava world's pits of fire and fissures (dug in level ground
+   only) and its heaps of lava. The heaps are *pieces of land* (`pieces.rs`), as TA's artists laid out
+   theirs: made once and set down over and over, some turned round, so that they lie on the tiles'
+   edges and their picture costs its tiles once. Where a map's only waters are pools (an oasis, a
+   tarn) each has banks of its own, low and uneven (`banks`), and no cliff is broken up beside it: a
+   shore wanders further than a pool is wide. A puddle of a few cells is filled. What stands on
+   the land keeps its ground dry until the map is painted; then the sea has what it took of the shores
+   (`Laid::to_the_sea`): the ground of the trees and stones it came round, which go with it, and
+   grains of land of a cell or a few. (Before the painting that would change tiles all over the map.)
+   What a battle needs
+   stays as it was laid out
+   (`free`): the bases, the deposits and vents, the tracks and the ways a tank drives between the
+   bases, the harbours, the fords, the villages, the places filmed. Then it is checked: whatever a
+   tank could drive to round what stands there it still can (`cut_off`), else the land is weathered
+   again with the way there kept as well, up to seven times.
+7. **The art** (`art.rs`, `art/`), painted as TA's artists made theirs: the land rendered in full
+   detail under one sun, seen from TA's camera, below.
+8. **Tiles** (`art/share.rs`): the art cut into 32-pixel tiles, below.
 
-## Painting for shared tiles
+## The art
 
-A map's art is many times its tile budget (24,000 tiles over 1024 x 1024 cells, the same detail
-per area on every map, 4,000 at the least), so most tiles are shared by many places. What
-survives the sharing:
+Measured on TA's own maps, and what the painter keeps to:
 
-- **The fine texture repeats.** Ripples, tufts, stones, grain are laid in the art's own rows and
-  repeat every 256 pixels (`noise::PERIOD`, `tvalue`, `tworley`, `twave`...): a stretch of one
-  ground is then made of 64 tiles that meet seamlessly whichever way they are laid, as TA's own
-  ground tiles are. Plain tiles share only with tiles of their own phase in the repeat (the
-  `phase` of `tiles::Desc`), so their grain carries on across their edges; tiles with more to
-  them (an edge, a crest, a track) share with any alike tile.
-- **Grounds are distinct, not gradients.** Meadow, straw, heath, sand regions: each its own
-  colour through, their edges short and wandering. A gradient across many tiles is cut into
-  squares by the sharing.
-- **Shading in bands** (`Ground::shade_bands`): lit, level and shaded, with short edges between;
-  the game lights the relief itself.
-- **Lines kept whole**: tiles of rock in strata and tiles a track crosses keep a tile of their
-  own, up to a share of the budget (`Recipe::whole_rock`).
+- **Plain ground is one fine, even grain** (`Cover`), each pixel one of a few colours, hardly
+  related to the next (a spread of 2 to 25 % by the ground); no patches, no gradients, no noise of
+  its own at a larger size. All that is rich is in the landforms.
+- **The hills are a surface, not a colour** (`art/relief.rs`). A map's heights lie 16 pixels apart;
+  between them the painter raises what they cannot hold: crags split into blocks, faces fluted by
+  the water running down them, ledges, rubble, a lava world's crust of pillows and wrinkles. Rock
+  shows wherever that surface is steep, in the beds of its kind (`Rock`: a desert's mesas in many
+  colours), and what grows or lies holds on the ledges. How steep, how blocky, how round: `Build`,
+  one for each world.
+- **One sun**, where TA's paintings have theirs: in the west, a little south, 45 degrees up
+  (`relief::SUN`); level ground is the brightest, the slopes facing east the darkest. (The game
+  adds only about a third of its own sun's shading over the painting: the light on the slopes must
+  be in it. A noise on a grid along the map's axes, lit from the west, stands in upright ribs: such
+  grids are turned, `noise::turned`.)
+- **Few kinds of ground, each its own colour through**: a world has up to 17 (`World::covers`), each
+  with a weight at every cell (`Lay`); where two meet, each pixel takes the one or the other, more
+  and more of the stronger: a ragged, speckled edge.
+- **The water** by its depth (`Water`), torn at the shore, flecked and dashed; a sea of molten rock
+  bright at the shore and deep red out, as the game reads lava, which draws its own crust over it.
 
-`tiles::blockiness` measures how much the tiles step at their edges against inside them; a test
-holds every committed map to 1.33 (TA's own measure 0.92 to 1.12). A duel with much shallow
-water (Twin Reefs) gets a budget of its own, 5,000; the winter maps half as much again as their
-size's (`winter_budget`): snow is smooth, and a tile shared where another belonged shows on it.
-On snow, too, every edge between two colours costs a tile at every step: the woods' floor is the
-open snow's colour (their needles and the trees' shadows say where they are), and the crust the
-powder's.
+The painters: `wild` (temperate and tropical land), `desert`, `lava` (basalt, ash, cinder, young
+flows, scorched shores, sulphur round the vents), `snow` (dented and drifted, blue in its shade, near-black
+rock, ice; `square.rs` lays the villages' squares in rings of stone), `space` (dust, craters, crags, the void full of stars for
+the classic view and the minimap), `earth` (a real place's grounds, below). What is built in space is
+`art/works.rs`: the gantries' decks between kerbs with lamps along them, their trusses, and the
+platforms. **Metal worlds** (`art/hull.rs`) are one dense hull of our own design, as TA painted its
+own: the decks laid with panels (`hull/parts.rs`: plating, ducts and trenches that run on across a
+deck, fans, hatches, tanks, vents, gratings, engines, signs, lifts, pads), each drawn as a surface
+with heights and lit by one sun, there from the north-west (`hull/sheet.rs`). Its lamps are painted
+in seven of the palette's colours that nothing else uses (`hull::LAMPS`), which the game's plating
+takes for lamps and leaves alight (`terrain_plating.rs`).
+
+In the game's perspective camera steep ground wears the renderer's own rock faces, tinted by the
+painting; what is painted on the crags shows in the classic camera, and on slopes under about one
+in two.
+
+## Tiles
+
+A map shows 36,864 (384 x 384 cells) to 262,144 places and may hold 32,000 tiles
+(`MOST_TILES`; the game's atlas is 128 tiles across, and a card with textures of 8192 pixels holds
+32,768). TA's own maps have 2,400 to 8,600, whatever their size. What a tile shows decides whether
+it is one of many places' or a place's own:
+
+- **Plain ground is shared.** What a shared tile shows is told by its four corners alone, each a
+  `Code`: the kind of ground, how broken it is, its light (one of four steps), the water's depth. It
+  is drawn between them and broken up by noises that are the same along the edges of every tile, so
+  any two that share a side's corners meet there without a seam, wherever they lie; the borders
+  between kinds are bent along the sides by what the sides' corners say (`bent`), so that none runs
+  as straight as the tiles do. Where a tile lies beside its like, its corners have one of two
+  patterns, laid out aslant (`pattern`): eight tiles, none again within some three of them.
+- **What no other tile can show always has its own**: the water's edge, the edge of a lake of ice, a
+  rock's in space, a village's square, a track. It is judged by the ground seen there, its relief
+  too, every four pixels. Beside a shared tile of water its own water is as deep as along that side.
+- **Of the crags so many as the recipe says** (`Recipe::crags`; by default by the map's size, 1,500
+  on 384 x 384 cells to 4,000 on 1024 x 1024), the richest first and each whole or not at all: one
+  whose own tiles ended half way up it showed the edge. The rest show the rubble they share.
+
+Tiles of a place's own turn, towards a shared neighbour, into what the corners between them say. `tiles::blockiness`
+measures how much the tiles step at their edges against inside them; a test holds every
+committed map to 1.33 (TA's own measure 0.92 to 1.12), and others in `share.rs` that shared tiles meet along
+every side and that no tile of plain ground comes again close by. The colours are dithered into
+TA's palette, but for the lamps.
 
 A change to the generator must leave the committed maps as they are, or remake them in the same
 change: gate new behaviour behind a recipe's settings, and check with `mapgen` into a scratch
-folder that the committed maps come out byte for byte.
+folder that the committed maps come out byte for byte. (Remaking them all adds some 230 MB to the
+repository for good, as git packs them: once, for a change that shows. A change after the painting,
+of heights and features alone, costs it a few kilobytes: the tiles are packed once. Before it, a few
+cells of land have a tenth to a third of a map's places take another tile.) New land wants battles
+between computer players on the old maps and on the new (`ta-tools soak --map <name>`,
+`TA_REBORN_ASSETS=<folder>`), and a look at what is staged there. The roads, the fords and the woods
+lie elsewhere, and a scene staged by the old ones plays on with its camera in a tree: after the
+*last* change of a map run the tests that play every scene without its pictures and look at what its
+camera sees (`every_staged_scene_shows_its_battle` and `the_launchers_pictures_show_their_battles`
+in `apps/ta_game/src/stage/shown_tests.rs`; `what_the_scenes_show` beside them reports on each), and
+look at those they name.
 
 ## Real places
 
@@ -235,16 +300,14 @@ the nearest level ground well in from the water, and on Australia and the USA ev
 made drivable as on the other maps; the world's continents are for fleets and the air. The
 places are as they are, not symmetric.
 
-They are painted by the `earth` painter (`paint/earth.rs`): each place by the painter of its
-biome, forest by the wild painter's woods (temperate, tropical or the north's dark conifers by
-how warm it is), grassland by its prairie or savanna, desert by the desert painter's (hot or
-cold, without the green an oasis has round its water, `Desert::oases`: the deserts run down to
-the sea as they are), the polar lands by its tundra or the winter painter's ice. The two strongest biomes meet
-over a short, wandering edge, as the grounds do on every map. Snow lies on the peaks above the
+They are painted by the `earth` painter (`art/earth.rs`): each part of the land wears the ground
+of its biome, by how warm it is: forest temperate, tropical or the north's dark conifers',
+grassland prairie or savanna, desert hot or cold and its rock in red beds, the polar lands tundra
+or snow. The biomes are read at a point that wanders, and between woods and prairie lies a belt of
+meadow, so that no border runs along the rasters' own. Snow lies on the peaks above the
 recipe's snow line (lower where it is cold), salt crusts the dry lakes, the shallows are
 turquoise in the tropics (the deep is one blue everywhere: two would meet in a line across the
-sea). Their woods' floors are crisp (`Wild::crisp`: a short edge, no fringe of rank
-grass round them), which the tiles share better. The forests grow where the biomes have them
+sea). The forests grow where the biomes have them
 (`geo::forest_share`), and what is placed from the kit's (temperate) lists is given its biome's
 own of the same footprint (`place::dress`, `EarthKit`): tropical trees in the tropics, the
 north's conifers in the cold, palms in the desert, the desert's and the cold's rocks, metal and
@@ -270,7 +333,7 @@ the south; what lies about the middle is taken with its twin):
 - **The land**: a coastal plain with knolls, a step up to the uplands and another to the
   highlands and their ridged peaks, each a cliff or a long ramp (as the grown maps' steps are),
   wandering far either way so that some face south, where TA's view sees them.
-- **The sea** in depths that read (the art paints it in bands, `Wild::bands`: the shelf's
+- **The sea** in depths that read (the art paints it by its depth: the shelf's
   turquoise, the deep's blue, the abyss's navy): a shelf off each coast, wide in the bays and
   narrow off the headlands, sandbanks and gullies over it; its slope down to the abyss (64 deep);
   islands with reef flats of their own, the great one in the middle with its peak; seamounts
@@ -297,11 +360,11 @@ the south; what lies about the middle is taken with its twin):
 
 The size is the generator's and the game's to choose within: the renderer draws ground of up to
 `max_texture_dimension_2d` cells a side (16384 asked for, some cards 8192) and holds the tile
-atlas in rows of 128 tiles under the same limit, the generator keeps every map to 24,000 tiles,
+atlas in rows of 128 tiles under the same limit, the generator keeps every map to 32,000 tiles,
 and the largest maps before it were 32 x 32 (1024 x 1024 cells) and The World (1280 x 640).
 48 x 20 (1536 x 640 cells, 983,040 of them, about a 32 x 32's) keeps to what is known to load
-and play (about 14 s here), with the most tiles a map may have, 24,000 (its coral shelves and
-its bank need more than land of its size: 22 MB), and is 1.6 times as long as TA's original and
+and play, its 19,146 tiles 24 MB (its shores need more than land of its size), and is 1.6 times as
+long as TA's original and
 4.8 times as wide from north to south: four bases a coast about 150 cells apart, an ocean about
 950 cells across.
 
@@ -344,7 +407,8 @@ editor does (MAP PROPERTIES: DRAWN AS, WEATHER, TIME OF DAY).
 on a land map a tank and a kbot drive from every base to every other round the features (on
 the two coasts', from every base to every other on its coast); each
 side can mine every deposit (on land or with its underwater extractor) and build a geothermal plant
-on every vent (the first maps keep one or two too steep, as first made); every base has its
+on every vent (the first three maps keep one or two too steep, as first made), and none that the
+ground joins to a base is walled in by a forest or by rocks; every base has its
 deposits, the same metal as every other (within 15%), a lab's room within 12 cells and a vehicle
 plant's on half the ground within 20; the tides the menus show can be put to use (the winter
 maps' water is frozen and the metal maps' coolant 18 deep, a tidal generator needs 20: their tides

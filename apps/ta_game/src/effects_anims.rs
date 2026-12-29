@@ -11,6 +11,9 @@
 //! at most `gaf::EXPLOSION_TEXELS` (half the largest atlas the card takes, if less), the largest
 //! drawn reduced, each as big as painted with fewer texels; then each frame is read again and
 //! reduced as its rows are read. A set that fits is drawn exactly as painted.
+//!
+//! Every battle loads them anew, so all of it is done on every core: a file's packed chunks
+//! side by side (`Vfs::read_opt_on_every_core`: a mod's come to over a gigabyte), and the frames.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -103,7 +106,7 @@ pub(super) fn load(vfs: &Vfs, atlas: &mut SpriteAtlas, palette: &Palette, sim: &
     let mut kept: HashMap<String, Vec<u8>> = HashMap::new();
     let mut kept_bytes = 0usize;
     for (file, list) in &files {
-        let Some(bytes) = vfs.read_opt(&path(file)) else { continue };
+        let Some(bytes) = vfs.read_opt_on_every_core(&path(file)) else { continue };
         match GafReader::open(&bytes) {
             Ok(reader) => {
                 for &i in list {
@@ -148,7 +151,7 @@ pub(super) fn load(vfs: &Vfs, atlas: &mut SpriteAtlas, palette: &Palette, sim: &
         if list.is_empty() {
             continue;
         }
-        let Some(bytes) = kept.remove(file).or_else(|| vfs.read_opt(&path(file))) else { continue };
+        let Some(bytes) = kept.remove(file).or_else(|| vfs.read_opt_on_every_core(&path(file))) else { continue };
         let Ok(reader) = GafReader::open(&bytes) else { continue };
         for i in list {
             let Some(entry) = reader.entry(&wanted[i].entry) else { continue };
@@ -185,7 +188,8 @@ fn path(file: &str) -> String {
 }
 
 /// An animation's frames put in the atlas, as painted (`scale` 1: exactly as TA's are) or
-/// reduced (each read on its own thread, then put in in order), and what it looks like.
+/// reduced (each read and made ready on its own thread, then put in in order), and what it
+/// looks like.
 fn frames_of(reader: &GafReader, frames: &[FrameHeader], scale: f64, palette: &Palette, atlas: &mut SpriteAtlas, key: &str) -> (Vec<SpriteId>, AnimLook) {
     let mut look = LookSum::default();
     let mut ids = Vec::with_capacity(frames.len());
@@ -207,15 +211,16 @@ fn frames_of(reader: &GafReader, frames: &[FrameHeader], scale: f64, palette: &P
                 .par_iter()
                 .map(|f| {
                     reader.frame(f).map(|frame| {
-                        let ready = ReadyFrame::gaf(&frame, palette, false);
-                        (frame, ready)
+                        let mut look = LookSum::default();
+                        look.add(&frame, palette);
+                        (look, ReadyFrame::gaf(&frame, palette, false))
                     })
                 })
                 .collect();
             for r in read {
                 match r {
-                    Ok((frame, ready)) => {
-                        look.add(&frame, palette);
+                    Ok((its, ready)) => {
+                        look.and(its);
                         ids.extend(atlas.add_ready(&ready));
                     }
                     Err(e) => log::warn!("explosion {key}: {e}"),
@@ -223,12 +228,21 @@ fn frames_of(reader: &GafReader, frames: &[FrameHeader], scale: f64, palette: &P
             }
         }
     } else {
-        let reduced: Vec<_> = frames.par_iter().map(|f| reader.reduced(f, scale, palette)).collect();
+        let reduced: Vec<_> = frames
+            .par_iter()
+            .map(|f| {
+                reader.reduced(f, scale, palette).map(|frame| {
+                    let mut look = LookSum::default();
+                    look.add_reduced(&frame);
+                    (look, ReadyFrame::reduced(frame))
+                })
+            })
+            .collect();
         for r in reduced {
             match r {
-                Ok(frame) => {
-                    look.add_reduced(&frame);
-                    ids.extend(atlas.add_reduced(&frame));
+                Ok((its, ready)) => {
+                    look.and(its);
+                    ids.extend(ready.and_then(|ready| atlas.add_ready(&ready)));
                 }
                 Err(e) => log::warn!("explosion {key}: {e}"),
             }

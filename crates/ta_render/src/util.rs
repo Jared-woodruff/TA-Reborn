@@ -83,6 +83,29 @@ pub(crate) fn side_by_side<T: Send, const N: usize>(builds: [&(dyn Fn() -> T + S
     })
 }
 
+/// Pipelines made when they are asked for (`LazyLock::force`), and once: the shores' and the plating's,
+/// which not every map needs (see [`crate::Renderer::make_ground`]).
+pub(crate) type Later<T> = std::sync::LazyLock<T, Box<dyn FnOnce() -> T + Send>>;
+
+/// Runs `work`, building pipelines, and makes each of `laters`: on a thread of its own beside it, where
+/// pipelines may be built side by side ([`side_by_side`]), else after it.
+pub(crate) fn with_laters<L: Send + Sync, T>(laters: &[&Later<L>], work: impl FnOnce() -> T) -> T {
+    std::thread::scope(|scope| {
+        for later in laters.iter().copied().filter(|_| builds_side_by_side()) {
+            // (Where no thread could be had, made below.)
+            let make = || {
+                std::sync::LazyLock::force(later);
+            };
+            let _ = std::thread::Builder::new().name("pipeline builder".into()).spawn_scoped(scope, make);
+        }
+        let done = work();
+        for later in laters {
+            std::sync::LazyLock::force(later);
+        }
+        done
+    })
+}
+
 /// `source` with the shared frame declarations (`common.wgsl`) prepended.
 pub fn with_common(source: &str) -> String {
     with_common_for(source, ray_traced())
@@ -93,6 +116,11 @@ pub fn with_common(source: &str) -> String {
 pub fn with_common_for(source: &str, ray_traced: bool) -> String {
     let rt = if ray_traced { crate::wgsl!("rt_on.wgsl") } else { crate::wgsl!("rt_off.wgsl") };
     format!("{}\n{}\n{}", crate::wgsl!("common.wgsl"), rt, source)
+}
+
+/// `source` with the light of what is neither a unit nor the ground (`surfaces.wgsl`) before it.
+pub fn with_surfaces(source: &str) -> String {
+    format!("{}\n{}", crate::wgsl!("surfaces.wgsl"), source)
 }
 
 /// Creates a shader module without the shared frame declarations.

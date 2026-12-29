@@ -192,7 +192,14 @@ fn native_watching_a_skirmish_team_requires_a_survivor_for_victory() {
         game.sim_mut().step(&[]);
     }
     assert!(game.keeps_replay());
+    // It can be saved, too: a scene staged for the benchmark or for a picture can not (the autosave is the player's, and the
+    // game saves by itself where the memory runs out).
+    assert!(game.can_save());
+    game.staged = true;
+    assert!(!game.can_save(), "a staged scene is nobody's battle to come back to");
+    game.staged = false;
     game.spectator = true;
+    assert!(!game.can_save());
     assert!(game.keeps_replay(), "a player watching on after a defeat keeps the battle's replay");
     for (ally_lost, enemy_lost, expected) in [
         (false, false, None), (false, true, Some(Outcome::Victory)),

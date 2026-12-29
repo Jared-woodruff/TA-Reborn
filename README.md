@@ -404,7 +404,7 @@ flowchart LR
 | `--host PORT` / `--join ADDR` | The multiplayer lobby |
 | `--replay x.tarep` / `--load x.tasav` | Watch a replay, continue a saved game |
 | `--editor ["<map>"]` | The map editor on a copy of that map, or a new one |
-| `--benchmark report.json --benchmark-mode quick` | The launcher's benchmark, its report written there |
+| `--benchmark report.json --benchmark-mode quick` | The launcher's benchmark, its report written there (`full`, `quick`, or `stress` for ten minutes) |
 | `--demo battle\|nuke\|naval\|swarm\|perspective\|showranges\|stage` | Scripted scenes for captures and testing |
 | `--screenshot out.png --frames N` | Capture after N frames, then exit (`TA_SHOTS=n` films a strip) |
 
@@ -416,7 +416,7 @@ flowchart LR
 
 - **Project Lead:** Jared Woodruff ([github.com/Jared-woodruff](https://github.com/Jared-woodruff))
 - **DEV:** Claude Opus 5.5 and 5.6 by Anthropic
-- **QA:** GPT6 Astra by OpenAI
+- **QA:** GPT-6 Astra and GPT-6.3 Astra by OpenAI
 - **VO:** Kokoro-82M by Hexgrad
 - **VO:** Chatterbox by Resemble AI
 - **Website:** [ta-reborn.com](https://ta-reborn.com/)

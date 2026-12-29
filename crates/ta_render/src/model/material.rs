@@ -58,7 +58,7 @@ fn levels(name: &str, built_in: &[u8], folder: Option<&Path>) -> Levels {
 }
 
 /// The maps on the card.
-pub(super) fn upload(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     let maps = maps();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("unit material"),
@@ -95,6 +95,7 @@ pub(super) fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiling::Pipelines as _;
 
     /// Asked for from several of rayon's jobs at once, the maps are read once and everyone gets
     /// them (see `read`).
@@ -191,7 +192,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 "#
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("war paint fixture"), source: wgpu::ShaderSource::Wgsl(source.into()) });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         // (The maps' texels, all over them, from a level as fine as the pixel.)
         const SAMPLES: usize = 4096;
         let maps = maps();

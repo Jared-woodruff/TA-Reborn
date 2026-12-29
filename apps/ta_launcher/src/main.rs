@@ -50,6 +50,7 @@ mod supcom_music;
 mod supcom_wizard;
 mod taskbar;
 mod persist;
+mod scenes;
 mod theme;
 mod theme_preview;
 mod shares;

@@ -18,7 +18,7 @@
 //!    the sky, more along a band if asked; brightness from a power law; colour from a black body's
 //!    temperature), each a Gaussian integrated over the pixel, so it moves across the pixels
 //!    without shimmering, dimmed behind the nebulae's dust;
-//! 3. the asteroids (`vs_rock`): the boulders of `features.glb` subdivided, lumped and cratered
+//! 3. the asteroids (`vs_rock`): the worn stones of `features.glb` subdivided, lumped and cratered
 //!    on the CPU ([`RockShape`]), the rock texture laid on along their own axes (its cracks as
 //!    relief), lit by the sun (lunar-Lambert), by the light the planets throw back, in the
 //!    shadows the spheres cast; the nearest few with shadow maps of their own (their craters'
@@ -47,6 +47,7 @@ use std::ops::Range;
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Quat, Vec3};
+use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::util::{DEPTH_FORMAT, HDR_FORMAT};
@@ -212,7 +213,7 @@ pub struct Air {
 /// An asteroid's shape: one of the 3D rocks, roughened and cratered.
 #[derive(Clone, Debug)]
 pub struct RockShape {
-    /// The rock of `features.glb` it starts from (`boulder_round`, `boulder_angular`...).
+    /// The rock of `features.glb` it starts from (`asteroid_round`, `asteroid_angular`...).
     pub model: String,
     pub seed: u32,
     /// How many craters (1: about seventy), how lumpy it is, how much it is stretched along its
@@ -746,7 +747,7 @@ impl SpaceRenderer {
             attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4],
         };
         let pipeline = |label: &str, vs: &str, fs: Option<&str>, buffers: &[Option<wgpu::VertexBufferLayout>], targets: &[Option<wgpu::ColorTargetState>], depth_stencil: Option<wgpu::DepthStencilState>, layout: &wgpu::PipelineLayout, multisample: wgpu::MultisampleState, cull: Option<wgpu::Face>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers, compilation_options: Default::default() },
@@ -762,7 +763,7 @@ impl SpaceRenderer {
         let sky = pipeline("space sky", "vs_fullscreen", Some("fs_sky"), &[], &opaque, depth(false, C::Always), &main_layout, multisample, None);
         let stars = pipeline("space stars", "vs_star", Some("fs_star"), &[Some(star_layout)], &add, depth(false, C::Always), &main_layout, multisample, None);
         let rocks = pipeline("space rocks", "vs_rock", Some("fs_rock"), &[Some(rock_layout.clone()), Some(instance_layout.clone())], &opaque, depth(true, C::GreaterEqual), &main_layout, multisample, Some(wgpu::Face::Back));
-        let rock_shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let rock_shadow = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("space rock shadows"),
             layout: Some(&main_layout),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_rock_shadow"), buffers: &[Some(rock_layout), Some(instance_layout)], compilation_options: Default::default() },
@@ -828,7 +829,7 @@ impl SpaceRenderer {
         let rock_instances = device.create_buffer(&wgpu::BufferDescriptor { label: Some("space rocks"), size: (std::mem::size_of::<RockInstanceGpu>() * rock_capacity) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
 
         // The rock texture, with its mipmaps.
-        let (texels, mean) = crate::foliage::rock_texture()?;
+        let (texels, mean) = crate::foliage::asteroid_texture()?;
         let size = crate::foliage::TEXTURE_SIZE;
         let mips = crate::terrain::byte_mips(size, size, 4, &texels);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1258,7 +1259,7 @@ mod tests {
 
     #[test]
     fn asteroids_are_cratered_rocks() {
-        let shape = RockShape { model: "boulder_angular".into(), seed: 5, craters: 1.0, lumps: 1.0, stretch: Vec3::new(1.3, 0.9, 1.0), detail: 2, colour: Vec3::splat(0.3), texture: 2.0 };
+        let shape = RockShape { model: "asteroid_angular".into(), seed: 5, craters: 1.0, lumps: 1.0, stretch: Vec3::new(1.3, 0.9, 1.0), detail: 2, colour: Vec3::splat(0.3), texture: 2.0 };
         let (vertices, indices) = rock_mesh(&shape).expect("a rock");
         assert_eq!(indices.len() % 3, 0);
         assert!(indices.len() / 3 >= 1280 * 16, "{} triangles", indices.len() / 3);
@@ -1268,8 +1269,8 @@ mod tests {
         let outward = vertices.iter().filter(|v| Vec3::from(v.pos).dot(Vec3::from(v.normal)) > 0.0).count();
         assert!(outward > vertices.len() * 95 / 100);
         assert!(vertices.iter().filter(|v| v.cavity > 0.5).count() > 100);
-        // Every boulder makes one.
-        for model in ["boulder_round", "boulder_flat", "boulder_tall"] {
+        // Every one of the stones makes one.
+        for model in ["asteroid_round", "asteroid_flat", "asteroid_tall"] {
             rock_mesh(&RockShape { model: model.into(), detail: 1, ..shape.clone() }).unwrap_or_else(|e| panic!("{model}: {e}"));
         }
     }

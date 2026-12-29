@@ -142,6 +142,23 @@ fn a_landing_approach_finishes_inside_the_clear_footprint() {
     assert!(u.landed && u.pos.within_xz(clear, Fx::ONE), "parking must reach the valid footprint before the goal is cleared: {:?}", u.pos);
 }
 
+/// Come to where it was sent, an aircraft hovers for a second and comes down.
+#[test]
+fn an_idle_aircraft_comes_down_after_a_second() {
+    let mut sim = airfield();
+    let fighter = put(&mut sim, "FIGHTER", 0, 300);
+    let up = sim.unit(fighter).unwrap().pos + FxVec3::from_ints(0, 80, 0);
+    let u = sim.unit_mut(fighter).unwrap();
+    (u.pos, u.landed, u.idle_ticks) = (up, false, 0);
+    let height = |sim: &Sim| sim.unit(fighter).unwrap().pos.y;
+    for _ in 0..25 { sim.step(&[]); }
+    let hovering = height(&sim);
+    for _ in 0..15 { sim.step(&[]); }
+    assert!(height(&sim) < hovering, "still up at {:?}", height(&sim));
+    for _ in 0..25 { sim.step(&[]); }
+    assert!(height(&sim) < hovering - Fx::from_int(40), "coming down: {:?} from {hovering:?}", height(&sim));
+}
+
 #[test]
 fn repair_pads_mend_landed_gunships_and_unarmed_aircraft() {
     for name in ["GUNSHIP", "TRANSPORT"] {
@@ -1531,7 +1548,7 @@ fn aircraft_past_the_maps_edge_are_hit() {
 #[test]
 fn an_aircraft_destroyed_past_the_maps_edge_leaves_no_wreck() {
     let data = data_of(&[
-        unit("GIANT", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; FootprintX=2; FootprintZ=2; Corpse=GIANT_DEAD;"),
+        unit("GIANT", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; FootprintX=2; FootprintZ=2; BuildCostMetal=100; Corpse=GIANT_DEAD;"),
         ("features/all/corpses.tdf".into(), "[GIANT_DEAD] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=50; damage=500; }".into()),
     ]);
     let mut sim = sim_of(data, 1);

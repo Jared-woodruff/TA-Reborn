@@ -180,7 +180,7 @@ impl SkirmishAi {
             if ordered.contains(&b.id) || self.upgrades.iter().any(|u| u.builder == b.id) || upgrading.contains(&b.id) {
                 continue;
             }
-            if s.commander.is_some_and(|c| c.id == b.id) && s.now < self.retreat_until {
+            if s.commander.is_some_and(|c| c.id == b.id) && s.now < self.retreat_until.max(self.fight.until) {
                 continue;
             }
             let told = out.len();
@@ -2213,9 +2213,7 @@ impl SkirmishAi {
             }
             let fi = self.info[f.type_id].clone();
             // (No ship from a factory on dry land: it could never leave the yard, and the factory
-            // would wait for it to for good. TA: Escalation's amphibious tanks and kbots float, and
-            // the simulation takes what floats with no depth it keeps to for a ship: its Croc, Seal
-            // and Gimp, from the advanced vehicle plants and Core's advanced kbot lab.)
+            // would wait for it to for good. A mod may well offer one there.)
             let ships = self.launches_ships(sim, f.type_id);
             // (Nor, short of energy, what would take all we make for minutes, the Supreme Commander
             // factions' strategic bombers, 105,000 each, before all; none of TA's costs so much, and

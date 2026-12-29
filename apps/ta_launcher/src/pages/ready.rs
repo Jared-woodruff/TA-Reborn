@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::emath::GuiRounding as _;
-use egui::{Align, Color32, Galley, Id, Layout, Painter, Pos2, Rect, Response, RichText, Sense, Shape, TextStyle, TextWrapMode, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetText, WidgetType, pos2, vec2};
+use egui::{Align, Color32, Galley, Id, Layout, Painter, Pos2, Rangef, Rect, Response, RichText, Sense, Shape, TextStyle, TextWrapMode, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetText, WidgetType, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::steel::{self, Lamp, Piece, Works};
 use ta_ui::tooltip::TooltipExt as _;
@@ -73,11 +73,9 @@ impl Remedy {
     }
 }
 
-/// A picture filling `rect`, as through a window on it: the more it is lit (`hot`) the nearer and brighter it is, and it
-/// shifts a little against the pointer. At rest it has `light` of its light.
-fn window_on(ui: &Ui, response: &Response, texture: &TextureHandle, rect: Rect, hot: f32, light: f32) {
-    let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, response, rect, hot > 0.0 && response.hovered()) };
-    let uv = deck::window(texture.size_vec2(), rect, 0.97 - 0.07 * motion::smooth(hot), lean);
+/// A picture filling `rect`, as bright as it is lit (`hot`): at rest it has `light` of its light.
+fn window_on(ui: &Ui, texture: &TextureHandle, rect: Rect, hot: f32, light: f32) {
+    let uv = deck::window(texture.size_vec2(), rect, 1.0, Vec2::ZERO);
     ui.painter().image(texture.id(), rect, uv, Color32::from_gray((255.0 * egui::lerp(light..=1.0, hot)) as u8));
 }
 
@@ -235,9 +233,10 @@ impl LauncherApp {
         painter.add(works.done());
     }
 
-    /// The great screen: the land in relief at dusk ([`super::land`]); where there can be no reliefs, the player's last
-    /// photo, else the map from above under a radar's scan; else a radar scope. At its foot what wants telling (`told`),
-    /// and on its lower conduit where the picture is from.
+    /// The great screen: a battle of the player's own game, once it has taken its picture ([`super::battle_pictures`]). Else,
+    /// and to tell of a battle just fought and of the game as it starts, the land in relief at dusk ([`super::land`]); where
+    /// there can be no reliefs, the player's last photo, else the map from above under a radar's scan; else a radar scope.
+    /// At its foot what wants telling (`told`), and on its lower conduit where the picture is from.
     fn great_screen(&mut self, ui: &mut Ui, at: Pos2, plan: &Plan, standing: Standing, told: Telling, landing: Option<&Landing>) {
         let ctx = ui.ctx().clone();
         let own = plan.screen.translate(at.to_vec2());
@@ -253,10 +252,13 @@ impl LauncherApp {
         // capture, whether its window has the focus or not.)
         let held = self.capture.is_some();
         let (time, scanning) = if held { (HELD_AT, !motion::reduced(&ctx)) } else { (self.ambient, !motion::still(&ctx)) };
-        let land = self.land_scene(ui, inside, time, held);
+        let over = self.battle_over(&ctx, landing.is_none() && standing != Standing::Debrief && self.stage() == Stage::Standing);
+        let covered = self.battle_covers(&ctx, over);
+        // (Under the battle the land stands still. EXPERIENCE shows it as it is switched.)
+        let land = self.land_scene(ui, inside, time, held, covered && self.experience_was.is_none());
         // What the land rises out of, or all there is: the flat picture.
         let photo = land.is_none() && self.battles.backdrop.is_some();
-        let flat = if land.as_ref().is_none_or(Scene::thin) { self.scene(inside, time, photo) } else { None };
+        let flat = if !covered && land.as_ref().is_none_or(Scene::thin) { self.scene(inside, time, photo) } else { None };
         // A map just made fades in over the radar scope that stood there while it was drawn.
         let now = ctx.input(|i| i.time);
         let appear = match self.hero.shown.as_ref().filter(|_| !photo) {
@@ -264,13 +266,13 @@ impl LauncherApp {
             _ if flat.is_some() || land.is_some() => 1.0,
             _ => 0.0,
         };
-        if appear > 0.0 && appear < 1.0 { ctx.request_repaint(); }
+        if appear > 0.0 && appear < 1.0 && !covered { ctx.request_repaint(); }
         let seen = painter.with_clip_rect(painter.clip_rect().intersect(inside));
         // (The scope waits a moment: a picture kept from the last start is there before it.)
         let waited = ((now - self.page_since - 0.4) / 0.4) as f32;
         let empty = (1.0 - appear) * if self.hero.loading() { waited.clamp(0.0, 1.0) } else { 1.0 };
         let r = (inside.width().min(inside.height()) * 0.36).min(110.0);
-        if empty > 0.0 && r >= 26.0 {
+        if empty > 0.0 && r >= 26.0 && !covered {
             let mut faded = seen.clone();
             faded.multiply_opacity(empty);
             faded.add(super::play::radar(inside.center(), r, time));
@@ -281,9 +283,12 @@ impl LauncherApp {
             backdrop.image(picture.sharp.id(), inside, *uv, picture.light);
             if !photo { deck::paint_scan(&backdrop, inside, time, scanning); }
         }
-        if let Some(land) = &land { land.paint(&backdrop, inside); }
+        if !covered {
+            if let Some(land) = &land { land.paint(&backdrop, inside); }
+            motion::next_frame(&ctx, Duration::from_millis(33));
+        }
+        self.paint_battle(&seen, inside, over);
         if let Some(landing) = landing { landing.paint(&seen, inside); }
-        motion::next_frame(&ctx, Duration::from_millis(33));
 
         // The shade of its frame on the picture, what is told on glass under it, and the frame.
         let mut works = Works::new(&ctx, plan.weight);
@@ -298,7 +303,7 @@ impl LauncherApp {
         if plan.told.is_some() { self.tell(ui, bay, plan.weight, told); }
         // (The battle just fought is named under its land; and a battle beside it may be on the day's map.)
         let named = self.land.ways.iter().any(|way| matches!(way, BattleWay::Day(_) | BattleWay::First(_)));
-        if landing.is_none() && standing != Standing::Debrief { self.picture_source(ui, path, plan, appear, photo, named); }
+        if landing.is_none() && standing != Standing::Debrief && over < 1.0 { self.picture_source(ui, path, plan, appear * (1.0 - over), photo, named); }
     }
 
     /// What wants telling as things stand, set for a great screen `width` across.
@@ -488,33 +493,46 @@ impl LauncherApp {
             _ => way.map(&self.debriefs).map(|map| drawn(&map)).filter(|picture| picture.is_some() || self.way.loading()),
         };
         let shape = map.as_ref().and_then(|map| map.as_ref()).map_or(1.3, |map| map.size_vec2().x / map.size_vec2().y.max(1.0)).clamp(0.9, 1.9);
-        let most = bay.width() * if great { 0.47 } else { 0.36 };
-        let picture = bay.with_max_x(bay.min.x + (bay.height() * shape).clamp(bay.width() * 0.26, most)).round_ui();
+        // (The great one's fills it where it is too low for more than two lines beside it: they stand on its foot. Else
+        // it gives way to a long name.)
+        let over = great && bay.height() < 92.0;
+        let beside = |share: f32| bay.with_max_x(bay.min.x + (bay.height() * shape).clamp(bay.width() * 0.26, bay.width() * share)).round_ui();
+        let words = |picture: Rect| Rangef::new(picture.max.x + by(weight, 10.0, 14.0), inside.max.x - by(weight, 7.0, 12.0));
+        let great_name = |ui: &Ui, picture: Rect| posters::lettered(ui, &told.name.to_uppercase(), by(weight, 14.5, 17.0), words(picture).span().max(20.0));
+        let picture = if over { bay.round_ui() } else if great { [0.47, 0.41, 0.35].map(beside).into_iter().find(|&at| !great_name(ui, at).elided).unwrap_or(beside(0.35)) } else { beside(0.36) };
         let seen = ui.painter().with_clip_rect(ui.clip_rect().intersect(picture));
         match map {
-            Some(Some(map)) => window_on(ui, &response, &map, picture, hot, 0.84),
+            Some(Some(map)) => window_on(ui, &map, picture, hot, 0.84),
             Some(None) => { seen.add(metal::vgrad(picture, INSET, PANEL)); }
             None => {
-                let ink = match self.posters.picture(ui.ctx(), told.mode) {
-                    Some((poster, come)) => { window_on(ui, &response, poster, picture, hot, 0.72 * come); TEXT_BRIGHT }
-                    None => STEEL,
-                };
-                if picture.height() < 70.0 { deck::paint_mode_glyph(&seen, told.mode, picture.center(), 1.0, ink); }
+                let ink = if self.paint_way(ui, told.mode, picture, hot, 0.72) { TEXT_BRIGHT } else { STEEL };
+                if picture.height() < 70.0 && !over { deck::paint_mode_glyph(&seen, told.mode, picture.center(), 1.0, ink); }
             }
         }
         // (A line of shade where the glass goes on from it.)
-        ui.painter().add(metal::hgrad(Rect::from_min_max(pos2(picture.max.x - 10.0, bay.min.y), picture.max), Color32::TRANSPARENT, Color32::from_black_alpha(150)));
+        if !over { ui.painter().add(metal::hgrad(Rect::from_min_max(pos2(picture.max.x - 10.0, bay.min.y), picture.max), Color32::TRANSPARENT, Color32::from_black_alpha(150))); }
 
         let painter = ui.painter().clone();
-        let left = picture.max.x + by(weight, 10.0, 14.0);
-        let right = inside.max.x - by(weight, 7.0, 12.0);
+        let Rangef { min: left, max: right } = words(picture);
         let dim = STEEL.lerp_to_gamma(CREAM, hot);
         let small = by(weight, 10.0, 11.5);
-        if great && bay.height() >= 92.0 {
+        if over {
+            // Its name on the picture's foot, a detail under it, and that a press goes on.
+            let left = inside.min.x + by(weight, 8.0, 14.0);
+            let room = (right - 22.0 - left).max(20.0);
+            let name = widgets::fitted_galley(ui, |size| RichText::new(told.name.to_uppercase()).font(strong(size)), by(weight, 15.0, 17.0), room, 0.7);
+            let detail = told.details.iter().chain(&self.facts(way)).map(|detail| ui.painter().layout_no_wrap(detail.clone(), body(by(weight, 11.5, 12.5)), TEXT)).find(|detail| detail.size().x <= room);
+            let under = detail.as_ref().map_or(0.0, |detail| detail.size().y - 1.0);
+            let top = (inside.max.y - by(weight, 4.0, 6.0) - under - name.size().y).round();
+            painter.add(posters::foot_shade(picture, top));
+            onward(&painter, pos2(right - 5.0 + 2.0 * hot, top + (name.size().y + under) / 2.0) + down, 5.0, CREAM.lerp_to_gamma(LIVE_BRIGHT, hot));
+            if let Some(detail) = detail { painter.galley(pos2(left, top + name.size().y - 1.0).round_ui(), detail, TEXT); }
+            metal::outlined(&painter, pos2(left, top).round_ui() + down, name, CREAM_BRIGHT);
+        } else if great {
             // Its name, a line for each thing there is to say of it, and what a press does at its foot.
             let room = (right - left).max(20.0);
             let pad = by(weight, 8.0, 14.0).min((bay.height() - 78.0) * 0.5).max(6.0) + steel::half(weight);
-            let name = posters::lettered(ui, &told.name.to_uppercase(), by(weight, 14.5, 17.0), room);
+            let name = great_name(ui, picture);
             let verb = widgets::fitted_galley(ui, |size| RichText::new(told.verb).font(label(size)), by(weight, 11.0, 12.4), room - 18.0, 0.8);
             let (cap, _) = metal::cap_band(&name);
             let mut top = (bay.min.y + pad - cap).round();
@@ -542,31 +560,18 @@ impl LauncherApp {
             painter.galley_with_override_text_color(place + vec2(1.0, 1.0), verb.clone(), Color32::from_black_alpha(200));
             painter.galley_with_override_text_color(place, verb, lit);
         } else {
-            // What it is (where nothing over the bay says so) with a detail beside it, its name, and that a press goes on.
+            // What it is with a detail beside it, its name, and that a press goes on.
             onward(&painter, pos2(right - 5.0 + 2.0 * hot, bay.center().y) + down, 5.0, STEEL.lerp_to_gamma(LIVE_BRIGHT, hot));
             let room = (right - 20.0 - left).max(20.0);
-            let detail = |over: f32| told.details.iter().map(|detail| ui.painter().layout_no_wrap(detail.clone(), body(by(weight, 11.0, 12.0)), STEEL)).find(|detail| over + detail.size().x <= room);
             let name = widgets::fitted_galley(ui, |size| RichText::new(told.name.to_uppercase()).font(strong(size)), by(weight, 13.5, 15.0), room, 0.75);
-            let (over, beside, under) = if great {
-                (None, None, detail(0.0).or_else(|| self.facts(way).first().map(|fact| WidgetText::from(RichText::new(fact).font(body(12.0))).into_galley(ui, Some(TextWrapMode::Truncate), room, TextStyle::Body))))
-            } else {
-                let caption = widgets::fitted_galley(ui, |size| RichText::new(told.caption).font(label(size)), small, room, 0.8);
-                let beside = detail(caption.size().x + 12.0);
-                (Some(caption), beside, None)
-            };
-            let tall = |galley: &Option<Arc<Galley>>| galley.as_ref().map_or(0.0, |galley| galley.size().y);
-            let mut top = (bay.center().y - (tall(&over) + name.size().y + tall(&under)) / 2.0).round();
-            if let Some(over) = over {
-                let tall = over.size().y;
-                if let Some(beside) = beside { painter.galley(pos2(left + room - beside.size().x, top + (tall - beside.size().y) / 2.0).round_ui(), beside, STEEL); }
-                painter.galley_with_override_text_color(pos2(left, top), over, dim);
-                top += tall;
-            }
-            let place = pos2(left, top).round_ui() + down;
-            top += name.size().y;
+            let caption = widgets::fitted_galley(ui, |size| RichText::new(told.caption).font(label(size)), small, room, 0.8);
+            let detail = told.details.iter().map(|detail| ui.painter().layout_no_wrap(detail.clone(), body(by(weight, 11.0, 12.0)), STEEL)).find(|detail| caption.size().x + 12.0 + detail.size().x <= room);
+            let (tall, top) = (caption.size().y, (bay.center().y - (caption.size().y + name.size().y) / 2.0).round());
+            if let Some(detail) = detail { painter.galley(pos2(left + room - detail.size().x, top + (tall - detail.size().y) / 2.0).round_ui(), detail, STEEL); }
+            painter.galley_with_override_text_color(pos2(left, top), caption, dim);
+            let place = pos2(left, top + tall).round_ui() + down;
             painter.galley_with_override_text_color(place + vec2(1.0, 1.0), name.clone(), Color32::from_black_alpha(200));
             painter.galley_with_override_text_color(place, name, CREAM_BRIGHT);
-            if let Some(under) = under { painter.galley(pos2(left, top).round_ui(), under, STEEL); }
         }
         if response.clicked() {
             ta_ui::sound::play(ui.ctx(), Mode::Skirmish.sound());
@@ -714,7 +719,7 @@ impl LauncherApp {
             let hot = heat(&place, &response);
             let first = newcomer && mode == Mode::Tutorial;
             let picture = bay.with_max_y(bay.max.y - foot);
-            if let Some((poster, come)) = self.posters.picture(ui.ctx(), mode) { window_on(&place, &response, poster, picture, hot, 0.82 * come); }
+            self.paint_way(&place, mode, picture, hot, 0.82);
             let under = bay.with_min_y(picture.max.y);
             let painter = place.painter();
             let lit = if first { 0.7 + 0.3 * hot } else { hot };

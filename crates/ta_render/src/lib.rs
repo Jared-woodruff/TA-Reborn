@@ -48,6 +48,7 @@ pub mod shields;
 pub mod camera;
 pub mod clouds;
 pub mod cockpit;
+pub mod compiling;
 pub mod terrain_detail;
 pub mod daylight;
 pub mod foliage;
@@ -57,6 +58,8 @@ pub mod gpu_particles;
 pub mod heat;
 pub mod icons;
 mod land_beyond;
+pub mod letters;
+pub mod ore;
 pub mod lights;
 pub mod map_preview;
 pub mod model;
@@ -77,14 +80,17 @@ pub mod sprites;
 mod surroundings;
 pub mod terrain;
 mod terrain_pads;
+mod terrain_plating;
 pub mod terrain_shadow;
 mod terrain_strands;
 pub mod terrain_surface;
 pub mod timing;
+pub mod tube;
 pub mod turntable;
 pub mod util;
 pub mod wakes;
 pub mod water;
+pub mod workshop;
 pub mod world_text;
 
 use std::time::Instant;
@@ -712,6 +718,8 @@ struct FrameEffects {
     reflections: bool,
     /// Shadows and ambient occlusion are ray traced (see raytrace.rs).
     ray_traced: bool,
+    /// The shores are drawn (see [`Renderer::shores_drawn`]).
+    shores: bool,
 }
 
 pub struct Renderer {
@@ -783,12 +791,18 @@ pub struct Renderer {
     map_balance: [f32; 3],
     /// The share of the map's ground under the sea (a lava world's melt).
     sea_share: f32,
-    /// Whether the map's world has TA's hair-like strands painted over (Reborn style; see
-    /// `terrain_detail::world_strands`), and whether the last frame was the perspective camera's:
-    /// only it draws them larger, into scribbles; from TA's own camera and distance they read as
-    /// the shading they were drawn as, which painted over left the hills soft smudges.
-    ground_strands: bool,
-    strands_view: bool,
+    /// How the map's tiles are shown where its world is Reborn's and the camera the perspective one (TA's
+    /// hair-like strands painted over, `terrain_detail::world_strands`, or as plating,
+    /// `terrain_detail::world_plated`), and whether the last frame was that camera's: TA's own view
+    /// keeps the painting as it is.
+    ground_look: terrain::TileLook,
+    perspective_view: bool,
+    /// What makes the pipelines this ground asked for under way ([`Renderer::want_ground`]).
+    ground_at_work: Option<std::thread::JoinHandle<()>>,
+    /// The map's world, as its OTA's `planet` names it.
+    ground_planet: String,
+    /// The colour of the map's land while its tiles are shown as plating (linear).
+    plated_land: Option<[f32; 3]>,
     /// The sky of the map's world (see [`sky::world_sky`]), and where its clouds lie (an offset
     /// of the cloud field, world units, from the map's own seed: maps seen from the same place
     /// at the same time do not share a skyline).
@@ -797,6 +811,11 @@ pub struct Renderer {
     pub models: Option<ModelRenderer>,
     /// TA Reborn's own trees, bushes and rocks (see [`foliage`]); none if they failed to load.
     pub foliage: Option<foliage::FoliageRenderer>,
+    /// Great letters of steel standing in the scene (see [`letters`]); made when there first are
+    /// some ([`Renderer::set_letters`]).
+    letters: Option<letters::LettersRenderer>,
+    /// The metal deposits in the ground (see [`ore`]).
+    ore: ore::OreRenderer,
     pub sprites: SpriteRenderer,
     pub beams: BeamRenderer,
     /// Rings on the ground round selected units (see [`rings`]).
@@ -836,6 +855,8 @@ pub struct Renderer {
     rt_storage_warning: bool,
     /// The room the intro plays in, while it is up (see [`room`]).
     room: Option<room::RoomRenderer>,
+    /// The battle as it is on the room's tube ([`Renderer::battle_on_tube`]).
+    tube: Option<tube::Tube>,
     /// A space scene, while one is up (see [`space`]).
     space: Option<space::SpaceRenderer>,
     /// Perspective: the cockpit round the view, and how it is this frame (none: not drawn).
@@ -907,6 +928,11 @@ pub struct Screenshot {
 
 fn ray_trace_buffer_sizes_fit(vertices: u64, indices: u64, binding_limit: u64) -> bool {
     vertices <= binding_limit && indices <= binding_limit
+}
+
+/// What a point is multiplied with for how deep in `camera`'s view it lies.
+fn view_depth(camera: &Camera) -> glam::Vec4 {
+    if camera.mode == CameraMode::Perspective { -camera.view().row(2) } else { camera.view_proj().row(2) }
 }
 
 impl Renderer {
@@ -1090,12 +1116,14 @@ impl Renderer {
         let terrain_detail = building.step("the ground's detail materials", || terrain_detail::TerrainDetail::new(device, &gpu.queue));
         let terrain_layout = TerrainPipeline::bind_group_layout(device);
         let water_scene = WaterScene::new(device, samples);
+        // (The shores' too, but on Direct3D 12: see `make_ground`.)
+        let shores = gpu.adapter.get_info().backend != wgpu::Backend::Dx12;
         // (Where their shaders take long to compile, the water's pipelines are built while the
         // terrain's are: see `util::side_by_side`.)
         let (terrain_pipeline, water_pipeline) = std::thread::scope(|scope| {
-            let water = || WaterPipeline::new(device, &frame_layout, &terrain_layout, &reflections.layout, &water_scene.layout, util::HDR_FORMAT, samples);
+            let water = || WaterPipeline::new(device, &frame_layout, &terrain_layout, &reflections.layout, &water_scene.layout, util::HDR_FORMAT, samples, shores);
             let early = util::builds_side_by_side().then(|| std::thread::Builder::new().name("pipeline builder".into()).spawn_scoped(scope, water).ok()).flatten();
-            let terrain = building.step("the terrain's pipelines", || TerrainPipeline::new(device, &frame_layout, terrain_layout.clone(), &terrain_detail, util::HDR_FORMAT, samples));
+            let terrain = building.step("the terrain's pipelines", || TerrainPipeline::new(device, &frame_layout, terrain_layout.clone(), &terrain_detail, util::HDR_FORMAT, samples, shores));
             let water = building.step("the water's pipelines", || match early {
                 Some(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
                 None => water(),
@@ -1110,6 +1138,7 @@ impl Renderer {
         let shocks = building.step("the shock fronts' pipelines", || shocks::ShockRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples));
         let shields = building.step("the shields' pipelines", || shields::ShieldRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let world_text = building.step("the world text's pipelines", || WorldTextRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples));
+        let ore = building.step("the metal deposits' pipelines", || ore::OreRenderer::new(device, &frame_layout, &terrain_detail, util::HDR_FORMAT, samples));
         let wakes = building.step("the wakes' pipelines", || wakes::WakeRenderer::new(device, &frame_layout));
         let icons = building.step("the icons' pipelines", || icons::IconRenderer::new(device, gpu.view_format));
         let heat = building.step("the heat haze's pipelines", || HeatRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
@@ -1157,12 +1186,17 @@ impl Renderer {
             map_key: terrain_detail::WorldGrade::NONE.key,
             map_balance: [1.0; 3],
             sea_share: 0.0,
-            ground_strands: false,
-            strands_view: true,
+            ground_look: terrain::TileLook::Painted,
+            perspective_view: true,
+            ground_at_work: None,
+            ground_planet: String::new(),
+            plated_land: None,
             world_sky: sky::world_sky(""),
             cloud_offset: Vec2::ZERO,
             models: None,
             foliage,
+            letters: None,
+            ore,
             sprites,
             beams,
             rings,
@@ -1185,6 +1219,7 @@ impl Renderer {
             ray_tracing,
             rt_storage_warning: false,
             room: None,
+            tube: None,
             space: None,
             cockpit: None,
             cockpit_kit: None,
@@ -1297,9 +1332,55 @@ impl Renderer {
         if let Some(models) = &mut self.models {
             models.set_art_style(units);
         }
-        if let Some(t) = self.terrain.as_mut() {
-            t.set_strands(&self.gpu.queue, world && self.ground_strands && self.strands_view);
+        self.show_tiles();
+    }
+
+    /// Shows the map's tiles as its world, the art style and the camera have them (see `ground_look`).
+    fn show_tiles(&mut self) {
+        let look = if self.world_reborn && self.perspective_view { self.ground_look } else { terrain::TileLook::Painted };
+        let Some(t) = self.terrain.as_mut() else { return };
+        if t.show_tiles(&self.gpu.queue, look) {
+            self.map_average = Some(Vec3::from(t.average_color));
+            (self.map_key, self.map_balance) = (t.land_key, t.land_balance);
+            // (The land its painted sea is told from is plating then, not TA's pale paint of it.)
+            let land = (look == terrain::TileLook::Plated).then(|| t.land_balance.map(|v| v * t.land_key));
+            let graded_anew = land.is_some() != self.plated_land.is_some();
+            self.plated_land = land;
+            self.tell_shores();
+            if graded_anew {
+                self.grade_ground();
+            }
         }
+    }
+
+    /// Gives the ground its world's materials, broad look and colour grade, or its plating's while the
+    /// tiles are shown so. (The sky is tinted, and units lit from below, by the ground as its grade
+    /// balances it.)
+    fn grade_ground(&mut self) {
+        let (gains, grade) = self.terrain_detail.set_world(&self.gpu.queue, &self.ground_planet, self.plated_land.is_some(), self.map_key, self.map_balance);
+        (self.map_balance_gains, self.world_grade) = (Vec3::from(gains), grade);
+    }
+
+    /// The map's painted sea and the land beside it, in the colours its tiles are shown in.
+    fn painted_sea(&self) -> Option<PaintedSea> {
+        let painted = self.water.as_ref()?.painted?;
+        Some(PaintedSea { shore: painted.shore.map(|s| self.plated_land.unwrap_or(s)), ..painted })
+    }
+
+    /// Tells the terrain the colours its shores' painted sea and land are told apart by.
+    fn tell_shores(&mut self) {
+        let colours = self.painted_sea().and_then(|p| {
+            let (sea, land) = p.shore_uniforms();
+            (land[3] > 0.0).then(|| [land, sea].map(|c| Vec3::new(c[0], c[1], c[2])))
+        });
+        if let Some(t) = self.terrain.as_mut() {
+            t.tell_shores(colours);
+        }
+    }
+
+    /// Whether the world is drawn as Reborn draws it (else as TA painted it).
+    pub fn world_reborn(&self) -> bool {
+        self.world_reborn
     }
 
     /// Sets (or with `None` clears) the fog of war: every lit surface is shown by the state of
@@ -1412,6 +1493,7 @@ impl Renderer {
         }
         let terrain = TerrainGpu::new(&self.gpu.device, &self.gpu.queue, &self.terrain_pipeline, map, palette);
         self.water = WaterSurface::new(&self.gpu.device, &terrain.field, map, palette);
+        self.plated_land = None;
         // (No wakes of the last map's ships until the game gives this one's.)
         self.wakes.prepare(&self.gpu.device, &self.gpu.queue, &[], &[]);
         self.map_average = Some(Vec3::from(terrain.average_color));
@@ -1420,7 +1502,12 @@ impl Renderer {
         let seed = map.heights.iter().step_by(97).fold(0xcbf2_9ce4_8422_2325u64 ^ ((map.width as u64) << 32 | map.height as u64), |h, &v| (h ^ v as u64).wrapping_mul(0x0100_0000_01b3));
         self.cloud_offset = Vec2::new((seed % 100_003) as f32, ((seed >> 24) % 100_019) as f32);
         self.particles.set_ground(&self.gpu.device, &terrain.height_view, Some(&terrain.tile_colors));
+        self.ore.set_ground(&self.gpu.device, &terrain.height_view);
+        self.sprites.set_ground(&self.gpu.device, &terrain.height_view, [terrain.field.width, terrain.field.height]);
         self.shocks.set_ground(&self.gpu.device, &terrain.tile_colors);
+        if let Some(f) = &mut self.foliage {
+            f.set_ground(&self.gpu.device, &terrain.tile_colors);
+        }
         let highest = terrain.field.highest();
         self.terrain_shadow.set_map(&self.gpu.device, &terrain.height_view, (terrain.field.width, terrain.field.height), highest);
         // How much sea lies around each cell: on lava worlds the melt's glow (`lava_light`).
@@ -1432,15 +1519,9 @@ impl Renderer {
         }
         self.skirt = None;
         self.terrain = Some(terrain);
+        self.tell_shores();
         self.rebuild_frame_groups();
         self.update_skirt();
-    }
-
-    /// The map's metal deposits: how rich each heightmap cell is (0 = plain ground, 255 = the
-    /// richest), `width` × `height` cells row by row. With the perspective camera they glint in
-    /// the rock. Call after [`Renderer::load_map`].
-    pub fn set_ore(&mut self, width: u32, height: u32, ore: &[u8]) {
-        self.terrain_shadow.set_ore(&self.gpu.device, &self.gpu.queue, width, height, ore);
     }
 
     /// (Re)builds the ground beyond the map edges when the map or its reach changed.
@@ -1572,6 +1653,87 @@ impl Renderer {
     /// Whether a water (or lava) surface is drawn this frame.
     fn water_visible(&self) -> bool {
         self.lighting.water.enabled && self.fluid().is_some_and(|f| f != Fluid::Void)
+    }
+
+    /// Whether `camera` sees the shores as they are drawn (beaches, shallows and surf: "The shore as
+    /// drawn" in water_common.wgsl, `shores_drawn` there), not as TA painted them: with the perspective
+    /// camera, on Reborn's worlds, by any sea but lava.
+    fn shores_drawn(&self, camera: &Camera) -> bool {
+        camera.mode == CameraMode::Perspective && self.shores_to_draw() && self.shores_made()
+    }
+
+    /// Whether this map, in this style, has shores to draw.
+    fn shores_to_draw(&self) -> bool {
+        self.world_reborn && self.water_visible() && self.fluid() != Some(Fluid::Lava)
+    }
+
+    /// Whether what draws them is there: the water's, and the ground's on the map and beyond it.
+    fn shores_made(&self) -> bool {
+        let ground = |beyond| [false, self.plated_land.is_some()].into_iter().any(|plated| self.terrain_pipeline.made(terrain::GroundKind { beyond, shores: true, plated, space: false }));
+        ground(false) && ground(true) && std::sync::LazyLock::get(&*self.water_pipeline.by_shores).is_some()
+    }
+
+    /// What draws this map's ground, as it is shown with the perspective camera, and is not there yet: its
+    /// own kinds of ground, and the water by the shores.
+    fn ground_to_make(&self) -> (Vec<terrain::GroundKind>, bool) {
+        let (plated, shores) = (self.plated_land.is_some(), self.shores_to_draw());
+        let plain = terrain::GroundKind { beyond: false, shores: false, plated, space: false };
+        let mut kinds = vec![plain, terrain::GroundKind { beyond: true, shores, ..plain }];
+        if shores {
+            kinds.push(terrain::GroundKind { shores, ..plain });
+        }
+        if self.terrain.as_ref().is_some_and(|t| t.in_space()) {
+            kinds = vec![terrain::GroundKind { space: true, plated: false, ..plain }];
+        }
+        kinds.retain(|&kind| !self.terrain_pipeline.made(kind));
+        (kinds, shores && std::sync::LazyLock::get(&*self.water_pipeline.by_shores).is_none())
+    }
+
+    /// Makes what the perspective camera shows of the map just loaded, and not every map needs: a metal
+    /// world's plating, and the pipelines that draw that and the shores. For the worker that loads it.
+    ///
+    /// Everywhere but on Direct3D 12 the shores' are made with the others, when the game starts. Its compiler
+    /// takes about two seconds over each, one after another and again at every start: there they wait for the
+    /// first map that needs them. (A frame does not make them, which would hold the window still for as long:
+    /// in a battle whose WORLD STYLE is changed under way, say, the shores stay as TA painted them there until
+    /// the next one loads. Elsewhere it has them made beside it: [`Renderer::want_ground`].)
+    pub fn make_ground(&mut self) {
+        self.perspective_view = true;
+        self.show_tiles();
+        if let Some(make) = self.ground_maker() {
+            make();
+        }
+    }
+
+    /// What makes all that [`Renderer::ground_to_make`] lists, if there is any.
+    fn ground_maker(&self) -> Option<impl FnOnce() + Send + 'static> {
+        let (kinds, water) = self.ground_to_make();
+        if kinds.is_empty() && !water {
+            return None;
+        }
+        let mut ground: Vec<_> = kinds.iter().map(|&kind| self.terrain_pipeline.later(kind)).collect();
+        if kinds.iter().any(|kind| kind.space) {
+            ground.extend(self.terrain_pipeline.space_depth());
+        }
+        let water = water.then(|| self.water_pipeline.by_shores.clone());
+        Some(move || {
+            let started = Instant::now();
+            let ground: Vec<_> = ground.iter().map(|later| &**later).collect();
+            util::with_laters(water.as_deref().as_slice(), || util::with_laters(&ground, || ()));
+            let names: Vec<String> = kinds.iter().map(|kind| kind.name()).chain(water.is_some().then(|| "water_shores".to_owned())).collect();
+            log::info!("{}: pipelines built in {:.1} s", names.join(", "), started.elapsed().as_secs_f64());
+        })
+    }
+
+    /// Has the pipelines the ground in view asks for made on a thread beside the frames, where they are not
+    /// there yet: the camera or WORLD STYLE changed under way, or the map editor its map's world. Until they
+    /// are, it is drawn without what they have. (Not where the graphics driver makes one thing at a time.)
+    fn want_ground(&mut self) {
+        if self.ground_at_work.as_ref().is_some_and(|t| !t.is_finished()) {
+            return;
+        }
+        let make = self.ground_maker().filter(|_| util::builds_side_by_side());
+        self.ground_at_work = make.and_then(|make| std::thread::Builder::new().name("ground's pipelines".into()).spawn(make).ok());
     }
 
     /// Creates the model renderer from the game's texture GAFs (`textures/*.gaf`).
@@ -1739,6 +1901,36 @@ impl Renderer {
     /// This frame's shields, their domes and shells (see [`shields`]).
     pub fn prepare_shields(&mut self, shields: &[ShieldInstance]) {
         self.shields.prepare(&self.gpu.device, &self.gpu.queue, shields);
+    }
+
+    /// The great letters of steel there are in the scene from now on (see [`letters`]), in place of
+    /// those there were; seen once [`Renderer::place_letters`] says where they are. (The first ones
+    /// take a moment: what draws them is made then.)
+    pub fn set_letters(&mut self, shapes: &letters::Shapes) {
+        let (gpu, layout, samples) = (&self.gpu, &self.frame_layout, self.post.samples);
+        let letters = self.letters.get_or_insert_with(|| letters::LettersRenderer::new(&gpu.device, &gpu.queue, layout, util::HDR_FORMAT, samples));
+        letters.set(&gpu.device, &gpu.queue, shapes);
+    }
+
+    /// What is seen of them this frame, where each part is and how it looks.
+    pub fn place_letters(&mut self, runs: &[letters::Run]) {
+        if let Some(l) = &mut self.letters { l.place(&self.gpu.queue, runs); }
+    }
+
+    /// The kinds of metal deposit there are on the map from now on (see [`ore`]), in place of those
+    /// there were; seen where [`Renderer::prepare_ore`] says.
+    pub fn set_lodes(&mut self, lodes: &[ore::Lode]) {
+        self.ore.set(&self.gpu.device, &self.gpu.queue, lodes);
+    }
+
+    /// This frame's metal deposits.
+    pub fn prepare_ore(&mut self, deposits: &[ore::Deposit]) {
+        self.ore.prepare(&self.gpu.device, &self.gpu.queue, deposits);
+    }
+
+    /// No letters any more, nor what draws them.
+    pub fn drop_letters(&mut self) {
+        self.letters = None;
     }
 
     /// This frame's text and signs in the world (see [`world_text`]).
@@ -2082,11 +2274,13 @@ impl Renderer {
         let water_on = self.water_visible();
         let fluid = self.water.as_ref().map_or(Fluid::Water, |s| s.fluid(w));
         let body = self.water.as_ref().map_or([0.0; 3], |s| s.body_color(w));
-        let (shore_water, shore_land) = self.water.as_ref().and_then(|s| s.painted).map_or(([0.0; 4], [0.0; 4]), |p| p.shore_uniforms());
+        let (shore_water, shore_land) = self.painted_sea().map_or(([0.0; 4], [0.0; 4]), |p| p.shore_uniforms());
         let lava = fluid == Fluid::Lava;
         let opacity = self.water.as_ref().map_or(w.opacity, |s| s.opacity(w));
         // Acid: murkier and calmer than water (see `Fluid::Acid`).
         let acid = fluid == Fluid::Acid;
+        // What stands in a metal world's channels is no sea: hardly a swell, no surf along its walls.
+        let (swell, froth) = if self.plated_land.is_some() { (0.45, 0.2) } else { (1.0, 1.0) };
         let clarity = if acid { w.clarity.min(20.0) } else { w.clarity };
         let eye = camera.eye();
         let view_proj = camera.view_proj();
@@ -2094,7 +2288,7 @@ impl Renderer {
         let s = &l.sky;
         let FrameSky { fog_color, zenith, cool, map_hue, .. } = self.frame_sky(camera);
         let reach = if self.skirt.is_some() { self.land_reach() } else { 0.0 };
-        let painted = self.water.as_ref().and_then(|w| w.painted);
+        let painted = self.painted_sea();
         let beyond_sea = painted.map_or([0.0; 4], |p| [p.sea[0], p.sea[1], p.sea[2], 1.0]);
         let beyond_shore = painted.and_then(|p| p.shore).map_or([0.0; 4], |c| [c[0], c[1], c[2], 1.0]);
         // The perspective camera's effects (all zero in the classic view).
@@ -2123,9 +2317,9 @@ impl Renderer {
             billboard_up: camera.billboard_basis().1.extend(0.0).to_array(),
             water_color: [body[0], body[1], body[2], 1.0 / clarity.max(1.0)],
             water: [
-                w.wave_strength.max(0.0) * if acid { 0.7 } else { 1.0 },
+                w.wave_strength.max(0.0) * if acid { 0.7 } else { 1.0 } * swell,
                 // (Acid froths thinly: a little scum where it laps at the shore.)
-                if lava { 0.0 } else { w.foam.max(0.0) * if acid { 0.55 } else { 1.0 } },
+                if lava { 0.0 } else { w.foam.max(0.0) * if acid { 0.55 } else { 1.0 } * froth },
                 if acid { opacity.max(0.65) } else { opacity }.clamp(0.0, 1.0),
                 if water_on { 1.0 } else { 0.0 },
             ],
@@ -2276,6 +2470,9 @@ impl Renderer {
         if let Some(f) = &self.foliage {
             f.draw_reflection(&mut pass);
         }
+        if let Some(l) = &self.letters {
+            l.draw_reflection(&mut pass);
+        }
         self.sprites.draw_reflection(&mut pass, SpriteLayer::Billboard);
         if let Some(t) = &self.terrain {
             t.draw_reflection(&mut pass, &self.terrain_pipeline);
@@ -2321,13 +2518,28 @@ impl Renderer {
             return;
         };
         let shot = std::mem::take(&mut self.screenshot_request);
-        // Where ray tracing may build new pieces (they are first seen, and built, in the frame),
-        // or the relief's shadows are filled, the frame is checked: refused (out of memory),
-        // what it made is made again with the next.
+        let pixels = self.draw_checked(camera, &frame.texture, Some(ui), shot, true);
+        if shot {
+            self.last_screenshot = pixels;
+        }
+        self.gpu.present(frame);
+    }
+
+    /// As [`Renderer::draw`]. Where ray tracing may build new pieces (they are first seen, and built, in the frame),
+    /// or the relief's shadows are filled, the frame is checked: refused (out of memory), what it made is made again
+    /// with the next.
+    fn draw_checked(
+        &mut self,
+        camera: &Camera,
+        texture: &wgpu::Texture,
+        ui: Option<impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView)>,
+        readback: bool,
+        timed: bool,
+    ) -> Option<Screenshot> {
         let filling = self.terrain_shadow.will_fill();
         let checked = self.ray_tracing.is_some() || filling;
         let scopes = checked.then(|| (self.gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory), self.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation)));
-        let pixels = self.draw(camera, &frame.texture, Some(ui), shot, true);
+        let pixels = self.draw(camera, texture, ui, readback, timed);
         if let Some((memory, invalid)) = scopes {
             let failed = [pollster::block_on(invalid.pop()), pollster::block_on(memory.pop())];
             if let Some(e) = failed.iter().flatten().next() {
@@ -2335,10 +2547,7 @@ impl Renderer {
                 self.forget_frame(filling);
             }
         }
-        if shot {
-            self.last_screenshot = pixels;
-        }
-        self.gpu.present(frame);
+        pixels
     }
 
     /// A frame failed (its submission refused): what it built (and, `filled`, the relief's
@@ -2412,6 +2621,25 @@ impl Renderer {
         self.gpu.queue.submit(std::iter::empty());
     }
 
+    /// For a frame nobody sees of a battle that is looked at later (the launcher's pictures, whose scenes are played undrawn
+    /// to their moment): as [`Renderer::skip_frame`], but what the battle let loose in it (fire, sparks, smoke) lives on as if
+    /// it had been drawn from `camera`.
+    pub fn unseen_frame(&mut self, camera: &Camera) {
+        self.heat_sources.clear();
+        let liquid = self.liquid();
+        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("unseen") });
+        if self.particles.prepare(&self.gpu.device, &self.gpu.queue, liquid, view_depth(camera).to_array(), None) {
+            self.particles.encode(&mut encoder, None);
+        }
+        self.gpu.queue.submit(Some(encoder.finish()));
+        self.particles.after_submit();
+    }
+
+    /// The height of the sea or lava particles die in, where its surface is drawn.
+    fn liquid(&self) -> Option<f32> {
+        self.terrain.as_ref().filter(|_| self.water_visible()).map(|t| t.field.sea_level)
+    }
+
     /// Puts up the cockpit a Perspective view is seen from (see [`cockpit`]), or takes it down.
     pub fn set_cockpit(&mut self, model: Option<&cockpit::CockpitModel>) {
         self.cockpit_frame = None;
@@ -2446,13 +2674,19 @@ impl Renderer {
     /// its grade and its sky; `painted_by_ta`: whether its ground is TA's painting, whose
     /// hatching may be painted over (not TA Reborn's own maps, nor the editor's tiles).
     pub fn set_ground_world(&mut self, planet: &str, painted_by_ta: bool) {
-        // (The sky is tinted, and units lit from below, by the ground as its grade balances it.)
-        let (gains, grade) = self.terrain_detail.set_world(&self.gpu.queue, planet, self.map_key, self.map_balance);
-        (self.map_balance_gains, self.world_grade) = (Vec3::from(gains), grade);
+        self.ground_planet = planet.to_owned();
+        self.grade_ground();
         // (Metal and urban worlds' walls and terraces are built square: drawn less smoothed.)
         let (_, built) = terrain_detail::world_weights(planet);
-        // (`TA_STRANDS=0` leaves them as painted, to compare.)
-        self.ground_strands = painted_by_ta && terrain_detail::world_strands(planet) && !std::env::var("TA_STRANDS").is_ok_and(|v| v == "0");
+        // (`TA_STRANDS=0`, `TA_PLATING=0` leave the tiles as painted, to compare.)
+        let on = |name: &str| !std::env::var(name).is_ok_and(|v| v == "0");
+        self.ground_look = if terrain_detail::world_plated(planet) && on("TA_PLATING") {
+            terrain::TileLook::Plated
+        } else if painted_by_ta && terrain_detail::world_strands(planet) && on("TA_STRANDS") {
+            terrain::TileLook::Combed
+        } else {
+            terrain::TileLook::Painted
+        };
         self.world_sky = sky::world_sky(planet);
         // (A world in space: its void cells drawn as nothing, the sky showing through.)
         let space = self.world_sky.space > 0.0;
@@ -2464,10 +2698,8 @@ impl Renderer {
             if built_again || space_again {
                 self.terrain_shadow.heights_changed(t.field.highest());
             }
-            // (TA's hair-like strands over its hills painted over: Reborn style, on the worlds
-            // where they are hatching.)
-            t.set_strands(&self.gpu.queue, self.world_reborn && self.ground_strands && self.strands_view);
         }
+        self.show_tiles();
         // (Nor is there ground beyond its edges.)
         self.update_skirt();
     }
@@ -2479,7 +2711,20 @@ impl Renderer {
 
     /// Builds the room the intro plays in (see [`room`]), or takes it down (`None`).
     pub fn set_room(&mut self, scene: Option<&room::RoomScene>) {
+        self.tube = None;
         self.room = scene.map(|s| room::RoomRenderer::new(&self.gpu.device, &self.gpu.queue, s, self.post.samples));
+    }
+
+    /// What makes rooms and space scenes for this renderer on other threads. None where the graphics driver makes one
+    /// thing at a time: they are made here then ([`Renderer::set_room`], [`Renderer::set_space`]).
+    pub fn workshop(&self) -> Option<workshop::Workshop> {
+        util::builds_side_by_side().then(|| workshop::Workshop::new(&self.gpu, self.post.samples))
+    }
+
+    /// Puts up a room made in this renderer's [`Renderer::workshop`].
+    pub fn put_up_room(&mut self, room: workshop::MadeRoom) {
+        self.tube = None;
+        self.room = Some(room.0);
     }
 
     /// Whether the room is up.
@@ -2492,6 +2737,30 @@ impl Renderer {
         if let Some(r) = &mut self.room {
             r.set_picture(&self.gpu.device, &self.gpu.queue, width, height, rgba);
         }
+    }
+
+    /// This frame of the battle on the room's tube, in place of a movie's: drawn as `camera` shows it in the window,
+    /// the middle of it as wide as a tube is. Call it before [`Renderer::render_room`]; does nothing while the room is down.
+    pub fn battle_on_tube(&mut self, camera: &Camera) {
+        if self.room.is_none() {
+            return;
+        }
+        let mut tube = self.tube.take().unwrap_or_else(|| tube::Tube::new(&self.gpu.device));
+        tube.collect(&self.gpu.device);
+        let whole = tube.whole(&self.gpu.device, (self.gpu.config.width, self.gpu.config.height), self.gpu.config.format, self.gpu.view_format);
+        self.draw_checked(camera, &whole, None::<fn(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView)>, false, false);
+        tube.make(&self.gpu.device, &self.gpu.queue);
+        if let Some(r) = &mut self.room {
+            let (texture, view) = tube.picture();
+            r.show(&self.gpu.device, texture, view);
+        }
+        self.tube = Some(tube);
+    }
+
+    /// The colours of the battle on the tube, a ninth of its picture each (linear, row by row from the top left), a frame
+    /// or two old: [`room::RoomFrame::glow`]'s.
+    pub fn tube_colours(&self) -> Option<[[f32; 3]; 9]> {
+        self.tube.as_ref().and_then(tube::Tube::colours)
     }
 
     /// Renders the room (in place of the battlefield) with the interface over it, and presents
@@ -2548,6 +2817,11 @@ impl Renderer {
             self.space = Some(space::SpaceRenderer::new(&self.gpu.device, &self.gpu.queue, scene, self.post.samples)?);
         }
         Ok(())
+    }
+
+    /// Puts up a space scene made in this renderer's [`Renderer::workshop`].
+    pub fn put_up_space(&mut self, space: workshop::MadeSpace) {
+        self.space = Some(space.0);
     }
 
     /// Whether a space scene is up.
@@ -2666,15 +2940,20 @@ impl Renderer {
         self.update_skirt();
         let grid = self.upload_lights(camera);
         let (min, max) = camera.ground_bounds(260.0);
-        self.strands_view = camera.mode == CameraMode::Perspective;
+        self.perspective_view = camera.mode == CameraMode::Perspective;
+        self.show_tiles();
+        if self.perspective_view {
+            self.want_ground();
+        }
+        let shores = self.shores_drawn(camera);
         if let Some(t) = &mut self.terrain {
-            t.set_strands(&self.gpu.queue, self.world_reborn && self.ground_strands && self.strands_view);
-            t.cull(&self.gpu.queue, min, max);
+            t.cull(&self.gpu.queue, min, max, shores);
         }
         if let Some(w) = &mut self.water {
-            w.cull(&self.gpu.queue, min, max);
+            w.cull(&self.gpu.queue, min, max, self.terrain.as_ref().filter(|_| shores).map(|t| t.chunks_by_shores()));
         }
         let mut fx = self.prepare_effects(camera);
+        fx.shores = shores;
         fx.reflections = self.prepare_reflections(camera, min, max);
         fx.ray_traced = self.prepare_ray_tracing(camera);
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
@@ -2692,14 +2971,14 @@ impl Renderer {
         self.write_frame_uniform(camera, &grid, fx, material_time);
         let sky_on = self.sky_visible(camera);
         let water_on = self.water_visible();
-        // Particles die in the sea or lava where its surface is drawn.
-        let liquid = self.terrain.as_ref().filter(|_| water_on).map(|t| t.field.sea_level);
-        let view_depth = if camera.mode == CameraMode::Perspective { -camera.view().row(2) } else { camera.view_proj().row(2) };
+        let liquid = self.liquid();
+        let view_depth = view_depth(camera);
         let reflected_depth = fx.reflections.then(|| {
             let sea = self.terrain.as_ref().map_or(0.0, |t| t.field.sea_level);
             (reflection::mirror(sea).transpose() * view_depth).to_array()
         });
         self.sprites.sort_transparency(&self.gpu.device, &self.gpu.queue, view_depth.to_array(), reflected_depth);
+        self.sprites.lay(&self.gpu.device, &self.gpu.queue, camera.mode == CameraMode::Perspective, (min, max));
         let particles_on = self.particles.prepare(&self.gpu.device, &self.gpu.queue, liquid, view_depth.to_array(), reflected_depth);
         let cockpit_on = camera.mode == CameraMode::Perspective && self.cockpit.is_some() && self.cockpit_frame.is_some() && self.prepare_cockpit();
         let mut timestamps = |label| self.timer.as_mut().filter(|_| timed).and_then(|t| t.pass(label));
@@ -2801,6 +3080,9 @@ impl Renderer {
             if let Some(f) = &self.foliage {
                 f.draw_shadow(&mut pass);
             }
+            if let Some(l) = &self.letters {
+                l.draw_shadow(&mut pass);
+            }
         }
         // Ray traced: the 3D features' shadows again, alone, for the traced surfaces.
         if let (Some(map), Some(f), true) = (&self.feature_shadow_map, &self.foliage, fx.ray_traced) {
@@ -2818,6 +3100,9 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.shadow_pass_bind_group, &[]);
             f.draw_shadow(&mut pass);
+            if let Some(l) = &self.letters {
+                l.draw_shadow(&mut pass);
+            }
         }
         if fx.clouds {
             self.cloud_shadows.draw(&mut encoder);
@@ -2893,20 +3178,23 @@ impl Renderer {
             // deposit down to its arms, a tank on a scorch mark); there, as in TA, the ground and
             // what lies on it come first.
             let ground_first = camera.mode == CameraMode::Classic;
+            let plated = self.plated_land.is_some();
+            let beyond = terrain::GroundKind { beyond: true, shores: fx.shores, plated, space: false };
             if !ground_first {
                 self.draw_standing(&mut pass);
             }
             if let Some(t) = &self.terrain {
-                t.draw(&mut pass, &self.terrain_pipeline);
+                t.draw(&mut pass, &self.terrain_pipeline, plated);
                 // The ground beyond the map, after the terrain so it is mostly depth-rejected (a
                 // battle's shelf is drawn over the clouds it sinks into: below).
                 if let (Some(skirt), true) = (&self.skirt, sky_on && !self.shelf()) {
                     pass.set_bind_group(2, &self.terrain_pipeline.detail, &[]);
-                    skirt.draw(&mut pass, &self.terrain_pipeline.skirt, t.bind_group());
+                    skirt.draw(&mut pass, self.terrain_pipeline.of(beyond), t.bind_group());
                 }
             }
-            // Text and signs lying on the ground, under the decals (the blasts' scorch marks) and
-            // everything that stands on it.
+            // The metal deposits' beds; and the text and signs lying on the ground, under the decals
+            // (the blasts' scorch marks) and everything that stands on it.
+            self.ore.draw_beds(&mut pass, &self.terrain_pipeline.detail);
             self.world_text.draw(&mut pass);
             self.sprites.draw(&mut pass, SpriteLayer::Decal);
             self.sprites.draw(&mut pass, SpriteLayer::Lying);
@@ -2924,7 +3212,7 @@ impl Renderer {
             // The shelf the map stands on, dissolving into the clouds just drawn.
             if let (Some(t), Some(skirt), true) = (&self.terrain, &self.skirt, sky_on && self.shelf()) {
                 pass.set_bind_group(2, &self.terrain_pipeline.detail, &[]);
-                skirt.draw(&mut pass, &self.terrain_pipeline.skirt, t.bind_group());
+                skirt.draw(&mut pass, self.terrain_pipeline.of(beyond), t.bind_group());
             }
             if water_scene.is_none() && !text_over {
                 self.draw_translucent(&mut pass, &fx, sky_on, None);
@@ -3015,6 +3303,10 @@ impl Renderer {
         if let Some(f) = &self.foliage {
             f.draw(pass);
         }
+        if let Some(l) = &self.letters {
+            l.draw(pass);
+        }
+        self.ore.draw_mass(pass, &self.terrain_pipeline.detail);
         self.sprites.draw(pass, SpriteLayer::Billboard);
     }
 
@@ -3022,17 +3314,21 @@ impl Renderer {
         // Translucent water over the finished opaque scene, below smoke and effects. Its
         // pipelines read the reflection as group 2 (stand-ins when none was drawn) and the scene
         // behind the water as group 3.
-        let water = |pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, outer: &'a wgpu::RenderPipeline| {
+        let water = |pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, by_shores: Option<&'a wgpu::RenderPipeline>, outer: &'a wgpu::RenderPipeline| {
             if let (Some(w), Some(t), Some(scene)) = (&self.water, &self.terrain, water_scene) {
                 pass.set_bind_group(2, self.reflections.water_group(fx.reflections), &[]);
                 pass.set_bind_group(3, scene, &[]);
-                w.draw_with(pass, pipeline, t);
+                w.draw(pass, pipeline, by_shores, t);
                 if let (Some(skirt), true) = (&self.skirt, sky_on) {
                     skirt.draw(pass, outer, t.bind_group());
                 }
             }
         };
-        water(pass, &self.water_pipeline.pipeline, &self.water_pipeline.outer);
+        let p = &self.water_pipeline;
+        match fx.shores {
+            true => water(pass, &p.pipeline, Some(&p.by_shores[0]), &p.by_shores[1]),
+            false => water(pass, &p.pipeline, None, &p.outer),
+        }
         // Shields' domes over the water (a fleet's), under the smoke and the blasts on them.
         self.shields.draw(pass);
         self.sprites.draw(pass, SpriteLayer::Smoke);
@@ -3046,7 +3342,7 @@ impl Renderer {
             self.heat.draw(pass);
             self.shocks.draw_air(pass);
             if fx.lava_heat {
-                water(pass, &self.water_pipeline.heat, &self.water_pipeline.heat_outer);
+                water(pass, &p.heat, None, &p.heat_outer);
             }
         }
     }
@@ -3199,6 +3495,19 @@ mod tests {
         }
     }
 
+    /// The ground's and the water's shaders, each with and without the land beyond the map and the
+    /// shores, the ground's with and without plating: their names and their sources.
+    fn ground_and_water() -> Vec<(String, String)> {
+        let ground = terrain::GroundKind::ALL.map(|kind| (kind.name(), terrain::shader_source_for(kind)));
+        let water = terrain::GroundKind::ALL.into_iter().filter(|kind| !kind.plated && !kind.space).map(|kind| (kind.name().replace("terrain", "water"), water::shader_source_for(kind.beyond, kind.shores)));
+        ground.into_iter().chain(water).collect()
+    }
+
+    /// The ground's shader with all that any kind of it has.
+    fn ground_with_everything() -> String {
+        terrain::shader_source_for(terrain::GroundKind { beyond: true, shores: true, plated: true, space: false })
+    }
+
     /// Parses and validates a shader exactly as the renderer assembles it (no GPU needed).
     fn validated(label: &str, source: &str) -> naga::Module {
         validated_for(label, source, false)
@@ -3225,23 +3534,18 @@ mod tests {
     fn dump_hlsl() {
         let out = std::path::PathBuf::from(std::env::var("TA_HLSL_OUT").expect("TA_HLSL_OUT=<folder>"));
         std::fs::create_dir_all(&out).unwrap();
-        // (`TA_WGSL_IN=<file.wgsl>`: that shader, whole as written, in place of the four; each of
-        // the four is otherwise also written whole as WGSL, to be changed and given back so.)
+        // (`TA_WGSL_IN=<file.wgsl>`: that shader, whole as written, in place of these; each of
+        // them is otherwise also written whole as WGSL, to be changed and given back so.)
         let shaders: Vec<(String, String)> = match std::env::var("TA_WGSL_IN") {
             Ok(file) => vec![(std::path::Path::new(&file).file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&file).unwrap())],
-            Err(_) => [
-                ("terrain", terrain::shader_source_for(false)),
-                ("terrain_far", terrain::shader_source_for(true)),
-                ("water", water::shader_source_for(false)),
-                ("water_far", water::shader_source_for(true)),
-            ]
-            .into_iter()
-            .map(|(name, source)| {
-                let full = util::with_common_for(&source, false);
-                std::fs::write(out.join(format!("{name}.wgsl")), &full).unwrap();
-                (name.to_string(), full)
-            })
-            .collect(),
+            Err(_) => ground_and_water()
+                .into_iter()
+                .map(|(name, source)| {
+                    let full = util::with_common_for(&source, false);
+                    std::fs::write(out.join(format!("{name}.wgsl")), &full).unwrap();
+                    (name, full)
+                })
+                .collect(),
         };
         for (name, full) in shaders {
             let name = name.as_str();
@@ -3281,9 +3585,9 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn sample_masks_are_arrays_in_spirv() {
-        let unit = model::unit_source();
+        let (unit, sprites) = (model::unit_source(), sprites::shader_source());
         let shaders = [
-            ("sprites", include_str!("shaders/sprite.wgsl"), "fs_cutout"),
+            ("sprites", sprites.as_str(), "fs_cutout"),
             ("units", unit.as_str(), "fs_main"),
             ("foliage", include_str!("shaders/foliage.wgsl"), "fs_cutout"),
             ("foliage", include_str!("shaders/foliage.wgsl"), "fs_opaque"),
@@ -3366,15 +3670,7 @@ mod tests {
         let top: usize = std::env::var("TA_INLINE_TOP").ok().and_then(|v| v.parse().ok()).unwrap_or(25);
         let shaders: Vec<(String, String)> = match std::env::var("TA_WGSL_IN") {
             Ok(file) => vec![(std::path::Path::new(&file).file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&file).unwrap())],
-            Err(_) => [
-                ("terrain", terrain::shader_source_for(false)),
-                ("terrain_far", terrain::shader_source_for(true)),
-                ("water", water::shader_source_for(false)),
-                ("water_far", water::shader_source_for(true)),
-            ]
-            .into_iter()
-            .map(|(name, source)| (name.to_string(), util::with_common_for(&source, false)))
-            .collect(),
+            Err(_) => ground_and_water().into_iter().map(|(name, source)| (name, util::with_common_for(&source, false))).collect(),
         };
         for (name, full) in shaders {
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
@@ -3529,20 +3825,22 @@ mod tests {
 
     #[test]
     fn all_shaders_validate() {
-        validated("terrain", &terrain::shader_source());
-        validated("terrain (the map's)", &terrain::shader_source_for(false));
-        validated("water", &water::shader_source());
-        validated("water (the map's)", &water::shader_source_for(false));
-        validated("water (no antialiasing)", &water::scene_source(&water::shader_source(), 1));
+        for (name, source) in ground_and_water() {
+            validated(&name, &source);
+        }
+        validated("water (no antialiasing)", &water::scene_source(&water::shader_source_for(true, true), 1));
         validated("sky", &sky::shader_source());
         validated("unit", &model::unit_source());
-        validated("sprites", include_str!("shaders/sprite.wgsl"));
+        validated("sprites", &sprites::shader_source());
         validated("foliage", include_str!("shaders/foliage.wgsl"));
         validated("beams", include_str!("shaders/beam.wgsl"));
         validated("rings", include_str!("shaders/ring.wgsl"));
         validated("shock fronts", &shocks::shader_source());
         validated("shields", include_str!("shaders/shield.wgsl"));
-        validated("world text", include_str!("shaders/world_text.wgsl"));
+        validated("ore", &ore::shader_source());
+        validated("letters", &util::with_surfaces(include_str!("shaders/letters.wgsl")));
+        validated_standalone("tube", include_str!("shaders/tube.wgsl"));
+        validated("world text", &world_text::scene_source(4));
         validated("world text (no antialiasing)", &world_text::scene_source(1));
         validated("wakes", &wakes::shader_source());
         validated_standalone("icons", include_str!("shaders/icon.wgsl"));
@@ -3562,15 +3860,16 @@ mod tests {
     #[test]
     fn ray_traced_shaders_validate() {
         let has = |module: &naga::Module, name: &str| module.entry_points.iter().any(|e| e.name == name);
-        validated_for("terrain (ray traced)", &terrain::shader_source(), true);
-        validated_for("terrain (the map's, ray traced)", &terrain::shader_source_for(false), true);
-        validated_for("water (ray traced)", &water::shader_source(), true);
-        validated_for("water (the map's, ray traced)", &water::shader_source_for(false), true);
+        for (name, source) in ground_and_water() {
+            validated_for(&format!("{name} (ray traced)"), &source, true);
+        }
         validated_for("sky (ray traced)", &sky::shader_source(), true);
         validated_for("unit (ray traced)", &model::unit_source(), true);
-        validated_for("sprites (ray traced)", include_str!("shaders/sprite.wgsl"), true);
+        validated_for("sprites (ray traced)", &sprites::shader_source(), true);
         validated_for("foliage (ray traced)", include_str!("shaders/foliage.wgsl"), true);
-        validated_for("world text (ray traced)", include_str!("shaders/world_text.wgsl"), true);
+        validated_for("ore (ray traced)", &ore::shader_source(), true);
+        validated_for("letters (ray traced)", &util::with_surfaces(include_str!("shaders/letters.wgsl")), true);
+        validated_for("world text (ray traced)", &world_text::scene_source(4), true);
         validated_for("world text (no antialiasing, ray traced)", &world_text::scene_source(1), true);
         validated_for("particle draw (ray traced)", &gpu_particles::draw_source(), true);
         let rt = validated_standalone("ray tracing", &raytrace::shader_source());
@@ -3583,15 +3882,15 @@ mod tests {
     #[test]
     fn pipeline_entry_points_exist() {
         let has = |module: &naga::Module, name: &str| module.entry_points.iter().any(|e| e.name == name);
-        let terrain = validated("terrain", &terrain::shader_source());
+        let terrain = validated("terrain", &ground_with_everything());
         for name in ["vs_main", "vs_skirt", "fs_main", "fs_reflection"] {
             assert!(has(&terrain, name), "terrain: {name}");
         }
         // The reflection pass's own fragment entry points (reflection.rs).
         let unit = validated("unit", &model::unit_source());
         assert!(has(&unit, "fs_main") && has(&unit, "fs_reflection"));
-        let sprites = validated("sprites", include_str!("shaders/sprite.wgsl"));
-        for name in ["fs_cutout_reflection", "fs_additive_reflection", "fs_smoke_reflection"] {
+        let sprites = validated("sprites", &sprites::shader_source());
+        for name in ["vs_decal", "vs_laid", "fs_decal", "fs_lying", "fs_cutout_reflection", "fs_additive_reflection", "fs_smoke_reflection"] {
             assert!(has(&sprites, name), "sprites: {name}");
         }
         let foliage = validated("foliage", include_str!("shaders/foliage.wgsl"));
@@ -3600,13 +3899,13 @@ mod tests {
         }
         let beams = validated("beams", include_str!("shaders/beam.wgsl"));
         assert!(has(&beams, "fs_beam") && has(&beams, "fs_beam_reflection"));
-        let text = validated("world text", include_str!("shaders/world_text.wgsl"));
+        let text = validated("world text", &world_text::scene_source(4));
         assert!(has(&text, "vs_text") && has(&text, "fs_text") && has(&text, "fs_text_over"));
         let filter = validated("reflection filter", &reflection::filter_source());
         for name in ["vs_fullscreen", "fs_reflection_first", "fs_reflection_down"] {
             assert!(has(&filter, name), "reflection filter: {name}");
         }
-        let water = validated("water", &water::shader_source());
+        let water = validated("water", &water::shader_source_for(true, true));
         for name in ["vs_water", "fs_water", "vs_water_outer", "fs_water_outer"] {
             assert!(has(&water, name), "water: {name}");
         }
@@ -3638,12 +3937,13 @@ mod tests {
         let module = validated("common", "");
         assert_eq!(type_size(&module, "Frame"), std::mem::size_of::<FrameUniform>());
         assert_eq!(type_size(&module, "PointLightGpu"), std::mem::size_of::<GpuLight>());
-        let terrain = validated("terrain", &terrain::shader_source());
+        let terrain = validated("terrain", &ground_with_everything());
         assert_eq!(type_size(&terrain, "TerrainParams"), std::mem::size_of::<terrain::TerrainParams>());
         assert_eq!(type_size(&terrain, "PlainTiles"), std::mem::size_of::<terrain::PlainTiles>());
         assert_eq!(type_size(&terrain, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
-        let water = validated("water", &water::shader_source());
+        let water = validated("water", &water::shader_source_for(true, true));
         assert_eq!(type_size(&water, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
+        assert_eq!(type_size(&validated("sprites", &sprites::shader_source()), "Sprite"), std::mem::size_of::<SpriteInstance>());
         assert_eq!(type_size(&terrain, "DetailWorld"), std::mem::size_of::<terrain_detail::WorldUniform>());
     }
 
@@ -3651,7 +3951,7 @@ mod tests {
     #[test]
     fn cloud_shadows_use_the_sky_clouds() {
         let clouds = include_str!("shaders/clouds.wgsl");
-        assert!(sky::shader_source().contains(clouds) && water::shader_source().contains(clouds));
+        assert!(sky::shader_source().contains(clouds) && water::shader_source_for(true, true).contains(clouds));
         assert!(clouds::shader_source().contains(clouds));
         let sky_model = include_str!("shaders/sky_common.wgsl");
         for f in ["cloud_warp(p)", "cloud_fbm(p + warp, footprint, 5)", "cloud_threshold(cover)"] {

@@ -64,6 +64,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
 use crate::timing::PassTimestamps;
 use crate::util::depth_state;
 
@@ -773,7 +774,7 @@ impl GpuParticles {
         let sim_shader = crate::util::shader_standalone(device, "particle simulation", &sim_source());
         let compute = |label: &str, layout: &wgpu::BindGroupLayout, entry: &str| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(layout)], immediate_size: 0 });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 module: &sim_shader,
@@ -796,7 +797,7 @@ impl GpuParticles {
         // The scene pass's pipelines, or with `mirrored` those of the water's reflection pass
         // (one sample a pixel, the mirror turning triangles over; see reflection.rs).
         let render = |label: &str, vs: &str, fs: &str, blend: wgpu::BlendState, mirrored: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&draw_pl),
                 vertex: wgpu::VertexState { module: &draw_shader, entry_point: Some(vs), buffers: &[], compilation_options: Default::default() },

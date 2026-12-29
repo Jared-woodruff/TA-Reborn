@@ -425,7 +425,7 @@ impl Vfs {
     pub fn read_without(&self, path: &str, left_out: &BTreeSet<String>) -> Result<Vec<u8>> {
         let key = normalize(path);
         let r = self.file_without(&key, left_out).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
-        self.read_ref(key, r)
+        self.read_ref(key, r, false)
     }
 
     /// [`Vfs::read_without`], the file handed to `piece` a piece at a time (at most 64 KiB each,
@@ -520,16 +520,26 @@ impl Vfs {
     pub fn read(&self, path: &str) -> Result<Vec<u8>> {
         let key = normalize(path);
         let r = *self.index.get(&key).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
-        self.read_ref(key, r)
+        self.read_ref(key, r, false)
     }
 
-    /// Reads the file `r` is, at `key`.
-    fn read_ref(&self, key: String, r: FileRef) -> Result<Vec<u8>> {
+    /// [`Vfs::read`] for a large file whose reader waits for the whole of it: one in an archive is
+    /// decompressed on every core. Never while holding what other work of rayon's may wait for
+    /// (see [`HpiArchive::read_on_every_core`]).
+    pub fn read_on_every_core(&self, path: &str) -> Result<Vec<u8>> {
+        let key = normalize(path);
+        let r = *self.index.get(&key).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        self.read_ref(key, r, true)
+    }
+
+    /// Reads the file `r` is, at `key`; `every_core` as [`Vfs::read_on_every_core`] does.
+    fn read_ref(&self, key: String, r: FileRef, every_core: bool) -> Result<Vec<u8>> {
         let source = &self.sources[r.source as usize];
         match &source.data {
-            SourceData::Archive(a) => a
-                .read(&a.files()[r.index as usize])
-                .map_err(|e| VfsError::Format { path: key, source: e }),
+            SourceData::Archive(a) => {
+                let file = &a.files()[r.index as usize];
+                if every_core { a.read_on_every_core(file) } else { a.read(file) }.map_err(|e| VfsError::Format { path: key, source: e })
+            }
             SourceData::Loose(files) => {
                 let full = source.info.path.join(&files[r.index as usize]);
                 let read = || -> std::io::Result<Vec<u8>> {
@@ -549,7 +559,16 @@ impl Vfs {
 
     /// Reads a file if present, logging (not failing) on decode errors.
     pub fn read_opt(&self, path: &str) -> Option<Vec<u8>> {
-        match self.read(path) {
+        Vfs::if_there(self.read(path))
+    }
+
+    /// [`Vfs::read_opt`], as [`Vfs::read_on_every_core`] reads.
+    pub fn read_opt_on_every_core(&self, path: &str) -> Option<Vec<u8>> {
+        Vfs::if_there(self.read_on_every_core(path))
+    }
+
+    fn if_there(read: Result<Vec<u8>>) -> Option<Vec<u8>> {
+        match read {
             Ok(d) => Some(d),
             Err(VfsError::NotFound(_)) => None,
             Err(e) => {
@@ -642,7 +661,7 @@ impl Vfs {
     fn read_layer_of(&self, layer: &str, path: &str, whole: bool) -> Result<Vec<u8>> {
         let key = normalize(path);
         let r = self.layer_file(layer, &key, whole).ok_or_else(|| VfsError::NotFound(path.to_string()))?;
-        self.read_ref(key, r)
+        self.read_ref(key, r, false)
     }
 
     /// Immediate subdirectory names of `dir`.

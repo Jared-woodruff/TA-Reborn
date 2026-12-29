@@ -182,8 +182,14 @@ pub use transport::{Client, Host, HostEvent};
 /// 170: simulation 158, the D-gun's ball ends at its range.
 /// 171: simulation 159, aircraft past the map's edges, construction aircraft's flight.
 /// 172: simulation 160, computer players' bases leave their units a way out.
-/// 173: simulation 161, shots that pass friends not held back for them.
-pub const PROTOCOL: u32 = 173;
+/// 173: simulation 161, idle aircraft land sooner.
+/// 174: simulation 162, the sea bed's slopes by `MaxWaterSlope`.
+/// 175: simulation 163, patrols queued behind work, shots at the water.
+/// 176: simulation 164, what costs no metal, and builders at work holding their fire.
+/// 177: simulation 165, stone spires stop shots.
+/// 178: simulation 166, floating amphibians drive, some ships go ashore, the mods' submarines dive.
+/// 179: simulation 167, shots that pass friends not held back for them.
+pub const PROTOCOL: u32 = 179;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

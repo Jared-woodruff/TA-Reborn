@@ -24,12 +24,15 @@ use ta_formats::cob::{CobScript, op};
 
 use crate::fixed::wrap_angle;
 
-/// Instructions a single thread may execute per tick before being forcibly yielded.
-const INSTRUCTION_BUDGET: u32 = 20_000;
+/// Instructions a single thread may execute per tick before being forcibly yielded. (TA's own scripts
+/// need a few hundred. The mods' need up to 44,000: TA: Escalation's walkers find each foot's place by
+/// halving a step 24 times, eight feet in a tick, and its scripts named `Detect` more. Others wait for
+/// something in a loop without a sleep, as Total Mayhem has one: those use all of it, tick after tick.)
+const INSTRUCTION_BUDGET: u32 = 50_000;
 // Bound both sleeping threads and same-tick START_SCRIPT chains. Dead slots count until
 // the run ends, so a script cannot evade the limit by spawning a child then returning.
 const MAX_THREADS: usize = 256;
-const RUN_INSTRUCTION_BUDGET: u32 = INSTRUCTION_BUDGET * 5;
+const RUN_INSTRUCTION_BUDGET: u32 = 100_000;
 const MAX_STACK: usize = 1024;
 const MAX_CALL_DEPTH: usize = 64;
 pub const TICKS_PER_SECOND: i64 = 30;
@@ -1027,6 +1030,23 @@ mod tests {
         inst.run(&mut host);
         assert_eq!(inst.thread_count(), 0);
         assert!(inst.call(&mut host, "Sleep", &[]).is_some());
+    }
+
+    /// What TA: Escalation's scripts work out in one tick (some 44,000 instructions at most) they work
+    /// out in one tick: a walker's feet are not placed half a stride late.
+    #[test]
+    fn a_long_search_ends_in_its_tick() {
+        // Search() { i = 6000; while (i) { i = i - 1; } } : seven instructions a turn.
+        let code = vec![
+            op::CREATE_LOCAL, op::PUSH_CONSTANT, 6000, op::POP_LOCAL, 0,
+            op::PUSH_LOCAL, 0, op::JUMP_IF_FALSE, 18, op::PUSH_LOCAL, 0, op::PUSH_CONSTANT, 1, op::SUB, op::POP_LOCAL, 0, op::JUMP, 5,
+            op::PUSH_CONSTANT, 0, op::RETURN,
+        ];
+        let mut inst = CobInstance::new(program(&[("Search", code)]));
+        let mut host = TestHost { now: 0, values: vec![] };
+        assert!(inst.start("Search", &[], ThreadTag::None));
+        inst.run(&mut host);
+        assert_eq!(inst.thread_count(), 0, "42,000 instructions and it is through");
     }
 
     #[test]

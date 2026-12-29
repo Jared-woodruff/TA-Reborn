@@ -131,6 +131,10 @@ impl Sim {
                 else { None };
             if let Some(when) = crossing { exit = Some(exit.map_or(when, |before| before.min(when))); }
         }
+        // (Rock in the way ends it as the map's edge does, but with its blast there.)
+        if armed && w.meets_rock() && let Some(when) = self.spires.entry(&self.features, a, b) {
+            exit = Some(exit.map_or(when, |before| before.min(when)));
+        }
         let end = match (landing, exit) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) };
         let hit = first.filter(|&(when, _)| end.is_none_or(|end| when <= end));
         // (A shield's dome it comes into from outside first stops it there: `sim/shield.rs`.)

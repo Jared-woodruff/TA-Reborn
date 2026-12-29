@@ -188,7 +188,7 @@ pub(crate) fn head(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&
     if !description.is_empty() && !description.eq_ignore_ascii_case(ty.def.display_name.trim()) {
         lines.push(painter.layout(td(description).to_owned(), body(13.5), pal().text_bright, column));
     }
-    lines.push(painter.layout(moves(ty), body(12.5), pal().text, column));
+    lines.push(painter.layout(moves(ty, &game.sim.data.move_classes), body(12.5), pal().text, column));
     // A unit in play: its health as a bar, how far it is built and its rank.
     let bar = unit.map(|u| {
         let max = u.max_health(ty).to_f32();
@@ -268,8 +268,10 @@ pub(crate) fn head(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&
     }
 }
 
-/// How it moves, and how fast (or that it is a building).
-fn moves(ty: &UnitType) -> String {
+/// How it moves, and how fast (or that it is a building). Whether it goes under the water too, or a
+/// ship ashore, is as the simulation moves it (`Domain::of`, `UnitType::goes_ashore`): by its
+/// movement class (`classes`), which many mods' units leave their depths to.
+fn moves(ty: &UnitType, classes: &[ta_data::MoveClass]) -> String {
     let d = &ty.def;
     let speed = format!("{:.1}", d.max_velocity);
     match ty.locomotion {
@@ -278,7 +280,7 @@ fn moves(ty: &UnitType) -> String {
         // movement classes don't: kbots have TANK ones.)
         Locomotion::Ground => {
             let says = |word: &str| d.category.split_whitespace().any(|c| c.eq_ignore_ascii_case(word));
-            let deep = d.max_water_depth >= 200.0;
+            let deep = super::domain::Domain::of(ty, classes) == super::domain::Domain::Both;
             match (says("KBOT") || d.is_commander, says("TANK"), deep) {
                 (true, _, true) => tf("Walks, under water too · speed {speed}", &[("speed", &speed)]),
                 (true, _, false) => tf("Walks · speed {speed}", &[("speed", &speed)]),
@@ -289,6 +291,7 @@ fn moves(ty: &UnitType) -> String {
             }
         }
         Locomotion::Hover => tf("Hovers over land and water · speed {speed}", &[("speed", &speed)]),
+        Locomotion::Naval if ty.goes_ashore => tf("Sails, and goes ashore · speed {speed}", &[("speed", &speed)]),
         Locomotion::Naval => tf("Sails · speed {speed}", &[("speed", &speed)]),
         Locomotion::Air => tf("Flies · speed {speed}", &[("speed", &speed)]),
     }
@@ -370,7 +373,7 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
         out.push(plain(n("RANGE"), figure(range)));
     }
     if ty.locomotion != Locomotion::Static {
-        out.push(KeyFigure { hover: Some(moves(ty)), ..plain(n("SPEED"), format!("{:.1}", ty.def.max_velocity)) });
+        out.push(KeyFigure { hover: Some(moves(ty, &game.sim.data.move_classes)), ..plain(n("SPEED"), format!("{:.1}", ty.def.max_velocity)) });
     }
     if ty.worker_rate > Fx::ZERO && (ty.is_builder || ty.is_factory) {
         let power = unit.map_or(ty.def.worker_time, |u| u.work_rate(ty) as f64 / 65536.0);

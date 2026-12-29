@@ -40,6 +40,15 @@ pub(crate) struct AirStrike {
     pub(crate) started: u64,
 }
 
+/// The commander's fight with what is armed and in reach of its gun: since when, when something was
+/// last there, and until when it is kept from work for it.
+#[derive(Clone, Default)]
+pub(crate) struct Fight {
+    pub(crate) began: u64,
+    pub(crate) seen: u64,
+    pub(crate) until: u64,
+}
+
 impl SkirmishAi {
     // ---- Army ---------------------------------------------------------------------------------
 
@@ -1200,33 +1209,64 @@ impl SkirmishAi {
                 return;
             }
         }
-        // D-gun anything that gets too close (not in a ceasefire: it would do no harm).
-        let eco = &sim.players[me as usize].economy;
-        if s.ceasefire || eco.energy <= fx(700) || matches!(c.orders.front(), Some(Order::ManualFire(_))) {
+        // (Not in a ceasefire: its fire would do no harm.)
+        if s.ceasefire || matches!(c.orders.front(), Some(Order::ManualFire(_))) {
             return;
         }
-        // Mobile attackers only (buildings don't threaten the commander), and never with one
-        // of our own units in the line of fire: the D-gun ball destroys everything it passes
-        // through.
-        let reach = sim.unit_type(c).weapons.iter().flatten()
-            .find_map(|&w| { let wt = sim.weapon_types.get(w); wt.def.command_fire.then_some(wt.range) })
-            .unwrap_or(fx(250)) * Fx::from_ratio(16, 10);
-        let flight = |to: FxVec3| {
-            let along = (to - c.pos).xz();
-            let len = along.length_xz();
-            if len > Fx::ZERO { c.pos + along.scale(reach / len) } else { to }
-        };
-        let clear_shot = |to: FxVec3| !s.own.iter().chain(s.allies.iter()).any(|f| f.id != c.id && segment_near(c.pos, flight(to), f.pos, sim.unit_type(f).radius + fx(12)));
-        let threat = s
+        let armed = |e: &Unit| e.is_complete() && self.info[e.type_id].ground_dps > 0 && self.info[e.type_id].kind != Locomotion::Air;
+        // The D-gun, at a mobile unit too close and at an armed one from farther off (it stands off
+        // to fire), whatever it is, with the energy for it; an Easy one at what is too close alone,
+        // and with energy to spare. Never with one of our own units in the line of fire: the ball
+        // destroys everything it passes through.
+        if let Some(gun) = ct.weapons.iter().flatten().map(|&w| sim.weapon_types.get(w)).find(|w| w.def.command_fire) {
+            let energy = sim.players[me as usize].economy.energy;
+            let reach = gun.range * Fx::from_ratio(16, 10);
+            let flight = |to: FxVec3| {
+                let along = (to - c.pos).xz();
+                let len = along.length_xz();
+                if len > Fx::ZERO { c.pos + along.scale(reach / len) } else { to }
+            };
+            let clear_shot = |to: FxVec3| !s.own.iter().chain(s.allies.iter()).any(|f| f.id != c.id && segment_near(c.pos, flight(to), f.pos, sim.unit_type(f).radius + fx(12)));
+            let threat = s
+                .enemies
+                .iter()
+                .filter(|e| {
+                    let keen = armed(e) && self.difficulty != Difficulty::Easy;
+                    let (near, spare) = if keen { (gun.range * Fx::from_ratio(5, 6), fx(20)) } else { (fx(120), fx(200)) };
+                    (keen || matches!(sim.unit_type(e).locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval))
+                        && energy > gun.energy_per_shot + spare && e.pos.within_xz(c.pos, near) && sim.seen_by(e, me) == Seen::Visible
+                })
+                .filter(|e| clear_shot(e.pos))
+                .min_by_key(|e| ((e.pos - c.pos).xz().length_sq_raw(), e.id.slot))
+                .map(|e| e.id);
+            if let Some(e) = threat {
+                out.push(Command::Order { player: me, units: vec![c.id], order: Order::ManualFire(Target::Unit(e)), queue: false });
+                return;
+            }
+        }
+        // Its own gun, at what is armed in its reach. At work its arm holds the nano-lathe and it
+        // fires on nothing, so it lays the work down and fights, the weakest first, and is given
+        // no other job while the fight lasts: ten seconds, and for as long as it, or what stands about
+        // it, is hit. (One across a cliff, which none of its shots gets to, does not keep it from its
+        // work.)
+        let near = fx(self.info[c.type_id].range + 24);
+        let foe = s
             .enemies
             .iter()
-            .filter(|e| matches!(sim.unit_type(e).locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval))
-            .filter(|e| sim.seen_by(e, me) == Seen::Visible && e.pos.within_xz(c.pos, fx(120)))
-            .filter(|e| clear_shot(e.pos))
-            .min_by_key(|e| ((e.pos - c.pos).xz().length_sq_raw(), e.id.slot))
+            .filter(|e| armed(e) && e.pos.within_xz(c.pos, near) && sim.seen_by(e, me) == Seen::Visible)
+            .min_by_key(|e| (e.health, (e.pos - c.pos).xz().length_sq_raw(), e.id.slot))
             .map(|e| e.id);
-        if let Some(e) = threat {
-            out.push(Command::Order { player: me, units: vec![c.id], order: Order::ManualFire(Target::Unit(e)), queue: false });
+        let Some(foe) = foe else { return };
+        if s.now > self.fight.seen + 10 * SECOND {
+            self.fight.began = s.now;
+        }
+        self.fight.seen = s.now;
+        let hit = self.alerts.iter().any(|&(p, t)| s.now < t + 5 * SECOND && p.within_xz(c.pos, fx(400)));
+        if hit || s.now < self.fight.began + 10 * SECOND {
+            self.fight.until = s.now + 3 * SECOND;
+            if c.build.is_some() {
+                out.push(Command::Order { player: me, units: vec![c.id], order: Order::Attack(Target::Unit(foe)), queue: false });
+            }
         }
     }
 

@@ -178,7 +178,7 @@ impl SkirmishAi {
             if ordered.contains(&b.id) || self.upgrades.iter().any(|u| u.builder == b.id) || upgrading.contains(&b.id) {
                 continue;
             }
-            if s.commander.is_some_and(|c| c.id == b.id) && s.now < self.retreat_until {
+            if s.commander.is_some_and(|c| c.id == b.id) && s.now < self.retreat_until.max(self.fight.until) {
                 continue;
             }
             let told = out.len();

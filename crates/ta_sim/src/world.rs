@@ -23,23 +23,30 @@ impl MoveSpecExt for MoveSpec {
             None => (t.def.max_slope, t.def.max_water_depth, t.def.min_water_depth),
         };
         let hover = t.locomotion == Locomotion::Hover;
-        let draft = Fx(t.waterline.0.saturating_add(Fx::ONE.0 - 1)).to_int().min(i32::MAX as i64) as i32;
+        // (The draft its file gives a ship. A submarine that is given none goes wherever its class lets it,
+        // on the sea bed where the water is less deep than it runs.)
+        let draft = Fx(Fx::from_f64(t.def.water_line).0.saturating_add(Fx::ONE.0 - 1)).to_int().min(i32::MAX as i64) as i32;
         MoveSpec {
             footprint: t.footprint,
             max_slope: max_slope as i32,
             // Water-only units commonly omit MaxWaterDepth, as water buildings do.
             // Zero there means no maximum, rather than a contradictory dry-only limit.
             max_depth: if hover || t.locomotion == Locomotion::Naval && max_depth <= 0.0 { 10_000 } else { max_depth as i32 },
-            min_depth: if t.locomotion == Locomotion::Naval { (min_depth as i32).max(draft).max(1) } else { -10_000 },
+            // (A ship needs some water, a submarine enough to be under it; one that goes ashore goes
+            // as far up the land as its class lets it.)
+            min_depth: match t.locomotion {
+                Locomotion::Naval if t.goes_ashore => min_depth as i32,
+                Locomotion::Naval => (min_depth as i32).max(draft).max(1),
+                _ => -10_000,
+            },
             hover,
         }
     }
 }
 
-/// What of a movement type its terrain passability depends on (all but its footprint).
-fn terrain_key(spec: &MoveSpec) -> (i32, i32, i32, bool) {
-    (spec.max_slope, spec.max_depth, spec.min_depth, spec.hover)
-}
+/// What of a movement type its terrain passability depends on: all but its footprint, with its
+/// slope limit under water (`World::water_slope`).
+type TerrainKey = (i32, i32, i32, i32, bool);
 
 /// What a cell of a building's site is to the building ([`crate::Sim::placement_cells`]), from the
 /// best to the worst.
@@ -213,7 +220,10 @@ pub struct World {
     /// shared route's distance field catches up on (`FlowField::repair`).
     changes: std::collections::VecDeque<OccupancyChange>,
     /// Cell passability bitmaps keyed by terrain constraints.
-    terrain_ok: FxHashMap<(i32, i32, i32, bool), Arc<Vec<u64>>>,
+    terrain_ok: FxHashMap<TerrainKey, Arc<Vec<u64>>>,
+    /// The slopes the movement types cross under water, of those whose limit there is another
+    /// than on land (`MaxWaterSlope`: [`World::set_water_slope`]).
+    water_slopes: FxHashMap<MoveSpec, i32>,
     /// Connected regions of anchor cells per movement spec (0 = impassable), computed on
     /// static terrain. Lets path requests to unreachable goals resolve instantly.
     components: FxHashMap<MoveSpec, Arc<Vec<Region>>>,
@@ -258,6 +268,7 @@ impl World {
             blocking_version: 0,
             changes: Default::default(),
             terrain_ok: FxHashMap::default(),
+            water_slopes: FxHashMap::default(),
             components: FxHashMap::default(),
             anchor_ok: FxHashMap::default(),
         }
@@ -428,7 +439,26 @@ impl World {
             return false;
         }
         // Hovercraft ignore slope on water; everything else is limited on land and seabed.
-        (spec.hover && depth > 0) || spec.min_depth > 0 || self.slope(cx, cz) as i32 <= spec.max_slope
+        let max_slope = if depth > 0 { self.water_slope(spec) } else { spec.max_slope };
+        (spec.hover && depth > 0) || spec.min_depth > 0 || self.slope(cx, cz) as i32 <= max_slope
+    }
+
+    /// The steepest sea bed a movement type crosses: its movement class's `MaxWaterSlope`, or,
+    /// with none, what it crosses on land.
+    fn water_slope(&self, spec: &MoveSpec) -> i32 {
+        self.water_slopes.get(spec).copied().unwrap_or(spec.max_slope)
+    }
+
+    /// Sets a movement type's [`World::water_slope`], before it is prepared ([`World::prepare`]).
+    /// (Kept here and not in `MoveSpec`, whose fields are in the computer players' contract: of two
+    /// movement classes alike in all but this, both take the lower.)
+    pub fn set_water_slope(&mut self, spec: &MoveSpec, max_slope: i32) {
+        let slope = self.water_slopes.get(spec).map_or(max_slope, |&s| s.min(max_slope));
+        self.water_slopes.insert(*spec, slope);
+    }
+
+    fn terrain_key(&self, spec: &MoveSpec) -> TerrainKey {
+        (spec.max_slope, self.water_slope(spec), spec.max_depth, spec.min_depth, spec.hover)
     }
 
     /// Precomputes terrain passability and connected regions for a movement spec.
@@ -442,11 +472,11 @@ impl World {
         use rayon::prelude::*;
         let mut terrain: Vec<MoveSpec> = Vec::new();
         for s in specs {
-            if !self.terrain_ok.contains_key(&terrain_key(s)) && !terrain.iter().any(|t| terrain_key(t) == terrain_key(s)) {
+            if !self.terrain_ok.contains_key(&self.terrain_key(s)) && !terrain.iter().any(|t| self.terrain_key(t) == self.terrain_key(s)) {
                 terrain.push(*s);
             }
         }
-        let bits: Vec<_> = terrain.par_iter().map(|s| (terrain_key(s), Arc::new(self.terrain_bits(s)))).collect();
+        let bits: Vec<_> = terrain.par_iter().map(|s| (self.terrain_key(s), Arc::new(self.terrain_bits(s)))).collect();
         self.terrain_ok.extend(bits);
         let mut todo: Vec<MoveSpec> = Vec::new();
         for s in specs {
@@ -466,7 +496,7 @@ impl World {
     /// suitable in their rows down each column.
     fn terrain_open(&self, spec: &MoveSpec) -> Vec<bool> {
         let (w, h) = (self.width as usize, self.height as usize);
-        let Some(bits) = self.terrain_ok.get(&terrain_key(spec)) else { return vec![false; w * h] };
+        let Some(bits) = self.terrain_ok.get(&self.terrain_key(spec)) else { return vec![false; w * h] };
         let (fx, fz) = (spec.footprint.0 as usize, spec.footprint.1 as usize);
         // (A footprint no rows deep stands anywhere; none wide, anywhere its rows reach.)
         if fz == 0 {
@@ -589,7 +619,7 @@ impl World {
 
     #[cfg(test)]
     fn prepare_terrain(&mut self, spec: &MoveSpec) {
-        let key = terrain_key(spec);
+        let key = self.terrain_key(spec);
         if !self.terrain_ok.contains_key(&key) {
             let bits = self.terrain_bits(spec);
             self.terrain_ok.insert(key, Arc::new(bits));
@@ -807,7 +837,7 @@ impl World {
     /// Terrain-only passability (ignores buildings), used to decide whether a goal is
     /// reachable at all.
     pub fn terrain_passable(&self, spec: &MoveSpec, anchor: (i32, i32)) -> bool {
-        let Some(bits) = self.terrain_ok.get(&terrain_key(spec)) else { return false };
+        let Some(bits) = self.terrain_ok.get(&self.terrain_key(spec)) else { return false };
         let (x0, z0) = Self::footprint_origin(anchor, spec.footprint);
         (z0..z0 + spec.footprint.1 as i32).all(|z| (x0..x0 + spec.footprint.0 as i32).all(|x| self.terrain_bit(bits, x, z)))
     }
@@ -1305,7 +1335,7 @@ pub(crate) mod tests {
     /// each column.
     fn open_by_counts(world: &World, spec: &MoveSpec) -> Vec<bool> {
         let (w, h) = (world.width as usize, world.height as usize);
-        let Some(bits) = world.terrain_ok.get(&terrain_key(spec)) else { return vec![false; w * h] };
+        let Some(bits) = world.terrain_ok.get(&world.terrain_key(spec)) else { return vec![false; w * h] };
         let bad = |i: usize| bits[i >> 6] & (1 << (i & 63)) == 0;
         let (fx, fz) = (spec.footprint.0 as i64, spec.footprint.1 as i64);
         let mut row_bad = vec![0u32; w * h];
@@ -1476,6 +1506,27 @@ pub(crate) mod tests {
         // (Building goes by the same slope: `placement_error` refuses dry cells steeper than
         // the builder's limit, and no limit of TA's is past 254.)
         assert!(world.slope(12, 0) as i32 > 254 && world.slope(10, 0) == 0);
+    }
+
+    /// A slope of 20 px a cell across a map, half of it under water: a class that crosses 15 on
+    /// land and 30 on the sea bed (the Triton's) crosses it under water alone, one that says
+    /// nothing of the sea bed crosses it nowhere.
+    #[test]
+    fn a_sea_bed_is_crossed_as_steep_as_the_class_allows_under_water() {
+        let (w, h) = (24u32, 24u32);
+        let heights = (0..h).flat_map(|z| (0..w).map(move |x| (if z < 12 { 20 } else { 100 }) + if x >= 12 { 20 } else { 0 })).collect();
+        let map = TntMap { width: w, height: h, sea_level: 60, tiles: Vec::new(), tile_map: Vec::new(), heights,
+            features: vec![ta_formats::tnt::FEATURE_NONE; (w * h) as usize], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let mut world = World::new(&map);
+        assert_eq!((world.slope(11, 5), world.slope(11, 18)), (20, 20));
+        let triton = MoveSpec { footprint: (3, 3), max_slope: 15, max_depth: 100, min_depth: -10_000, hover: false };
+        let other = MoveSpec { footprint: (2, 2), ..triton };
+        world.set_water_slope(&triton, 30);
+        world.prepare_all(&[triton, other]);
+        let crossed = |spec: &MoveSpec, z: i32| world.component(spec, (5, z)) == world.component(spec, (18, z));
+        assert!(world.passable(&triton, (11, 5), None) && crossed(&triton, 5));
+        assert!(!world.passable(&triton, (11, 18), None) && !crossed(&triton, 18));
+        assert!(!crossed(&other, 5) && !crossed(&other, 18));
     }
 
     /// A lava world's sea, a shallow strip across dry ground (4 px deep, the shallowest a kbot

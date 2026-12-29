@@ -331,7 +331,8 @@ fn fs_water_outer(in: VsOut) -> @location(0) vec4<f32> {
 // `far` (0..1) = how much the depth is the extended ground's per-pixel depth rather than the
 // ground mesh's (the water column and the distance to the shore then follow it alone). `frag` =
 // the fragment's pixel position and depth.
-fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f32> {
+fn water_fragment(p: vec3<f32>, column: f32, far: f32, frag: vec3<f32>) -> vec4<f32> {
+    var depth = column;
     let t = frame.world.x;
     let sea = frame.world.y;
     // World units per pixel, for band-limiting the waves and foam (across and down the screen,
@@ -342,15 +343,38 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
 
     // Lava worlds, and the horizontal distance to the waterline (on the map and next to it
     // measured at load, see `shore_distance`; out in the far field estimated from the depth).
-    if (frame.water_extra.y > 0.5) {
+    if (molten()) {
         if (depth <= 0.0) {
             discard;
         }
         return lava_fragment(p, depth, dxz, dyz, t, far);
     }
+    // Where the shores are drawn (`SHORES`) the water ends at the edge of the sheet the last wave sent
+    // up the strand.
     var shore_dist = max(depth, 0.0) * 5.0;
     var waterline = shore_dist;
-    if (far < 1.0) {
+    var shore = Shore(shore_dist, vec2<f32>(0.0), 0.0, vec3<f32>(0.0), 1.0, 0.0);
+    var tide = Tide(shore_dist, 0.0, 0.0, 1.0);
+    var covered = 1.0;
+    // (How much of all that is drawn along the shore here: next to the map as on it.)
+    var known = 1.0 - far;
+    if (SHORES) {
+        shore = shore_at(p.xz);
+        known = shore_measured(shore);
+        // (Out at sea, past the widest shelf, no wave has a shore to go by.)
+        tide.still = shore.out;
+        if (shore.out < 120.0) {
+            tide = tide_at(p.xz, shore, liquid_time(t));
+        }
+        covered = tide.still + tide.run;
+        waterline = clamp(covered, -32.0, 32.0);
+        // (Beyond the map the water lies where its shore says, whatever the sparser mesh there says;
+        // and further out, where no strand lies under its edge, it is closed from there on.)
+        if (far > 0.0 && shore.out > 0.0) {
+            depth = max(depth, min(shore.out, 0.5));
+        }
+        shore_dist = mix(max(depth, 0.0) * 5.0, max(waterline, 0.0), known);
+    } else if (far < 1.0) {
         waterline = shore_distance(p.xz);
         shore_dist = mix(max(waterline, 0.0), shore_dist, far);
     }
@@ -375,11 +399,12 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     let under = scene_point(frag.xy, scene_depth_at(vec2<i32>(frag.xy), frag.z));
     let below = max(sea - under.y, 0.0);
     // Whether it stands in the water above the bed (a hull, a pontoon, a wading unit's legs, a
-    // rock), on the map, while it spans a few pixels.
-    var object = 0.0;
+    // rock), on the map; and that while it spans a few pixels.
+    var stands = 0.0;
     if (all(under.xz >= vec2<f32>(0.0)) && all(under.xz <= frame.world.zw)) {
-        object = smoothstep(0.75, 1.5, under.y - mesh_height(under.xz)) * (1.0 - smoothstep(1.5, 3.0, footprint));
+        stands = smoothstep(0.75, 1.5, under.y - mesh_height(under.xz));
     }
+    let object = stands * (1.0 - smoothstep(1.5, 3.0, footprint));
     // How far from where it meets the surface (world units): its depth here over how fast that
     // grows across the surface. Beside a hull that is the view's slope down past its side; a
     // deck awash, as deep all over, is far from any; across the outline of what lies under the
@@ -403,7 +428,9 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
         mirror_dx = dpdx(mirror.xy);
         mirror_dy = dpdy(mirror.xy);
     }
-    if (depth <= 0.0) {
+    // (The strand the sea left dry is the ground's to draw, but where that falls away behind a bank, on
+    // an isle's far side: there the strand is drawn here, over the deep that shows; see `bed`.)
+    if (depth <= 0.0 || (covered <= 0.0 && below < 1.5)) {
         discard;
     }
     // Base roughness (ripples finer than the capillary octave; where that is filtered out it is
@@ -437,10 +464,15 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
             travel = mix(travel, max(sea - bed, 0.0) / down, 0.6);
         }
     }
+    // (Off a shore as drawn the water is as deep as its shelf looks: see `shelf_depth`.)
+    let shelf = select(0.0, shelf_share(tide.still, shore.gentle) * known, SHORES);
+    let shelf_deep = shelf_depth(covered, shore.gentle);
     // A hull just under the surface is seen through the water before it, not the bed's depth:
     // a deep sea's colour does not fog it (deeper down, what stands on the bed keeps the bed's).
     travel = mix(travel, min(travel, distance(under, p)), object * (1.0 - smoothstep(4.0, 10.0, below)));
     var body_alpha = (1.0 - exp(-travel * frame.water_color.a)) * frame.water.z;
+    // (Its shallows glow with the light scattered in them, long before a deep sea's murk would.)
+    body_alpha = mix(body_alpha, (1.0 - exp(-min(travel, shelf_deep / down) * SHELF_MURK)) * frame.water.z, shelf);
     // Light scattered back out of the water. Wave faces turned towards the sun scatter a
     // little more, which keeps the waves visible from TA's steep viewing angle.
     // (By the wind's waves even where a wake's slick smooths them: it calms the glitter and
@@ -465,17 +497,59 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     // yellow-green), the deep stays dark. By the smoothed ground's depth: the mesh's would
     // show its triangles as glassy facets.
     if (beyond_on()) {
-        let smooth_depth = mix(max(sea - ground_smooth(p.xz), 0.0), depth, far);
-        let shallow = (1.0 - smoothstep(1.5, 26.0, smooth_depth)) * (1.0 - far);
+        var smooth_depth = mix(max(sea - ground_smooth(p.xz), 0.0), depth, far);
+        smooth_depth = mix(smooth_depth, min(smooth_depth, shelf_deep), shelf);
+        let shallow = (1.0 - smoothstep(1.5, 26.0, smooth_depth)) * known;
         let cyan = smoothstep(0.0, 0.3, hue.g - hue.r);
-        let own = mix(hue, vec3<f32>(0.21, 1.17, 1.17), 0.6 * cyan) * 0.47;
+        let own = mix(hue, vec3<f32>(0.21, 1.17, 1.17), mix(0.6, 0.42, shelf) * cyan) * mix(0.47, 0.42, shelf);
         let tint = mix(own, mix(hue * 0.42, vec3<f32>(0.24, 0.5, 0.1), 0.4), acid);
         let lagoon = tint * (frame.ambient.rgb * 0.6 + sun_rad * saturate(sun_dir.y) * mix(0.5, 1.0, shadow));
-        body = mix(body, lagoon, shallow * 0.65);
+        // (A sea of another hue than blue glows less: Gods of War's lilac lay round its isles as mist.)
+        body = mix(body, lagoon * mix(1.0, mix(0.55, 1.0, max(cyan, acid)), shelf), shallow * mix(0.65, 0.95, shelf));
         // Out over the deep the water is a richer, darker shade of the painted sea.
         let deep = smoothstep(16.0, 70.0, smooth_depth) * (1.0 - acid);
         let luma = dot(body, vec3<f32>(0.2126, 0.7152, 0.0722));
         body = mix(body, max(mix(vec3<f32>(luma), body, 1.35) * 0.9, vec3<f32>(0.0)), 0.6 * deep);
+    }
+    // The bed off a shore as drawn. TA's own falls away like the foot of a cliff within a few units of
+    // its beaches, and through the clear water of a shallow its flanks stood there as wedges of glass:
+    // so but for what stands in it, the bed is drawn here with the water, as the shelf it looks, where
+    // the line of sight meets that; or as TA painted it, where that is lighter (its own shallows).
+    var bed = vec3<f32>(0.0);
+    var bed_share = 0.0;
+    if (SHORES && shelf > 0.0) {
+        // (By the edge the ground carries the strand on under it; but not where it falls away behind
+        // a bank, or an isle's far side: the deep bed lies under those.)
+        bed_share = shelf * max(smoothstep(6.0, 22.0, tide.still), smoothstep(1.5, 7.0, below - shelf_deep)) * known * (1.0 - stands);
+        if (bed_share > 0.0) {
+            let bent = clamp(slope * (shelf_deep * REFRACT), vec2<f32>(-REFRACT_MAX), vec2<f32>(REFRACT_MAX)) * (smoothstep(0.0, 10.0, shelf_deep) * frame.water_extra.x);
+            let at = p.xz + rd.xz * (shelf_deep / down) + bent;
+            let clear = shelf_clear(shelf_deep);
+            bed = shelf_bed(at, shore.strand, tide.still) * clear * wet_strand(shore_beach(shore.gentle), tide.still);
+            // (Beyond the map, the painting of the ground's mirror image: see `shown_art`.)
+            var on_map = at;
+            var shift = vec2<f32>(0.0);
+            let beyond = select(0.0, beyond_distance(at), FAR_LAND);
+            if (beyond > 0.0) {
+                on_map = mirror_point(at, beyond).at;
+                shift = beyond_art_shift(at);
+            }
+            // (TA painted its sea as it looks from above; its land, where the heights have that under
+            // the sea, lies under this water as the strand does.)
+            var painted = art_sample(vec2<f32>(on_map.x, on_map.y - 0.5 * smooth_height(on_map)) + shift, max(log2(max(footprint, 1e-3)), 2.0), 0.0);
+            painted *= mix(clear, vec3<f32>(1.0), painted_water(painted));
+            bed = mix(painted, bed, smoothstep(-0.12, 0.05, sqrt(dot(shore.strand * clear, vec3<f32>(0.2126, 0.7152, 0.0722))) - sqrt(max(dot(painted, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0))));
+            bed = world_graded(bed);
+            // (Sunlight gathered by the waves, as on the ground nearer in: see `caustics`.)
+            let band = smoothstep(0.5, 3.0, shelf_deep) * exp(-shelf_deep / 10.0) * (1.0 - smoothstep(9.0, 17.0, shelf_deep)) * frame.water_extra.x * 0.54 * shadow * saturate(sun_dir.y * 1.5);
+            var gathered = 0.0;
+            if (band > 0.0) {
+                gathered = caustics(at, liquid_time(t), footprint, shelf_deep) * band;
+            }
+            let sunlit = bed + mix(bed, vec3<f32>(dot(bed, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.4) * gathered;
+            bed = max(sunlit, vec3<f32>(0.0)) * mix(shadow_fill(), vec3<f32>(1.0), mix(shadow, 1.0, 0.6 * smoothstep(0.0, 14.0, shelf_deep))) * frame.sun_dir.w * frame.daylight.rgb
+                + bed * (frame.night.rgb + lights.diffuse);
+        }
     }
     // Water a hull churned is full of bubbles: paler, milkier and more opaque, long after its
     // foam has gone.
@@ -504,7 +578,14 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     // (on the map and next to it: the far field's shores are not painted)
     var foam = 0.0;
     var foam_thick = 0.0;
-    if (frame.water.y > 0.0 && far < 1.0 && waterline < SURF_REACH) {
+    if (SHORES) {
+        if (frame.water.y > 0.0 && covered > 0.0 && tide.still < SURF_OUT) {
+            let band = max(length(vec2<f32>(dot(shore.seaward, dxz), dot(shore.seaward, dyz))), 0.25 * footprint);
+            let f = surf(p.xz, tide, shore, t, FoamPixel(dxz, dyz, band, 0.0));
+            foam = f.x * min(frame.water.y, 1.0) * known;
+            foam_thick = f.y;
+        }
+    } else if (frame.water.y > 0.0 && far < 1.0 && waterline < SURF_REACH) {
         // (The distance from the waterline is the same field as the terrain's beyond it, rising
         // by a unit per unit seawards, down the bed's slope.)
         let bed_slope = ground_gradient(p.xz);
@@ -535,14 +616,17 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     // than that hides.)
     var surf_face = 0.0;
     let low = 1.0 - smoothstep(0.12, 0.3, v.y);
-    if (beyond_on() && frame.water.y > 0.0 && far < 1.0 && low > 0.0 && waterline > 0.0 && waterline < 30.0) {
+    if (beyond_on() && frame.water.y > 0.0 && known > 0.0 && low > 0.0 && waterline > 0.0 && waterline < 30.0) {
         // (The distance's gradient: seawards, about a unit long within its reach.)
-        // (The two in a loop, `shore_distance` written once: see `noise_sum`.)
-        var ahead = vec2<f32>(0.0);
-        for (var j = 0u; j < 2u; j++) {
-            ahead = select(ahead, vec2<f32>(shore_distance(p.xz + select(vec2<f32>(2.0, 0.0), vec2<f32>(0.0, 2.0), j == 1u))), vec2<u32>(0u, 1u) == vec2<u32>(j));
+        var g = shore.seaward;
+        if (!SHORES) {
+            // (The two in a loop, `shore_distance` written once: see `noise_sum`.)
+            var ahead = vec2<f32>(0.0);
+            for (var j = 0u; j < 2u; j++) {
+                ahead = select(ahead, vec2<f32>(shore_distance(p.xz + select(vec2<f32>(2.0, 0.0), vec2<f32>(0.0, 2.0), j == 1u))), vec2<u32>(0u, 1u) == vec2<u32>(j));
+            }
+            g = ahead * 0.5 - waterline * 0.5;
         }
-        let g = ahead * 0.5 - waterline * 0.5;
         let toward = v.xz / max(length(v.xz), 1e-4);
         // (How the shore faces the eye: a wall seen edge-on, at an island's ends, thins away.)
         let facing = dot(g, toward) / max(length(g), 1e-3) * smoothstep(0.3, 0.6, length(g));
@@ -554,7 +638,7 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
             let ragged = 0.7 + 0.6 * noise(at / 1.9 + vec2<f32>(t * 0.3, 4.4));
             // (World units a pixel spans upright there.)
             let pixel = min(length(dxz), length(dyz));
-            let height = max(SURF_STAND, 5.0 * pixel) * sets * clumps * ragged;
+            let height = max(SURF_STAND, 5.0 * pixel) * sets * clumps * ragged * select(1.0, mix(0.2, 1.0, tide.swell), SHORES);
             // How far in front of the edge the wall's top hides the water, and where in its
             // height this point is (1 = its top, at the edge).
             let tan_e = v.y / max(length(v.xz), 1e-3);
@@ -564,7 +648,7 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
             let aa = length(vec2<f32>(dot(g, dxz), dot(g, dyz))) / facing / hide;
             let crest = smoothstep(0.3 - aa, 0.3 + aa, h);
             let face = smoothstep(-aa, aa, h) * (1.0 - crest);
-            let wall = low * min(frame.water.y, 1.0) * smoothstep(0.05, 0.2, facing) * (1.0 - far);
+            let wall = low * min(frame.water.y, 1.0) * smoothstep(0.05, 0.2, facing) * known;
             foam = max(foam, crest * wall * 0.95);
             foam_thick = max(foam_thick, crest * wall);
             surf_face = face * wall;
@@ -616,7 +700,7 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     }
 
     // ---- Compose (premultiplied alpha) ------------------------------------------------------
-    // Bottom to top: sea bed (already in the target) -> body -> reflection -> foam, plus
+    // Bottom to top: sea bed (already in the target, or `bed`) -> body -> reflection -> foam, plus
     // additive highlights. The body, reflection and highlights fade in from the waterline
     // (hiding the heightmap's 16 px contour); the foam carries on from the terrain's.
     // Where something meets the surface (a hull at its waterline, a fin or a pad awash) the water
@@ -661,6 +745,8 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     }
     rgb = (rgb + (glitter + sparkle) * (1.0 - scum)) * edge;
     a *= edge;
+    rgb += bed * (bed_share * (1.0 - a));
+    a += bed_share * (1.0 - a);
     // (The face of the surf breaking on a shore, seen from low down, a little darker and not
     // mirroring what stands on the shore.)
     rgb = mix(rgb, body, 0.45 * surf_face);
@@ -679,7 +765,7 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     // What lies under the water (drawn, fogged, below it), bent by the waves where it shows
     // through.
     if (frame.water_extra.x > 0.0) {
-        rgb += refracted(frag.xy, under, below, slope) * ((1.0 - a) * fade);
+        rgb += refracted(frag.xy, under, below, slope) * ((1.0 - a) * fade * smoothstep(0.0, 1.0, covered));
     }
     return vec4<f32>(rgb, a);
 }

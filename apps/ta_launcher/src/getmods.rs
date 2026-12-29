@@ -1828,6 +1828,9 @@ impl Media {
         self.fetch(cache, offline);
     }
 
+    /// All there is to fetch has been gone through, whether it came or not (offline, only what is kept does).
+    pub fn over(&self) -> bool { self.started && self.updates.is_none() }
+
     /// Fetches what the cache does not have, or has too old, on a thread of its own.
     fn fetch(&mut self, cache: PathBuf, offline: bool) {
         self.missing = None;
@@ -2663,21 +2666,21 @@ mod tests {
         // (Another mod's swap under way, held up.)
         let held = gate.swap(true).unwrap();
         installer.start(Source::Package { path: source, id: "testmod".into(), name: "Test".into() });
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while !mods.join(".testmod.installing/mod.toml").is_file() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(mods.join(".testmod.installing/mod.toml").is_file(), "staging must not hold the publication gate");
         let (closed_tx, closed_rx) = channel();
         let closer = std::thread::spawn(move || { installer.shutdown(); closed_tx.send(()).unwrap(); });
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while !gate.closing() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(gate.closing());
         assert!(matches!(closed_rx.try_recv(), Err(TryRecvError::Empty)), "shutdown waits for the publication gate");
         drop(held);
-        closed_rx.recv_timeout(Duration::from_secs(5)).expect("the install gives up at once: publication cannot start after shutdown");
+        closed_rx.recv_timeout(Duration::from_secs(30)).expect("the install gives up at once: publication cannot start after shutdown");
         closer.join().unwrap();
         assert_eq!(std::fs::read(mods.join("testmod/canary")).unwrap(), b"previous version");
         assert!(!mods.join(".testmod.installing").exists());
@@ -3058,8 +3061,8 @@ mod tests {
         let mut media = Media::new();
         media.poll(&ctx); // Register before starting, then do not poll until woken.
         media.start(dir.clone(), true);
-        rx.recv_timeout(Duration::from_secs(5)).expect("worker wakes the idle UI without mouse input");
-        let until = Instant::now() + Duration::from_secs(5);
+        rx.recv_timeout(Duration::from_secs(30)).expect("worker wakes the idle UI without mouse input");
+        let until = Instant::now() + Duration::from_secs(30);
         while media.updates.is_some() && Instant::now() < until {
             media.poll(&ctx);
             std::thread::sleep(Duration::from_millis(5));

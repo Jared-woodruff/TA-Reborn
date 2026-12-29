@@ -1,0 +1,122 @@
+# SKIRMISH: Cinder Basin at dusk, by the rivers of fire. Bulldogs and Reapers run into each other on the black shore.
+map = "Cinder Basin"
+time = 17.7
+rain = false
+seed = 8
+missing = "skip"
+
+[picture]
+at = 3.4
+above = [8650, 8650, 440]
+
+# (Nobody falls but those told to: the picture is the same however the battle would have gone.)
+[[player]]
+index = 0
+invulnerable = true
+
+[[player]]
+index = 1
+invulnerable = true
+
+[[clear]]
+at = [8650, 8650]
+radius = 760
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [8540, 8680]
+heading = 84
+label = "arm"
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [8510, 8600]
+heading = 92
+label = "arm"
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [8440, 8720]
+heading = 84
+label = "arm"
+
+[[unit]]
+type = "ARMZEUS"
+side = 0
+at = [8545, 8745]
+heading = 84
+label = "arm"
+count = 3
+spacing = 40
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [8770, 8620]
+heading = 268
+label = "core"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [8790, 8705]
+heading = 275
+label = "core"
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [8870, 8650]
+heading = 270
+label = "core"
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [8780, 8775]
+heading = 280
+label = "core"
+count = 4
+spacing = 34
+
+[[unit]]
+type = "CORRAID"
+side = 1
+at = [8680, 8640]
+heading = 268
+label = "lost"
+
+[[order]]
+t = 0.2
+units = "arm"
+do = "fight"
+by = [40, 0]
+
+[[order]]
+t = 0.2
+units = "core"
+do = "fight"
+by = [-40, 0]
+
+[[event]]
+t = 0.3
+do = "kill"
+units = "lost"
+
+[[event]]
+t = 3.22
+do = "explosion"
+at = [8690, 8610]
+weapon = "ESTOR_BUILDINGEX"
+
+# Behind the Arm's leading tank, over its shoulder at the Core's.
+[[camera.key]]
+t = 0
+eye = [8440, 8800]
+height = 62
+look = [8690, 8640]
+look_height = 12
+fov = 34

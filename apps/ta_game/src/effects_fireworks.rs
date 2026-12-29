@@ -29,6 +29,8 @@ const COLOURS: [[f32; 3]; 7] = [
 
 /// How far a shell climbs before it bursts (world units), and how fast its sparks fly out.
 const CLIMB: f32 = 240.0;
+/// How much of its pace a climbing shell loses a second.
+const SLOWS: f32 = 90.0;
 const SPREAD: f32 = 120.0;
 
 /// The sparks a climbing shell leaves behind it, a second.
@@ -73,7 +75,7 @@ impl Effects {
         let mut shells = std::mem::take(&mut self.shells);
         shells.retain_mut(|s| {
             s.pos += s.vel * dt;
-            s.vel.y -= 90.0 * dt;
+            s.vel.y -= SLOWS * dt;
             if now < s.burst {
                 // (By the time gone by: none while the battle stands still, where they piled up
                 // into a ball of light, and as many a second at any frame rate.)
@@ -101,14 +103,25 @@ impl Effects {
         self.volley = Some((round, reach, until));
     }
 
+    /// A big one from `at`, that bursts `up` px over it `seconds` from now on (a staged scene's, on its music's beat).
+    pub fn firework(&mut self, at: Vec3, up: f32, seconds: f32, now: f32) {
+        let seconds = seconds.max(0.1);
+        let vel = Vec3::Y * (up / seconds + 0.5 * SLOWS * seconds);
+        self.send_up(at, vel, now + seconds, true, now);
+    }
+
     fn launch(&mut self, at: Vec3, now: f32) {
+        let big = self.rand() < 0.3;
+        let lean = Vec3::new(self.rand() - 0.5, 0.0, self.rand() - 0.5) * 40.0;
+        let rise = (2.0 * SLOWS * CLIMB * (0.8 + 0.4 * self.rand())).sqrt();
+        self.send_up(at, Vec3::new(lean.x, rise, lean.z), now + rise / SLOWS * 0.92, big, now);
+    }
+
+    fn send_up(&mut self, at: Vec3, vel: Vec3, burst: f32, big: bool, now: f32) {
         let a = self.rand();
         let b = self.rand();
         let colours = [COLOURS[(a * 7.0) as usize % 7], COLOURS[(b * 7.0) as usize % 7]];
-        let big = self.rand() < 0.3;
-        let lean = Vec3::new(self.rand() - 0.5, 0.0, self.rand() - 0.5) * 40.0;
-        let rise = (2.0 * 90.0 * CLIMB * (0.8 + 0.4 * self.rand())).sqrt();
-        self.shells.push(Shell { pos: at, vel: Vec3::new(lean.x, rise, lean.z), burst: now + rise / 90.0 * 0.92, colours, big });
+        self.shells.push(Shell { pos: at, vel, burst, colours, big });
         self.flash(at + Vec3::Y * 4.0, now, 0.15, 10.0, [1.0, 0.8, 0.5], 3.0);
         self.sounds.push(("xplosml2", at, 0.25).into());
     }

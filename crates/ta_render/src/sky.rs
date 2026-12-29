@@ -47,6 +47,7 @@
 //! stars round a metal world, below it as above. Each map's clouds lie where its own seed puts them.
 
 use glam::{Vec2, Vec3};
+use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::water::Fluid;
@@ -132,7 +133,7 @@ impl SkyPipeline {
             bind_group_layouts: &[Some(frame_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -469,7 +470,7 @@ mod tests {
         let source = format!(r#"
 {}
 {}
-struct Frame {{ night: vec4<f32>, celestial: vec4<f32>, world: vec4<f32>, liquid: vec4<f32>, }};
+struct Frame {{ night: vec4<f32>, celestial: vec4<f32>, world: vec4<f32>, liquid: vec4<f32>, rain: vec4<f32>, }};
 var<private> frame: Frame;
 {}
 @group(0) @binding(0) var<storage, read_write> results: array<vec4<f32>>;
@@ -493,7 +494,7 @@ fn picture(in: VsOut) -> @location(0) vec4<f32> {{
 }}
 "#, include_str!("shaders/fullscreen.wgsl"), include_str!("shaders/noise.wgsl"), &sky[start..end]);
         let module = crate::util::shader_standalone(&device, "star boundary regression", &source);
-        let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("check"), compilation_options: Default::default(), cache: None });
+        let compute = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("check"), compilation_options: Default::default(), cache: None });
         let result = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 80, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 80, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &compute.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: result.as_entire_binding() }] });
@@ -522,7 +523,7 @@ fn picture(in: VsOut) -> @location(0) vec4<f32> {{
         if !timestamp { return; }
         let containing = source.replace("let lo = vec2<i32>(ceil(p - radius - 0.75));", "let lo = vec2<i32>(floor(p));").replace("let hi = vec2<i32>(floor(p + radius - 0.25));", "let hi = lo;");
         let old_module = crate::util::shader_standalone(&device, "star containing-cell cost baseline", &containing);
-        let pipeline = |shader: &wgpu::ShaderModule| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = |shader: &wgpu::ShaderModule| device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None, layout: None,
             vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_fullscreen"), buffers: &[], compilation_options: Default::default() },
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(),

@@ -1916,12 +1916,14 @@ fn a_missions_aircraft_wait_parked_and_take_off_after() {
         }
     }
     assert_eq!(sim.unit(goes).unwrap().pos.x, Fx::from_int(800), "and went where it was sent");
-    // The wait up, it takes off on its move.
+    // The wait up, it takes off on its move (and lands there: it has nothing more to do).
+    let mut took_off = false;
     for _ in 0..200 {
         sim.step(&[]);
+        took_off |= !sim.unit(waits).unwrap().landed;
     }
     let u = sim.unit(waits).unwrap();
-    assert!(!u.landed && u.pos.x > Fx::from_int(420), "on its way once the wait was up: {:?}", u.pos.to_f32());
+    assert!(took_off && u.pos.x > Fx::from_int(500), "on its way once the wait was up: {:?}", u.pos.to_f32());
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -2090,5 +2092,43 @@ fn a_unit_placed_against_a_cliff_walks_off_it() {
     for (id, from) in corner {
         let at = sim.unit(id).unwrap().pos;
         assert!(at.z - from.z > Fx::from_int(200), "{id:?} from {from:?} at {at:?}");
+    }
+}
+
+/// Core's missions 9 and 10: every Triton placed on the sea bed for the enemy gets to where it is
+/// sent. Half of them stood on slopes steeper than their class crosses on land (`MaxSlope=15`),
+/// though not under water (`MaxWaterSlope=30`), and never moved.
+#[test]
+fn the_tritons_of_cores_missions_leave_the_sea_bed_they_stand_on() {
+    for (file, place) in [("CC09.ota", (1700, 1300)), ("CC10.ota", (1500, 1300))] {
+        let Some(Loaded { mut sim, .. }) = load(file, "Hard") else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let tritons: Vec<_> = sim.units().filter(|u| sim.unit_type(u).name == "ARMCROC").map(|u| (u.id, u.pos)).collect();
+        assert_eq!(tritons.len(), 4, "{file}");
+        let owner = sim.unit(tritons[0].0).unwrap().owner;
+        sim.step(&[Command::Order { player: owner, units: tritons.iter().map(|t| t.0).collect(), order: Order::Move(FxVec3::from_ints(place.0, 0, place.1)), queue: false }]);
+        for _ in 0..450 {
+            sim.step(&[]);
+        }
+        for (id, from) in tritons {
+            let at = sim.unit(id).unwrap().pos;
+            assert!((at - from).length_xz() > Fx::from_int(100), "{file}: {id:?} from {from:?} at {at:?}");
+        }
+    }
+}
+
+/// Whether the player may ever raise a wreck (what the wrecks' tooltip goes by): not in TA's own
+/// missions, which have no Necro; in the last of Core Contingency's, where Core builds one, and Arm
+/// captures what does.
+#[test]
+fn few_missions_let_the_player_come_by_a_necro() {
+    for (file, may) in [("AC02.ota", false), ("CC09.ota", false), ("EXP1CC07.ota", false), ("EXP1CC12.ota", true), ("EXP1AC10.ota", true)] {
+        let Some(Loaded { sim, .. }) = load(file, "Medium") else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        assert_eq!(sim.may_come_by(0, |t| t.def.can_resurrect), may, "{file}");
     }
 }

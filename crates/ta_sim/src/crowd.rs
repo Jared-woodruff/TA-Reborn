@@ -160,11 +160,7 @@ impl Sim {
                 return None;
             }
             let ground = world.height_at(target.x, target.z);
-            let y = match t.locomotion {
-                Locomotion::Hover | Locomotion::Naval => ground.max(sea),
-                _ => ground,
-            };
-            Some((slot, FxVec3::new(target.x, y, target.z)))
+            Some((slot, FxVec3::new(target.x, t.height_over(ground, sea), target.z)))
         };
         let settled: Vec<(u32, FxVec3)> =
             if crowded { grid.pushes.par_iter().with_min_len(256).filter_map(settle).collect() } else { grid.pushes.iter().filter_map(settle).collect() };

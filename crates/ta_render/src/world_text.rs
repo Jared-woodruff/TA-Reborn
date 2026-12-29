@@ -27,6 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
 use crate::util::depth_state;
 
 /// Texels the distance field spreads either side of an outline (the shader's `SPREAD`).
@@ -199,7 +200,7 @@ impl WorldTextRenderer {
         let over_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("world text over"), bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(&depth_layout)], immediate_size: 0 });
         let over_constants = [("SCENE_SAMPLES", samples as f64)];
         let make = |label: &str, layout: &wgpu::PipelineLayout, fragment: &str, compare: wgpu::CompareFunction, constants: &[(&str, f64)]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
@@ -388,8 +389,8 @@ impl WorldTextRenderer {
 /// The world text's shader for a scene drawn with `samples` antialiasing samples: the scene's
 /// depth its second pass reads is multisampled, or not (its pipeline sets `SCENE_SAMPLES`).
 pub(crate) fn scene_source(samples: u32) -> String {
-    let source = crate::wgsl!("world_text.wgsl");
-    if samples > 1 { source.to_string() } else { source.replace("texture_depth_multisampled_2d", "texture_depth_2d") }
+    let source = crate::util::with_surfaces(crate::wgsl!("world_text.wgsl"));
+    if samples > 1 { source } else { source.replace("texture_depth_multisampled_2d", "texture_depth_2d") }
 }
 
 #[cfg(test)]

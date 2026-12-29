@@ -24,6 +24,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
 
+use crate::compiling::Pipelines as _;
 use crate::util::Target;
 
 // ---- Terrain: horizon-based occlusion baked from the heightmap ----------------------------
@@ -440,7 +441,7 @@ struct OcclusionUniform {
 /// with a mask), and the rows after them, the 3D rocks' and vehicles'.
 const ATLAS_COLUMNS: usize = 32;
 const ATLAS_ROWS: usize = 64;
-const ROCK_ROWS: usize = 2;
+const ROCK_ROWS: usize = 3;
 
 /// The contact occlusion map and the pass that draws it.
 pub(crate) struct OcclusionMap {
@@ -537,7 +538,7 @@ impl OcclusionMap {
         });
         // Footprints multiply: overlapping ones darken more.
         let multiply = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Dst, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("contact occlusion"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {

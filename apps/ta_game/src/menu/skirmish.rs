@@ -7,9 +7,9 @@
 use egui::{Id, Rect, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2};
 use ta_ui::i18n::{n, t};
 use ta_ui::sound::{self, UiSound};
-use ta_ui::steel::{self, Piece, Way, Works};
+use ta_ui::steel::{Piece, Way, Works};
 use ta_ui::widgets::{self as w, ActionButton};
-use ta_ui::{metal, motion, panel, screen};
+use ta_ui::{hall, metal, motion, panel, screen};
 
 use super::{Menu, MenuAction, Page, Slot, SlotKind, rules, settle_colours};
 use crate::setup::{Assets, SideChoice};
@@ -22,6 +22,7 @@ mod table;
 mod tests;
 
 pub(crate) use field::{free_marker, marker, spanning_tree, you_label};
+pub(crate) use plan::on_the_wall;
 
 use plan::{Plan, RULES};
 
@@ -156,7 +157,7 @@ impl Menu {
     fn steelwork(&self, ui: &Ui, window: Rect, plan: &Plan, sides: &[SideChoice]) {
         let mine = self.slots.iter().find(|s| s.kind == SlotKind::Human).or(self.slots.first());
         if let Some(side) = mine.and_then(|s| sides.get(s.side)).and_then(|side| ta_ui::faction::of_side(&side.key)) {
-            ui.painter().add(steel::sign(ui.ctx(), plan.sign, side == ta_config::profiles::Allegiance::Arm, 0.9));
+            hall::sign(ui.painter(), window, &hall::Sign { rect: plan.sign, arm: side == ta_config::profiles::Allegiance::Arm, strength: 0.9, plate: None });
         }
         let by = |small, large| screen::by(plan.weight, small, large);
         let beyond = window.expand(panel::PAGE_BEYOND);

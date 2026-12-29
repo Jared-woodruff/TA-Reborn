@@ -22,6 +22,7 @@
 use anyhow::{Result, anyhow, bail};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::glb::{Glb, material_factors, node_matrix};
@@ -662,7 +663,7 @@ impl CockpitKit {
         // there, and none taken from there.)
         let cleared = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add };
         let model_pipeline = |label: &'static str, target: wgpu::ColorTargetState| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
@@ -684,7 +685,7 @@ impl CockpitKit {
         // The walls beyond the model: a triangle over the whole picture at the far plane, drawn
         // after it where nothing of it (frame, wall or glass) came nearer; the haze's alpha taken
         // away as far as they cover.
-        let walls = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let walls = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("cockpit walls"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_walls"), compilation_options: Default::default(), buffers: &[] },

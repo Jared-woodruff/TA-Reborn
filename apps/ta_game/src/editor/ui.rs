@@ -690,18 +690,18 @@ impl Editor {
             }
         }
         // Impassable ground (TA's void cells) where the view shows the map: red, a run of them
-        // a row at a time.
+        // a row at a time, as far as the ground runs level along it. (A run right across to the rock
+        // beside it rose with that at its end and lay over the next row's: streaks. And in one mesh,
+        // its edges hard: soft ones lie over one another where a row is hardly a pixel wide.)
         if self.layers.blocked {
             let (min, max) = camera.ground_bounds(255.0);
             let (w, h) = (doc.tnt.width, doc.tnt.height);
             let (x0, x1) = (((min.x / CELL_PX).floor().max(0.0) as u32).min(w), ((max.x / CELL_PX).ceil().max(0.0) as u32).min(w));
             let (z0, z1) = (((min.y / CELL_PX).floor().max(0.0) as u32).min(h), ((max.y / CELL_PX).ceil().max(0.0) as u32).min(h));
-            let sea = doc.tnt.sea_level as f32;
-            let corner = |x: u32, z: u32| {
-                let (px, pz) = (x as f32 * CELL_PX, z as f32 * CELL_PX);
-                projector.project(Vec3::new(px, doc.ground(px.min(mw - 1.0), pz.min(mh - 1.0)).max(sea) + 1.0, pz))
-            };
+            let height = |x: u32, z: u32| (doc.tnt.heights[(z.min(h - 1) * w + x.min(w - 1)) as usize] as i32).max(doc.tnt.sea_level);
+            let corner = |x: u32, z: u32| projector.project(Vec3::new(x as f32 * CELL_PX, height(x, z) as f32 + 1.0, z as f32 * CELL_PX));
             let fill = Color32::from_rgba_unmultiplied(220, 40, 30, 70);
+            let mut red = egui::Mesh::default();
             for z in z0..z1 {
                 let mut x = x0;
                 while x < x1 {
@@ -710,14 +710,20 @@ impl Editor {
                         continue;
                     }
                     let start = x;
-                    while x < x1 && doc.void_at(x, z) {
+                    let level = |x: u32| [height(x, z), height(x, z + 1)] == [height(start, z), height(start, z + 1)];
+                    x += 1;
+                    while level(x) && x < x1 && doc.void_at(x, z) && level(x + 1) {
                         x += 1;
                     }
                     if let (Some(a), Some(b), Some(c), Some(d)) = (corner(start, z), corner(x, z), corner(x, z + 1), corner(start, z + 1)) {
-                        painter.add(Shape::convex_polygon(vec![a, b, c, d], fill, Stroke::NONE));
+                        let first = red.vertices.len() as u32;
+                        [a, b, c, d].into_iter().for_each(|p| red.colored_vertex(p, fill));
+                        red.add_triangle(first, first + 1, first + 2);
+                        red.add_triangle(first, first + 2, first + 3);
                     }
                 }
             }
+            painter.add(Shape::mesh(red));
         }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let art_rect = |tx: i32, tz: i32, tw: u32, th: u32| -> Vec<Vec3> {

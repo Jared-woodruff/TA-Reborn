@@ -17,6 +17,7 @@ use ta_formats::image::Palette;
 use ta_formats::model3do::{FIXED_ONE, Model3do};
 
 use crate::camera::{Camera, CameraMode};
+use crate::compiling::Pipelines as _;
 use crate::occlusion::Footprint;
 use crate::util::{linear_to_srgb, srgb_to_linear_lut};
 
@@ -27,7 +28,7 @@ mod connectors;
 mod halves;
 mod joints;
 mod kit;
-mod material;
+pub(crate) mod material;
 mod pads;
 mod plates;
 mod remaster;
@@ -3022,7 +3023,7 @@ impl ModelRenderer {
         ];
         // The scene pass's pipeline, or with `mirrored` the reflection pass's.
         let make = |label: &str, mirrored: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
@@ -3076,7 +3077,7 @@ impl ModelRenderer {
         // was drawn (see `BACKS_PASS` in unit.wgsl).
         let backs_pipeline = show_backs().then(|| {
             let constants = [("BACKS_PASS", 1.0)];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("unit backs"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
@@ -3098,7 +3099,7 @@ impl ModelRenderer {
                 cache: None,
             })
         });
-        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let shadow_pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("unit shadow"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {
@@ -3125,7 +3126,7 @@ impl ModelRenderer {
             cache: None,
         });
         let prepass_pipeline = crate::util::ray_traced().then(|| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("unit depth prepass"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {

@@ -121,6 +121,15 @@ impl ModelDef {
         ModelDef { pieces, height: Fx(height), reach: Fx(crate::fixed::isqrt_u128(reach as u128) as i64), ..Default::default() }
     }
 
+    /// Whether it stands on legs, by its pieces' names: TA's walkers and its mods' name them so (`lleg`,
+    /// `rfoot`, `lthigh`; TA: Escalation's Courier `Leg1-0`).
+    pub fn on_legs(&self) -> bool {
+        self.pieces.iter().any(|p| {
+            let name = p.name.to_ascii_lowercase();
+            ["leg", "foot", "thigh"].iter().any(|part| name.contains(part))
+        })
+    }
+
     /// With the faces of `m`, the model it was made from: a building's, which shots meet where they are.
     pub fn with_shells(mut self, m: &Model3do) -> ModelDef {
         let mut arms: Vec<Fx> = Vec::with_capacity(self.pieces.len());
@@ -233,8 +242,13 @@ pub struct UnitType {
     /// Angle units per tick.
     pub turn_rate: i32,
     pub cruise_alt: Fx,
-    /// Naval model depth below its surface movement anchor (WaterLine).
+    /// How far under the surface a submarine runs, whose place is kept at the surface ([`dives_to`]);
+    /// 0 for whatever rides on the surface, whose `WaterLine` is its draft alone.
     pub waterline: Fx,
+    /// A ship that goes ashore: its movement class lets it onto ground above the sea
+    /// ([`goes_ashore`]). It goes on the land as it goes on the water: at its height
+    /// ([`UnitType::surface`]), and tilted with it.
+    pub goes_ashore: bool,
     /// One of TA's underwater buildings, standing on the sea bed (`UnitDef::stands_on_sea_bed`):
     /// wholly under the water wherever the water covers its base (`Sim::submerged_at`).
     pub on_sea_bed: bool,
@@ -349,6 +363,8 @@ pub struct UnitType {
     /// A big walker (see [`big_walker`]): it stands level whatever the ground under it, as
     /// TA's `Upright=1` units do ([`UnitType::level`]).
     pub big_walker: bool,
+    /// It stands upright, as TA's kbots do (see [`stands_upright`]).
+    pub stands_upright: bool,
     /// It mends itself (TA's `HealTime`, its Commanders' 27): the ticks it takes to regain
     /// [`HEAL_POINTS`] hit points, `HealTime` seconds; 0, it doesn't (`Sim::heal_units`).
     pub heal_ticks: u64,
@@ -744,6 +760,66 @@ fn compile_enhancements(u: &UnitDef, data: &GameData) -> (Vec<Enhancement>, Vec<
 /// TA's Commander, with `HealTime=27`, was measured mending 100 hit points in 27 seconds.
 pub const HEAL_POINTS: Fx = Fx::from_int(100);
 
+/// Whether a unit that moves is a ship, which lives in the water: its own file or its movement class
+/// asks for some depth of it (`MinWaterDepth`), or it floats (`Floater`) and its class says how far it
+/// goes over the sea ([`goes_ashore`]), or nothing says where it goes: no class, and no `MaxWaterDepth`
+/// of its own.
+///
+/// A floater whose movement class has no `MinWaterDepth` is no ship. TA's own floaters are all ships, on
+/// classes that ask for 3 or 15 px of water; the mods' amphibians float too, on the classes of TA's
+/// amphibious tanks, and their makers say what for: "Floater=1; allows for fast movement under water"
+/// (TA: Escalation's notes). They drive on land and along the sea bed. Read by their own files alone,
+/// which leave their depths to the class, TA: Escalation's Triton, Croc, Gimp, Ark and Courier and
+/// Total Mayhem's Mammoth and amphibious construction subs were ships that never came ashore.
+fn is_ship(u: &UnitDef, class: Option<&ta_data::MoveClass>) -> bool {
+    u.min_water_depth > 0.0
+        || match class {
+            Some(c) => c.min_water_depth > 0.0 || u.floater && c.min_water_depth > ta_data::MoveClass::ANY_DEPTH,
+            None => u.floater && u.max_water_depth <= 0.0,
+        }
+}
+
+/// How deep under the surface a ship `height` px tall runs (px): a submarine does, and what rides on the
+/// surface none.
+///
+/// What floats (`Floater`) rides on the surface, its `WaterLine` no more than its draft: TA's Sea
+/// Serpents, `NOTSUB` by their category, say 3 and Total Mayhem's capital ships 1. (Unless its whole height
+/// is under it.) A ship that does not float is a submarine, every one of TA's and the mods'. It runs as deep
+/// as its `WaterLine` says; one that says none goes along the sea bed in TA, as its amphibians do and its
+/// underwater buildings stand there (Total Mayhem's, all that fight), and here as deep as the water it asks
+/// for and wholly under it, or on the sea bed where that is less deep ([`UnitType::surface`]). So does one
+/// that floats `Upright`, the mods' way to say along the sea bed ([`is_ship`]), and asks for water all the
+/// same: Total Mayhem's capital submarines.
+pub(crate) fn dives_to(u: &UnitDef, class: Option<&ta_data::MoveClass>, height: f64) -> f64 {
+    if u.floater && !u.upright && (u.water_line <= 0.0 || u.water_line < height) {
+        0.0
+    } else if u.water_line > 0.0 {
+        u.water_line
+    } else {
+        u.min_water_depth.max(class.map_or(0.0, |c| c.min_water_depth)).max(height + 4.0)
+    }
+}
+
+/// Whether a ship that rides on the surface (no submarine: [`dives_to`]) goes ashore: its movement class
+/// gives a `MinWaterDepth` under 0, the height over the sea it still goes to.
+/// TA's ships all need water. TA: Escalation's Monitor and Rancor ("walks on low terrain") and
+/// Inferno have a class that goes to -40, and 15 in their own files: a unit goes by its class, as
+/// everywhere, where it has one.
+fn goes_ashore(class: Option<&ta_data::MoveClass>) -> bool {
+    class.is_some_and(|c| c.min_water_depth < 0.0 && c.min_water_depth > ta_data::MoveClass::ANY_DEPTH)
+}
+
+/// How deep a ship gone ashore ([`UnitType::goes_ashore`]) stands in the ground (px).
+///
+/// The walking ships' scripts tell land from water by asking whether the ground is higher than the
+/// ship itself (`GROUND_HEIGHT` at its base, over that base's `PIECE_Y`): they stand up on their legs
+/// where it is. So TA must keep whatever floats at the height of the sea, over land too, for on the
+/// ground itself, where TA Reborn puts it, the two heights are the same: such a ship stood up, and lay
+/// down again whenever it stopped. Two px are as far as the ground can fall, on the steepest beach the
+/// ships' classes climb (16 px a cell each way), from where one stands to the whole px its script asks
+/// about.
+pub const KEEL_ASHORE: Fx = Fx::from_int(2);
+
 /// Walkers at least this tall (px: the highest point of their model at rest) are big walkers.
 /// TA's own walkers that the ground tilts (those without `Upright=1`) are 32 px tall at most
 /// (the Eraser; the Sumo 30, the Fido 28), TA's Krogoth 68 (upright); the mods' giants that the
@@ -767,6 +843,17 @@ pub const MAX_LANDING_REACH: i64 = 96;
 pub fn big_walker(u: &UnitDef, model: &ModelDef, class: Option<&ta_data::MoveClass>, locomotion: Locomotion) -> bool {
     let walks = matches!(u.tedclass.as_str(), "KBOT" | "COMMANDER") || u.has_category("KBOT") || class.is_some_and(|c| c.max_slope >= 255.0);
     locomotion == Locomotion::Ground && walks && model.height >= Fx::from_int(BIG_WALKER_HEIGHT)
+}
+
+/// Whether a unit stands upright, as TA's kbots do, by its `Upright=1`. What floats as well
+/// (`Floater=1`) has that flag for the water: with `Floater` and `Digger` it makes a mod's amphibious
+/// tank, and has it follow the ground under the water (TA: Escalation's makers' own notes; its Triton
+/// and Croc and most of Total Mayhem's are so). On land such a tank lies on the slope it climbs, as
+/// TA's own Triton and Crock do, which have none of the three. The walkers among them stand upright on
+/// land too: the kbots, and what has legs whatever its `TEDClass` (TA: Escalation's Courier and Total
+/// Mayhem's Replenisher are tanks by theirs).
+pub(crate) fn stands_upright(u: &UnitDef, model: &ModelDef) -> bool {
+    u.upright && (!u.floater || matches!(u.tedclass.as_str(), "KBOT" | "COMMANDER") || model.on_legs())
 }
 
 /// A unit's ways out for its shots ([`UnitType::launch_directions`]): each piece its file names
@@ -823,10 +910,26 @@ impl UnitType {
     }
 
     /// Whether it stands level whatever the ground under it: TA's `Upright=1` units (most
-    /// kbots) and big walkers ([`big_walker`]). The rest tilt with the slope under their
-    /// footprint (`Sim::settle`).
+    /// kbots, [`stands_upright`]) and big walkers ([`big_walker`]). The rest tilt with the
+    /// slope under their footprint (`Sim::settle`).
     pub fn level(&self) -> bool {
-        self.def.upright || self.big_walker
+        self.stands_upright || self.big_walker
+    }
+
+    /// The height a hovercraft or a ship goes at over `ground`: the water's, or on land the ground's; a
+    /// ship gone ashore a little under that ([`KEEL_ASHORE`]). A submarine in water less deep than it runs
+    /// is held as much higher, so that its keel lies on the sea bed.
+    pub fn surface(&self, ground: Fx, sea: Fx) -> Fx {
+        (if self.goes_ashore { ground - KEEL_ASHORE } else { ground + self.waterline }).max(sea)
+    }
+
+    /// The height a unit that is not in the air goes at over `ground`, wherever it is put there: the ground's, or for a
+    /// hovercraft and a ship the [`surface`](Self::surface)'s.
+    pub fn height_over(&self, ground: Fx, sea: Fx) -> Fx {
+        match self.locomotion {
+            Locomotion::Hover | Locomotion::Naval => self.surface(ground, sea),
+            _ => ground,
+        }
     }
 
     /// Whether this transport can carry a unit of type `other` (with slots: one of its class or
@@ -918,6 +1021,8 @@ impl UnitTypes {
         let mut model_cache: FxHashMap<(String, bool), Arc<ModelDef>> = FxHashMap::default();
         let mut types = Vec::with_capacity(data.units.len());
         for (id, u) in data.units.iter().enumerate() {
+            let move_class = data.move_classes.iter().position(|m| m.name == u.movement_class);
+            let class = move_class.map(|c| &data.move_classes[c]);
             // (A unit that cannot get going stands where it was made: `UnitDef::cannot_get_going`.)
             let locomotion = if u.can_fly {
                 Locomotion::Air
@@ -925,7 +1030,7 @@ impl UnitTypes {
                 Locomotion::Static
             } else if u.can_hover {
                 Locomotion::Hover
-            } else if u.min_water_depth > 0.0 || u.floater && u.max_water_depth <= 0.0 {
+            } else if is_ship(u, class) {
                 Locomotion::Naval
             } else {
                 Locomotion::Ground
@@ -965,8 +1070,8 @@ impl UnitTypes {
             };
             let build_time = Fx::from_f64(u.build_time);
             let weapons: [Option<usize>; MAX_WEAPONS] = std::array::from_fn(|i| u.weapons[i].as_deref().and_then(|w| data.weapon_id(w)));
-            let move_class = data.move_classes.iter().position(|m| m.name == u.movement_class);
-            let big_walker = big_walker(u, &model, move_class.map(|c| &data.move_classes[c]), locomotion);
+            let big_walker = big_walker(u, &model, class, locomotion);
+            let stands_upright = stands_upright(u, &model);
             // A unit builds with build power (`WorkerTime`): what its menu offers, whatever its
             // Builder flag says (the mods' buildings that make their own upgrade modules have
             // none). Without power it builds nothing: a silo's missile button is TA's stockpile
@@ -991,6 +1096,7 @@ impl UnitTypes {
             // (An air transport with slots carries a unit in each: `sim/transport.rs`.)
             let transport_slots = crate::sim::transport::compile_slots(u, &model, locomotion);
             let launch_directions = launch_directions(u, &model);
+            let dives = if locomotion == Locomotion::Naval { dives_to(u, class, model.height.to_f64()) } else { 0.0 };
             types.push(UnitType {
                 id,
                 name: u.name.clone(),
@@ -1008,7 +1114,8 @@ impl UnitTypes {
                 brake: Fx::from_f64(u.brake_rate.max(0.02)),
                 turn_rate: (u.turn_rate.max(1.0) as i32).min(32768),
                 cruise_alt: Fx::from_f64(u.cruise_alt),
-                waterline: if locomotion == Locomotion::Naval { Fx::from_f64(u.water_line.max(0.0)) } else { Fx::ZERO },
+                waterline: Fx::from_f64(dives),
+                goes_ashore: locomotion == Locomotion::Naval && dives <= 0.0 && goes_ashore(class),
                 on_sea_bed: locomotion == Locomotion::Static && u.stands_on_sea_bed(),
                 build_time,
                 build_work: (build_time.0.max(1) as u64).saturating_mul(TICKS_PER_SECOND as u64),
@@ -1074,6 +1181,7 @@ impl UnitTypes {
                 land_speed: u.land_speed.map_or(Fx::ONE, speed_share),
                 water_speed: u.water_speed.map_or(Fx::ONE, speed_share),
                 big_walker,
+                stands_upright,
                 // (`HealTime` seconds, in ticks: at least one; none, or none given, no mending.)
                 heal_ticks: if u.heal_time > 0.0 { ((u.heal_time * TICKS_PER_SECOND as f64).round() as u64).max(1) } else { 0 },
                 upgrades_to: data.unit_id(&u.upgrades_to).filter(|&to| to != id),
@@ -1364,6 +1472,12 @@ impl WeaponType {
             up += speed;
         }
         up.max(Fx::ZERO)
+    }
+
+    /// Whether its shots go off on the rock they fly into ([`crate::spires`]): not those that run on
+    /// through all they meet, interceptors, or what runs under the water.
+    pub(crate) fn meets_rock(&self) -> bool {
+        !self.no_explode && !self.def.interceptor && !self.water
     }
 
     /// A missile's speed a tick on from `speed` (px a tick along its way; a vertically launched one's
