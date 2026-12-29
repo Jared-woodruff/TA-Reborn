@@ -825,6 +825,18 @@ pub enum Coach {
     Off,
 }
 
+/// Whether the cards over the build menu's pictures show, and how soon.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum BuildTooltips {
+    /// As soon as the pointer is on a picture.
+    #[default]
+    Instant,
+    /// Once it has rested there for as long as every other hint in battle waits (0.8 s).
+    Rested,
+    /// Never.
+    Off,
+}
+
 /// Which mouse button gives orders in battle.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum OrderButton {
@@ -1692,6 +1704,8 @@ pub struct Gameplay {
     pub health_bars: HealthBars,
     /// Which ranges the selected units (the building being placed, the unit pointed at) show.
     pub range_overlays: RangeOverlays,
+    /// Whether the cards over the build menu's pictures show, and how soon.
+    pub build_tooltips: BuildTooltips,
     /// Far out, each unit also shows as an icon in its owner's colour (strategic zoom); off: the
     /// units alone at every height.
     pub strategic_icons: bool,
@@ -1816,6 +1830,7 @@ impl Default for Gameplay {
             autosave: true,
             health_bars: HealthBars::Auto,
             range_overlays: RangeOverlays::All,
+            build_tooltips: BuildTooltips::Instant,
             strategic_icons: true,
             ta_cursors: true,
             classic_interface: false,
@@ -3053,6 +3068,7 @@ mod tests {
         assert!(classic.gameplay.classic_interface && !classic.gameplay.classic_pixels);
         assert_eq!(older.gameplay.order_button, OrderButton::Right);
         assert!(!older.gameplay.reduced_motion && !older.gameplay.reduced_flashes && !older.gameplay.high_contrast_cursor);
+        assert_eq!(older.gameplay.build_tooltips, BuildTooltips::Instant);
         assert_eq!(older.gameplay.cursor_scale, 1.0);
         assert_eq!(older.gameplay.message_duration, 1.0);
         assert!(!older.gameplay.team_markers && !older.gameplay.keyboard_pointer);

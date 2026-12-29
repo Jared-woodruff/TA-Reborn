@@ -334,7 +334,8 @@ fn key_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, health: 
     if let Some(builder) = usual_builder(&game.sim, ty) {
         let time = duration((ty.build_work as f64 / builder.work_rate.max(1) as f64 / 30.0) as f32);
         let hover = tf("Build time {time} ({builder})", &[("time", &time), ("builder", &unbroken(td(&builder.def.display_name)))]);
-        out.push(KeyFigure { hover: Some(hover), ..plain(n("BUILD TIME"), time) });
+        // (With TA's own figure for it, the work it takes, whoever builds it.)
+        out.push(KeyFigure { hover: Some(hover), also: Some((figure(ty.build_time.to_f32()), pal().steel)), ..plain(n("BUILD TIME"), time) });
     }
     if health {
         out.push(plain(n("HEALTH"), figure(ty.max_health.to_f32())));
@@ -389,7 +390,8 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
     if let (Some(metal), Some(energy)) = (costs.next(), costs.next()) {
         out.push(KeyFigure { caption: n("COST"), also: Some((energy.value, energy.color)), ..metal });
     }
-    out.extend(costs);
+    // (How long it takes, at a glance: the work it takes is for the page.)
+    out.extend(costs.map(|f| KeyFigure { also: None, ..f }));
     out
 }
 
