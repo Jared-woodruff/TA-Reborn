@@ -78,7 +78,9 @@
   menu, the classic interface's too. The pointer had to rest there for most of a second.
 - That hint is a card in a steel frame: the unit's name, its cost in metal's and energy's colours and
   how long it takes in large figures, what it is good for, and what the clicks do. It was a few plain
-  lines.
+  lines. What a building uses and makes is given a second, a store of one kind no longer says that it
+  stores 0 of the other, and nothing its name says already is said again.
+- A unit's information page (F1) has the build time of its file beside how long that takes.
 - The benchmark's scenes are staged, lit and filmed anew: a landing under a fortress's guns at dawn, a
   thunderstorm at nightfall, a station high over a planet, a nuclear strike between two armies of
   thousands. While it runs, a panel of steel shows the frame rate and where the time goes. Scores stay

@@ -979,7 +979,7 @@ impl ClassicHud {
         if resp.hovered() {
             self.tip = Some(Tip::Unit(unit));
         }
-        let facts = crate::hud::unit_facts(&game.sim, game.sim.types.get(unit));
+        let facts = crate::hud::build_tip::facts(&game.sim, game.sim.types.get(unit));
         let resp = if facts.is_empty() { resp } else { crate::hud::build_tip::lines_over(resp, &facts.join("\n"), false) };
         if allowed {
             build_click(game, &resp, unit, queue);
@@ -1037,7 +1037,7 @@ impl ClassicHud {
         }
         let unit = zones[k].1;
         self.tip = Some(Tip::Unit(unit));
-        let facts = crate::hud::unit_facts(&game.sim, game.sim.types.get(unit));
+        let facts = crate::hud::build_tip::facts(&game.sim, game.sim.types.get(unit));
         let resp = if facts.is_empty() { resp } else { crate::hud::build_tip::lines_over(resp, &facts.join("\n"), false) };
         if game.sim.is_allowed(unit) {
             build_click(game, &resp, unit, queue);

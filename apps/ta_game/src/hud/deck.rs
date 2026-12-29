@@ -24,7 +24,7 @@ use super::build_tip::{BuildTip, lines_over};
 use super::domain::{self, Domain};
 use super::enhance::EnhanceClick;
 use super::frame::SEAM;
-use super::{Hud, count, duration, pic_button, pic_button_on, pic_frame, unit_facts};
+use super::{Hud, count, duration, pic_button, pic_button_on, pic_frame};
 use crate::game::{Game, SelectionFilter};
 use crate::hud_classic_art::SharedPlace;
 use crate::hud_skin;
@@ -1246,8 +1246,7 @@ impl Hud {
             metal: super::info::figure(kind.cost_metal.to_f32()),
             energy: super::info::figure(kind.cost_energy.to_f32()),
             takes: duration(secs),
-            work: super::info::figure(kind.build_time.to_f32()),
-            facts: unit_facts(&game.sim, kind),
+            facts: super::build_tip::facts(&game.sim, kind),
             clicks: builder.is_factory.then_some(n("Click: one more  ·  Shift+click: five  ·  Right-click: fewer")),
         }
         .over(resp);

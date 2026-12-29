@@ -2666,35 +2666,8 @@ pub(crate) enum Economy {
 /// [`unit_facts`], telling as much of the economy as `economy` says.
 pub(crate) fn unit_fact_lines(sim: &ta_sim::Sim, t: &ta_sim::UnitType, economy_part: Economy) -> Vec<String> {
     use ta_ui::i18n::tf;
-    let mut out = Vec::new();
-    let mut combat = Vec::new();
-    // Sustained damage of the ordinary weapons (not D-guns, nukes or paralysers, nor a range circle
-    // drawn with a weapon, TA: Escalation's, which never fires).
-    let (mut dps, mut range) = (0.0f64, 0.0f64);
-    for w in t.weapons.iter().flatten().map(|&w| sim.weapon_types.get(w)) {
-        if w.command_fire || w.def.stockpile || w.paralyzer || w.def.range_ring() {
-            continue;
-        }
-        dps += w.default_damage.to_f64() * w.burst.max(1) as f64 * 30.0 / w.reload_ticks.max(1) as f64;
-        range = range.max(w.range.to_f64());
-    }
+    let mut out: Vec<String> = combat_line(sim, t).into_iter().collect();
     let whole = |v: f64| format!("{v:.0}");
-    if dps > 0.0 {
-        combat.push(tf("Damage {dps}/s", &[("dps", &whole(dps))]));
-        combat.push(tf("Range {range}", &[("range", &whole(range))]));
-    }
-    if t.def.radar_distance > 0.0 {
-        combat.push(tf("Radar {range}", &[("range", &whole(t.def.radar_distance))]));
-    }
-    if t.def.sonar_distance > 0.0 {
-        combat.push(tf("Sonar {range}", &[("range", &whole(t.def.sonar_distance))]));
-    }
-    if t.def.radar_jam.max(t.def.sonar_jam) > 0.0 {
-        combat.push(tf("Jams {range}", &[("range", &whole(t.def.radar_jam.max(t.def.sonar_jam)))]));
-    }
-    if !combat.is_empty() {
-        out.push(combat.join("  ·  "));
-    }
     let mut economy = Vec::new();
     // Rates per second: small ones keep a decimal.
     let rate = |v: f64| if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
@@ -2726,6 +2699,37 @@ pub(crate) fn unit_fact_lines(sim: &ta_sim::Sim, t: &ta_sim::UnitType, economy_p
         out.push(economy.join("  ·  "));
     }
     out
+}
+
+/// What a unit type fights with and finds enemies with: its damage and reach, its sensors and its jamming.
+pub(crate) fn combat_line(sim: &ta_sim::Sim, t: &ta_sim::UnitType) -> Option<String> {
+    use ta_ui::i18n::tf;
+    let mut combat = Vec::new();
+    // Sustained damage of the ordinary weapons (not D-guns, nukes or paralysers, nor a range circle
+    // drawn with a weapon, TA: Escalation's, which never fires).
+    let (mut dps, mut range) = (0.0f64, 0.0f64);
+    for w in t.weapons.iter().flatten().map(|&w| sim.weapon_types.get(w)) {
+        if w.command_fire || w.def.stockpile || w.paralyzer || w.def.range_ring() {
+            continue;
+        }
+        dps += w.default_damage.to_f64() * w.burst.max(1) as f64 * 30.0 / w.reload_ticks.max(1) as f64;
+        range = range.max(w.range.to_f64());
+    }
+    let whole = |v: f64| format!("{v:.0}");
+    if dps > 0.0 {
+        combat.push(tf("Damage {dps}/s", &[("dps", &whole(dps))]));
+        combat.push(tf("Range {range}", &[("range", &whole(range))]));
+    }
+    if t.def.radar_distance > 0.0 {
+        combat.push(tf("Radar {range}", &[("range", &whole(t.def.radar_distance))]));
+    }
+    if t.def.sonar_distance > 0.0 {
+        combat.push(tf("Sonar {range}", &[("range", &whole(t.def.sonar_distance))]));
+    }
+    if t.def.radar_jam.max(t.def.sonar_jam) > 0.0 {
+        combat.push(tf("Jams {range}", &[("range", &whole(t.def.radar_jam.max(t.def.sonar_jam)))]));
+    }
+    (!combat.is_empty()).then(|| combat.join("  ·  "))
 }
 
 /// Picks whose vision a spectator (or replay) shows. A beaten player watching their team fight
