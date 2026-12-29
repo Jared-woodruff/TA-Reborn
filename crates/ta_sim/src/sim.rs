@@ -666,6 +666,11 @@ impl Sim {
         let mut world = World::new(map);
         world.lava = info.lava_world;
         let move_specs: Vec<MoveSpec> = types.types.iter().map(|t| MoveSpec::for_type(t, &data.move_classes)).collect();
+        for (t, spec) in types.types.iter().zip(&move_specs) {
+            if let Some(class) = t.move_class.and_then(|c| data.move_classes.get(c)) {
+                world.set_water_slope(spec, class.max_water_slope as i32);
+            }
+        }
         let t0 = std::time::Instant::now();
         let walkers: Vec<MoveSpec> = types.types.iter().zip(&move_specs).filter(|(t, _)| matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval)).map(|(_, s)| *s).collect();
         world.prepare_all(&walkers);
