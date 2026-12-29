@@ -42,6 +42,9 @@ struct Table {
     // colour (rgb, linear).
     starts: array<vec4<f32>, 10>,
     colours: array<vec4<f32>, 10>,
+    // The light of the plate's glass and of the marks on it, in a look of the menus that is not TA Reborn's
+    // own: its colour at a lightness of 1 (rgb, linear), and how far theirs is turned into it (a, 0..1).
+    tone: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> table: Table;
@@ -696,6 +699,11 @@ fn fs_box(in: Boxed) -> @location(0) vec4<f32> {
 // The glass of the interface's screens (theme.rs's PANEL), linear.
 const GLASS = vec3<f32>(0.0017, 0.0031, 0.0011);
 
+// A light of the plate's as the look the table stands in has it: as bright, in that one's colour.
+fn toned(c: vec3<f32>) -> vec3<f32> {
+    return mix(c, table.tone.rgb * dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), table.tone.a);
+}
+
 struct Plate {
     @builtin(position) position: vec4<f32>,
     @location(0) place: vec2<f32>,
@@ -750,7 +758,7 @@ fn fs_plate(in: Plate) -> @location(0) vec4<f32> {
     let head = n.y - 0.012;
     let wide = (0.088 - head) * 0.62;
     let arrow = clamp((wide - abs(n.x)) / texel + 0.5, 0.0, 1.0) * clamp(head / texel + 0.5, 0.0, 1.0);
-    c = mix(c, vec3<f32>(0.62, 0.60, 0.38) * (0.40 + 0.75 * pool), arrow);
+    c = toned(mix(c, vec3<f32>(0.62, 0.60, 0.38) * (0.40 + 0.75 * pool), arrow));
     // The slab's shade on it: close under it all round, and thrown away from the lamp.
     let up = table.stand.w;
     let rail = table.size.xy + 0.05;
@@ -761,12 +769,12 @@ fn fs_plate(in: Plate) -> @location(0) vec4<f32> {
     c *= 1.0 - 0.60 * exp(-max(near, 0.0) * 13.0);
     c *= 1.0 - 0.62 * (1.0 - smoothstep(-0.10, 0.12, shade));
     // (The picture's own edges are the glass of the page's screens.)
-    c = mix(c, GLASS, smoothstep(1.5, 3.4, r));
+    c = mix(c, toned(GLASS), smoothstep(1.5, 3.4, r));
     if (table.war.y > 0.0) {
         // The lamp down: its squares and its bearings glow, and the columns' colours lie on it.
         c *= mix(vec3<f32>(1.0), vec3<f32>(0.30, 0.34, 0.36), table.war.y);
         let glow = (grid * 0.50 + tick * 1.5 + line(r - plate, 0.008, round_texel)) * on_plate * exp(-r * 0.55);
-        c += vec3<f32>(0.014, 0.070, 0.016) * glow * table.war.y * (1.0 - 0.8 * exp(-max(near, 0.0) * 9.0));
+        c += toned(vec3<f32>(0.014, 0.070, 0.016)) * glow * table.war.y * (1.0 - 0.8 * exp(-max(near, 0.0) * 9.0));
         for (var k = 0; k < i32(table.war.w); k++) {
             let d = distance(p, table.starts[k].xz);
             c += table.colours[k].rgb * table.war.z * table.war.y * (0.018 + 0.05 * turned * on_plate) * exp(-d * d * 1.3);

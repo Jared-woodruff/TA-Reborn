@@ -13,8 +13,10 @@ use ta_ui::i18n::{n, t, tf};
 use ta_ui::motion;
 use ta_ui::tooltip::TooltipExt as _;
 
+use super::supcom_stage::{shade_under, size_beside, stand, turned_in, wave};
 use crate::app::LauncherApp;
 use crate::supcom::{self, Entry, Phase, Tab};
+use crate::supcom_reel::{FORCES, Reel, Standing, force};
 use crate::theme::*;
 use crate::widgets::{self, Glyph};
 
@@ -24,9 +26,10 @@ pub(super) const NANO: Color32 = Color32::from_rgb(132, 226, 104);
 const UNMADE: Color32 = Color32::from_rgb(50, 56, 50);
 /// Between two tiles, and between a tile's picture, its name and its words.
 const GAP: f32 = 12.0;
-const LINE_GAP: f32 = 6.0;
-/// A part's name and its words under its picture.
+pub(super) const LINE_GAP: f32 = 6.0;
+/// A part's name and its words under its picture; a faction's name, alone under its own.
 const NAME: f32 = 13.0;
+const SIDE_NAME: f32 = 17.0;
 const WORDS: f32 = 12.0;
 
 /// How much of a picture is made: the share of its height, and whether the work goes on there.
@@ -145,7 +148,7 @@ fn beam(p: &Painter, rect: Rect, work: f32, time: f32) {
 }
 
 /// A fixed fraction from `i`: a particle's place, the same on every frame.
-fn chance(i: u32) -> f32 {
+pub(super) fn chance(i: u32) -> f32 {
     let mut x = i.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
     x ^= x >> 15;
     x = x.wrapping_mul(0xC2B2_AE35);
@@ -173,8 +176,12 @@ pub(super) fn told(ui: &Ui, id: Id, rect: Rect, mark: Option<(Glyph, Color32)>) 
 /// said of it under its name.
 pub(super) struct Tile {
     pub(super) tab: Tab,
+    /// One faction alone, by its side's name: its commander is the picture (the factions' tab).
+    pub(super) side: Option<&'static str>,
     pub(super) raised: Raised,
     pub(super) mark: Option<(Glyph, Color32)>,
+    /// Whether it was imported before, in the picture's upper corner.
+    pub(super) state: Option<(&'static str, Color32)>,
     /// Most telling first, in the same order on every tile: where there is no height for all of them, only the
     /// first are said, and the rest left to the pointer's tip.
     pub(super) words: Vec<(String, Color32)>,
@@ -185,6 +192,15 @@ pub(super) struct Tile {
     pub(super) more: String,
     /// Where it is chosen by its tile: its box.
     pub(super) pick: Option<TileBox>,
+}
+
+impl Tile {
+    /// The part `tab`'s, dark and with nothing said of it yet.
+    pub(super) fn of(tab: Tab) -> Tile {
+        Tile { tab, side: None, raised: Raised::DARK, mark: None, state: None, words: Vec::new(), lines: None, more: String::new(), pick: None }
+    }
+
+    fn name(&self) -> &'static str { self.side.unwrap_or_else(|| t(self.tab.label())) }
 }
 
 /// A tile's box, on the step that chooses.
@@ -211,19 +227,30 @@ const LEAST_PICTURE: f32 = 56.0;
 
 /// How much of the tiles' words is said: so many of them at most, and each in so many lines.
 #[derive(Clone, Copy, Debug)]
-struct Said {
-    words: usize,
-    lines: usize,
+pub(super) struct Said {
+    pub(super) words: usize,
+    pub(super) lines: usize,
+}
+
+impl Said {
+    pub(super) const ALL: Said = Said { words: usize::MAX, lines: usize::MAX };
 }
 
 /// The ways to say a tile's words, the fullest first, each with how low its picture may be for it (of its width):
 /// the first there is room for is taken, so that words give way before pictures do.
 const WAYS: [(Said, f32); 6] = [
-    (Said { words: usize::MAX, lines: usize::MAX }, 0.9),
+    (Said::ALL, 0.9),
     (Said { words: 2, lines: usize::MAX }, 0.8),
     (Said { words: 1, lines: usize::MAX }, 0.62),
     (Said { words: 1, lines: 3 }, 0.62),
     (Said { words: 1, lines: 2 }, 0.55),
+    (Said { words: 1, lines: 1 }, 0.5),
+];
+/// The same for parts with nothing to choose, where the words tell what became of them: the pictures give way first.
+const TOLD: [(Said, f32); 4] = [
+    (Said::ALL, 0.5),
+    (Said { words: 1, lines: usize::MAX }, 0.5),
+    (Said { words: 1, lines: 2 }, 0.5),
     (Said { words: 1, lines: 1 }, 0.5),
 ];
 
@@ -237,7 +264,8 @@ impl LauncherApp {
         let across = ((width - GAP * (count - 1.0)) / count).floor().max(1.0);
         // (Measured across the widest they may be, and again as wide as they come out.)
         let measure = |ui: &Ui, across: f32, said: Said| tiles.iter().map(|tile| tile_words(ui, tile, across, said).0).fold(0.0, f32::max);
-        let (size, said) = WAYS.into_iter().find_map(|(said, least)| {
+        let ways: &[(Said, f32)] = if tiles.iter().any(|tile| tile.pick.is_some()) { &WAYS } else { &TOLD };
+        let (size, said) = ways.iter().find_map(|&(said, least)| {
             let first = picture_size(tiles.len(), width, room, measure(ui, across, said), least)?;
             let size = picture_size(tiles.len(), width, room, measure(ui, first.x, said), least)?;
             Some((size, said))
@@ -250,7 +278,9 @@ impl LauncherApp {
         for (at, tile) in tiles.iter().enumerate() {
             let left = (origin.x + at as f32 * (size.x + GAP)).round();
             let whole = Rect::from_min_size(pos2(left, origin.y), vec2(size.x, tall + under));
-            if self.part_tile(ui, tile, whole, tall, said) {
+            let picture = Rect::from_min_size(whole.min, vec2(whole.width(), tall));
+            let words = Rect::from_min_max(pos2(whole.left(), picture.bottom() + LINE_GAP), whole.max);
+            if self.part_tile(ui, tile, whole, picture, words, said).0 {
                 toggled = Some(tile.tab);
             }
         }
@@ -258,14 +288,16 @@ impl LauncherApp {
         Ok(toggled)
     }
 
-    /// A tile in `whole`, its picture `tall`, its words as they are `said`: whether its box was ticked or unticked.
-    fn part_tile(&mut self, ui: &mut Ui, tile: &Tile, whole: Rect, tall: f32, said: Said) -> bool {
-        let id = Id::new(("supcom_part_tile", tile.tab.label()));
-        let picture = Rect::from_min_size(whole.min, vec2(whole.width(), tall));
-        // The whole tile is a switch for its box (the box takes the keys, and is what is spoken of).
+    /// A tile in `whole`: its `picture`, its name and its words, as they are `said`, from the top of `words` down. Whether
+    /// its box was ticked or unticked, and whether it is looked at: under the pointer, or its box in hand of the keys.
+    pub(super) fn part_tile(&mut self, ui: &mut Ui, tile: &Tile, whole: Rect, picture: Rect, words: Rect, said: Said) -> (bool, bool) {
+        let id = Id::new(("supcom_part_tile", tile.tab.label(), tile.side));
+        // The whole tile is a switch for its box (the box takes the keys, and is what is spoken of; the tile comes into
+        // sight whole as it does).
         let mut hot = false;
         let mut pressed = false;
         if let Some(pick) = &tile.pick {
+            ta_ui::scroll::keep_together(ui, whole);
             let response = ui.interact(whole, id, Sense::CLICK);
             hot = response.hovered() && pick.held.is_none();
             pressed = response.clicked() && pick.held.is_none();
@@ -282,8 +314,10 @@ impl LauncherApp {
         } else if !tile.more.is_empty() {
             ui.interact(whole, id, Sense::hover()).hover_tip(tile.more.as_str());
         }
-        let tab = tile.tab;
-        let art = self.part_art(ui.ctx(), tab);
+        let art = match tile.side {
+            Some(side) => self.side_art(ui.ctx(), side, picture.height()),
+            None => self.part_art(ui.ctx(), tile.tab),
+        };
         // (Found, ticked, made: it comes into its colours from the ground up, and goes out of them the same
         // way. The work under way has its own pace.)
         let lit = |on: bool, seconds: f32| ui.ctx().animate_bool_with_time(id.with("lit"), on, if motion::still(ui.ctx()) { 0.0 } else { seconds });
@@ -302,12 +336,15 @@ impl LauncherApp {
         let rim = if raised.working { NANO.gamma_multiply(0.8) } else if ticked { LIVE.gamma_multiply(0.85) } else if hot { TEXT.gamma_multiply(0.7) } else { STEEL.gamma_multiply(0.5) };
         ui.painter().rect_stroke(picture, CornerRadius::ZERO, Stroke::new(if ticked || raised.working { 1.5 } else { 1.0 }, rim), StrokeKind::Inside);
         told(ui, id, picture, tile.mark);
+        if let Some((state, colour)) = tile.state {
+            state_mark(ui, picture, state, colour);
+        }
         // Its name and words.
-        let (_, name, words) = tile_words(ui, tile, whole.width(), said);
+        let (left, mut y) = (words.left(), words.top());
+        let (_, name, words) = tile_words(ui, tile, words.width(), said);
         let ink = if tile.pick.is_some() && !ticked && !hot { STEEL } else { TEXT_BRIGHT };
-        let mut y = picture.bottom() + LINE_GAP;
         let mut say = |ui: &mut Ui, galley: std::sync::Arc<egui::Galley>, colour: Color32, more: &str| {
-            let at = Rect::from_min_size(pos2(whole.left(), y), galley.size());
+            let at = Rect::from_min_size(pos2(left, y), galley.size());
             y += galley.size().y;
             // (Chosen by it, the tile's box says it all. Cut short, the whole of it is under the pointer.)
             if tile.pick.is_none() {
@@ -324,26 +361,36 @@ impl LauncherApp {
         for (words, colour) in words {
             say(ui, words, colour, &tile.more);
         }
-        let Some(pick) = &tile.pick else { return false };
+        let over = ui.rect_contains_pointer(whole);
+        let Some(pick) = &tile.pick else { return (false, over) };
         // The box in the picture's corner, on a plate that keeps it plain over any picture.
         let at = Rect::from_min_size(picture.min + vec2(9.0, 9.0), vec2(20.0, 20.0));
         ui.painter().rect_filled(at.expand(4.0), CornerRadius::ZERO, Color32::from_black_alpha(150));
         let mut child = ui.new_child(egui::UiBuilder::new().id(id.with("box")).max_rect(at));
         let mut on = pick.ticked;
         let boxed = child.add_enabled_ui(pick.held.is_none(), |ui| widgets::check_box_named(ui, &mut on, &pick.spoken)).inner;
-        let changed = boxed.changed();
+        let (changed, focused) = (boxed.changed(), boxed.has_focus());
         if let Some(why) = &pick.held {
             boxed.disabled_tip(why.as_str());
         }
-        changed || pressed
+        (changed || pressed, over || focused)
     }
 }
 
-/// What stands under a tile's picture, `across` wide, its words as they are `said`: how tall it is, its name, and
-/// its words with their colours.
-fn tile_words(ui: &Ui, tile: &Tile, across: f32, said: Said) -> (f32, std::sync::Arc<egui::Galley>, Vec<(std::sync::Arc<egui::Galley>, Color32)>) {
-    let name = |size: f32| RichText::new(t(tile.tab.label())).font(strong(size)).color(Color32::PLACEHOLDER);
-    let name = widgets::fitted_galley(ui, name, NAME, across, 0.7);
+/// Whether a thing was imported before, in its `picture`'s upper right corner, on a plate that keeps it plain over any.
+pub(super) fn state_mark(ui: &Ui, picture: Rect, state: &'static str, colour: Color32) {
+    let words = widgets::fitted_galley(ui, |size| RichText::new(state).font(strong(size)).color(colour), 9.5, (picture.width() - 52.0).max(1.0), 0.75);
+    let at = pos2(picture.right() - words.size().x - 9.0, picture.top() + 8.0);
+    let painter = ui.painter_at(picture);
+    painter.rect_filled(Rect::from_min_size(at, words.size()).expand2(vec2(5.0, 3.0)), CornerRadius::ZERO, Color32::from_black_alpha(190));
+    painter.galley(at, words, colour);
+}
+
+/// What stands under a tile's picture (or beside it), `across` wide, its words as they are `said`: how tall it is, its
+/// name, and its words with their colours.
+pub(super) fn tile_words(ui: &Ui, tile: &Tile, across: f32, said: Said) -> (f32, std::sync::Arc<egui::Galley>, Vec<(std::sync::Arc<egui::Galley>, Color32)>) {
+    let name = |size: f32| RichText::new(tile.name()).font(strong(size)).color(Color32::PLACEHOLDER);
+    let name = widgets::fitted_galley(ui, name, if tile.side.is_some() { SIDE_NAME } else { NAME }, across, 0.7);
     let lines = tile.lines.map_or(said.lines, |lines| lines.min(said.lines));
     let words: Vec<_> = tile.words.iter().take(said.words).filter(|(words, _)| !words.is_empty()).map(|(words, colour)| {
         let words = brackets_whole(words);
@@ -377,8 +424,19 @@ pub(super) enum Art {
     /// Four maps of the many, a quarter each.
     Maps(Vec<egui::TextureHandle>),
     /// The factions' commanders, a quarter each on their faction's colour.
-    Factions(Vec<(Color32, Option<egui::TextureHandle>)>),
-    Sound,
+    Factions(Vec<(Color32, Face)>),
+    /// One faction's commander before its gate, where the copy has that (else on its faction's colour).
+    Commander { gate: Option<egui::TextureHandle>, colour: Color32, face: Face },
+    /// A sound's trace: its loudness over its length, where that is known.
+    Sound(Option<Vec<u16>>),
+}
+
+/// A commander as it is shown.
+pub(super) enum Face {
+    /// Itself, from the game's own model.
+    Standing(Standing),
+    /// The picture the game builds it by.
+    Icon(Option<egui::TextureHandle>),
 }
 
 impl Art {
@@ -393,20 +451,55 @@ impl Art {
                     painter.image(texture.id(), cell, cover(texture, cell), light);
                 }
             }
-            Art::Sound => sound(painter, rect, light),
+            Art::Sound(levels) => sound(painter, rect, levels.as_deref(), light),
+            Art::Commander { gate, colour, face } => {
+                match gate {
+                    Some(gate) => {
+                        painter.image(gate.id(), rect, cover(gate, rect), Color32::from_gray(222) * light);
+                    }
+                    None => {
+                        widgets::gradient_v(painter, rect, colour.gamma_multiply(0.6) * light, colour.gamma_multiply(0.1) * light);
+                        widgets::soft_glow(painter, rect.center(), rect.width() * 0.2, rect.width() * 0.7, colour.gamma_multiply(0.45) * light);
+                    }
+                }
+                widgets::gradient_v(painter, Rect::from_min_max(pos2(rect.left(), rect.center().y), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(200));
+                match face {
+                    Face::Standing(standing) => {
+                        let foot = pos2(rect.center().x, rect.bottom() - rect.height() * 0.09);
+                        let high = (rect.height() * 0.78).min(rect.width() * 0.86) * size_beside(standing);
+                        shade_under(painter, foot, high * 0.42);
+                        stand(painter, standing, foot, high, light);
+                    }
+                    Face::Icon(Some(texture)) => {
+                        let side = rect.width().min(rect.height()) * 0.6;
+                        painter.image(texture.id(), Rect::from_center_size(rect.center(), vec2(side, side)), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), light);
+                    }
+                    Face::Icon(None) => {}
+                }
+            }
             Art::Factions(sides) => {
-                for (cell, (colour, texture)) in quarters(rect).zip(sides) {
+                for (cell, (colour, face)) in quarters(rect).zip(sides) {
                     let (w, h) = (cell.width(), cell.height());
                     if !painter.clip_rect().intersects(cell) {
                         continue;
                     }
                     widgets::gradient_v(painter, cell, colour.gamma_multiply(0.8) * light, colour.gamma_multiply(0.1) * light);
                     widgets::soft_glow(painter, cell.center(), w.min(h) * 0.25, w.min(h) * 0.7, colour.gamma_multiply(0.45) * light);
-                    if let Some(texture) = texture {
-                        let side = (w.min(h) * 0.78).floor();
-                        let at = Rect::from_center_size(cell.center(), vec2(side, side));
-                        painter.image(texture.id(), at, WHOLE_PICTURE, light);
-                        painter.rect_stroke(at, CornerRadius::ZERO, Stroke::new(1.0, colour.gamma_multiply(0.9) * light), StrokeKind::Outside);
+                    match face {
+                        Face::Standing(standing) => {
+                            let painter = painter.with_clip_rect(painter.clip_rect().intersect(cell));
+                            // (Its head and shoulders fill the quarter where that is small.)
+                            let high = h * if h < 70.0 { 1.3 } else { 0.96 };
+                            let foot = pos2(cell.center().x, cell.top() + h * 0.04 + high * standing.foot.y);
+                            stand(&painter, standing, foot, high, light);
+                        }
+                        Face::Icon(Some(texture)) => {
+                            let side = (w.min(h) * 0.78).floor();
+                            let at = Rect::from_center_size(cell.center(), vec2(side, side));
+                            painter.image(texture.id(), at, WHOLE_PICTURE, light);
+                            painter.rect_stroke(at, CornerRadius::ZERO, Stroke::new(1.0, colour.gamma_multiply(0.9) * light), StrokeKind::Outside);
+                        }
+                        Face::Icon(None) => {}
                     }
                 }
             }
@@ -447,16 +540,20 @@ fn faction_colour(side: &str) -> Color32 {
     }
 }
 
-/// The music's picture: a sound's trace across it, as a meter shows one (a phrase swelling and
-/// falling away, its beat in it), over the deep blue of a night sky, the loudspeaker in its
-/// corner. Drawn here: nothing of the game's.
-fn sound(painter: &Painter, rect: Rect, light: Color32) {
+/// The music's picture: a sound's trace across it, as a meter shows one (the game's own menu theme's `levels`; until they
+/// are read, a phrase swelling and falling away, its beat in it), over the deep blue of a night sky, the loudspeaker in
+/// its corner.
+fn sound(painter: &Painter, rect: Rect, levels: Option<&[u16]>, light: Color32) {
     widgets::gradient_v(painter, rect, Color32::from_rgb(20, 38, 58) * light, Color32::from_rgb(6, 9, 14) * light);
     let small = (rect.height() / 120.0).clamp(0.4, 1.0);
     let rim = 6.0 * small;
     for k in 1..6 {
         let y = rect.top() + rect.height() * k as f32 / 6.0;
         painter.hline(rect.x_range().shrink(rim), y, Stroke::new(1.0, Color32::from_white_alpha(8) * light));
+    }
+    if let Some(levels) = levels {
+        wave(painter, Rect::from_center_size(rect.center(), rect.size() * vec2(0.86, 0.8)), levels, None, light);
+        return;
     }
     let mid = rect.center().y;
     let pitch = 5.0 * small;
@@ -479,14 +576,30 @@ fn sound(painter: &Painter, rect: Rect, light: Color32) {
 impl LauncherApp {
     /// What the picture of the part `tab` is drawn from, as far as its look has read it: the factions'
     /// commanders, the music's sound, one of the menus' pictures, a map (the one in hand while they are made).
+    /// The picture of the faction of the side `side` alone, `tall` points high.
+    fn side_art(&mut self, ctx: &egui::Context, side: &'static str, tall: f32) -> Art {
+        let at = FORCES.iter().position(|force| force.side == side);
+        let gate = at.and_then(|at| self.supcom.reels.still(ctx, Reel::Gate(at)));
+        let standing = at.and_then(|at| self.supcom.reels.unit(ctx, FORCES[at].commander, turned_in(at, FORCES.len()), tall * ctx.pixels_per_point()));
+        let face = standing.map_or_else(|| Face::Icon(self.supcom.factions.texture(ctx, side)), Face::Standing);
+        Art::Commander { gate, colour: faction_colour(side), face }
+    }
+
     pub(super) fn part_art(&mut self, ctx: &egui::Context, tab: Tab) -> Art {
         match tab {
             Tab::Factions => {
                 let sides: Vec<&'static str> = self.supcom.factions.found().map(|found| found.factions.iter().map(|e| e.side()).collect()).unwrap_or_default();
-                Art::Factions(sides.into_iter().map(|side| (faction_colour(side), self.supcom.factions.texture(ctx, side))).collect())
+                let count = sides.len();
+                Art::Factions(sides.into_iter().enumerate().map(|(i, side)| {
+                    let standing = force(side).and_then(|force| self.supcom.reels.unit(ctx, force.commander, turned_in(i, count), 240.0));
+                    (faction_colour(side), standing.map_or_else(|| Face::Icon(self.supcom.factions.texture(ctx, side)), Face::Standing))
+                }).collect())
             }
-            Tab::Music => Art::Sound,
+            Tab::Music => Art::Sound(self.supcom.reels.theme(ctx).map(|theme| theme.levels.clone())),
             Tab::Menus => {
+                if let Some(film) = self.supcom.reels.still(ctx, Reel::Menus) {
+                    return Art::Picture(Some(film));
+                }
                 let first = self.supcom.menus.found().and_then(|found| found.contents.as_ref().and_then(|c| c.pictures.first().copied()));
                 Art::Picture(first.and_then(|name| self.supcom.menus.texture(ctx, name)))
             }
@@ -615,7 +728,7 @@ impl LauncherApp {
     /// colour, the one in hand (`at`) as far as it is, the rest dark; where not all of them fit in `sheet`, the
     /// rows round the one in hand.
     #[allow(clippy::too_many_arguments)]
-    fn maps_sheet(&mut self, ui: &mut Ui, sheet: Rect, (side, across, rows): (f32, usize, usize), making: &[std::path::PathBuf], entries: &[Option<&Entry>], at: usize, raised: Raised, progress: &supcom::Progress) {
+    pub(super) fn maps_sheet(&mut self, ui: &mut Ui, sheet: Rect, (side, across, rows): (f32, usize, usize), making: &[std::path::PathBuf], entries: &[Option<&Entry>], at: usize, raised: Raised, progress: &supcom::Progress) {
         let row = |of: usize| of / across;
         let all = row(entries.len() - 1) + 1;
         let first = row(at).saturating_sub(rows / 2).min(all.saturating_sub(rows));
@@ -704,7 +817,7 @@ fn stage(count: usize, room: egui::Vec2) -> (f32, Option<(f32, usize, usize)>) {
 
 /// How `count` small pictures stand in `room`: their side, how many across, and how many rows are seen. None
 /// where there is no room for a row of the smallest.
-fn sheet_cells(count: usize, room: egui::Vec2) -> Option<(f32, usize, usize)> {
+pub(super) fn sheet_cells(count: usize, room: egui::Vec2) -> Option<(f32, usize, usize)> {
     const LARGEST: f32 = 74.0;
     let across = |side: f32| (((room.x + SHEET_GAP) / (side + SHEET_GAP)).floor() as usize).max(1);
     let rows = |side: f32| ((room.y + SHEET_GAP) / (side + SHEET_GAP)).floor() as usize;
@@ -713,6 +826,12 @@ fn sheet_cells(count: usize, room: egui::Vec2) -> Option<(f32, usize, usize)> {
         side -= 1.0;
     }
     (rows(side) > 0).then(|| (side, across(side), rows(side)))
+}
+
+/// How high a sheet of `count` pictures is, standing as `cells` ([`sheet_cells`]) has them.
+pub(super) fn sheet_height(count: usize, (side, across, rows): (f32, usize, usize)) -> f32 {
+    let rows = count.div_ceil(across).min(rows).max(1) as f32;
+    rows * (side + SHEET_GAP) - SHEET_GAP
 }
 
 #[cfg(test)]

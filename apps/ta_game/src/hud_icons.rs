@@ -107,6 +107,11 @@ fn atlas(ctx: &Context) -> Option<TextureHandle> {
     texture
 }
 
+/// The atlas's texture, once a glyph has been drawn in `ctx`.
+pub fn texture(ctx: &Context) -> Option<egui::TextureId> {
+    ctx.data(|d| d.get_temp::<Option<TextureHandle>>(Id::new("hud_icons::atlas"))).flatten().map(|texture| texture.id())
+}
+
 /// Where a glyph of `size` pixels lies in the atlas (its row's top left).
 fn cell(glyph: Glyph, row: usize) -> (u32, u32) {
     let y = SIZES[..row].iter().map(|s| s + 2 * PAD).sum::<u32>() + PAD;
@@ -473,6 +478,18 @@ mod tests {
         })
         .drop_without_applying_deltas();
         set_battle_palette(Palette::REBORN);
+    }
+
+    /// The glyphs' texture is known once one of them has been drawn, for a menu theme to have them in its colours.
+    #[test]
+    fn the_glyphs_texture_is_known_once_one_is_drawn() {
+        let ctx = Context::default();
+        assert!(texture(&ctx).is_none());
+        let input = egui::RawInput { max_texture_side: Some(8192), ..Default::default() };
+        let output = ctx.run_ui(input, |ui| paint(ui.painter(), Rect::from_min_size(pos2(10.0, 10.0), Vec2::splat(24.0)), Glyph::ALL[0], Color32::WHITE));
+        let drawn = output.shapes.iter().find_map(|shape| match &shape.shape { egui::Shape::Mesh(mesh) => Some(mesh.texture_id), _ => None });
+        output.drop_without_applying_deltas();
+        assert!(drawn.is_some() && texture(&ctx) == drawn);
     }
 
     /// An order's key is never shown as another: without room for its modifiers they are smaller,

@@ -35,7 +35,8 @@ crates/
   ta_relief     a map read for the sand table (`ta_render::sand_table`), the trees and rocks on it told
                 by their paintings (`looks`): the game's pages' and the launcher's
   ta_audio      audio engine (own mixer on cpal, symphonia MP3, spatial, music moods)
-  ta_video      Smacker (.ZRB) cutscene decoder
+  ta_video      the films' decoders: Smacker (.ZRB, TA's cutscenes) and MPEG-1 (Supreme Commander's,
+                behind the menus in its theme and in the launcher's import)
   ta_mp4        MP4 films (H.264 and AAC) through Windows' Media Foundation: replays' export
   ta_ui         the shared look: palette, fonts, egui style, custom widgets, panel chrome
 installer/      NSIS script + build scripts (requires the GOG install at setup); `licenses/`
@@ -3423,7 +3424,9 @@ where the units go (`hud/domain.rs`, below).
   (`tools/look/steel.py`, the wall's metal and both sides' signs by `wall.py`, packed by `pack.py` into
   `crates/ta_ui/steel/`), made for each display once, at its own pixels and at the few weights the
   interface uses, and put up one to one by `Works` in a single mesh: a conduit goes into its fitting
-  without a step at any scale. `hall` is the wall that all of it stands on, in the launcher and behind the
+  without a step at any scale. A menu theme may bring a make of its own (`Make`: a picture of the same
+  parts, and a table of where each is and how they are hung; docs/SUPCOM_MENUS.md, "The steelwork"): while
+  it is worn (`set_make`) everything is built of it, laid out as it was. `hall` is the wall that all of it stands on, in the launcher and behind the
   game's own pages: riveted plates, their sizes drawn by lot for the window's (the same each time), in the light
   of a few lamps, the signs cast in the same steel. It is made once for a window and drawn again as it is. No seam
   runs through words that stand straight on it: a page tells where it has some (`Stands`; the game's pages all
@@ -4197,18 +4200,27 @@ where the units go (`hud/domain.rs`, below).
 * **Menu theme** (`menu_theme.rs`, Options, INTERFACE: MENU THEME, `ta_config::MenuTheme`; the mod
   `supcom-menus`, docs/SUPCOM_MENUS.md): its list (`menus/supcom/theme.toml`) read at the start and
   when the setting changes (`App::apply_menu_theme`); the launcher sets the setting as the mod is
-  turned on or off (FORGED ALLIANCE, TA REBORN; `supcom::Followed`). While the menus are shown (not a unit on show,
-  nor the credits' film): its pictures are painted on egui's background layer
-  (`menu_theme::Pictures`: one decoded on a worker ahead of its turn, two held at most) and the
-  frame draws the interface alone (`Renderer::render_ui`), the film's captions and its watching
-  left out; the panels and strips are drawn in its border art (`ta_ui::panel::set_art`, set each
-  frame, none outside the menus); its sounds play for the interface's events
-  (`GameAudio::set_in_menus`); and the frame's meshes drawn in egui's own texture, its shapes and
-  text, are graded into its colours after tessellation (`menu_theme::Grade`: TA Reborn's palette
-  and metal colours as anchors onto the theme's palette made by `Palette::themed`, the players'
-  colours, black and white pinned, inverse-square weights fading out past `REACH`; pictures,
-  previews and portraits, in textures of their own, untouched). The menus' playlist is its music
-  whatever SOUNDTRACK plays (`GameAudio::set_menu_theme`).
+  turned on or off (FORGED ALLIANCE, TA REBORN; `supcom::Followed`). In use it is a `Look`.
+  *Behind the menus* (not behind a unit on show, nor the credits' film) it paints on egui's background
+  layer its film for the title page and its pictures for the others (`Look::paint`; `Pictures`: one
+  decoded on a worker ahead of its turn, two held at most, a film among them by its name), and the frame
+  draws the interface alone (`Renderer::render_ui`), the backdrop film's captions and its watching left
+  out. A film is `ta_ui::film::Film`: decoded on a thread of its own a few pictures ahead
+  (`ta_video::mpeg1`), shown at its own pace and over again, resting while nothing of it is shown; it can
+  be handed from one context to another (`carried`, a loading screen's to the menus').
+  *What it wears* is a `Suit`: a `Dress` put on before the interface is drawn and taken off after it (its
+  make of the steelwork, `ta_ui::steel::set_make`, or an older import's border art, `ta_ui::panel::set_art`;
+  its letters, `ta_ui::theme::set_letters`, which stand before the interface's own in the titles', names' and
+  buttons' cuts wherever they have the language's letters; the sand table's light; the glass wall's picture,
+  `ta_ui::hall::set_picture`), and a `Grade`. In a battle with the modern HUD it is the skin for the
+  player's side (`Look::suit`, `battle_in_look`). *Its colours*: the frame's meshes drawn in egui's own
+  texture, its shapes and text, the steelwork's (`steel::made_for`) and the orders' icons are graded after
+  tessellation (TA Reborn's palette and metal colours as anchors onto the theme's palette made by
+  `Palette::themed`, the players' colours, black and white pinned, inverse-square weights fading out past
+  `REACH`; lamps, what says that all is well and the stores' shades by rules of their own; pictures,
+  previews and portraits, in textures of their own, untouched, and so are faces a make has in colours of
+  its own, `Works::own`). Its sounds play for the interface's events (`GameAudio::set_in_menus`), and the
+  menus' playlist is its music whatever SOUNDTRACK plays (`GameAudio::set_menu_theme`).
 * **Audio transitions** (`audio.rs`, `ta_audio`): scene changes clear old effects, voices and
   combat intensity while keeping music running; loading frames service track sequencing and
   output recovery. Replaying the intro fades out both music decks before the movies. New
@@ -6219,9 +6231,11 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   camera comes down the last of the way), the intro's room or the battle's table; the title menu
   takes the name to its place, and input from its first frame. Out of a battle the eye climbs from the battlefield's last
   picture (`scene::copy`) through the same clouds. With reduced motion, and where the clouds'
-  pipeline is not made yet, one picture fades into the other.
-  *The bay* (`ta_ui::loading`) is the benchmark's, a menu theme's, and what a graphics card gets that
-  refuses the other two.
+  pipeline is not made yet, one picture fades into the other. In a menu theme with a film the start and
+  the way back have that film in the world's place (`world::Of::Film`): the name is built in its air, and
+  the title page goes on with it where it is (`World::give_film`, `Look::go_on_with`).
+  *The bay* (`ta_ui::loading`) is the benchmark's, a staged scene's, a menu theme's where no film plays,
+  and what a graphics card gets that refuses the other two.
   `steps.rs` tells how far a load is by the work done: the light creeps on through a step and waits at
   its end. A graphics driver that holds a start up, compiling every shader, is told of in the field
   note's place.

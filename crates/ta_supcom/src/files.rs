@@ -117,6 +117,11 @@ impl Files {
         Ok(None)
     }
 
+    /// Whether the game has `path`, in its archives or loose in its folder (not read).
+    pub fn has(&self, path: &str) -> bool {
+        self.archives().any(|archive| archive.contains(path)) || self.root.as_deref().is_some_and(|root| loose(root, &normalise(path)).is_some())
+    }
+
     /// Where a map's file is: `rest` (`<map folder>/<file>`) in the first folder of maps holding
     /// it.
     pub fn map_file(&self, rest: &str) -> Option<PathBuf> {

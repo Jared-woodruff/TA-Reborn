@@ -97,6 +97,11 @@ impl Arrival {
         }
     }
 
+    /// The film of a menu theme the game started under, for the menus to go on with ([`crate::menu_theme::Look::go_on_with`]).
+    pub fn give_film(&mut self) -> Option<ta_ui::film::Film> {
+        self.host.world().and_then(|world| world.give_film())
+    }
+
     /// How long nothing is seen of the menus' own picture once the world begins to go from over it (seconds).
     pub fn covers_for(&mut self) -> f32 {
         self.host.world().map_or(0.0, |world| world.covers_for())

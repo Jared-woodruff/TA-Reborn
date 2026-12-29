@@ -784,7 +784,9 @@ The theme draws the battle's HUD, and only that:
   view, its glass and instruments).
 - **The player's MENU THEME over it**: where the player chose a menu theme (FORGED ALLIANCE, the
   Supreme Commander menus mod's; docs/SUPCOM_MENUS.md), a battle with the modern HUD is drawn in
-  that theme's look, its HUD, menus and pages alike, and a mod's interface theme gives way.
+  that theme's look, its HUD, menus and pages alike, and a mod's interface theme gives way. What a
+  menu theme has beyond a mod's `[theme]` (films, a steelwork and letters of its own, a skin for each
+  side) is the import's alone: a `[theme]` has the keys below.
 
 ```toml
 [theme]

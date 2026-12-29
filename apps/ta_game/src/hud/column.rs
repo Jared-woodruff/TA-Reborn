@@ -156,7 +156,9 @@ impl Hud {
 pub(super) fn frame_round(ctx: &egui::Context, rect: Rect) -> [egui::Shape; 2] {
     let inside = framed_glass(rect);
     let mut under = Works::new(ctx, frame::FRAMES);
-    under.of(rect).glass(inside, pal().panel);
+    if !under.of(rect).own_pane(steel::frame_path(rect, frame::FRAMES)) {
+        under.glass(inside, pal().panel);
+    }
     let mut over = Works::new(ctx, frame::FRAMES);
     over.of(rect).shade_inside(inside, 5.0, 0.5);
     over.frame(rect);

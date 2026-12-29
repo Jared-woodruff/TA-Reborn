@@ -14,7 +14,7 @@ use egui::{Align2, Color32, Galley, Pos2, Rect, pos2, vec2};
 use ta_sim::{UnitId, UnitType};
 use ta_ui::i18n::{n, t, tf, upper};
 use ta_ui::metal;
-use ta_ui::steel::Works;
+use ta_ui::steel::{self, Works};
 use ta_vfs::Vfs;
 
 use super::card::on_duty;
@@ -39,7 +39,9 @@ impl Hud {
         let of = self.selection_now(&ctx, game);
         let glass = framed_glass(rect);
         let mut works = Works::new(&ctx, frame::FRAMES);
-        works.of(rect).lit_glass(glass, pal().panel_hi, pal().panel);
+        if !works.of(rect).own_pane(steel::frame_path(rect, frame::FRAMES)) {
+            works.lit_glass(glass, pal().panel_hi, pal().panel);
+        }
         ui.painter().add(works.done());
         let mut inside = ui.new_child(egui::UiBuilder::new().id_salt("chosen unit").max_rect(glass));
         inside.set_clip_rect(glass.intersect(ui.clip_rect()));

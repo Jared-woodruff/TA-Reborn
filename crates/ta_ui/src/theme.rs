@@ -540,7 +540,7 @@ pub const HUD_VALUE_FAMILY: &str = "ta-hud-value";
 const FAMILIES: [(&str, &str); 4] = [(DISPLAY_FAMILY, HUD_DISPLAY_FAMILY), (STRONG_FAMILY, HUD_STRONG_FAMILY), (LABEL_FAMILY, HUD_LABEL_FAMILY), (VALUE_FAMILY, HUD_VALUE_FAMILY)];
 
 /// The size below which [`strong`] words are set as labels.
-const LABEL_BELOW: f32 = 12.5;
+pub const LABEL_BELOW: f32 = 12.5;
 
 /// Whether the lettering of what is drawn now is the HUD's in a themed battle's font.
 fn hud_lettering() -> bool {
@@ -650,7 +650,74 @@ pub fn install_compact(ctx: &egui::Context) {
 
 fn install_fonts(ctx: &egui::Context) {
     let battle = battle_font_of(ctx).map(|font| font.face);
-    ctx.set_fonts(definitions(&crate::i18n::language(), battle.as_ref()));
+    let letters = letters_of(ctx).filter(|letters| ta_data::font::has_letters(&letters.bytes, &crate::i18n::letters()));
+    ctx.set_fonts(definitions(&crate::i18n::language(), battle.as_ref(), letters.as_ref().map(|letters| &letters.faces)));
+}
+
+// ---- A menu theme's letters ----------------------------------------------------------------
+
+/// The cuts of the interface's typeface a menu theme's letters stand in for ([`set_letters`]).
+const LETTERED: [Weight; 2] = [Weight::Display, Weight::Strong];
+
+/// A menu theme's typeface in a context: its file, and the faces made of it for [`LETTERED`].
+#[derive(Clone)]
+struct Letters {
+    bytes: Arc<Vec<u8>>,
+    faces: [Arc<FontData>; 2],
+}
+
+fn letters_id() -> egui::Id {
+    egui::Id::new("ta_ui::theme::letters")
+}
+
+fn letters_of(ctx: &egui::Context) -> Option<Letters> {
+    ctx.data(|d| d.get_temp::<Letters>(letters_id()))
+}
+
+/// Sets the typeface of a menu theme's titles, names and buttons for all that `ctx` draws (None: the interface's own): the
+/// interface's faces are after it for the letters it lacks, and stand alone in a language that is written in letters it
+/// has not. (Small labels, values and running text stay in the interface's: they are read, those are looked at.) Its
+/// fonts are made again when it changes; a file that does not read ([`font_reads`]) is not set: false.
+pub fn set_letters(ctx: &egui::Context, font: Option<&Arc<Vec<u8>>>) -> bool {
+    let has = letters_of(ctx).map(|letters| letters.bytes);
+    match (&has, font) {
+        (None, None) => return true,
+        (Some(has), Some(font)) if Arc::ptr_eq(has, font) => return true,
+        (_, Some(font)) if !font_reads(font) => return false,
+        _ => {}
+    }
+    let letters = font.map(|bytes| Letters { faces: LETTERED.map(|weight| Arc::new(letters_face(bytes, weight))), bytes: bytes.clone() });
+    ctx.data_mut(|d| match letters {
+        Some(letters) => {
+            d.insert_temp(letters_id(), letters);
+        }
+        None => d.remove::<Letters>(letters_id()),
+    });
+    install_fonts(ctx);
+    ctx.request_repaint();
+    true
+}
+
+/// How much wider than the interface's own a menu theme's letters may be: its pages are laid out for those, in thirteen
+/// languages.
+const WIDER: f32 = 1.06;
+
+/// A menu theme's typeface in place of the interface's cut for `weight`: its capitals as high as that's, or lower where it
+/// is so wide that it would take more than [`WIDER`] of that's room; its lines the interface's.
+fn letters_face(bytes: &[u8], weight: Weight) -> FontData {
+    const WORDS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ ETAOINSRHLD abcdefghijklmnopqrstuvwxyz etaoinsrhld 0123456789";
+    let ours = ui_face(weight);
+    let shares = |of: fn(&[u8]) -> Option<f32>| Some(of(ours)? / of(bytes)?);
+    let tall = shares(ta_data::font::capitals).unwrap_or(1.0);
+    let wide = shares(|face| ta_data::font::width(face, WORDS)).unwrap_or(1.0);
+    let scale = tall.min(WIDER * wide).clamp(0.25, 4.0);
+    // (egui has a line's height from its family's first face: told to be the interface's, at that size.)
+    let lines = vmetrics(ours, 0).map(|m| (m.ascent / scale, (m.descent + m.gap) / scale));
+    let set = lines.and_then(|(ascent, descent)| Some((ta_data::font::with_lines(bytes, ascent, descent)?, ascent, descent)));
+    let Some((bytes, ascent, descent)) = set else { return FontData::from_owned(bytes.to_vec()) };
+    let cap = ta_data::font::capitals(&bytes).unwrap_or(0.7);
+    let y_offset_factor = VMetrics { ascent, descent, gap: 0.0, cap }.cap_centring();
+    FontData::from_owned(bytes).tweak(FontTweak { scale, y_offset_factor, ..Default::default() })
 }
 
 /// A mod's interface theme's font in a context ([`set_battle_font`]): its file, and the face made
@@ -756,7 +823,8 @@ fn line_scale(own: Option<VMetrics>, interface: Option<VMetrics>) -> f32 {
 /// The fonts of the interface in `language`: its own faces, egui's own behind them for what they lack,
 /// then the system's Chinese, Japanese and Korean faces, the language's own first. The HUD's families
 /// hold the same, behind `battle`, a themed battle's font ([`battle_face`]), where the context has one.
-fn definitions(language: &str, battle: Option<&Arc<FontData>>) -> FontDefinitions {
+/// `letters`: a menu theme's in place of the interface's own cuts [`LETTERED`], these behind them.
+fn definitions(language: &str, battle: Option<&Arc<FontData>>, letters: Option<&[Arc<FontData>; 2]>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let mut fallbacks = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     // Hack carries the arrows and geometric shapes (▲ ▼ → ●) that Ubuntu-Light lacks.
@@ -811,6 +879,11 @@ fn definitions(language: &str, battle: Option<&Arc<FontData>>) -> FontDefinition
         faces.extend(fallbacks.iter().cloned());
         faces.extend(names(&bold));
         faces.extend(names(&regular));
+        if let Some((face, _)) = letters.zip(LETTERED.iter().position(|of| *of == weight)).map(|(faces, at)| (&faces[at], at)) {
+            let name = format!("letters-{}", weight.face());
+            fonts.font_data.insert(name.clone(), face.clone());
+            faces.insert(0, name);
+        }
         fonts.families.insert(FontFamily::Name(own.into()), faces.clone());
         if battle.is_some() { faces.insert(0, "battle".into()); }
         fonts.families.insert(FontFamily::Name(hud.into()), faces);
@@ -1162,7 +1235,7 @@ mod tests {
     fn sofia_sans_draws_cyrillic_in_the_forms_russian_and_ukrainian_use() {
         let ctx = egui::Context::default();
         install(&ctx);
-        ctx.set_fonts(definitions("ru", None));
+        ctx.set_fonts(definitions("ru", None, None));
         ctx.run_ui(Default::default(), |ui| {
             for font in [body(40.0), strong(40.0), display(40.0)] {
                 // The ink of a letter: its width and height.
@@ -1238,6 +1311,89 @@ mod tests {
         for weight in Weight::ALL {
             let missing: String = letters.iter().filter(|&&c| !maps(ui_face(weight), c)).collect();
             assert!(missing.is_empty(), "{weight:?} lacks {missing:?}");
+        }
+    }
+
+    /// A typeface that is none of the interface's (egui's monospace one: wide letters, lines of its own).
+    fn others() -> Arc<Vec<u8>> { Arc::new(FontDefinitions::default().font_data["Hack"].font.to_vec()) }
+
+    /// What is seen of `words` in each kind of lettering: their size, and their first letter's top and height.
+    fn set_in(ctx: &egui::Context, words: &str) -> Vec<(egui::Vec2, f32, f32)> {
+        let mut seen = Vec::new();
+        ctx.run_ui(Default::default(), |ui| {
+            seen = [display(30.0), strong(20.0), strong(11.0), value(15.0), body(14.5)].map(|font| {
+                let galley = ui.painter().layout_no_wrap(words.to_owned(), font, Color32::WHITE);
+                let glyph = &galley.rows[0].row.glyphs[0];
+                (galley.size(), galley.rows[0].pos.y + glyph.pos.y + glyph.uv_rect.offset.y, glyph.uv_rect.size.y)
+            }).to_vec();
+        })
+        .drop_without_applying_deltas();
+        seen
+    }
+
+    /// A menu theme's letters stand in for the interface's in titles, names and buttons, and in nothing else: on lines as high,
+    /// their capitals level with the interface's own, and hardly wider, however wide a typeface it is (pages are laid out for
+    /// the interface's). A file that does not read is not set; taken off, all is as it was.
+    #[test]
+    fn a_menu_themes_letters_stand_in_for_the_interfaces() {
+        const WORDS: &str = "HAMBURGEFONTSIV Hamburgefontsiv 0123456789";
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let ours = set_in(&ctx, WORDS);
+        let letters = others();
+        assert!(set_letters(&ctx, Some(&letters)));
+        let theirs = set_in(&ctx, WORDS);
+        for (k, (own, its)) in ours.iter().zip(&theirs).enumerate() {
+            if k >= LETTERED.len() {
+                assert_eq!(own, its, "labels, values and running text are the interface's");
+                continue;
+            }
+            let middle = |(_, top, high): &(egui::Vec2, f32, f32)| top + high / 2.0;
+            assert!((own.0.y - its.0.y).abs() < 0.3, "a line {} high, not {}", its.0.y, own.0.y);
+            assert!((middle(own) - middle(its)).abs() < 1.0, "capitals level: {} and {}", middle(its), middle(own));
+            assert!(its.0.x < own.0.x * WIDER * 1.03 && its.0.x > own.0.x * 0.9, "{} wide, not {}", its.0.x, own.0.x);
+            assert!(its.2 < own.2 * 0.9, "so wide a typeface is set lower: {} of {}", its.2, own.2);
+        }
+        // (Level: seen in letters so large that a pixel is nothing.)
+        let middle = |ctx: &egui::Context| {
+            let mut middle = 0.0;
+            ctx.run_ui(Default::default(), |ui| {
+                let galley = ui.painter().layout_no_wrap("H".to_owned(), display(200.0), Color32::WHITE);
+                let glyph = &galley.rows[0].row.glyphs[0];
+                middle = galley.rows[0].pos.y + glyph.pos.y + glyph.uv_rect.offset.y + glyph.uv_rect.size.y / 2.0;
+            })
+            .drop_without_applying_deltas();
+            middle
+        };
+        let level = middle(&ctx);
+        assert!(set_letters(&ctx, None));
+        assert!((middle(&ctx) - level).abs() < 1.5, "capitals level: {level}, not {}", middle(&ctx));
+        assert!(set_letters(&ctx, Some(&letters)));
+        assert!(!set_letters(&ctx, Some(&Arc::new(b"no font".to_vec()))), "it does not read");
+        assert_eq!(set_in(&ctx, WORDS), theirs, "and those there are stay");
+        assert!(set_letters(&ctx, None) && set_letters(&ctx, None));
+        assert_eq!(set_in(&ctx, WORDS), ours);
+        // (One no wider than the interface's has its capitals as high as that's.)
+        let narrow = letters_face(ui_face(Weight::Display), Weight::Display);
+        assert!((narrow.tweak.scale - 1.0).abs() < 1e-3 && letters_face(&letters, Weight::Display).tweak.scale < 0.85);
+    }
+
+    /// A menu theme's letters come before the interface's faces, which give the letters it lacks; in a battle a mod's own font
+    /// comes before both, and the labels and values have none of the menus'.
+    #[test]
+    fn a_menu_themes_letters_come_after_a_battles() {
+        let bytes = others();
+        let (letters, battle) = (LETTERED.map(|weight| Arc::new(letters_face(&bytes, weight))), Arc::new(battle_face(&bytes)));
+        for with in [None, Some(&battle)] {
+            let fonts = definitions("", with, Some(&letters));
+            let faces = |family: &str| fonts.families[&FontFamily::Name(family.into())].clone();
+            for (own, hud, first) in [(DISPLAY_FAMILY, HUD_DISPLAY_FAMILY, ["letters-ui-display", "ui-display"]), (STRONG_FAMILY, HUD_STRONG_FAMILY, ["letters-ui-strong", "ui-strong"])] {
+                assert_eq!(faces(own)[..2], first);
+                assert_eq!(faces(hud), with.map(|_| "battle".to_string()).into_iter().chain(faces(own)).collect::<Vec<_>>());
+            }
+            for family in [LABEL_FAMILY, VALUE_FAMILY, HUD_LABEL_FAMILY, HUD_VALUE_FAMILY] {
+                assert!(!faces(family).iter().any(|face| face.starts_with("letters-")), "{family}");
+            }
         }
     }
 

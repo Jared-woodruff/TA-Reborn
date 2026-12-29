@@ -30,6 +30,9 @@ pub enum Showing {
 #[derive(Clone, Debug)]
 pub struct Told {
     pub card: BattleCard,
+    /// The side of the player whose interface the battle opens with (`Game::hud_player`): of the one at this computer, or,
+    /// where they watch, of the first.
+    pub side: Option<String>,
     starts: Starts,
 }
 
@@ -149,7 +152,9 @@ impl Told {
                     .collect(),
             }
         };
-        Told { card, starts }
+        let shown = me.filter(|_| !watched).unwrap_or(0);
+        let side = setup.players.get(shown).map(|p| crate::setup::resolve_side(&assets.data, &p.side).0.to_string());
+        Told { card, side, starts }
     }
 
     /// Who starts where on the map, `size` pixels large: the player's own place first, those told,
@@ -223,7 +228,7 @@ mod tests {
 
     fn told(seats: Vec<Seat>, starts: &[(f32, f32)]) -> Told {
         let schema = MapSchema { start_positions: starts.iter().enumerate().map(|(i, &(x, z))| (i as u32 + 1, x, z)).collect(), ..Default::default() };
-        Told { card: BattleCard::default(), starts: Starts::Players { schema, scenario: None, seats } }
+        Told { card: BattleCard::default(), side: None, starts: Starts::Players { schema, scenario: None, seats } }
     }
 
     const FOUR: [(f32, f32); 4] = [(100.0, 100.0), (900.0, 100.0), (100.0, 900.0), (900.0, 900.0)];
@@ -261,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_mission_shows_where_its_player_begins_and_no_more() {
-        let own = Told { card: BattleCard::default(), starts: Starts::Own(Some((40.0, 60.0)), Color32::WHITE) };
+        let own = Told { card: BattleCard::default(), side: None, starts: Starts::Own(Some((40.0, 60.0)), Color32::WHITE) };
         let places = own.places((1000, 1000));
         assert_eq!(places.len(), 1);
         assert!(places[0].own && places[0].at == (40.0, 60.0));
@@ -296,6 +301,15 @@ mod tests {
         assert!(told.card.about.contains("WIND"), "{}", told.card.about);
         assert_eq!(told.card.teams.len(), 2);
         assert!(told.card.teams[0][0].you && !told.card.teams[1][0].you);
+        // (Whose side the screen may be dressed in, by its name in the game's files: the player's; the first's where they
+        // watch, as the battle opens with theirs.)
+        assert_eq!(told.side.as_deref(), Some("ARM"));
+        setup.players[1].side = format!("CORE#{}", assets.data.sides.iter().position(|side| side.name == "CORE").unwrap());
+        for (me, showing, side) in [(Some(1), Showing::Fought, "CORE"), (Some(1), Showing::Replay, "ARM"), (None, Showing::Network, "ARM")] {
+            setup.local_player = me;
+            assert_eq!(Told::of(&assets, &setup, showing).side.as_deref(), Some(side), "{me:?}, {showing:?}");
+        }
+        (setup.local_player, setup.players[1].side) = (Some(0), "CORE".into());
         let map = ta_formats::tnt::TntMap::parse(&assets.vfs.read_opt("maps/Coast To Coast.tnt").unwrap()).unwrap();
         let size = (map.width_px() as i64, map.height_px() as i64);
         let places = told.places(size);

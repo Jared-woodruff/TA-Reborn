@@ -456,14 +456,14 @@ impl Companion {
     }
 
     /// Draws a frame, its page laid out by `page` (its HUD and map handed to it) as the battle's
-    /// HUD is (`battle`: the battle window's interface, whose theme's font it follows), its colours
-    /// moved by `grade` where the menus' theme is in use (as the battle's HUD's are); returns the
+    /// HUD is (`battle`: the battle window's interface, whose theme's font it follows), in the menus'
+    /// theme's suit `look` where that is in use (as the battle's HUD is); returns the
     /// interface's sound for what was clicked, if any, and how long the frame held the battle up.
     /// Without `input` its clicks, keys and wheel are let go of: it is only looked at (while a film
     /// is made, whose camera its map and its LOOK buttons moved).
     /// `held`: the modifiers held in the battle's window, its clicks' while it has not the keyboard
     /// (on Windows, never: [`held_by_the_battle`]).
-    pub fn frame(&mut self, battle: &egui::Context, input: bool, held: egui::Modifiers, grade: Option<&mut crate::menu_theme::Grade>, mut page: impl FnMut(&mut egui::Ui, &mut Hud, &mut Minimap)) -> (Option<ta_ui::sound::UiSound>, Duration) {
+    pub fn frame(&mut self, battle: &egui::Context, input: bool, held: egui::Modifiers, look: Option<&mut crate::menu_theme::Suit>, mut page: impl FnMut(&mut egui::Ui, &mut Hud, &mut Minimap)) -> (Option<ta_ui::sound::UiSound>, Duration) {
         let start = Instant::now();
         self.drawn = Some(start);
         let size = self.window.inner_size();
@@ -500,12 +500,14 @@ impl Companion {
         }
         raw.events.extend(self.scripted.drain(..).filter(|_| input));
         let (hud, minimap) = (&mut self.hud, &mut self.minimap);
+        look.as_ref().map(|look| look.dress.abroad()).unwrap_or_default().put_on(&self.ctx);
         let output = self.ctx.run_ui(raw, |ui| ta_ui::theme::hud(ui, |ui| page(ui, hud, minimap)));
+        crate::menu_theme::Dress::take_off();
         self.input.handle_platform_output(&self.window, output.platform_output);
         let ppp = output.pixels_per_point;
         let mut prims = self.ctx.tessellate(output.shapes, ppp);
-        if let Some(grade) = grade {
-            grade.apply(&mut prims);
+        if let Some(look) = look {
+            look.grade.apply(&mut prims, crate::hud_icons::texture(&self.ctx));
         }
         let mut textures = output.textures_delta;
         for (id, deltas) in textures.set.drain() {

@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 ta_formats.workspace = true
 ta_mapart.workspace = true
+ta_video.workspace = true
 ta_vfs.workspace = true
 thiserror.workspace = true
 flate2.workspace = true
@@ -28,3 +29,5 @@ ta_sim.workspace = true
 ta_data.workspace = true
 # (The units' sounds decoded as the game decodes them.)
 ta_audio.workspace = true
+# (The menus' steelwork read as the interface reads it.)
+ta_ui.workspace = true

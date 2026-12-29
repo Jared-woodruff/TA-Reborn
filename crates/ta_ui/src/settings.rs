@@ -2106,7 +2106,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
     // (Forged Alliance's look once its mod is installed; before, said where it comes from. Its
     // pictures take the backdrop's place behind the menus.)
     let fa_menus = host.fa_menus && p.menu_theme == MenuTheme::ForgedAlliance;
-    setting_row(ui, rows, "MENU THEME", "How the game's menus look: TA Reborn's own, or Supreme Commander: Forged Alliance's, with its colours, its pictures behind the menus, its panels' border art, its interface sounds and its menu music. The menus are laid out as they are.", "menu theme look skin style supreme commander forged alliance colours colors pictures background sounds music interface", |ui| {
+    setting_row(ui, rows, "MENU THEME", "How the game looks in its menus and battles: TA Reborn's own look, or Supreme Commander: Forged Alliance's, with its film and pictures behind the menus, its panels and buttons in the light of your side, its lettering, its interface sounds and its menu music. The menus and the battle keep their layout.", "menu theme look skin style supreme commander forged alliance colours colors pictures background sounds music interface", |ui| {
         ui.add_enabled_ui(host.fa_menus, |ui| {
             widgets::segmented_fill(ui, &mut p.menu_theme, &[(MenuTheme::Reborn, n("TA REBORN")), (MenuTheme::ForgedAlliance, n("FORGED ALLIANCE"))]);
         });
@@ -2119,7 +2119,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
             widgets::segmented_fill(ui, &mut p.menu_backdrop, &[(MenuBackdrop::Wall, n("WALL")), (MenuBackdrop::Film, n("FILM")), (MenuBackdrop::Battle, n("BATTLE"))]);
         });
         if fa_menus {
-            ui.add(Label::new(RichText::new(t("Forged Alliance's menus show its own pictures.")).font(body(12.0)).color(STEEL)).wrap());
+            ui.add(Label::new(RichText::new(t("Forged Alliance's menus have its own film and pictures.")).font(body(12.0)).color(STEEL)).wrap());
         }
     });
     // (The seasons are the launcher's settings, kept in its section, but they deck the game's

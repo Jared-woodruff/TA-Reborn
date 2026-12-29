@@ -391,7 +391,7 @@ impl Benchmark {
         for y in [path.min.y + path.height() * 0.24, path.min.y + path.height() * 0.76].map(f32::round) {
             under.conduit(pos2(path.max.x, y), pos2(plan.window.max.x + 8.0, y));
         }
-        under.glass(glass, PANEL);
+        if !under.own_pane(path) { under.glass(glass, PANEL); }
         painter.add(under.done());
 
         let view = glass.shrink2(vec2(plan.by(7.0, 12.0), plan.by(7.0, 11.0)));
@@ -526,7 +526,7 @@ fn framed(ui: &Ui, plan: &Plan, rect: Rect, title: &str, note: &str) -> Rect {
     works.of(plan.window.expand(PAGE_BEYOND));
     let y = (path.min.y + path.height() * 0.5).round();
     works.conduit(pos2(plan.window.min.x - 8.0, y), pos2(path.min.x, y));
-    works.glass(glass, PANEL);
+    if !works.own_pane(path) { works.glass(glass, PANEL); }
     let view = glass.shrink2(vec2(plan.by(7.0, 12.0), plan.by(7.0, 11.0)));
     let size = plan.by(11.0, 14.5);
     let note = w::galley(ui, RichText::new(note).font(strong(size)));
