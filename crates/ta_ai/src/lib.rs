@@ -2345,9 +2345,8 @@ impl SkirmishAi {
 
     /// How the biggest unit a factory of type `t` makes moves (of those as big, the one the gentlest
     /// slope stops: the Arm's advanced kbot lab makes a spider too, which climbs out of anywhere), of
-    /// those it can send out at all: no ship from a factory on dry land (`run_factories`). (TA:
-    /// Escalation's Core gantry offers an amphibious transport kbot that floats, which the simulation
-    /// takes for a ship: as the biggest it let no site on dry land do, and the gantry went up nowhere.)
+    /// those it can send out at all: no ship from a factory on dry land (`run_factories`). (As the
+    /// biggest it would let no site on dry land do, and the factory would go up nowhere.)
     fn biggest_product(&self, sim: &Battle, t: &ta_ai_api::UnitType) -> Option<ta_ai_api::world::MoveSpec> {
         let ships = self.launches_ships(sim, t.id);
         t.ai_build_options.iter().filter(|&&o| ships || self.info[o].kind != Locomotion::Naval).filter_map(|&o| self.info[o].spec).max_by_key(|sp| (sp.footprint.0 * sp.footprint.1, Reverse(sp.max_slope), Reverse(sp.max_depth)))

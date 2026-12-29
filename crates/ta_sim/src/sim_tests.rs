@@ -167,6 +167,9 @@ mod accuracy;
 #[path = "naval_tests.rs"]
 mod naval;
 
+#[path = "shore_tests.rs"]
+mod shore;
+
 #[path = "possession_tests.rs"]
 mod possession;
 

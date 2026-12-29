@@ -639,10 +639,12 @@ fn straight(mut rgba: Vec<u8>) -> Vec<u8> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goes { Land, Sea, Air, Nowhere }
 
+/// (What floats is a ship, but for the mods' amphibians, which are `Upright` too: they drive on the land
+/// and along the sea bed, `ta_sim`'s `is_ship`.)
 fn goes(unit: &UnitDef) -> Goes {
     if unit.can_fly { Goes::Air }
     else if unit.is_building() { Goes::Nowhere }
-    else if !unit.can_hover && (unit.floater || unit.min_water_depth > 0.0) { Goes::Sea }
+    else if !unit.can_hover && (unit.floater && !unit.upright || unit.min_water_depth > 0.0) { Goes::Sea }
     else { Goes::Land }
 }
 

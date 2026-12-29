@@ -412,7 +412,12 @@ pub const RECORD_VERSION: u32 = 51;
 /// 164: what costs no metal is built at full pace without any and leaves no wreck, and a unit
 /// at work with its nano-lathe holds its fire.
 /// 165: stone spires stop shots (`spires.rs`).
-pub const SIMULATION_VERSION: u32 = 165;
+/// 166: what floats on a movement class that asks for no water is no ship but drives on land and along
+/// the sea bed, and a ship whose class goes over the sea goes ashore as far (`defs::is_ship`,
+/// `defs::goes_ashore`); a ship that does not float is a submarine, and what floats is none, whatever
+/// its `WaterLine` (`defs::dives_to`); scripts are told when their unit is wholly under the water, carried
+/// or in the air (`Sim::occupies`), and work out more in a tick (`cob::INSTRUCTION_BUDGET`).
+pub const SIMULATION_VERSION: u32 = 166;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

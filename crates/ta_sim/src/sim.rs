@@ -970,7 +970,7 @@ impl Sim {
         let jammed = self.vision.flags_at(self.vision_slot(u.owner), u.pos);
         let submerged = self.submerged(u);
         // (Its side's sonar stealth field over it hides it as sonar jamming does.)
-        let sonar = (self.types.get(u.type_id).locomotion == Locomotion::Naval || submerged)
+        let sonar = (submerged || self.afloat(u))
             && flags & vision::SONAR != 0 && jammed & (vision::SONAR_JAM | vision::SONAR_STEALTH) == 0;
         if submerged && !sonar { return Seen::Hidden; }
         if flags & vision::LOS != 0 {
@@ -1009,6 +1009,13 @@ impl Sim {
         if flags & vision::RADAR != 0 && jammed & vision::RADAR_JAM == 0 { Seen::Radar } else { Seen::Hidden }
     }
 
+    /// Whether a unit is a ship in the water: any ship, but one that has gone ashore
+    /// ([`UnitType::goes_ashore`]).
+    fn afloat(&self, u: &Unit) -> bool {
+        let t = self.types.get(u.type_id);
+        t.locomotion == Locomotion::Naval && (!t.goes_ashore || self.world.depth_at(u.pos.x, u.pos.z) > Fx::ZERO)
+    }
+
     /// Whether a unit is wholly under the water ([`Sim::submerged_at`]). As in TA, only weapons
     /// that go under the water (torpedoes, depth charges: `waterweapon`) reach it, by an order
     /// or of their own accord, by shot or blast, and radar doesn't see it; sonar does.
@@ -1017,8 +1024,8 @@ impl Sim {
     }
 
     /// Whether a unit of `type_id` standing at `pos` is wholly under the water, nothing of it over
-    /// the surface: a submarine (a ship with a `WaterLine`: the simulation keeps ships at the
-    /// surface, the client draws submarines that far under it) under the surface; one of TA's
+    /// the surface: a submarine (a ship that does not float, `defs::dives_to`: the simulation keeps
+    /// ships at the surface, the client draws submarines that far under it) under the surface; one of TA's
     /// underwater buildings (`UnitDef::stands_on_sea_bed`: its underwater metal extractors,
     /// storages and fusion plants) with the water over its base, however tall its model (the
     /// Arm's extractor reaches 42 px over its base and may stand in 19 px of water, its fusion
@@ -1081,7 +1088,7 @@ impl Sim {
                     && u.carried_by.is_none()
                     && match t.locomotion {
                         Locomotion::Hover | Locomotion::Air => false,
-                        Locomotion::Naval => true,
+                        Locomotion::Naval => self.afloat(u),
                         _ => self.world.height_at(u.pos.x, u.pos.z) < sea,
                     }
             })
@@ -1285,7 +1292,7 @@ impl Sim {
     fn ground_level(&self, t: &UnitType, pos: FxVec3) -> Fx {
         let ground = self.world.height_at(pos.x, pos.z);
         match t.locomotion {
-            Locomotion::Hover | Locomotion::Naval => ground.max(self.world.sea_level),
+            Locomotion::Hover | Locomotion::Naval => t.surface(ground, self.world.sea_level),
             Locomotion::Static if t.def.floater => ground.max(self.world.sea_level),
             // Stock surface water buildings specify WaterLine without Floater; their
             // Create scripts do not lift the root. Underwater plants omit WaterLine.
@@ -2686,10 +2693,9 @@ impl Sim {
         let t = types.get(u.type_id);
         if u.carried_by.is_some() {
             self.follow_transport(id);
-            // (A module at work on its building aims its nano-lathe from its own piece.)
-            if self.unit(id).is_some_and(|u| self.module_at_work(u, t)) {
-                self.feed_script(id, t);
-            }
+            // (Its script is told that it is carried; that of a module at work on its building, which
+            // of its pieces its nano-lathe sprays from, too.)
+            self.feed_script(id, t);
             return;
         }
         if t.locomotion == Locomotion::Air {
@@ -6238,11 +6244,11 @@ impl Sim {
 
     /// Terrain following and tilt: on the ground (hovercraft and ships on the water) and,
     /// unless it stands level (upright, or a big walker: `UnitType::level`), tilted with the
-    /// slope under it.
+    /// slope under it. (A ship lies level on the water; one that goes ashore tilts with the beach.)
     fn settle(u: &mut Unit, t: &UnitType, world: &World) {
         let ground = world.height_at(u.pos.x, u.pos.z);
         u.pos.y = match t.locomotion {
-            Locomotion::Hover | Locomotion::Naval => ground.max(world.sea_level),
+            Locomotion::Hover | Locomotion::Naval => t.surface(ground, world.sea_level),
             _ => ground,
         };
         // On its way out of a factory with ways out, on the factory's floor where that stands
@@ -6251,7 +6257,7 @@ impl Sim {
         if let Some(floor) = way.and_then(|w| w.floor(u.pos, u.pos.y)) {
             u.pos.y = u.pos.y.max(floor);
         }
-        if !t.level() && t.locomotion != Locomotion::Naval {
+        if !t.level() && (t.locomotion != Locomotion::Naval || t.goes_ashore) {
             // The slope under its whole footprint (half its length and width each way, 16
             // units a cell): a tank rides its tracks over a bump rather than tipping with
             // every cell of the height map under its middle.
@@ -6260,7 +6266,7 @@ impl Sim {
             let left = rotate_y(FxVec3::new(half_w, Fx::ZERO, Fx::ZERO), u.heading);
             let h = |p: FxVec3| {
                 let g = world.height_at(p.x, p.z);
-                let g = if t.locomotion == Locomotion::Hover { g.max(world.sea_level) } else { g };
+                let g = if matches!(t.locomotion, Locomotion::Hover | Locomotion::Naval) { g.max(world.sea_level) } else { g };
                 // (Tipped down the ramp as it comes down it.)
                 match way.and_then(|w| w.floor(p, g)) {
                     Some(floor) => g.max(floor),
@@ -6274,10 +6280,30 @@ impl Sim {
         }
     }
 
+    /// What a script is told its unit moves over (`SetSFXoccupy`): 0 it is carried, 1 on the water,
+    /// or in it up to 8 px deep, 2 in deeper water, 3 wholly under it ([`Sim::submerged`]), 4 on land
+    /// or in the air. TA's Pelican swims at 2 and goes on land at 1 or 4, its Gimp's air bubbles up at
+    /// 2 and 3; the mods' amphibians armour themselves, fire their torpedoes or fold into submarines
+    /// at 3.
+    fn occupies(&self, u: &Unit) -> u8 {
+        if u.carried_by.is_some() {
+            return 0;
+        }
+        let depth = self.world.depth_at(u.pos.x, u.pos.z);
+        if depth <= Fx::ZERO || self.airborne(u) {
+            4
+        } else if self.submerged(u) {
+            3
+        } else if depth > Fx::from_int(8) {
+            2
+        } else {
+            1
+        }
+    }
+
     /// Tells a script what TA's engine tells it every so often: what the unit moves over
-    /// (`SetSFXoccupy`: 4 land, 1 shallow water, 2 deep water, 0 carried; amphibians swim
-    /// by it), and for a builder at work, or a repair pad mending an aircraft (`Unit::mending`),
-    /// where its nano spray leaves from.
+    /// ([`Sim::occupies`]), and for a builder at work, or a repair pad mending an aircraft
+    /// (`Unit::mending`), where its nano spray leaves from.
     fn feed_script(&mut self, id: UnitId, t: &UnitType) {
         let c = t.callins;
         if !c.set_sfx_occupy && !c.query_nano_piece {
@@ -6285,18 +6311,9 @@ impl Sim {
         }
         let Some(u) = self.unit(id) else { return };
         let phase = self.tick + id.slot as u64;
-        let (carried, pos, told, working) = (u.carried_by.is_some(), u.pos, u.sfx_occupy, u.in_build_stance || u.build.is_some() || u.mending.is_some());
+        let (told, working) = (u.sfx_occupy, u.in_build_stance || u.build.is_some() || u.mending.is_some());
         if c.set_sfx_occupy && phase.is_multiple_of(8) {
-            let depth = self.world.sea_level - self.world.height_at(pos.x, pos.z);
-            let occupy = if carried {
-                0
-            } else if depth > Fx::from_int(8) {
-                2
-            } else if depth > Fx::ZERO {
-                1
-            } else {
-                4
-            };
+            let occupy = self.occupies(u);
             if occupy != told {
                 if let Some(u) = self.unit_mut(id) {
                     u.sfx_occupy = occupy;

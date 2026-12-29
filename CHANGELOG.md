@@ -515,6 +515,16 @@
   window with the battle going on behind it.
 - The benchmark leaves your autosave alone. On a computer that ran short of memory in it, it saved
   its own battle over yours and stopped in the middle of the run.
+- TA: Escalation's Triton, Croc and Gimp drive on land and along the sea bed, as amphibious tanks do.
+  They were taken for ships: they stayed in the water, and one made on dry land never left its plant,
+  which made nothing more. So were its Ark and Courier transports, and Total Mayhem's Mammoth and
+  amphibious construction subs. TA: Escalation's Monitor, Rancor and Inferno, ships that "walk on low
+  terrain", now go up a beach, and new ones no longer hang over the water.
+- Mods' amphibians do under water what their makers gave them to do there: TA: Escalation's armour
+  themselves, Total Mayhem's Mammoth fires its torpedoes.
+- Total Mayhem's submarines dive. They sailed on the surface, in sight of every ship and under every
+  gun, the capital submarines standing on top of the water. Its capital ships, on the other hand, were
+  taken for submarines: only sonar found them, and no gun could hit them.
 - Computer players no longer shut their own units in. What they build leaves every unit, and what each
   of their factories makes, a way out of the base. With TA: Escalation their heavier tanks and
   experimentals, four cells across and more, stood walled in behind their own solar collectors, wind

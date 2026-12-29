@@ -838,7 +838,7 @@ impl Effects {
             // (Submarines go under the water, and make none.)
             let hover = match t.locomotion {
                 Locomotion::Hover => true,
-                Locomotion::Naval if t.def.water_line <= 0.0 => false,
+                Locomotion::Naval if t.waterline.is_zero() => false,
                 _ => continue,
             };
             if u.dead || u.carried_by.is_some() || !u.is_complete() || viewer.is_some_and(|pl| sim.seen_by(u, pl) != ta_sim::Seen::Visible) {

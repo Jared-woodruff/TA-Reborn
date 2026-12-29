@@ -91,6 +91,11 @@ pub struct MoveClass {
     pub max_water_slope: f64,
 }
 
+impl MoveClass {
+    /// The `MinWaterDepth` of a class that gives none: it needs no water.
+    pub const ANY_DEPTH: f64 = -10000.0;
+}
+
 /// A playable side from `gamedata/sidedata.tdf`.
 #[derive(Clone, Debug, Default)]
 pub struct SideDef {
@@ -314,7 +319,7 @@ impl GameData {
                     footprint_x: footprint_side(s, "FootprintX"),
                     footprint_z: footprint_side(s, "FootprintZ"),
                     max_water_depth: s.get_f64_or("MaxWaterDepth", 10000.0),
-                    min_water_depth: s.get_f64_or("MinWaterDepth", -10000.0),
+                    min_water_depth: s.get_f64_or("MinWaterDepth", MoveClass::ANY_DEPTH),
                     max_slope,
                     max_water_slope: s.get_f64_or("MaxWaterSlope", max_slope),
                 };

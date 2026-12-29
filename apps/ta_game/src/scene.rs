@@ -71,16 +71,18 @@ impl Pose {
     /// `ta_sim::UnitType::level`) stays level.
     fn on_drawn_ground(mut self, ground: &Ground, t: &UnitType) -> Pose {
         let p = self.pos;
-        let Some(below) = ground.under(p) else { return self };
+        // (A ship gone ashore stands with its keel a little in it.)
+        let keel = if t.goes_ashore { ta_sim::defs::KEEL_ASHORE.to_f32() } else { 0.0 };
+        let Some(below) = ground.under(p + Vec3::Y * keel) else { return self };
         self.pos.y += ground.drawn(p.x, p.z) - below;
-        if !t.level() && matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover) {
+        if !t.level() && (matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover) || t.goes_ashore) {
             let (half_l, half_w) = (t.footprint.1.clamp(1, 8) as f32 * 8.0, t.footprint.0.clamp(1, 8) as f32 * 8.0);
             let (s, c) = self.heading.sin_cos();
             let (fwd, left) = (Vec2::new(s, c) * half_l, Vec2::new(c, -s) * half_w);
             let sea = ground.world.sea_level.to_f32();
             let h = |d: Vec2| {
                 let g = ground.drawn(p.x + d.x, p.z + d.y);
-                if t.locomotion == Locomotion::Hover { g.max(sea) } else { g }
+                if matches!(t.locomotion, Locomotion::Hover | Locomotion::Naval) { g.max(sea) } else { g }
             };
             self.pitch = -(h(fwd) - h(-fwd)).atan2(half_l * 2.0);
             self.roll = (h(left) - h(-left)).atan2(half_w * 2.0);
@@ -239,9 +241,9 @@ enum Body {
     Vehicle,
     /// Hovercraft: floaty, banking into turns.
     Hover,
-    /// Ships: the swell, heeling out of turns, bows up at speed.
+    /// Ships: the swell, heeling out of turns, bows up at speed; ashore, as the ground lies.
     Ship,
-    /// Submarines: below the surface at their waterline, steady.
+    /// Submarines: below the surface, as deep as they run (`UnitType::waterline`), steady.
     Submarine,
     /// Fighters and bombers: bank into turns, nose up to climb.
     Plane,
@@ -256,8 +258,8 @@ impl Body {
             Locomotion::Ground if t.level() => Body::Still,
             Locomotion::Ground => Body::Vehicle,
             Locomotion::Hover => Body::Hover,
-            Locomotion::Naval if t.def.water_line > 0.0 => Body::Submarine,
-            Locomotion::Naval => Body::Ship,
+            Locomotion::Naval if t.waterline.is_zero() => Body::Ship,
+            Locomotion::Naval => Body::Submarine,
             Locomotion::Air if t.is_plane() => Body::Plane,
             Locomotion::Air => Body::Vtol,
         }
@@ -401,6 +403,13 @@ struct Motion {
     /// How far below the surface it rides: the waterline a submarine runs at; a ship's draft
     /// (TA's hulls end at the water plane, and seen floating on it they would sit on glass).
     depth: f32,
+    /// How far a ship is afloat (1) or ashore (0), at the tick before and this one: one that goes
+    /// ashore (`UnitType::goes_ashore`) leaves the swell behind as it comes out of the water, and
+    /// takes it up again as it goes back in, over [`BEACHING_TICKS`]. 1 for everything else.
+    afloat: [f32; 2],
+    /// How far over the water the hull of such a ship hangs, at the tick before and this one: afloat
+    /// it is drawn as much lower ([`floats_on`]). 0 for everything else.
+    hangs: [f32; 2],
     /// How far aircraft bank (the unit's BankScale).
     bank: f32,
     /// It hovers, but flies where it points (a construction aircraft): it banks by [`CONSTRUCTOR_BANK`].
@@ -418,6 +427,9 @@ struct Motion {
     jolt: Jolt,
 }
 
+/// Ticks a ship that goes ashore takes from lying on the swell to standing on the ground.
+const BEACHING_TICKS: f32 = 20.0;
+
 impl Motion {
     fn new(u: &Unit, t: &UnitType) -> Motion {
         let seed = (u.id.slot as f32 * 0.618_034).fract() * std::f32::consts::TAU;
@@ -432,9 +444,13 @@ impl Motion {
             swell: (20.0 / t.radius.to_f32().max(1.0)).clamp(0.3, 1.0),
             depth: match body {
                 Body::Submarine => t.waterline.to_f32(),
+                // (Its draft, by its own `WaterLine` where it says one: the Sea Serpents' 3.)
+                Body::Ship if t.def.water_line > 0.0 => t.def.water_line as f32,
                 Body::Ship => (1.0 + t.radius.to_f32() * 0.035).min(3.0),
                 _ => 0.0,
             },
+            afloat: [1.0; 2],
+            hangs: [0.0; 2],
             bank: t.def.bank_scale.clamp(0.0, 2.0) as f32,
             nose_first: t.is_air_constructor(),
             turns: t.flight_turn_rate() as f32 * ANGLE_TO_RAD,
@@ -444,6 +460,18 @@ impl Motion {
             rocks: t.locomotion != Locomotion::Static,
             jolt: Jolt::default(),
         }
+    }
+
+    /// Tells a ship that goes ashore whether it is in the water, and how far over its base the hull it
+    /// floats on ends, a tick at a time (`jump`: as it is).
+    fn beach(&mut self, wet: bool, hull: f32, jump: bool) {
+        let to = if wet { 1.0 } else { 0.0 };
+        let hangs = hull.max(0.0);
+        (self.afloat, self.hangs) = if jump || self.fresh {
+            ([to; 2], [hangs; 2])
+        } else {
+            ([self.afloat[1], step_towards(self.afloat[1], to, 1.0 / BEACHING_TICKS)], [self.hangs[1], hangs])
+        };
     }
 
     /// Follows the unit over the tick from `prev` to `cur` (`jump`: they are not a tick apart).
@@ -490,8 +518,12 @@ impl Motion {
             // settles without swinging (the small corrections of its steering must not set it
             // rocking).
             Body::Hover => (ground(cur.pitch) - (a_f * 1.0).clamp(-0.04, 0.04), ground(cur.roll) - (turn * 0.9).clamp(-0.07, 0.07), 6.0, 0.9),
-            // Bow up at speed, heeling out of turns.
-            Body::Ship => (-(v_f * 0.012).clamp(-0.05, 0.05), (turn * 0.3).clamp(-0.06, 0.06), 3.0, 0.4),
+            // Bow up at speed, heeling out of turns; the less, and the more as the ground lies, the
+            // farther it is out of the water (where the ground tilts nothing).
+            Body::Ship => {
+                let k = self.afloat[1];
+                (ground(cur.pitch) - (v_f * 0.012).clamp(-0.05, 0.05) * k, ground(cur.roll) + (turn * 0.3).clamp(-0.06, 0.06) * k, 12.0 - 9.0 * k, 0.6 - 0.2 * k)
+            }
             Body::Submarine => (0.0, 0.0, 3.0, 0.8),
             // Banks into turns (whatever roll the game gives it), noses up to climb: as steeply as
             // the turn asks for, and at least by how hard it turns for what it is. (By the first
@@ -541,10 +573,12 @@ impl Motion {
             Body::Ship => {
                 // One swell across the sea: neighbours rock alike, a fleet not quite in step.
                 let phase = pose.pos.x * 0.004 + pose.pos.z * 0.003 + s * 0.35;
-                let k = self.swell;
+                let afloat = self.afloat[0] + (self.afloat[1] - self.afloat[0]) * alpha;
+                let hangs = self.hangs[0] + (self.hangs[1] - self.hangs[0]) * alpha;
+                let k = self.swell * afloat;
                 pose.roll += 0.035 * k * wave(4.1, phase);
                 pose.pitch += 0.02 * k * wave(5.3, phase * 1.3 + 1.0);
-                pose.pos.y += 0.8 * k * wave(4.6, phase * 0.9 + 2.0) - self.depth;
+                pose.pos.y += 0.8 * k * wave(4.6, phase * 0.9 + 2.0) - (self.depth + hangs) * afloat;
             }
             Body::Submarine => pose.pos.y -= self.depth,
             Body::Hover => {
@@ -697,21 +731,38 @@ fn ride_height(t: &UnitType, bounds: &[Option<PieceBounds>], pose: &[Mat4], m: &
     if t.locomotion != Locomotion::Ground || t.level() || feet::walks(t) {
         return None;
     }
-    let lowest = bounds
+    let (_, lowest) = lowest_piece(bounds, pose, m)?;
+    // (Within a unit of the ground, as drawn: nothing to see.)
+    (lowest < -1.0).then_some(-lowest)
+}
+
+/// The piece of a model standing in `pose` that comes lowest, and how low that is (none of what its
+/// script hides, nor its guns' flashes and the like).
+fn lowest_piece(bounds: &[Option<PieceBounds>], pose: &[Mat4], m: &ta_formats::model3do::Model3do) -> Option<(usize, f32)> {
+    bounds
         .iter()
         .zip(pose)
         .zip(&m.pieces)
-        .filter(|((b, at), p)| b.is_some() && **at != Mat4::ZERO && !feet::is_effect(&p.name))
-        .flat_map(|((b, at), _)| {
-            let b = b.as_ref().unwrap();
-            (0..8).map(move |k| {
-                let corner = Vec3::new(if k & 1 == 0 { b.min.x } else { b.max.x }, if k & 2 == 0 { b.min.y } else { b.max.y }, if k & 4 == 0 { b.min.z } else { b.max.z });
-                at.transform_point3(corner).y
-            })
+        .enumerate()
+        .filter(|(_, ((_, at), p))| **at != Mat4::ZERO && !feet::is_effect(&p.name))
+        .filter_map(|(k, ((b, at), _))| {
+            let b = b.as_ref()?;
+            let corner = |k: usize| Vec3::new(if k & 1 == 0 { b.min.x } else { b.max.x }, if k & 2 == 0 { b.min.y } else { b.max.y }, if k & 4 == 0 { b.min.z } else { b.max.z });
+            Some((k, (0..8).map(|c| at.transform_point3(corner(c)).y).fold(f32::INFINITY, f32::min)))
         })
-        .fold(f32::INFINITY, f32::min);
-    // (Within a unit of the ground, as drawn: nothing to see.)
-    (lowest < -1.0 && lowest.is_finite()).then_some(-lowest)
+        .filter(|(_, low)| low.is_finite())
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// The piece a ship that goes ashore (`UnitType::goes_ashore`) floats on, its hull as its script leaves
+/// it once built, and how far from that piece's own origin (up) the hull ends. Afloat the ship is drawn
+/// as far down as that hangs over the water ([`Motion::beach`]): TA: Escalation's walking ships are
+/// modelled standing up on their legs, and their scripts lower the hull into the water as they come back
+/// to it, not before they have once been ashore. Fresh from its yard one hung 14 to 17 px over the sea,
+/// which TA's view from above hardly showed.
+fn floats_on(t: &UnitType, bounds: &[Option<PieceBounds>], pose: &[Mat4], m: &ta_formats::model3do::Model3do) -> Option<(usize, f32)> {
+    let (piece, low) = lowest_piece(bounds, pose, m).filter(|_| t.goes_ashore)?;
+    Some((piece, low - pose[piece].w_axis.y))
 }
 
 impl PieceBounds {
@@ -792,6 +843,9 @@ pub struct Scene {
     /// Vehicles whose models hang below where they stand → how far they are drawn raised
     /// ([`ride_height`]).
     ride: HashMap<usize, f32>,
+    /// Ships that go ashore → the piece each floats on, and how far from its origin the hull ends
+    /// ([`floats_on`]).
+    hulls: HashMap<usize, (usize, f32)>,
     /// Loaded once per unit type, shared by its thrown debris instead of copied per fragment.
     surfaces: HashMap<usize, Vec<Option<std::sync::Arc<PieceSurface>>>>,
     /// Perspective: the unit seen from inside and the eye; its pieces the eye is in, or within
@@ -1004,8 +1058,12 @@ impl Scene {
                 self.work.insert(t.id, std::sync::Arc::new(clips));
             }
         }
-        if let Some(lift) = ride_height(t, &PieceBounds::of(m), &still::standing_pose(t), m) {
+        let standing = still::standing_pose(t);
+        if let Some(lift) = ride_height(t, &PieceBounds::of(m), &standing, m) {
             self.ride.insert(t.id, lift);
+        }
+        if let Some(hull) = floats_on(t, &PieceBounds::of(m), &standing, m) {
+            self.hulls.insert(t.id, hull);
         }
         if t.locomotion == Locomotion::Ground {
             // (The walkers' feet, for their prints: what their scripts hide once they
@@ -1227,6 +1285,7 @@ impl Scene {
         let enemy_models = &self.enemy_models;
         let work = &self.work;
         let ride = &self.ride;
+        let hulls = &self.hulls;
         let skin_viewer = self.skin_viewer;
         let tick = sim.tick;
         let ground = Ground::of(&sim.world);
@@ -1281,6 +1340,10 @@ impl Scene {
             v.model = variants.get(&u.type_id).copied().flatten();
             v.prev = if jump { pose } else { v.cur };
             v.cur = pose;
+            if t.goes_ashore {
+                let hull = hulls.get(&u.type_id).map_or(0.0, |&(piece, low)| (ta_sim::piece_world_position(u, t, u.cob.as_ref(), piece).y - u.model_pos(t).y).to_f32() + low);
+                v.motion.beach(sim.in_water(u), hull, jump || new);
+            }
             v.motion.tick(v.prev, v.cur, u, jump);
             // Driven: along where it faces; turned: its heading's change.
             v.travel[0] = v.travel[1];
@@ -1944,8 +2007,62 @@ mod tests {
         assert_eq!(ride_height(types.get(types.id("WHEELS").unwrap()), &PieceBounds::of(&low), &hidden, &low), None);
     }
 
+    /// A ship that goes ashore, its model standing up on its legs (the hull 16 over its base) as its
+    /// script leaves it, lies on the water all the same, by its hull; ashore, and once the script has
+    /// lowered the hull itself, it is drawn as it is. A ship that stays at sea floats as TA has it.
+    #[test]
+    fn a_walking_ship_lies_on_the_water() {
+        let unit = |name: &str, class: &str| (format!("units/{}.fbi", name.to_ascii_lowercase()), format!("[UNITINFO]\n{{\nUnitName={name};\nMaxDamage=100;\nBuildTime=100;\nFootprintX=2;\nFootprintZ=2;\nTEDClass=SHIP;\nBMcode=1;\nMaxVelocity=2;\nFloater=1;\nMovementClass={class};\n}}\n"));
+        let classes = "[CLASS0] { Name=BOATA2; FootprintX=2; FootprintZ=2; MinWaterDepth=-40; MaxSlope=16; MaxWaterSlope=255; }\n[CLASS1] { Name=BOATS2; FootprintX=2; FootprintZ=2; MinWaterDepth=3; MaxSlope=255; }\n";
+        let files = [("gamedata/moveinfo.tdf".to_string(), classes.to_string()), unit("WALKER", "BOATA2"), unit("SHIP", "BOATS2")];
+        let data = data_of(&files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
+        let types = ta_sim::UnitTypes::compile(&data, &|_| None);
+        let one = ta_formats::model3do::FIXED_ONE;
+        let piece = |name: &str, low: f32, high: f32| ta_formats::model3do::Piece {
+            name: name.into(),
+            vertices: [low, high, low].iter().zip([-4.0, 0.0, 4.0]).map(|(&y, x)| [(x * one) as i32, (y * one) as i32, 0]).collect(),
+            primitives: vec![ta_formats::model3do::Primitive { color_index: 0, indices: vec![0, 1, 2], texture: None }],
+            parent: None,
+            offset: [0; 3],
+            selection_primitive: None,
+            children: Vec::new(),
+        };
+        // Its hull ends 2 under its own origin; its legs, longer, are hidden at sea.
+        let m = ta_formats::model3do::Model3do { pieces: vec![piece("hull", -2.0, 9.0), piece("leg", -16.0, 0.0), piece("deck", 5.0, 30.0)] };
+        let up = Mat4::from_translation(Vec3::Y * 16.0);
+        let pose = [up, Mat4::ZERO, up];
+        let (walker, ship) = (types.by_name("WALKER").unwrap(), types.by_name("SHIP").unwrap());
+        assert_eq!(floats_on(walker, &PieceBounds::of(&m), &pose, &m), Some((0, -2.0)));
+        assert_eq!(floats_on(ship, &PieceBounds::of(&m), &pose, &m), None);
+        let u = Unit::new(UnitId { slot: 3, generation: 0 }, walker.id, 0, ta_sim::FxVec3::ZERO);
+        let drawn = |wet: bool, hull: f32| {
+            let mut motion = Motion::new(&u, walker);
+            motion.beach(wet, hull, true);
+            motion.fresh = false;
+            let mut pose = Pose::of(&u);
+            motion.apply(&mut pose, 0.5, 7.0);
+            pose.pos.y
+        };
+        assert!((drawn(true, 0.0) - drawn(true, 14.0) - 14.0).abs() < 1e-3, "down on the water");
+        assert_eq!(drawn(true, -3.0), drawn(true, 0.0), "a hull that reaches under the water is not raised");
+        assert_eq!(drawn(false, 14.0), 0.0, "ashore, on its legs");
+        // (On its way out of the water it comes up as it goes.)
+        let mut motion = Motion::new(&u, walker);
+        motion.beach(true, 14.0, true);
+        motion.fresh = false;
+        let mut last = f32::MIN;
+        for _ in 0..BEACHING_TICKS as usize {
+            motion.beach(false, 14.0, false);
+            let y = -(motion.depth + motion.hangs[1]) * motion.afloat[1];
+            assert!(y > last && y - last < 1.0 || last == f32::MIN, "{last} to {y}");
+            last = y;
+        }
+        assert!(last.abs() < 1e-3);
+    }
+
     /// The vehicles of the install (and of the mod `TA_TEST_MOD=<mod folder>` mounted over it)
-    /// drawn raised, and how far: of TA's own, the Weasel alone (`cargo test --release -p ta_game
+    /// drawn raised, and how far: of TA's own, the Weasel alone; and what its ships that go ashore
+    /// float on, and how far that hangs over the water (`cargo test --release -p ta_game
     /// --bin ta-reborn scene::tests::vehicles_drawn_raised -- --ignored --nocapture`).
     #[test]
     #[ignore = "reads the install"]
@@ -1959,9 +2076,13 @@ mod tests {
         let mut raised = Vec::new();
         for t in &types.types {
             let Some(m) = vfs.read_opt(&format!("objects3d/{}.3do", t.def.object.to_ascii_lowercase())).and_then(|b| ta_formats::model3do::Model3do::parse(&b).ok()) else { continue };
-            if let Some(lift) = ride_height(t, &PieceBounds::of(&m), &still::standing_pose(t), &m) {
+            let standing = still::standing_pose(t);
+            if let Some(lift) = ride_height(t, &PieceBounds::of(&m), &standing, &m) {
                 println!("{:<10} {lift:.1}", t.name);
                 raised.push(t.name.clone());
+            }
+            if let Some((piece, low)) = floats_on(t, &PieceBounds::of(&m), &standing, &m) {
+                println!("{:<10} floats on its {}, {:.1} over the water", t.name, m.pieces[piece].name, standing[piece].w_axis.y + low);
             }
         }
         if module.is_none() {
