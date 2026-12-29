@@ -242,9 +242,38 @@ struct Debris {
     /// and cracks glowing while it is hot, cooling as it flies).
     team: u32,
     damage: f32,
+    /// The water's level over a piece thrown off deep under it (a submarine's): it tumbles
+    /// slowly down to the sea bed, never out of the water. None in the air.
+    under: Option<f32>,
 }
 
+/// How far under the water a piece starts that stays under it: a submarine's, not a ship's.
+const DEBRIS_UNDER: f32 = 8.0;
+
 impl Debris {
+    /// `dt` seconds of the piece's flight, or of its way down through the water.
+    fn fly(&mut self, dt: f32) {
+        let gravity = match (self.under, self.flags & FALL != 0) {
+            (Some(_), _) => 26.0,
+            (None, true) => 300.0,
+            (None, false) => 220.0,
+        };
+        self.vel.y -= gravity * dt;
+        if self.under.is_some() {
+            // (The water's drag: soon sinking at a steady pace.)
+            self.vel *= (-1.4 * dt).exp();
+        }
+        self.pos += self.vel * dt;
+        self.angle += self.spin * dt;
+        if let Some(level) = self.under {
+            let top = level - self.surface.radius.min(DEBRIS_UNDER);
+            if self.pos.y > top {
+                self.pos.y = top;
+                self.vel.y = self.vel.y.min(0.0);
+            }
+        }
+    }
+
     fn transform(&self) -> Mat4 {
         Mat4::from_translation(self.pos) * Mat4::from_rotation_y(self.heading) * Mat4::from_axis_angle(self.axis, self.angle)
     }
@@ -1055,9 +1084,15 @@ impl Effects {
         }
         let out = self.rand_dir();
         let speed = 50.0 + self.rand() * 90.0;
-        let vel = Vec3::new(out.x * speed, 110.0 + self.rand() * 160.0, out.z * speed);
+        let mut vel = Vec3::new(out.x * speed, 110.0 + self.rand() * 160.0, out.z * speed);
         let axis = self.rand_dir().normalize_or(Vec3::X);
-        let spin = 3.0 + self.rand() * 9.0;
+        let mut spin = 3.0 + self.rand() * 9.0;
+        let level = sim.world.sea_level.to_f32();
+        let under = (level > 0.0 && p.y < level - DEBRIS_UNDER).then_some(level);
+        if under.is_some() {
+            vel *= Vec3::new(0.4, 0.12, 0.4);
+            spin *= 0.25;
+        }
         self.debris.push(Debris {
             model,
             piece: model_piece,
@@ -1075,6 +1110,7 @@ impl Effects {
             trail: 0.0,
             team,
             damage: DEBRIS_DAMAGE.0,
+            under,
         });
     }
 
@@ -1379,10 +1415,10 @@ impl Effects {
         for d in &mut debris {
             d.damage = DEBRIS_DAMAGE.0 + (DEBRIS_DAMAGE.1 - DEBRIS_DAMAGE.0) * ((now - d.start) / 3.0).min(1.0);
             if d.landed.is_none() {
-                let g = if d.flags & FALL != 0 { 300.0 } else { 220.0 };
-                d.vel.y -= g * dt;
-                d.pos += d.vel * dt;
-                d.angle += d.spin * dt;
+                d.fly(dt);
+                // (Pieces from the air rest a little under the water; those under it already sink
+                // to the bed.)
+                let sea_floor = if d.under.is_some() { f32::MIN } else { sea_floor };
                 let (clearance, contact) = if d.vel.y < 0.0 && !ground.clear_above(d.pos, d.surface.radius, sea_floor) {
                     debris_contact(&d.surface.points, d.transform(), |x, z| ground.drawn(x, z).max(sea_floor))
                 } else {
@@ -1417,6 +1453,10 @@ impl Effects {
                 continue;
             }
             d.trail = 0.0;
+            // (Nothing burns or smokes under water.)
+            if d.under.is_some() {
+                continue;
+            }
             if d.flags & FIRE != 0 {
                 self.debris_trail_particles(d.pos, d.vel);
                 let rotation = self.rand() * std::f32::consts::TAU;
@@ -2587,6 +2627,42 @@ mod bolt_tests {
 #[cfg(test)]
 mod contact_tests {
     use super::*;
+
+    /// A piece thrown off 20 under a sea at 100, or off the ground (`under`: none).
+    fn thrown(under: Option<f32>) -> Debris {
+        Debris {
+            model: 0,
+            piece: 0,
+            matrix: Mat4::ZERO,
+            surface: std::sync::Arc::new(crate::scene::PieceSurface { points: Box::new([Vec3::ZERO]), radius: 6.0 }),
+            pos: Vec3::Y * 80.0,
+            vel: Vec3::Y * 270.0,
+            heading: 0.0,
+            axis: Vec3::X,
+            spin: 3.0,
+            angle: 0.0,
+            start: 0.0,
+            flags: FIRE,
+            landed: None,
+            trail: 0.0,
+            team: 0,
+            damage: 0.0,
+            under,
+        }
+    }
+
+    #[test]
+    fn a_submarine_s_pieces_stay_under_the_water_and_sink() {
+        let highest = |under| {
+            let mut d = thrown(under);
+            let top = (0..120).map(|_| { d.fly(1.0 / 30.0); d.pos.y }).fold(f32::MIN, f32::max);
+            (top, d.pos.y)
+        };
+        let (top, end) = highest(Some(100.0));
+        assert!(top <= 94.0, "even thrown up hard it stays under the water, not up to {top}");
+        assert!(end < 80.0, "and sinks: {end}");
+        assert!(highest(None).0 > 200.0, "off the ground it flies as ever");
+    }
 
     #[test]
     fn debris_ground_contact_uses_the_tumbled_mesh_not_its_pivot_or_box() {
