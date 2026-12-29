@@ -248,9 +248,9 @@ def highland():
     # over the ground between the lines as the Core's open fire; then from behind the Core's towers looking north
     # over the whole battle to the burning woods and the lake beyond (the settings test's and the
     # effects test's seconds, 16 to 22.5: everything at once), and up over the lake.
-    s.key(0, (5670, 8815), 13, (5640, 8620), 38, 52)
-    s.key(4.5, (5560, 9010), 34, (5740, 8770), 34, 50)
-    s.key(9, (5080, 9330), 110, (5820, 9130), 10, 48)
+    s.key(0, (6030, 8815), 13, (5960, 8620), 38, 52)
+    s.key(4.5, (5990, 9010), 44, (5920, 8770), 34, 50)
+    s.key(9, (5330, 9400), 130, (5860, 9130), 10, 48)
     s.key(15, (5450, 10450), 240, (5800, 8350), 0, 48)
     s.key(23, (6150, 10350), 270, (5700, 8250), 0, 48)
     s.key(30, (6900, 9500), 520, (5600, 7900), 0, 46)
@@ -265,10 +265,11 @@ def cinder(heights_dir):
     cell = PX / heights.shape[0]
 
     def level(x0, x1, z0, z1):
-        xs = np.clip(np.linspace(x0, x1, 6) // cell, 0, heights.shape[1] - 1).astype(int)
-        zs = np.clip(np.linspace(z0, z1, 6) // cell, 0, heights.shape[0] - 1).astype(int)
-        h = heights[np.ix_(zs, xs)]
-        return h.max() - h.min() <= 6
+        """Whether the ground of a block is level: no pit in it, no heap of pillows, no slope."""
+        x0, x1 = (int(np.clip(v // cell, 0, heights.shape[1] - 1)) for v in (min(x0, x1), max(x0, x1)))
+        z0, z1 = (int(np.clip(v // cell, 0, heights.shape[0] - 1)) for v in (z0, z1))
+        h = heights[z0:z1 + 1, x0:x1 + 1]
+        return h.max() - h.min() <= 7
 
     pool = (11000, 13600, 8450, 10700)
 
@@ -277,7 +278,7 @@ def cinder(heights_dir):
 
     s = Scene(HEADER.format(what="Cinder Basin at nightfall", map="Cinder Basin", time="[[0, 17.55], [10, 17.85], [25, 18.6]]", seed=7) + "orders_per_tick = 800\n")
     s.w("[[clear]]\nat = [13700, 4800]\nradius = 4200")
-    per_side, z_lo, z_hi, across = 2600, 1500, 8100, 10
+    per_side, z_lo, z_hi, across = 2900, 1500, 8100, 10
     arm = [(["ARMBULL", "ARMSTUMP"], 42, 0.17), (["ARMZEUS", "ARMHAM", "ARMJETH"], 34, 0.22), (["ARMFIDO", "ARMROCK"], 36, 0.16), (["ARMLATNK", "ARMFLASH"], 40, 0.12), (["ARMMART", "ARMMERL"], 46, 0.21), (["ARMSAM", "ARMYORK"], 46, 0.12)]
     core = [(["CORREAP", "CORRAID"], 42, 0.17), (["CORPYRO", "CORTHUD", "CORAK"], 34, 0.22), (["CORMORT", "CORSTORM"], 36, 0.16), (["CORGOL", "CORLEVLR"], 50, 0.12), (["CORMART", "CORVROC"], 46, 0.21), (["CORSENT", "CORMIST"], 46, 0.12)]
 
@@ -290,11 +291,25 @@ def cinder(heights_dir):
             sp = spacing * rng.uniform(0.92, 1.12)
             width = across * sp
             stagger = rng.uniform(-0.6, 0.6) * spacing
-            xc = x_front + sign * ((rows - 1) * sp / 2 + stagger)
             zc = z + width / 2
-            x_back = xc + sign * rows * sp / 2
-            if not in_pool(xc, zc) and not in_pool(x_back, zc) and level(min(xc - sign * rows * sp / 2, x_back), max(xc - sign * rows * sp / 2, x_back), zc - width / 2, zc + width / 2):
-                s.unit(kinds[k % len(kinds)], side, xc, zc, heading + rng.uniform(-5, 5), "arm" if side == 0 else "core", count=across * rows, rows=rows, spacing=sp)
+            turn = rng.uniform(-5, 5)
+
+            def block(r0, r1, c0, c1):
+                """The rows r0 to r1 of the block (0 the foremost), its places c0 to c1 along the front, where they have
+                level ground."""
+                xc = x_front + sign * ((r0 + r1 - 1) * sp / 2 + stagger)
+                zz = zc + ((c0 + c1) - across) * sp / 2
+                dx, dz = (r1 - r0) * sp / 2, (c1 - c0) * sp / 2
+                if in_pool(xc, zz) or in_pool(xc + sign * dx, zz) or not level(xc - dx, xc + dx, zz - dz, zz + dz):
+                    return False
+                s.unit(kinds[k % len(kinds)], side, xc, zz, heading + turn, "arm" if side == 0 else "core", count=(r1 - r0) * (c1 - c0), rows=r1 - r0, spacing=sp)
+                return True
+
+            # Whole where the plain is open; in small parts round its pits and heaps.
+            if not block(0, rows, 0, across):
+                for r in range(0, rows, 2):
+                    for c in range(0, across, 2):
+                        block(r, min(r + 2, rows), c, c + 2)
             z += width + rng.uniform(0.15, 1.2) * spacing
             k += 1
         return rows * spacing * 1.12 + 30
@@ -322,7 +337,7 @@ def cinder(heights_dir):
     s.key(0, (12700, 4350), 70, (13700, 4950), 20, 50)
     s.key(6, (13250, 3500), 120, (13750, 4700), 10, 50)
     s.key(13, (13450, 5750), 110, (13500, 8800), 0, 50)
-    s.key(13.01, (13100, 6950), 90, (13900, 5700), 20, 50)
+    s.key(13.01, (13330, 6380), 96, (13760, 5350), 20, 52)
     s.key(18.8, (13470, 5400), 120, (14080, 4930), 120, 52)
     s.key(25, (12650, 5950), 620, (14100, 4850), 70, 48)
     s.save("cinder", "Cinder Basin")
@@ -384,28 +399,32 @@ def cockpit():
 
 def space():
     """Lagrange Station in the void: the Arm storms the station rock across its western gantry,
-    its vanguard already on the terrace under the Core's towers, the column strung out over the
-    void, fighters and bombers over it; the planet far below and the stars."""
+    its vanguard already on the ledge under the Core's guns on the terrace, the column strung out
+    over the void, fighters and bombers over it; the planet far below and the stars."""
     s = Scene(HEADER.format(what="Lagrange Station, the void", map="Lagrange Station", time="[[0, 15.6], [25, 15.9]]", seed=31))
-    gz = 5116
-    # The Arm: a vanguard on the station's western terrace, a column on the gantry, more behind on
+    gz = 4968
+    # The Arm: a vanguard on the station's western ledge, a column on the gantry, more behind on
     # the western rock; all on to the middle of the station.
-    s.unit("ARMZEUS", 0, 3880, gz, 90, "arm", count=6, rows=2, spacing=34)
-    s.unit("ARMHAM", 0, 3800, gz, 90, "arm", count=6, rows=2, spacing=30)
+    s.unit("ARMZEUS", 0, 3850, gz, 90, "arm", count=6, rows=2, spacing=34)
+    s.unit("ARMHAM", 0, 3770, gz, 90, "arm", count=6, rows=2, spacing=30)
     for k, kind in enumerate(["ARMSTUMP", "ARMBULL", "ARMSTUMP", "ARMROCK", "ARMSTUMP", "ARMBULL", "ARMROCK", "ARMSTUMP"]):
         s.unit(kind, 0, 3600 - k * 115, gz + (-26 if k % 2 else 26), 90, "arm")
-    s.unit("ARMSTUMP", 0, 2380, gz, 90, "arm", count=6, rows=2, spacing=44)
-    s.unit("ARMMART", 0, 2250, gz, 90, "arm", count=4, spacing=60)
+    s.unit("ARMSTUMP", 0, 2620, gz, 90, "arm", count=6, rows=2, spacing=44)
+    s.unit("ARMMART", 0, 2480, gz, 90, "arm", count=4, spacing=60)
     s.order(0.3, "arm", "fight", at=[5100, gz], formation=False)
-    # The Core: towers where the gantry comes in, tanks and kbots on the terrace above them.
-    s.unit("CORLLT", 1, 3960, gz - 150, 270, "core_towers")
-    s.unit("CORLLT", 1, 3960, gz + 150, 270, "core_towers")
-    s.unit("CORHLT", 1, 4180, gz, 270, "core_towers")
-    s.unit("CORPUN", 1, 4560, gz - 220, 270, "core_towers")
-    s.unit("CORREAP", 1, 4350, gz, 270, "core", count=6, spacing=60)
-    s.unit("CORRAID", 1, 4450, gz, 270, "core", count=6, spacing=55)
-    s.unit("CORAK", 1, 4250, gz, 270, "core", count=10, rows=2, spacing=32)
-    s.order(1, "core", "fight", at=[3900, gz], formation=False)
+    # The Core: towers and a line of tanks and kbots on the ledge where the gantry comes in, its
+    # heavy towers, rockets and mortars on the terrace above them.
+    s.unit("CORLLT", 1, 4060, gz - 150, 270, "core_towers")
+    s.unit("CORLLT", 1, 4060, gz + 150, 270, "core_towers")
+    s.unit("CORHLT", 1, 4300, gz + 90, 270, "core_towers")
+    s.unit("CORHLT", 1, 4310, gz + 250, 270, "core_towers")
+    s.unit("CORPUN", 1, 4440, gz - 110, 270, "core_towers")
+    s.unit("CORREAP", 1, 4110, gz, 270, "core", count=4, spacing=60)
+    s.unit("CORRAID", 1, 4110, gz + 330, 300, "core", count=4, spacing=52)
+    s.unit("CORAK", 1, 4030, gz, 270, "core", count=10, rows=2, spacing=32)
+    s.unit("CORSTORM", 1, 4300, gz + 170, 270, "core_terrace", count=6, spacing=38)
+    s.unit("CORMART", 1, 4460, gz + 120, 270, "core_terrace", count=4, spacing=70)
+    s.order(1, "core", "fight", at=[3860, gz], formation=False)
     # The air over the void: fighters at each other, Thunders on the towers, Shadows on the gantry.
     s.unit("ARMHAWK", 0, 2600, gz - 700, 90, "arm_fighters", count=8, rows=2, spacing=120, airborne=True)
     s.unit("CORVENG", 1, 5600, gz + 700, 270, "core_fighters", count=8, rows=2, spacing=120, airborne=True)
@@ -507,14 +526,14 @@ def war(heights_dir):
     mid = size / 2
 
     def level(x, z, heading):
-        """The block's ground: one deck (60 or 92), not by its edge."""
+        """The block's ground: one deck (64 or 128), not by its edge."""
         w, d = (bd, bw) if heading in (90, 270) else (bw, bd)
         x0, x1 = int((x - w / 2) // 16) - 1, int((x + w / 2) // 16) + 1
         z0, z1 = int((z - d / 2) // 16) - 1, int((z + d / 2) // 16) + 1
         if x0 < 2 or z0 < 2 or x1 >= cells - 2 or z1 >= cells - 2:
             return False
         block = heights[z0:z1 + 1, x0:x1 + 1]
-        return block.max() - block.min() <= 2 and int(block.mean()) in range(55, 98)
+        return block.max() - block.min() <= 2 and int(block.mean()) in (64, 128)
 
     def front(z):
         return mid + 260 * math.sin(z / 1500.0) + 140 * math.sin(z / 610.0 + 1.3)

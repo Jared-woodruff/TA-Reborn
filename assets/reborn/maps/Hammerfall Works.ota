@@ -1,7 +1,7 @@
 [GlobalHeader]
 	{
 	missionname=Hammerfall Works;
-	missiondescription=28 X 28  A world-forge of decks stacked four high over coolant canals, towers and pipework on every level. Up to 8 players.;
+	missiondescription=28 X 28  A world-forge of decks stacked three high over coolant canals, towers and pipework on every level. Up to 8 players.;
 	planet=Metal;
 	missionhint=;
 	brief=;
@@ -44,49 +44,49 @@
 				{
 				specialwhat=StartPos1;
 				XPos=1752;
-				ZPos=12888;
+				ZPos=12760;
 				}
 			[special1]
 				{
 				specialwhat=StartPos2;
 				XPos=12584;
-				ZPos=1448;
+				ZPos=1576;
 				}
 			[special2]
 				{
 				specialwhat=StartPos3;
-				XPos=1880;
-				ZPos=4824;
+				XPos=9816;
+				ZPos=10904;
 				}
 			[special3]
 				{
 				specialwhat=StartPos4;
-				XPos=12456;
-				ZPos=9512;
+				XPos=4520;
+				ZPos=3432;
 				}
 			[special4]
 				{
 				specialwhat=StartPos5;
-				XPos=6744;
-				ZPos=10008;
+				XPos=5080;
+				ZPos=8728;
 				}
 			[special5]
 				{
 				specialwhat=StartPos6;
-				XPos=7592;
-				ZPos=4328;
+				XPos=9256;
+				ZPos=5608;
 				}
 			[special6]
 				{
 				specialwhat=StartPos7;
-				XPos=2776;
-				ZPos=8856;
+				XPos=1432;
+				ZPos=6424;
 				}
 			[special7]
 				{
 				specialwhat=StartPos8;
-				XPos=11560;
-				ZPos=5480;
+				XPos=12904;
+				ZPos=7912;
 				}
 			}
 		}

@@ -1668,7 +1668,7 @@ impl Renderer {
 
     /// Whether what draws them is there: the water's, and the ground's on the map and beyond it.
     fn shores_made(&self) -> bool {
-        let ground = |beyond| [false, self.plated_land.is_some()].into_iter().any(|plated| self.terrain_pipeline.made(terrain::GroundKind { beyond, shores: true, plated }));
+        let ground = |beyond| [false, self.plated_land.is_some()].into_iter().any(|plated| self.terrain_pipeline.made(terrain::GroundKind { beyond, shores: true, plated, space: false }));
         ground(false) && ground(true) && std::sync::LazyLock::get(&*self.water_pipeline.by_shores).is_some()
     }
 
@@ -1676,9 +1676,13 @@ impl Renderer {
     /// own kinds of ground, and the water by the shores.
     fn ground_to_make(&self) -> (Vec<terrain::GroundKind>, bool) {
         let (plated, shores) = (self.plated_land.is_some(), self.shores_to_draw());
-        let mut kinds = vec![terrain::GroundKind { beyond: false, shores: false, plated }, terrain::GroundKind { beyond: true, shores, plated }];
+        let plain = terrain::GroundKind { beyond: false, shores: false, plated, space: false };
+        let mut kinds = vec![plain, terrain::GroundKind { beyond: true, shores, ..plain }];
         if shores {
-            kinds.push(terrain::GroundKind { beyond: false, shores, plated });
+            kinds.push(terrain::GroundKind { shores, ..plain });
+        }
+        if self.terrain.as_ref().is_some_and(|t| t.in_space()) {
+            kinds = vec![terrain::GroundKind { space: true, plated: false, ..plain }];
         }
         kinds.retain(|&kind| !self.terrain_pipeline.made(kind));
         (kinds, shores && std::sync::LazyLock::get(&*self.water_pipeline.by_shores).is_none())
@@ -1706,7 +1710,10 @@ impl Renderer {
         if kinds.is_empty() && !water {
             return None;
         }
-        let ground: Vec<_> = kinds.iter().map(|&kind| self.terrain_pipeline.later(kind)).collect();
+        let mut ground: Vec<_> = kinds.iter().map(|&kind| self.terrain_pipeline.later(kind)).collect();
+        if kinds.iter().any(|kind| kind.space) {
+            ground.extend(self.terrain_pipeline.space_depth());
+        }
         let water = water.then(|| self.water_pipeline.by_shores.clone());
         let compiling = self.gpu.compiling.clone();
         Some(move || {
@@ -2274,6 +2281,8 @@ impl Renderer {
         let opacity = self.water.as_ref().map_or(w.opacity, |s| s.opacity(w));
         // Acid: murkier and calmer than water (see `Fluid::Acid`).
         let acid = fluid == Fluid::Acid;
+        // What stands in a metal world's channels is no sea: hardly a swell, no surf along its walls.
+        let (swell, froth) = if self.plated_land.is_some() { (0.45, 0.2) } else { (1.0, 1.0) };
         let clarity = if acid { w.clarity.min(20.0) } else { w.clarity };
         let eye = camera.eye();
         let view_proj = camera.view_proj();
@@ -2310,9 +2319,9 @@ impl Renderer {
             billboard_up: camera.billboard_basis().1.extend(0.0).to_array(),
             water_color: [body[0], body[1], body[2], 1.0 / clarity.max(1.0)],
             water: [
-                w.wave_strength.max(0.0) * if acid { 0.7 } else { 1.0 },
+                w.wave_strength.max(0.0) * if acid { 0.7 } else { 1.0 } * swell,
                 // (Acid froths thinly: a little scum where it laps at the shore.)
-                if lava { 0.0 } else { w.foam.max(0.0) * if acid { 0.55 } else { 1.0 } },
+                if lava { 0.0 } else { w.foam.max(0.0) * if acid { 0.55 } else { 1.0 } * froth },
                 if acid { opacity.max(0.65) } else { opacity }.clamp(0.0, 1.0),
                 if water_on { 1.0 } else { 0.0 },
             ],
@@ -3172,7 +3181,7 @@ impl Renderer {
             // what lies on it come first.
             let ground_first = camera.mode == CameraMode::Classic;
             let plated = self.plated_land.is_some();
-            let beyond = terrain::GroundKind { beyond: true, shores: fx.shores, plated };
+            let beyond = terrain::GroundKind { beyond: true, shores: fx.shores, plated, space: false };
             if !ground_first {
                 self.draw_standing(&mut pass);
             }
@@ -3492,13 +3501,13 @@ mod tests {
     /// shores, the ground's with and without plating: their names and their sources.
     fn ground_and_water() -> Vec<(String, String)> {
         let ground = terrain::GroundKind::ALL.map(|kind| (kind.name(), terrain::shader_source_for(kind)));
-        let water = terrain::GroundKind::ALL.into_iter().filter(|kind| !kind.plated).map(|kind| (kind.name().replace("terrain", "water"), water::shader_source_for(kind.beyond, kind.shores)));
+        let water = terrain::GroundKind::ALL.into_iter().filter(|kind| !kind.plated && !kind.space).map(|kind| (kind.name().replace("terrain", "water"), water::shader_source_for(kind.beyond, kind.shores)));
         ground.into_iter().chain(water).collect()
     }
 
     /// The ground's shader with all that any kind of it has.
     fn ground_with_everything() -> String {
-        terrain::shader_source_for(terrain::GroundKind { beyond: true, shores: true, plated: true })
+        terrain::shader_source_for(terrain::GroundKind { beyond: true, shores: true, plated: true, space: false })
     }
 
     /// Parses and validates a shader exactly as the renderer assembles it (no GPU needed).

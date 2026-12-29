@@ -10,7 +10,7 @@ missing = "skip"
 [[unit]]
 type = "ARMZEUS"
 side = 0
-at = [3880, 5116]
+at = [3850, 4968]
 heading = 90
 label = "arm"
 count = 6
@@ -19,7 +19,7 @@ spacing = 34
 [[unit]]
 type = "ARMHAM"
 side = 0
-at = [3800, 5116]
+at = [3770, 4968]
 heading = 90
 label = "arm"
 count = 6
@@ -28,55 +28,55 @@ spacing = 30
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [3600, 5142]
+at = [3600, 4994]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [3485, 5090]
+at = [3485, 4942]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [3370, 5142]
+at = [3370, 4994]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMROCK"
 side = 0
-at = [3255, 5090]
+at = [3255, 4942]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [3140, 5142]
+at = [3140, 4994]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [3025, 5090]
+at = [3025, 4942]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMROCK"
 side = 0
-at = [2910, 5142]
+at = [2910, 4994]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [2795, 5090]
+at = [2795, 4942]
 heading = 90
 label = "arm"
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [2380, 5116]
+at = [2620, 4968]
 heading = 90
 label = "arm"
 count = 6
@@ -85,7 +85,7 @@ spacing = 44
 [[unit]]
 type = "ARMMART"
 side = 0
-at = [2250, 5116]
+at = [2480, 4968]
 heading = 90
 label = "arm"
 count = 4
@@ -94,67 +94,89 @@ spacing = 60
 t = 0.3
 units = "arm"
 do = "fight"
-at = [5100, 5116]
+at = [5100, 4968]
 formation = false
 [[unit]]
 type = "CORLLT"
 side = 1
-at = [3960, 4966]
+at = [4060, 4818]
 heading = 270
 label = "core_towers"
 [[unit]]
 type = "CORLLT"
 side = 1
-at = [3960, 5266]
+at = [4060, 5118]
 heading = 270
 label = "core_towers"
 [[unit]]
 type = "CORHLT"
 side = 1
-at = [4180, 5116]
+at = [4300, 5058]
+heading = 270
+label = "core_towers"
+[[unit]]
+type = "CORHLT"
+side = 1
+at = [4310, 5218]
 heading = 270
 label = "core_towers"
 [[unit]]
 type = "CORPUN"
 side = 1
-at = [4560, 4896]
+at = [4440, 4858]
 heading = 270
 label = "core_towers"
 [[unit]]
 type = "CORREAP"
 side = 1
-at = [4350, 5116]
+at = [4110, 4968]
 heading = 270
 label = "core"
-count = 6
+count = 4
 spacing = 60
 [[unit]]
 type = "CORRAID"
 side = 1
-at = [4450, 5116]
-heading = 270
+at = [4110, 5298]
+heading = 300
 label = "core"
-count = 6
-spacing = 55
+count = 4
+spacing = 52
 [[unit]]
 type = "CORAK"
 side = 1
-at = [4250, 5116]
+at = [4030, 4968]
 heading = 270
 label = "core"
 count = 10
 rows = 2
 spacing = 32
+[[unit]]
+type = "CORSTORM"
+side = 1
+at = [4300, 5138]
+heading = 270
+label = "core_terrace"
+count = 6
+spacing = 38
+[[unit]]
+type = "CORMART"
+side = 1
+at = [4460, 5088]
+heading = 270
+label = "core_terrace"
+count = 4
+spacing = 70
 [[order]]
 t = 1
 units = "core"
 do = "fight"
-at = [3900, 5116]
+at = [3860, 4968]
 formation = false
 [[unit]]
 type = "ARMHAWK"
 side = 0
-at = [2600, 4416]
+at = [2600, 4268]
 heading = 90
 label = "arm_fighters"
 count = 8
@@ -164,7 +186,7 @@ airborne = true
 [[unit]]
 type = "CORVENG"
 side = 1
-at = [5600, 5816]
+at = [5600, 5668]
 heading = 270
 label = "core_fighters"
 count = 8
@@ -175,16 +197,16 @@ airborne = true
 t = 0.5
 units = "arm_fighters"
 do = "patrol"
-at = [4200, 5116]
+at = [4200, 4968]
 [[order]]
 t = 0.5
 units = "core_fighters"
 do = "patrol"
-at = [3600, 5116]
+at = [3600, 4968]
 [[unit]]
 type = "ARMTHUND"
 side = 0
-at = [1600, 4816]
+at = [1600, 4668]
 heading = 90
 label = "arm_bombers"
 count = 6
@@ -200,12 +222,12 @@ target = "core_towers"
 t = 3.1
 units = "arm_bombers"
 do = "patrol"
-at = [4400, 5116]
+at = [4400, 4968]
 queue = true
 [[unit]]
 type = "CORSHAD"
 side = 1
-at = [6800, 5516]
+at = [6800, 5368]
 heading = 270
 label = "core_bombers"
 count = 4
@@ -221,41 +243,41 @@ target = "arm"
 t = 5.1
 units = "core_bombers"
 do = "patrol"
-at = [3500, 5116]
+at = [3500, 4968]
 queue = true
 [[camera.key]]
 t = 0
-eye = [3500, 6266]
+eye = [3500, 6118]
 height = 2500
-look = [4250, 5056]
+look = [4250, 4908]
 look_height = 60
 fov = 50
 [[camera.key]]
 t = 5.5
-eye = [3330, 5386]
+eye = [3330, 5238]
 height = 122
-look = [3900, 5086]
+look = [3900, 4938]
 look_height = 100
 fov = 52
 [[camera.key]]
 t = 11
-eye = [3700, 5416]
+eye = [3700, 5268]
 height = 128
-look = [4060, 5086]
+look = [4060, 4938]
 look_height = 112
 fov = 52
 [[camera.key]]
 t = 18
-eye = [4250, 5536]
+eye = [4250, 5388]
 height = 190
-look = [4010, 5056]
+look = [4010, 4908]
 look_height = 105
 fov = 50
 [[camera.key]]
 t = 25
-eye = [4500, 6616]
+eye = [4500, 6468]
 height = 2100
-look = [4300, 5016]
+look = [4300, 4868]
 look_height = 60
 fov = 48
-# Lagrange Station: Arm 44 units, Core 38
+# Lagrange Station: Arm 44 units, Core 45

@@ -865,6 +865,11 @@ impl PaletteLut {
     /// pixel (`x`, `y`): chosen by its colour and its place alone, so a pixel of a picture that
     /// stays as it was keeps its entry (a twinkling painting's frames).
     pub fn pattern(&self, c: [f32; 3], x: usize, y: usize) -> u8 {
+        self.pick(c, BAYER[(y % 4) * 4 + x % 4])
+    }
+
+    /// Entry `n` (0..16, by lightness) of the mix of sixteen palette entries that makes colour `c`.
+    pub fn pick(&self, c: [f32; 3], n: usize) -> u8 {
         let lightness = |i: u8| {
             let c = self.colors[i as usize];
             0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
@@ -881,7 +886,7 @@ impl PaletteLut {
             }
         }
         mix.sort_by(|&a, &b| lightness(a).total_cmp(&lightness(b)));
-        mix[BAYER[(y % 4) * 4 + x % 4]]
+        mix[n]
     }
 }
 

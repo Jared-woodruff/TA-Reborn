@@ -43,50 +43,50 @@
 			[special0]
 				{
 				specialwhat=StartPos1;
-				XPos=3608;
-				ZPos=9880;
+				XPos=1688;
+				ZPos=12888;
 				}
 			[special1]
 				{
 				specialwhat=StartPos2;
-				XPos=10728;
-				ZPos=4456;
+				XPos=12648;
+				ZPos=1448;
 				}
 			[special2]
 				{
 				specialwhat=StartPos3;
-				XPos=9304;
-				ZPos=9944;
+				XPos=3544;
+				ZPos=4056;
 				}
 			[special3]
 				{
 				specialwhat=StartPos4;
-				XPos=5032;
-				ZPos=4392;
+				XPos=10792;
+				ZPos=10280;
 				}
 			[special4]
 				{
 				specialwhat=StartPos5;
-				XPos=5848;
-				ZPos=6872;
+				XPos=3672;
+				ZPos=8344;
 				}
 			[special5]
 				{
 				specialwhat=StartPos6;
-				XPos=8488;
-				ZPos=7464;
+				XPos=10664;
+				ZPos=5992;
 				}
 			[special6]
 				{
 				specialwhat=StartPos7;
-				XPos=4952;
-				ZPos=8536;
+				XPos=4248;
+				ZPos=12248;
 				}
 			[special7]
 				{
 				specialwhat=StartPos8;
-				XPos=9384;
-				ZPos=5800;
+				XPos=10088;
+				ZPos=2088;
 				}
 			}
 		}

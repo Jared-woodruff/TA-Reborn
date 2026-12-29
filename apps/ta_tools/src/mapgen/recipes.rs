@@ -1,21 +1,14 @@
 //! The maps there are, and how each is made: its size, land, colours, features and weather.
 //! Each theme comes as a duel (12 x 12, two players), a team map (20 x 20) and a large one
-//! (28 x 28), the menu's three battlefields (32 x 32) apart. The art's detail per area is the
-//! first maps': the tile budget grows with the map ([`budget`]).
+//! (28 x 28), the menu's three battlefields (32 x 32) apart.
 
+use super::art::{Paint, desert, earth, hull, lava, snow, space, wild};
 use super::coasts::{Bank, Coastal, Coasts, Isle};
-use super::decks::Decks;
+use super::decks::{Decks, Kind};
 use super::geo::Geo;
-use super::paint::desert::Desert;
-use super::paint::earth::Earth;
-use super::paint::metal::Metal;
-use super::paint::snow::Snow;
-use super::paint::space::Space;
-use super::paint::volcanic::Volcanic;
-use super::paint::wild::{Bands, Wild};
-use super::paint::{Paint, Scheme, rgb};
 use super::place::{EarthKit, Kit, Village};
 use super::terrain::Shape;
+use super::weather::Weather;
 
 /// A map to make: its land, colours and features, and what its OTA says.
 pub struct Recipe {
@@ -24,6 +17,8 @@ pub struct Recipe {
     /// What the menus say of it (TA's way: the size first, the players last).
     pub description: String,
     pub shape: Shape,
+    /// How its land is weathered once everything stands on it.
+    pub weather: Weather,
     pub paint: Paint,
     pub kit: Kit,
     /// Tracks worn between the bases and the middle.
@@ -33,10 +28,9 @@ pub struct Recipe {
     pub tidal: u32,
     pub solar: u32,
     pub surface_metal: u32,
-    /// Most tiles the map may have (the game's tile atlas holds them all), and the share of
-    /// them the tiles of rock in strata may keep whole ([`super::tiles::group`]).
-    pub budget: usize,
-    pub whole_rock: f32,
+    /// How many places among its crags have a tile of their own; the others show rubble they share (0: by its size,
+    /// [`crags`]). What no other place can show, a coast or a track, has its own whatever this says.
+    pub crags: usize,
     /// What a moho mine digs (TA's metal worlds: as much as the surface gives).
     pub moho_metal: u32,
     /// Gravity (TA's 112 a world's; less on the rocks in space: shells fly further).
@@ -89,16 +83,51 @@ const fn cells(units: usize) -> usize {
     units * 32
 }
 
-/// The tile budget of a map `w` x `h` cells: the first maps' detail per area (24,000 tiles over
-/// 1024 x 1024 cells), and 4,000 at the least (a duel's shores, cliffs and tracks need their
-/// tiles as a big map's do).
-fn budget(w: usize, h: usize) -> usize {
-    ((24_000.0 * (w * h) as f64 / (1024.0 * 1024.0)).round() as usize).max(4_000)
+/// How many places among the crags of a map `w` x `h` cells have a tile of their own: 4,000 on one of 1024 x 1024, on a
+/// smaller one by the root of its area (a duel is looked at as closely as a great map). With more little is gained to the
+/// eye, and every tile weighs in the download.
+fn crags(w: usize, h: usize) -> usize {
+    (4_000.0 * ((w * h) as f64).sqrt() / 1024.0).round() as usize
 }
 
 /// A description as TA's skirmish maps have them: "12 X 12  <what it is>. Up to 2 players."
 fn describe(shape: &Shape, text: &str) -> String {
     format!("{} X {}  {text} Up to {} players.", shape.w / 32, shape.h / 32, shape.players)
+}
+
+/// How the worlds' land weathers: temperate land.
+fn temperate() -> Weather {
+    Weather { cliffs: 1.0, shores: 0.7, crests: 0.9, tors: 300.0, flat: 0.0, hills: 24.0, stacks: 8.0, mounds: 1100.0, heaps: 0.0, pools: 90.0, rims: 0.0, craters: 0.0, round: 0.0 }
+}
+
+/// Islands: coves and points, rocks standing off them.
+fn isles() -> Weather {
+    Weather { shores: 1.0, tors: 260.0, hills: 20.0, stacks: 20.0, mounds: 800.0, pools: 40.0, ..temperate() }
+}
+
+/// Deserts: buttes, their tops level.
+fn arid() -> Weather {
+    Weather { cliffs: 1.0, shores: 0.4, crests: 0.45, tors: 380.0, flat: 0.75, hills: 18.0, stacks: 0.0, mounds: 260.0, heaps: 0.0, pools: 0.0, rims: 0.0, craters: 0.0, round: 0.0 }
+}
+
+/// Lava worlds.
+fn scorched() -> Weather {
+    Weather { cliffs: 1.0, shores: 0.8, crests: 1.0, tors: 420.0, flat: 0.0, hills: 18.0, stacks: 14.0, mounds: 100.0, heaps: 2400.0, pools: 900.0, rims: 1.0, craters: 0.0, round: 1.0 }
+}
+
+/// Rocks in space.
+fn airless() -> Weather {
+    Weather { cliffs: 0.9, shores: 0.0, crests: 0.6, tors: 200.0, flat: 0.0, hills: 12.0, stacks: 0.0, mounds: 300.0, heaps: 0.0, pools: 0.0, rims: 0.0, craters: 3200.0, round: 0.0 }
+}
+
+/// Winter's land, under its snow.
+fn frosted() -> Weather {
+    Weather { cliffs: 0.9, shores: 0.5, crests: 0.9, tors: 320.0, flat: 0.0, hills: 24.0, stacks: 0.0, mounds: 800.0, heaps: 0.0, pools: 0.0, rims: 0.0, craters: 0.0, round: 0.0 }
+}
+
+/// The real places: their coasts as they are.
+fn charted() -> Weather {
+    Weather { cliffs: 1.0, shores: 0.16, crests: 0.8, tors: 240.0, flat: 0.2, hills: 16.0, stacks: 0.0, mounds: 700.0, heaps: 0.0, pools: 0.0, rims: 0.0, craters: 0.0, round: 0.0 }
 }
 
 /// The green worlds' features.
@@ -116,72 +145,6 @@ fn green_kit(forest: f32, cover: f32) -> Kit {
     }
 }
 
-/// A temperate world's colours: an old wood's, mossy and green.
-fn woodland() -> Wild {
-    Wild {
-        meadow: rgb(84, 138, 50),
-        grass: rgb(100, 124, 56),
-        dry: rgb(152, 142, 84),
-        heath: rgb(116, 88, 76),
-        moss: rgb(62, 96, 40),
-        soil: rgb(116, 90, 62),
-        litter: rgb(82, 68, 46),
-        rock: rgb(142, 138, 126),
-        rock_dark: rgb(80, 76, 70),
-        lichen: rgb(170, 170, 122),
-        sand: rgb(192, 178, 136),
-        sand_wet: rgb(128, 116, 88),
-        shallow: rgb(72, 118, 118),
-        deep: rgb(28, 62, 108),
-        track: rgb(134, 108, 74),
-        reeds: rgb(116, 124, 62),
-        flowers: [rgb(236, 218, 88), rgb(240, 238, 228), rgb(176, 118, 198)],
-        bloom: 0.5,
-        heath_share: 0.5,
-        bare: 0.25,
-        outcrops: 0.6,
-        wetness: 0.05,
-        rock_from: 9.0,
-        rock_full: 17.0,
-        beach: 4.0,
-        beach_cells: 10.0,
-        marsh: 0.3,
-        reef: 0.0,
-        coral: [rgb(220, 120, 110), rgb(236, 180, 80), rgb(150, 110, 190)],
-        crisp: false,
-        bands: None,
-    }
-}
-
-/// A desert world's colours: golden sand, red rock.
-fn sandstone() -> Desert {
-    Desert {
-        sand: rgb(226, 192, 114),
-        sand_pale: rgb(240, 220, 166),
-        sand_red: rgb(224, 176, 106),
-        flat: rgb(206, 178, 126),
-        gravel: rgb(124, 96, 72),
-        strata: [rgb(186, 106, 68), rgb(216, 162, 112), rgb(160, 86, 58), rgb(228, 192, 142)],
-        cap: rgb(108, 80, 64),
-        scrub: rgb(118, 126, 86),
-        silt: rgb(226, 204, 158),
-        salt: rgb(240, 236, 228),
-        green: rgb(92, 130, 56),
-        reeds: rgb(128, 134, 68),
-        shallow: rgb(72, 150, 140),
-        deep: rgb(30, 92, 112),
-        track: rgb(214, 188, 146),
-        dune_gap: 26.0,
-        wind: 0.35,
-        salt_share: 0.0,
-        scrub_share: 0.4,
-        band: 9.0,
-        rock_from: 8.0,
-        rock_full: 15.0,
-        oases: true,
-    }
-}
-
 /// The desert worlds' features.
 fn desert_kit() -> Kit {
     Kit {
@@ -195,43 +158,6 @@ fn desert_kit() -> Kit {
         base_metal: 6,
         metal_fields: 1.2,
         ..Kit::default()
-    }
-}
-
-/// A tropical world's colours: coral sand, turquoise shallows, palms and jungle.
-fn tropical() -> Wild {
-    Wild {
-        meadow: rgb(72, 148, 58),
-        grass: rgb(98, 140, 58),
-        dry: rgb(176, 168, 98),
-        heath: rgb(126, 108, 70),
-        moss: rgb(54, 108, 46),
-        soil: rgb(150, 112, 74),
-        litter: rgb(80, 78, 46),
-        rock: rgb(156, 148, 132),
-        rock_dark: rgb(90, 84, 76),
-        lichen: rgb(184, 180, 134),
-        sand: rgb(238, 224, 180),
-        sand_wet: rgb(198, 184, 140),
-        shallow: rgb(62, 196, 190),
-        deep: rgb(16, 66, 132),
-        track: rgb(198, 172, 122),
-        reeds: rgb(104, 138, 66),
-        flowers: [rgb(236, 112, 160), rgb(246, 210, 72), rgb(244, 240, 230)],
-        bloom: 0.35,
-        heath_share: 0.15,
-        bare: 0.15,
-        outcrops: 0.45,
-        wetness: 0.1,
-        rock_from: 9.0,
-        rock_full: 17.0,
-        beach: 8.0,
-        beach_cells: 20.0,
-        marsh: 0.25,
-        reef: 0.75,
-        coral: [rgb(228, 118, 108), rgb(238, 184, 84), rgb(156, 112, 196)],
-        crisp: false,
-        bands: None,
     }
 }
 
@@ -273,27 +199,6 @@ fn isle_kit() -> Kit {
     }
 }
 
-/// A lava world's colours: basalt and ash, cinder and sulphur, a sea of fire.
-fn basalt() -> Volcanic {
-    Volcanic {
-        basalt: rgb(92, 84, 80),
-        basalt_dark: rgb(62, 56, 54),
-        ash: rgb(112, 104, 96),
-        cinder: rgb(118, 62, 46),
-        flow: rgb(60, 56, 56),
-        scorch: rgb(30, 26, 26),
-        sulphur: rgb(212, 192, 72),
-        glow: rgb(250, 140, 28),
-        melt: rgb(176, 32, 6),
-        track: rgb(112, 106, 100),
-        ash_share: 0.4,
-        cinder_share: 0.3,
-        flow_share: 0.5,
-        rock_from: 7.0,
-        rock_full: 14.0,
-    }
-}
-
 /// The lava worlds' features.
 fn lava_kit(landmarks: f32) -> Kit {
     Kit {
@@ -305,30 +210,6 @@ fn lava_kit(landmarks: f32) -> Kit {
         base_metal: 6,
         metal_fields: 1.3,
         ..Kit::default()
-    }
-}
-
-/// A metal world's colours: steel decks, hazard yellow, coolant in the channels.
-fn steel() -> Metal {
-    Metal {
-        decks: [rgb(122, 126, 130), rgb(110, 114, 120), rgb(128, 124, 118), rgb(104, 112, 122)],
-        dark: rgb(40, 42, 46),
-        light: rgb(176, 178, 182),
-        grate: rgb(44, 46, 50),
-        rust: rgb(128, 72, 40),
-        grime: rgb(62, 58, 52),
-        hazard: rgb(222, 178, 40),
-        hazard_dark: rgb(38, 36, 32),
-        lamp: rgb(255, 238, 176),
-        wall: rgb(100, 102, 106),
-        wall_dark: rgb(52, 54, 58),
-        bunker: rgb(86, 90, 94),
-        coolant: rgb(42, 72, 80),
-        coolant_deep: rgb(16, 32, 40),
-        rust_share: 0.5,
-        grime_share: 0.7,
-        rock_from: 9.0,
-        rock_full: 16.0,
     }
 }
 
@@ -346,24 +227,6 @@ fn metal_kit(towers: f32, pipes: f32) -> Kit {
     }
 }
 
-/// A world in space's colours: grey regolith, dark rock, plating on the gantries.
-fn regolith() -> Space {
-    Space {
-        dust: rgb(128, 126, 122),
-        dust_dark: rgb(98, 96, 94),
-        dust_pale: rgb(156, 152, 146),
-        rock: rgb(110, 106, 102),
-        rock_dark: rgb(48, 46, 46),
-        ejecta: rgb(176, 172, 166),
-        black: rgb(2, 2, 5),
-        nebula: rgb(22, 10, 30),
-        plating: Metal { decks: [rgb(118, 124, 132), rgb(108, 114, 122), rgb(124, 124, 126), rgb(104, 112, 124)], rust_share: 0.1, grime_share: 0.4, ..steel() },
-        platform: 14.0,
-        rock_from: 9.0,
-        rock_full: 16.0,
-    }
-}
-
 /// The moon's features: boulders and craters, ore.
 fn moon_kit(boulders: f32) -> Kit {
     Kit {
@@ -376,34 +239,6 @@ fn moon_kit(boulders: f32) -> Kit {
         metal_fields: 1.6,
         corridor: true,
         ..Kit::default()
-    }
-}
-
-/// A winter world's tile budget: half as much again as its size's ([`budget`]): snow is smooth,
-/// and a tile shared where another belonged shows on it more than on grass or sand.
-const fn winter_budget(w: usize, h: usize) -> usize {
-    (24_000 * w * h / (1024 * 1024)) * 3 / 2
-}
-
-/// A winter world's colours: snow under a pale sky, blue in its shade, grey-brown rock, pale ice.
-fn winter() -> Snow {
-    Snow {
-        snow: rgb(238, 242, 248),
-        shade: rgb(200, 214, 236),
-        packed: rgb(222, 226, 233),
-        rock: rgb(150, 146, 142),
-        rock_dark: rgb(98, 100, 108),
-        ice: rgb(176, 208, 228),
-        ice_dark: rgb(96, 138, 178),
-        road: rgb(212, 213, 216),
-        slush: rgb(146, 138, 130),
-        cobble: rgb(132, 128, 124),
-        soil: rgb(92, 86, 80),
-        needles: rgb(66, 80, 62),
-        wind: 0.35,
-        crust: 0.45,
-        rock_from: 7.0,
-        rock_full: 13.0,
     }
 }
 
@@ -457,97 +292,6 @@ fn winter_kit(forest: f32, cover: f32, village: Village) -> Kit {
     }
 }
 
-/// The painters of a real place, by biome: the temperate woods and the tropics' (the first maps'
-/// own colours), the north's dark conifer woods, prairie and savanna, hot and cold deserts, tundra
-/// and the ice caps.
-fn earth() -> Earth {
-    Earth {
-        temperate: Wild { outcrops: 0.5, crisp: true, ..woodland() },
-        // (Its deep sea the temperate one's: only the shallows turquoise, no edge across the sea.)
-        tropical: Wild { reef: 0.5, deep: woodland().deep, crisp: true, ..tropical() },
-        boreal: Wild {
-            meadow: rgb(70, 108, 58),
-            grass: rgb(82, 104, 60),
-            dry: rgb(132, 128, 90),
-            heath: rgb(104, 86, 74),
-            moss: rgb(58, 88, 50),
-            soil: rgb(100, 86, 70),
-            litter: rgb(66, 62, 46),
-            rock: rgb(132, 132, 128),
-            rock_dark: rgb(76, 76, 74),
-            lichen: rgb(176, 178, 150),
-            bloom: 0.15,
-            heath_share: 0.4,
-            crisp: true,
-            ..woodland()
-        },
-        prairie: Wild {
-            meadow: rgb(150, 156, 86),
-            grass: rgb(170, 160, 96),
-            dry: rgb(200, 184, 124),
-            heath: rgb(152, 124, 88),
-            moss: rgb(116, 128, 70),
-            soil: rgb(150, 122, 86),
-            flowers: [rgb(236, 210, 92), rgb(214, 120, 170), rgb(240, 236, 226)],
-            bloom: 0.3,
-            heath_share: 0.25,
-            bare: 0.15,
-            outcrops: 0.3,
-            wetness: -0.15,
-            crisp: true,
-            ..woodland()
-        },
-        savanna: Wild {
-            meadow: rgb(176, 164, 92),
-            grass: rgb(192, 170, 98),
-            dry: rgb(214, 188, 126),
-            heath: rgb(166, 120, 80),
-            moss: rgb(126, 132, 72),
-            soil: rgb(178, 112, 72),
-            litter: rgb(118, 96, 62),
-            bloom: 0.1,
-            heath_share: 0.2,
-            bare: 0.3,
-            outcrops: 0.35,
-            wetness: -0.2,
-            deep: woodland().deep,
-            crisp: true,
-            ..tropical()
-        },
-        desert: Desert { scrub_share: 0.3, oases: false, ..sandstone() },
-        steppe: Desert {
-            oases: false,
-            sand: rgb(184, 166, 128),
-            sand_pale: rgb(206, 192, 158),
-            sand_red: rgb(186, 152, 112),
-            flat: rgb(166, 150, 120),
-            gravel: rgb(112, 102, 92),
-            scrub: rgb(122, 126, 92),
-            ..sandstone()
-        },
-        tundra: Wild {
-            meadow: rgb(128, 134, 104),
-            grass: rgb(140, 138, 110),
-            dry: rgb(164, 156, 128),
-            heath: rgb(128, 106, 94),
-            moss: rgb(108, 118, 88),
-            soil: rgb(114, 106, 96),
-            litter: rgb(96, 92, 80),
-            rock: rgb(150, 150, 148),
-            rock_dark: rgb(92, 94, 96),
-            lichen: rgb(198, 198, 170),
-            bloom: 0.08,
-            heath_share: 0.6,
-            bare: 0.35,
-            outcrops: 0.8,
-            crisp: true,
-            ..woodland()
-        },
-        ice: winter(),
-        salt: rgb(236, 232, 222),
-    }
-}
-
 /// A real place's features: the green worlds', given the tropics', the north's, the deserts'
 /// and the cold's by biome where they stand ([`EarthKit`]).
 fn earth_kit(forest: f32) -> Kit {
@@ -597,34 +341,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 players: 10,
                 ..Shape::default()
             },
-            paint: Paint::Classic(Scheme {
-                grass_lush: rgb(58, 124, 36),
-                grass_wet: rgb(66, 110, 38),
-                grass_dry: rgb(122, 126, 62),
-                dirt: rgb(118, 92, 60),
-                forest: rgb(36, 60, 26),
-                rock: rgb(132, 126, 112),
-                rock_dark: rgb(80, 74, 66),
-                peak: rgb(150, 146, 134),
-                sand: rgb(196, 178, 128),
-                sand_wet: rgb(142, 128, 94),
-                shallow: rgb(66, 120, 132),
-                deep: rgb(30, 68, 128),
-                rock_from: 9.0,
-                rock_full: 17.0,
-                bare: 0.28,
-                beach: 4.5,
-                beach_cells: 16.0,
-                molten: false,
-            }),
+            weather: temperate(),
+            paint: Paint::Ground(wild::woodland().painter()),
             kit: green_kit(0.42, 0.0),
             tracks: false,
             wind: (600, 2400),
             tidal: 20,
             solar: 150,
             surface_metal: 3,
-            budget: 24_000,
-            whole_rock: 0.0,
+            crags: 0,
             moho_metal: 30,
             gravity: 112,
         },
@@ -649,26 +374,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 players: 8,
                 ..Shape::default()
             },
-            paint: Paint::Classic(Scheme {
-                grass_lush: rgb(38, 32, 30),
-                grass_wet: rgb(56, 48, 44),
-                grass_dry: rgb(88, 78, 70),
-                dirt: rgb(124, 56, 32),
-                forest: rgb(48, 42, 40),
-                rock: rgb(92, 80, 72),
-                rock_dark: rgb(38, 32, 30),
-                peak: rgb(140, 128, 116),
-                sand: rgb(58, 46, 40),
-                sand_wet: rgb(150, 64, 22),
-                shallow: rgb(250, 140, 28),
-                deep: rgb(176, 32, 6),
-                rock_from: 7.0,
-                rock_full: 14.0,
-                bare: 0.75,
-                beach: 3.0,
-                beach_cells: 8.0,
-                molten: true,
-            }),
+            weather: scorched(),
+            paint: Paint::Ground(lava::basalt().painter()),
             kit: Kit {
                 rocks_big: vec![("LavaRockB017", 2, 2), ("LavaRockC012", 3, 2), ("LavaRockC008", 4, 4), ("LavaRockC005", 4, 4), ("LavaRockB012", 4, 4), ("LavaRockC015", 4, 3)],
                 metal: vec!["LavaMetal1", "LavaMetal2", "LavaMetal3"],
@@ -682,8 +389,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
             tidal: 0,
             solar: 120,
             surface_metal: 4,
-            budget: 24_000,
-            whole_rock: 0.0,
+            crags: 0,
             moho_metal: 30,
             gravity: 112,
         },
@@ -708,26 +414,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 players: 8,
                 ..Shape::default()
             },
-            paint: Paint::Classic(Scheme {
-                grass_lush: rgb(56, 132, 46),
-                grass_wet: rgb(74, 128, 46),
-                grass_dry: rgb(146, 146, 76),
-                dirt: rgb(146, 114, 72),
-                forest: rgb(34, 72, 28),
-                rock: rgb(150, 140, 120),
-                rock_dark: rgb(92, 84, 74),
-                peak: rgb(170, 162, 144),
-                sand: rgb(226, 208, 152),
-                sand_wet: rgb(172, 154, 112),
-                shallow: rgb(58, 170, 168),
-                deep: rgb(18, 58, 128),
-                rock_from: 9.0,
-                rock_full: 17.0,
-                bare: 0.2,
-                beach: 9.0,
-                beach_cells: 22.0,
-                molten: false,
-            }),
+            weather: isles(),
+            paint: Paint::Ground(wild::isles().painter()),
             kit: Kit {
                 trees: vec!["ArchiTree01", "ArchiTree02", "ArchiTree03", "ArchiTree04", "Palm01", "Palm02", "Palm03", "Palm04", "Palm05", "Palm06"],
                 shrubs: vec!["ArchiFoliage01", "ArchiFoliage02", "ArchiFoliage03", "ArchiFoliage04", "ArchiFoliage05"],
@@ -743,8 +431,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
             tidal: 30,
             solar: 170,
             surface_metal: 3,
-            budget: 24_000,
-            whole_rock: 0.0,
+            crags: 0,
             moho_metal: 30,
             gravity: 112,
         },
@@ -775,15 +462,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Green planet",
                 description: describe(&shape, "An old wood in a mossy vale: a stream and its tarn between two clearings, fords and forest paths."),
                 shape,
-                paint: Paint::Wild(Wild { bloom: 0.6, heath_share: 0.2, ..woodland() }),
+                weather: temperate(),
+                paint: Paint::Ground(wild::moss().painter()),
                 kit: Kit { glades: 0.7, clearing: 52.0, base_metal: 6, metal_fields: 2.0, ..green_kit(0.45, 0.08) },
                 tracks: true,
                 wind: (500, 1800),
                 tidal: 15,
                 solar: 140,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -814,15 +501,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Green planet",
                 description: describe(&shape, "Forested ridges climb to bare peaks over a river and its lakes: passes, fords and long timber trails."),
                 shape,
-                paint: Paint::Wild(Wild { heath_share: 0.7, outcrops: 0.8, wetness: -0.04, ..woodland() }),
+                weather: temperate(),
+                paint: Paint::Ground(wild::timber().painter()),
                 kit: Kit { glades: 0.6, clearing: 55.0, base_metal: 6, metal_fields: 1.5, ..green_kit(0.45, 0.06) },
                 tracks: true,
                 wind: (700, 2600),
                 tidal: 15,
                 solar: 130,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -854,20 +541,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Lush",
                 description: describe(&shape, "A rainforest without end: rivers and lakes, reed marshes and tarns, and the jungle closing over the trails."),
                 shape,
-                paint: Paint::Wild(Wild {
-                    meadow: rgb(70, 140, 46),
-                    grass: rgb(82, 128, 48),
-                    dry: rgb(138, 138, 74),
-                    moss: rgb(52, 98, 40),
-                    litter: rgb(70, 64, 40),
-                    reeds: rgb(104, 128, 56),
-                    flowers: [rgb(236, 90, 70), rgb(246, 196, 80), rgb(240, 236, 226)],
-                    bloom: 0.45,
-                    heath_share: 0.15,
-                    wetness: 0.15,
-                    marsh: 0.75,
-                    ..woodland()
-                }),
+                weather: temperate(),
+                paint: Paint::Ground(wild::jungle().painter()),
                 kit: Kit {
                     trees: vec!["LushTree01", "Lush02", "Lush03", "Lush04", "Lush05", "Lush06"],
                     shrubs: vec!["lushfoliage01", "lushfoliage02", "lushfoliage03", "lushfoliage04", "lushfoliage05", "lushvine01", "lushvine02"],
@@ -888,8 +563,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 tidal: 25,
                 solar: 120,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -921,15 +595,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Desert",
                 description: describe(&shape, "A sea of dunes between two rock plateaus, an oasis on either flank and ruins half buried in the sand."),
                 shape,
-                paint: Paint::Desert(sandstone()),
+                weather: arid(),
+                paint: Paint::Ground(desert::golden().painter()),
                 kit: Kit { metal_fields: 2.0, ..desert_kit() },
                 tracks: true,
                 wind: (1200, 3200),
                 tidal: 0,
                 solar: 200,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.28,
+                crags: 2_500,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -961,27 +635,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Desert",
                 description: describe(&shape, "Red mesas and buttes over a dry river's canyon: talus, desert pavement and the ramps between the heights."),
                 shape,
-                paint: Paint::Desert(Desert {
-                    sand: rgb(216, 166, 100),
-                    sand_red: rgb(208, 150, 88),
-                    flat: rgb(200, 160, 110),
-                    silt: rgb(222, 196, 148),
-                    strata: [rgb(184, 98, 58), rgb(212, 144, 92), rgb(160, 80, 52), rgb(226, 180, 128)],
-                    cap: rgb(98, 64, 52),
-                    dune_gap: 22.0,
-                    wind: 0.6,
-                    band: 7.5,
-                    scrub_share: 0.3,
-                    ..sandstone()
-                }),
+                weather: arid(),
+                paint: Paint::Ground(desert::red().painter()),
                 kit: Kit { ruin_density: 30.0, grove: Vec::new(), metal_fields: 1.5, ..desert_kit() },
                 tracks: true,
                 wind: (1000, 3000),
                 tidal: 0,
                 solar: 210,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.28,
+                crags: 5_000,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1014,15 +676,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Desert",
                 description: describe(&shape, "A great basin of salt pans and dunes ringed by mesas, oases strung along dry river beds."),
                 shape,
-                paint: Paint::Desert(Desert { salt_share: 0.9, dune_gap: 30.0, wind: 0.2, scrub_share: 0.45, ..sandstone() }),
+                weather: arid(),
+                paint: Paint::Ground(desert::pans().painter()),
                 kit: desert_kit(),
                 tracks: true,
                 wind: (1400, 3600),
                 tidal: 0,
                 solar: 220,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.28,
+                crags: 5_000,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1055,7 +717,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Archipelago",
                 description: describe(&shape, "Two islands face each other across a coral sea, a sand bar to wade between them, islets and a harbour by each base for the fleets."),
                 shape,
-                paint: Paint::Wild(tropical()),
+                weather: isles(),
+                paint: Paint::Ground(wild::isles().painter()),
                 kit: Kit { metal_fields: 2.0, ..isle_kit() },
                 tracks: true,
                 wind: (1100, 3000),
@@ -1063,8 +726,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 solar: 180,
                 surface_metal: 3,
                 // (Its shallows and reefs need more tiles than a duel of land.)
-                budget: 5_000,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1094,15 +756,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Archipelago",
                 description: describe(&shape, "A ring of wooded keys round a turquoise lagoon, reefs in the shallows and deep water between: a map for fleets."),
                 shape,
-                paint: Paint::Wild(tropical()),
+                weather: isles(),
+                paint: Paint::Ground(wild::isles().painter()),
                 kit: isle_kit(),
                 tracks: true,
                 wind: (1000, 3200),
                 tidal: 36,
                 solar: 180,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1131,15 +793,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Archipelago",
                 description: describe(&shape, "Islands without number under rocky peaks, reefs and channels between them: fleets, landings and the air."),
                 shape,
-                paint: Paint::Wild(Wild { outcrops: 0.7, ..tropical() }),
+                weather: isles(),
+                paint: Paint::Ground(wild::storm().painter()),
                 kit: isle_kit(),
                 tracks: true,
                 wind: (1400, 3600),
                 tidal: 40,
                 solar: 160,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1218,13 +880,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Archipelago",
                 description: describe(&shape, "Two coasts face each other across a wide ocean: headlands and beaches, coves and river mouths, island chains rich in metal, and a shallow bank for hovercraft cut by deep channels for the fleets."),
                 shape,
-                paint: Paint::Wild(Wild {
-                    outcrops: 0.6,
-                    reef: 0.5,
-                    crisp: true,
-                    bands: Some(Bands { shelf: rgb(44, 150, 168), abyss: rgb(9, 34, 86), deep: 21.0, abyss_from: 42.0 }),
-                    ..tropical()
-                }),
+                weather: isles(),
+                paint: Paint::Ground(wild::coasts().painter()),
                 kit: Kit {
                     forest: 0.45,
                     cover: 0.05,
@@ -1244,8 +901,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 surface_metal: 3,
                 // (Its shelves of coral and the bank need more tiles than land of its size: the
                 // most a map may have.)
-                budget: 24_000,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1279,15 +935,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Lava",
                 description: describe(&shape, "Two basalt plateaus over a river of fire and its molten lake, crossed by bridges of rock."),
                 shape,
-                paint: Paint::Volcanic(basalt()),
+                weather: scorched(),
+                paint: Paint::Ground(lava::basalt().painter()),
                 kit: Kit { metal_fields: 2.0, ..lava_kit(120.0) },
                 tracks: true,
                 wind: (200, 1400),
                 tidal: 0,
                 solar: 110,
                 surface_metal: 4,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1319,15 +975,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Lava",
                 description: describe(&shape, "A volcano's great crater, its molten lake ringed by the rim, terraces of basalt and ash falling away to seas of fire."),
                 shape,
-                paint: Paint::Volcanic(Volcanic { cinder_share: 0.4, ..basalt() }),
+                weather: scorched(),
+                paint: Paint::Ground(lava::cinder().painter()),
                 kit: lava_kit(160.0),
                 tracks: true,
                 wind: (300, 1600),
                 tidal: 0,
                 solar: 100,
                 surface_metal: 4,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1357,15 +1013,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Lava",
                 description: describe(&shape, "A continent of basalt in a sea of fire, its arms reaching out across it, spires on the ash and young flows down the slopes."),
                 shape,
-                paint: Paint::Volcanic(Volcanic { flow_share: 0.6, ..basalt() }),
+                weather: scorched(),
+                paint: Paint::Ground(lava::obsidian().painter()),
                 kit: lava_kit(200.0),
                 tracks: true,
                 wind: (200, 1200),
                 tidal: 0,
                 solar: 100,
                 surface_metal: 4,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1380,7 +1036,16 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 players: 2,
                 symmetric: true,
                 connect: true,
-                decks: Some(Decks { block: 32, levels: vec![64.0, 96.0, 128.0], floor: 22.0, channels: 0.2, bunkers: 0.35, bunker_h: 30.0, ramps: 0.65 }),
+                decks: Some(Decks {
+                    block: 32,
+                    levels: vec![64.0, 128.0],
+                    floor: 22.0,
+                    channels: 0.2,
+                    cut: 7,
+                    built: 0.45,
+                    kinds: vec![(Kind::Silo { size: 6, high: 44.0 }, [2, 2], 1.0), (Kind::Silo { size: 14, high: 40.0 }, [1, 1], 0.8), (Kind::Bunker { w: 14, d: 6, high: 26.0 }, [1, 1], 0.7), (Kind::Bunker { w: 6, d: 14, high: 26.0 }, [2, 1], 0.7), (Kind::Steps { w: 14, d: 14, each: 18.0, tiers: 2 }, [1, 1], 0.8)],
+                    ramps: 0.65,
+                }),
                 ..Shape::default()
             };
             Recipe {
@@ -1388,7 +1053,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Metal",
                 description: describe(&shape, "Decks of plating over coolant channels, ramps between the levels and bunkers to fight from."),
                 shape,
-                paint: Paint::Metal(steel()),
+                weather: Weather::NONE,
+                paint: Paint::Hull(hull::foundry()),
                 kit: metal_kit(60.0, 120.0),
                 tracks: false,
                 wind: (0, 3000),
@@ -1396,9 +1062,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 tidal: 0,
                 solar: 100,
                 surface_metal: 255,
-                // (Its hazard stripes and plating need more tiles than a duel of land.)
-                budget: 5_000,
-                whole_rock: 0.0,
+                // (Every panel of its hull is drawn whole, however small the map.)
+                crags: 0,
                 moho_metal: 255,
                 gravity: 112,
             }
@@ -1413,7 +1078,16 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 symmetric: true,
                 axis: std::f32::consts::PI,
                 connect: true,
-                decks: Some(Decks { block: 40, levels: vec![60.0, 92.0], floor: 22.0, channels: 0.12, bunkers: 0.55, bunker_h: 34.0, ramps: 0.75 }),
+                decks: Some(Decks {
+                    block: 40,
+                    levels: vec![64.0, 128.0],
+                    floor: 22.0,
+                    channels: 0.12,
+                    cut: 9,
+                    built: 0.62,
+                    kinds: vec![(Kind::Well { size: 22, rim: 8.0 }, [1, 1], 1.0), (Kind::Dome { size: 14, high: 50.0 }, [1, 1], 1.0), (Kind::Bunker { w: 14, d: 14, high: 28.0 }, [1, 1], 0.6), (Kind::Silo { size: 6, high: 36.0 }, [3, 1], 0.6), (Kind::Silo { size: 6, high: 36.0 }, [1, 3], 0.6)],
+                    ramps: 0.75,
+                }),
                 ..Shape::default()
             };
             Recipe {
@@ -1421,7 +1095,8 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Metal",
                 description: describe(&shape, "A reactor's grid of armoured blocks on two levels of plating, cut by coolant canals."),
                 shape,
-                paint: Paint::Metal(Metal { rust_share: 0.3, ..steel() }),
+                weather: Weather::NONE,
+                paint: Paint::Hull(hull::reactor()),
                 kit: metal_kit(80.0, 100.0),
                 tracks: false,
                 wind: (0, 3000),
@@ -1429,8 +1104,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 tidal: 0,
                 solar: 100,
                 surface_metal: 255,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 255,
                 gravity: 112,
             }
@@ -1445,23 +1119,32 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 symmetric: true,
                 axis: std::f32::consts::FRAC_PI_4 * 3.0,
                 connect: true,
-                decks: Some(Decks { block: 32, levels: vec![56.0, 88.0, 120.0, 152.0], floor: 20.0, channels: 0.2, bunkers: 0.25, bunker_h: 30.0, ramps: 0.55 }),
+                decks: Some(Decks {
+                    block: 32,
+                    levels: vec![64.0, 128.0, 192.0],
+                    floor: 20.0,
+                    channels: 0.2,
+                    cut: 7,
+                    built: 0.36,
+                    kinds: vec![(Kind::Steps { w: 14, d: 14, each: 18.0, tiers: 3 }, [1, 1], 1.0), (Kind::Pyramid { size: 14, high: 44.0 }, [1, 1], 0.7), (Kind::Bunker { w: 14, d: 6, high: 28.0 }, [1, 2], 1.0), (Kind::Bunker { w: 6, d: 14, high: 28.0 }, [1, 1], 0.7), (Kind::Silo { size: 6, high: 50.0 }, [2, 2], 0.8), (Kind::Silo { size: 14, high: 36.0 }, [1, 1], 0.6)],
+                    ramps: 0.55,
+                }),
                 ..Shape::default()
             };
             Recipe {
                 name: "Hammerfall Works",
                 planet: "Metal",
-                description: describe(&shape, "A world-forge of decks stacked four high over coolant canals, towers and pipework on every level."),
+                description: describe(&shape, "A world-forge of decks stacked three high over coolant canals, towers and pipework on every level."),
                 shape,
-                paint: Paint::Metal(Metal { rust_share: 0.7, grime_share: 0.85, ..steel() }),
+                weather: Weather::NONE,
+                paint: Paint::Hull(hull::hammerfall()),
                 kit: metal_kit(100.0, 160.0),
                 tracks: false,
                 wind: (0, 3500),
                 tidal: 22,
                 solar: 90,
                 surface_metal: 255,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 255,
                 gravity: 112,
             }
@@ -1482,8 +1165,9 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 scale: 3.0,
                 players: 2,
                 symmetric: true,
-                guide: vec![(0.25, 0.25, 0.12, 1.8), (0.74, 0.2, 0.05, 1.4), (0.44, 0.58, 0.045, 1.3), (0.5, 0.5, 0.1, -0.8)],
-                shoals: vec![(0.34, 0.24, 0.7, 0.2, 3.0, 0.0)],
+                guide: vec![(0.25, 0.25, 0.12, 1.8), (0.74, 0.2, 0.06, 1.5), (0.41, 0.59, 0.055, 1.5), (0.5, 0.5, 0.06, -0.8)],
+                // (Round by the outcrops, and through the middle by the two between.)
+                shoals: vec![(0.34, 0.24, 0.7, 0.2, 3.0, 0.0), (0.76, 0.26, 0.76, 0.6, 3.0, 0.0), (0.4, 0.62, 0.62, 0.7, 3.0, 0.0), (0.42, 0.58, 0.58, 0.42, 3.0, 0.0)],
                 space: true,
                 craters: (140.0, 18.0),
                 connect: true,
@@ -1493,17 +1177,17 @@ pub fn recipe(id: &str) -> Option<Recipe> {
             Recipe {
                 name: "Rift Belt",
                 planet: "Asteroid Belt",
-                description: describe(&shape, "Two rocks drifting in the void, joined by gantries, outcrops for the bold and the stars below."),
+                description: describe(&shape, "Two great rocks drifting in the void, smaller ones between them, long gantries from rock to rock and the stars below."),
                 shape,
-                paint: Paint::Space(regolith()),
-                kit: Kit { metal_fields: 2.2, ..moon_kit(80.0) },
+                weather: airless(),
+                paint: Paint::Ground(space::moon().painter()),
+                kit: moon_kit(80.0),
                 tracks: true,
                 wind: (0, 0),
                 tidal: 0,
                 solar: 30,
                 surface_metal: 3,
-                budget: 5_000,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 60,
             }
@@ -1526,6 +1210,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 axis: std::f32::consts::PI,
                 guide: vec![(0.5, 0.5, 0.08, 1.8), (0.335, 0.786, 0.085, 1.8), (0.170, 0.500, 0.085, 1.8), (0.335, 0.214, 0.085, 1.8)],
                 shoals: vec![(0.5, 0.5, 0.335, 0.786, 3.0, 0.0), (0.5, 0.5, 0.170, 0.500, 3.0, 0.0), (0.5, 0.5, 0.335, 0.214, 3.0, 0.0)],
+                platforms: vec![(0.5, 0.5, 6)],
                 space: true,
                 craters: (110.0, 22.0),
                 connect: true,
@@ -1537,15 +1222,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Asteroid Belt",
                 description: describe(&shape, "Six rocks round a station at the balance point, gantries spoked out to them across the void."),
                 shape,
-                paint: Paint::Space(Space { platform: 16.0, ..regolith() }),
+                weather: airless(),
+                paint: Paint::Ground(space::iron().painter()),
                 kit: moon_kit(90.0),
                 tracks: true,
                 wind: (0, 0),
                 tidal: 0,
                 solar: 30,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 60,
             }
@@ -1561,12 +1246,14 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 hills: 14.0,
                 hill_scale: 56.0,
                 peaks: 30.0,
-                ocean: 0.68,
+                ocean: 0.42,
                 scale: 6.0,
                 players: 8,
                 symmetric: true,
                 axis: std::f32::consts::FRAC_PI_4 * 3.0,
                 space: true,
+                web: 96.0,
+                shatter: (185.0, 34.0),
                 craters: (120.0, 26.0),
                 connect: true,
                 causeway: Some(96.0),
@@ -1577,15 +1264,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Asteroid Belt",
                 description: describe(&shape, "A field of rocks without number adrift in the void, a web of gantries between them, and the stars all round."),
                 shape,
-                paint: Paint::Space(regolith()),
+                weather: airless(),
+                paint: Paint::Ground(space::rust().painter()),
                 kit: moon_kit(110.0),
                 tracks: true,
                 wind: (0, 0),
                 tidal: 0,
                 solar: 30,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 60,
             }
@@ -1613,13 +1300,13 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 frozen: true,
                 ..Shape::default()
             };
-            let budget = winter_budget(shape.w, shape.h);
             Recipe {
                 name: "Frostfall Hollow",
                 planet: "Ice",
                 description: describe(&shape, "Christmas in a snowbound valley: a frozen river and its pond, two villages round their great firs, lanterns lit along the roads through the pines."),
                 shape,
-                paint: Paint::Snow(winter()),
+                weather: frosted(),
+                paint: Paint::Ground(snow::winter().painter()),
                 kit: winter_kit(0.4, 0.05, christmas(7.6)),
                 tracks: true,
                 wind: (1800, 4200),
@@ -1627,8 +1314,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 tidal: 0,
                 solar: 25,
                 surface_metal: 3,
-                budget,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1657,13 +1343,13 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 frozen: true,
                 ..Shape::default()
             };
-            let budget = winter_budget(shape.w, shape.h);
             Recipe {
                 name: "Hollyridge",
                 planet: "Ice",
                 description: describe(&shape, "Four bases on the snowy ridges, a frozen river winding through the vale below, villages along its banks hung with lights for Christmas."),
                 shape,
-                paint: Paint::Snow(Snow { crust: 0.55, ..winter() }),
+                weather: frosted(),
+                paint: Paint::Ground(snow::winter().painter()),
                 kit: winter_kit(0.42, 0.07, christmas(10.0)),
                 tracks: true,
                 wind: (1800, 4400),
@@ -1671,8 +1357,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 tidal: 0,
                 solar: 25,
                 surface_metal: 3,
-                budget,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1699,13 +1384,13 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 frozen: true,
                 ..Shape::default()
             };
-            let budget = winter_budget(shape.w, shape.h);
             Recipe {
                 name: "Midnight Square",
                 planet: "Ice",
                 description: describe(&shape, "A town in the snow waits for the New Year: its clock tower in the square between the bases, fireworks ready round it, lanterns strung over the lanes."),
                 shape,
-                paint: Paint::Snow(Snow { crust: 0.35, ..winter() }),
+                weather: frosted(),
+                paint: Paint::Ground(snow::winter().painter()),
                 kit: winter_kit(0.36, 0.04, new_year(7.6, true)),
                 tracks: true,
                 wind: (1600, 3800),
@@ -1713,8 +1398,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 tidal: 0,
                 solar: 25,
                 surface_metal: 3,
-                budget,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1743,13 +1427,13 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 frozen: true,
                 ..Shape::default()
             };
-            let budget = winter_budget(shape.w, shape.h);
             Recipe {
                 name: "First Light Peaks",
                 planet: "Ice",
                 description: describe(&shape, "Mountain villages ring in the New Year over three frozen lakes: clock towers and fireworks in their squares, the passes lit with lanterns."),
                 shape,
-                paint: Paint::Snow(Snow { crust: 0.5, rock_from: 6.5, ..winter() }),
+                weather: frosted(),
+                paint: Paint::Ground(snow::winter().painter()),
                 kit: winter_kit(0.4, 0.06, new_year(8.0, false)),
                 tracks: true,
                 wind: (2000, 4600),
@@ -1757,8 +1441,7 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 tidal: 0,
                 solar: 25,
                 surface_metal: 3,
-                budget,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1798,15 +1481,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Earth",
                 description: describe(&shape, "The island continent: the red centre's deserts and salt lakes, the tropical north, the Great Dividing Range and the bases round the coasts."),
                 shape,
-                paint: Paint::Earth(Box::new(earth())),
+                weather: charted(),
+                paint: Paint::Ground(earth::painter()),
                 kit: Kit { corridor: true, ..earth_kit(0.55) },
                 tracks: true,
                 wind: (1200, 3600),
                 tidal: 20,
                 solar: 120,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1846,15 +1529,15 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Earth",
                 description: describe(&shape, "From sea to shining sea: the Rockies and the Sierra, the south-west's deserts, the Great Plains, the Great Lakes and the forests of the east."),
                 shape,
-                paint: Paint::Earth(Box::new(earth())),
+                weather: charted(),
+                paint: Paint::Ground(earth::painter()),
                 kit: Kit { corridor: true, ..earth_kit(0.55) },
                 tracks: true,
                 wind: (900, 3000),
                 tidal: 20,
                 solar: 90,
                 surface_metal: 3,
-                budget: 19_000,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
@@ -1895,24 +1578,23 @@ pub fn recipe(id: &str) -> Option<Recipe> {
                 planet: "Earth",
                 description: describe(&shape, "The whole world from the Arctic's ice to the Southern Ocean: the deserts and the rainforests, a base on every inhabited continent, the oceans between them for fleets."),
                 shape,
-                paint: Paint::Earth(Box::new(earth())),
+                weather: charted(),
+                paint: Paint::Ground(earth::painter()),
                 kit: earth_kit(0.4),
                 tracks: false,
                 wind: (800, 3200),
                 tidal: 25,
                 solar: 100,
                 surface_metal: 3,
-                budget: 0,
-                whole_rock: 0.0,
+                crags: 0,
                 moho_metal: 30,
                 gravity: 112,
             }
         }
         _ => return None,
     };
-    let budget = if r.budget > 0 { r.budget } else { budget(r.shape.w, r.shape.h) };
-    let whole_rock = if r.whole_rock > 0.0 { r.whole_rock } else { super::tiles::WHOLE_SHARE };
-    Some(Recipe { budget, whole_rock, ..r })
+    let crags = if r.crags > 0 { r.crags } else { crags(r.shape.w, r.shape.h) };
+    Some(Recipe { crags, ..r })
 }
 
 #[cfg(test)]
@@ -1923,7 +1605,6 @@ mod tests {
         for id in super::IDS {
             let r = super::recipe(id).unwrap_or_else(|| panic!("{id}"));
             assert!(names.insert(r.name), "{} twice", r.name);
-            assert!(r.budget > 1000 && r.budget <= 24_000, "{id}: {}", r.budget);
             assert!(r.description.starts_with(&format!("{} X {}  ", r.shape.w / 32, r.shape.h / 32)), "{id}: {}", r.description);
             assert_eq!(r.shape.w % 32, 0, "{id}");
             assert_eq!(r.shape.h % 32, 0, "{id}");

@@ -43,14 +43,14 @@
 			[special0]
 				{
 				specialwhat=StartPos1;
-				XPos=2216;
-				ZPos=744;
+				XPos=1256;
+				ZPos=4072;
 				}
 			[special1]
 				{
 				specialwhat=StartPos2;
-				XPos=3928;
-				ZPos=5400;
+				XPos=4888;
+				ZPos=2072;
 				}
 			}
 		}
