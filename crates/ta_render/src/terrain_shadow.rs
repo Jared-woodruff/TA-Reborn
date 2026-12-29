@@ -10,6 +10,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::compiling::Pipelines as _;
 use crate::util;
 
 /// World units per texel of the map (half a heightmap cell).
@@ -121,7 +122,7 @@ impl TerrainShadow {
         });
         let shader = util::shader_standalone(device, "terrain shadow", crate::wgsl!("terrain_shadow.wgsl"));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("terrain shadow"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("terrain shadow"),
             layout: Some(&pipeline_layout),
             module: &shader,

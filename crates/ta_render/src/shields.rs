@@ -7,6 +7,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
 use crate::util::depth_state;
 
 /// The hits a shield shows ripples of at once (its latest).
@@ -42,7 +43,7 @@ impl ShieldRenderer {
     pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, hdr: wgpu::TextureFormat, samples: u32) -> Self {
         let shader = crate::util::shader(device, "shields", crate::wgsl!("shield.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("shields"), bind_group_layouts: &[Some(frame_layout)], immediate_size: 0 });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shields"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

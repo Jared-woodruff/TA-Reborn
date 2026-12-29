@@ -19,6 +19,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
 use crate::util::depth_state;
 
 /// A shock front this frame (see the module's notes and `shock.wgsl`).
@@ -118,7 +119,7 @@ impl ShockRenderer {
             attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4],
         })];
         let make = |label: &str, entry: &str, target: wgpu::ColorTargetState| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_shock"), buffers: &buffers, compilation_options: Default::default() },

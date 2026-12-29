@@ -1,9 +1,12 @@
 //! Device, queue and window surface management, and what the card does when its memory runs out.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
+
+use crate::compiling;
 
 /// How many times the graphics card has refused memory since the game started (an allocation it
 /// could not make: the buffer or texture comes back invalid, and whatever is drawn with it fails).
@@ -23,6 +26,7 @@ pub fn device_lost() -> bool {
 /// the frame that was being drawn then: given up, it stays claimed, as wgpu takes none back for a
 /// device that is lost, and panics as it destroys the swapchain ("still in use by a SurfaceTexture").
 /// The game would crash just where it closes with the reason: that panic is caught, and only logged.
+/// (Its pictures go with it: not while pipelines are being made, see compiling.rs.)
 pub struct WindowSurface(Option<wgpu::Surface<'static>>);
 
 impl From<wgpu::Surface<'static>> for WindowSurface {
@@ -44,6 +48,9 @@ impl Drop for WindowSurface {
         let surface = self.0.take();
         if device_lost() {
             unless_short_of_memory(|| drop(surface));
+        } else {
+            let _alone = compiling::replacing_within(Duration::from_secs(2));
+            drop(surface);
         }
     }
 }
@@ -436,9 +443,6 @@ pub struct Gpu {
     /// What the window's surface was last configured as, shared with the presenters
     /// [`Gpu::loading_clone`] makes (see [`Gpu::open`]).
     surface_ready: Arc<SurfaceReady>,
-    /// Held (to read) while the driver compiles for a [`crate::workshop::Workshop`], and (to write) while the
-    /// surface is configured: never both at once ([`Gpu::fit_surface`]).
-    pub(crate) compiling: Arc<RwLock<()>>,
 }
 
 /// What a window's surface was last configured as, by whichever of its presenters did it; none
@@ -599,7 +603,7 @@ impl Gpu {
         let tiled = adapter.get_info().backend == wgpu::Backend::Metal;
         let surface = Arc::new(Mutex::new(WindowSurface::from(surface)));
         let surface_ready = Arc::default();
-        Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false, surface_ready, compiling: Arc::default() })
+        Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false, surface_ready })
     }
 
     /// Configures the window's surface if it never was (see [`Gpu::open`]).
@@ -620,25 +624,29 @@ impl Gpu {
         self.surface_ready.wait();
     }
 
-    /// Configures the window's surface with this presenter's configuration. (Once no workshop has the
-    /// driver compile any more: a second or two at most, if a window is resized just then.)
-    fn configure(&self) {
-        let _quiet = self.compiling.write().unwrap_or_else(|p| p.into_inner());
+    /// Configures the window's surface with this presenter's configuration, but not while the driver makes
+    /// pipelines (compiling.rs): then it is not, yet. (The first time there are no old pictures to go, and it is done
+    /// beside the renderer's making: [`Gpu::open`].)
+    fn configure(&self) -> bool {
+        let alone = compiling::replacing();
+        if alone.is_none() && self.surface_ready.is_set() {
+            return false;
+        }
         log::debug!("the window's surface: {} x {}, {:?}", self.config.width, self.config.height, self.config.present_mode);
         self.surface().configure(&self.device, &self.config);
         self.surface_ready.set(&self.config);
+        true
     }
 
     /// Configures the window's surface where it is not what this presenter's configuration makes
-    /// it (or is due to be: `needs_reconfigure`). A window tells its size again when it is shown,
-    /// and the renderer is given it at the end of every load, mostly the size it has: configured
-    /// for that each time, the driver replaced the window's pictures four times in the game's
-    /// start, while the loader had it compile shaders on other threads. Now and then, on a busy
-    /// computer, NVIDIA's never came back from that (the window's thread waiting in the system for
-    /// the old pictures to go, the shaders' threads for the window's), or lost the device.
+    /// it (or is due to be: `needs_reconfigure`), now or, while the driver makes pipelines, with the first frame after
+    /// ([`Gpu::acquire`]). A window tells its size again when it is shown, and the renderer is given it at the end of
+    /// every load, mostly the size it has: configured for that each time, the driver replaced the window's pictures
+    /// four times in the game's start, while the loader had it compile shaders on other threads. Now and then, on a
+    /// busy computer, NVIDIA's never came back from that, or lost the device (compiling.rs).
     fn fit_surface(&mut self) {
         if std::mem::take(&mut self.needs_reconfigure) || !self.surface_ready.is(&self.config) {
-            self.configure();
+            self.needs_reconfigure = !self.configure();
         }
     }
 
@@ -664,7 +672,6 @@ impl Gpu {
             presented: false,
             needs_reconfigure: false,
             surface_ready: self.surface_ready.clone(),
-            compiling: self.compiling.clone(),
         }
     }
 
@@ -700,10 +707,13 @@ impl Gpu {
     }
 
     /// Acquires the next swapchain image, reconfiguring on recoverable errors, and making the
-    /// surface again from the window when it was lost.
+    /// surface again from the window when it was lost. None where there is none to draw on now: this frame is skipped.
     pub fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
         if std::mem::take(&mut self.needs_reconfigure) || !self.surface_ready.is_set() {
-            self.configure();
+            self.needs_reconfigure = !self.configure();
+            if self.needs_reconfigure {
+                return None;
+            }
         }
         // (The surface let go before what follows locks it again.)
         let current = self.surface().get_current_texture();
@@ -716,7 +726,7 @@ impl Gpu {
                 Some(t)
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.configure();
+                self.needs_reconfigure = !self.configure();
                 None
             }
             // (Configured again, a lost surface stays lost: on Vulkan the window showed no
@@ -735,9 +745,10 @@ impl Gpu {
     /// Makes the window's surface again and configures it once the lost one is gone (its
     /// swapchain held the window); tried again at the next frame if it cannot be made.
     fn remake_surface(&mut self) {
+        // (Not while the driver makes pipelines: with the next frame, which finds it lost again.)
+        let Some(_alone) = compiling::replacing() else { return };
         match self.instance.create_surface(self.window.clone()) {
             Ok(surface) => {
-                let _quiet = self.compiling.write().unwrap_or_else(|p| p.into_inner());
                 let mut shared = self.surface();
                 *shared = surface.into();
                 shared.configure(&self.device, &self.config);
@@ -966,19 +977,25 @@ mod tests {
         gpu.set_vsync(false);
         assert_eq!(times(&gpu), before + 2, "shown another way");
         gpu.set_vsync(true);
-        // While a workshop has the driver compile, the surface is left as it is: a new size waits for it.
-        let shop = crate::workshop::Workshop::new(&gpu, 1);
+        // While a thread makes a pipeline the surface is left as it is, and nothing drawn; it is the new size with the
+        // first frame after.
         let (begun, begins) = std::sync::mpsc::channel();
+        let (end, ends) = std::sync::mpsc::channel::<()>();
         let work = std::thread::spawn(move || {
-            let _at_work = shop.at_work();
+            let _making = compiling::making();
             begun.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            std::time::Instant::now()
+            ends.recv().unwrap();
         });
         begins.recv().unwrap();
+        let before = times(&gpu);
         gpu.resize(640, 480);
-        let resized = std::time::Instant::now();
-        assert!(work.join().unwrap() <= resized, "the surface replaced while shaders were made");
+        assert!(gpu.acquire().is_none() && gpu.acquire().is_none(), "nothing to draw on yet");
+        assert_eq!(times(&gpu), before, "the surface replaced while a pipeline was made");
+        end.send(()).unwrap();
+        work.join().unwrap();
+        let frame = gpu.acquire().expect("a frame of the new size");
+        assert_eq!((times(&gpu), frame.texture.width()), (before + 1, 640));
+        gpu.present(frame);
         drop(loading);
         // A rock west of x = 32 in the void.
         let (w, h) = (64u32, 64u32);

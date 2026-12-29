@@ -26,6 +26,7 @@ use rustc_hash::FxHashMap;
 
 use glam::{Mat4, Vec3};
 
+use crate::compiling::Pipelines as _;
 use crate::model::{ModelId, ModelRenderer, ModelVertex};
 use crate::timing::PassTimestamps;
 use crate::util;
@@ -209,7 +210,7 @@ impl RayTracing {
         let shader = util::shader_standalone(device, "ray tracing", &shader_source());
         let pipeline = |label: &str, layout: &wgpu::BindGroupLayout, entry: &str| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(layout)], immediate_size: 0 });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 module: &shader,
@@ -723,7 +724,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let output = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let readback = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("production tread UV fixture"), source: wgpu::ShaderSource::Wgsl(source.into()) });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: None, layout: None, module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None,
         });
         let layout = pipeline.get_bind_group_layout(0);

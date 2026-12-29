@@ -23,6 +23,7 @@ use anyhow::{Result, anyhow, bail};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
+use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::glb::{Glb, material_factors};
@@ -651,7 +652,7 @@ impl RoomRenderer {
         let additive_target = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: additive, alpha: additive }), write_mask: wgpu::ColorWrites::COLOR })];
         let multisample = wgpu::MultisampleState { count: samples, ..Default::default() };
         let pipeline = |label: &str, vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout>], targets: &[Option<wgpu::ColorTargetState>], depth_write: bool, layout: &wgpu::PipelineLayout, depth: bool, multisample: wgpu::MultisampleState| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers, compilation_options: Default::default() },
@@ -1190,7 +1191,7 @@ fn render_shadows(device: &wgpu::Device, queue: &wgpu::Queue, vertices: &wgpu::B
         }],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("room shadows"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("room shadows"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {

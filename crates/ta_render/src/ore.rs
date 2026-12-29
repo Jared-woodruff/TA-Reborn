@@ -16,6 +16,8 @@ mod grow;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
+
 pub use grow::{Lode, grow};
 
 /// Texels a bed's picture is across.
@@ -148,7 +150,7 @@ impl OreRenderer {
         };
         let groups = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ore"), bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(&detail.layout)], immediate_size: 0 });
         let drawn = |label: &str, entry: [&str; 2], buffers: &[Option<wgpu::VertexBufferLayout>], depth: wgpu::DepthStencilState, blend: Option<wgpu::BlendState>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&groups),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(entry[0]), buffers, compilation_options: Default::default() },

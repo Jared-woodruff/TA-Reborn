@@ -5,6 +5,7 @@ use glam::{UVec2, Vec2, Vec3};
 use ta_formats::image::Palette;
 use ta_formats::tnt::{TILE_SIZE, TntMap};
 use wgpu::util::DeviceExt;
+use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::terrain_pads::GroundPad;
@@ -817,7 +818,7 @@ impl GroundPipelines {
         let blended = skirt && !mirrored;
         let buffers = [Some(if skirt { crate::sky::SKIRT_VERTEX_LAYOUT } else { CHUNK_INSTANCES })];
         let constants = [("SCENE_SAMPLES", self.samples as f64)];
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        self.device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&self.layout),
             vertex: wgpu::VertexState { module: shader, entry_point: Some(if skirt { "vs_skirt" } else { "vs_main" }), buffers: &buffers, compilation_options: Default::default() },
@@ -841,7 +842,7 @@ impl GroundPipelines {
 
     /// The depth prepass of the map's ground (in `space`, its rocks' edges ragged as in the scene).
     fn make_prepass(&self, shader: &wgpu::ShaderModule, space: bool) -> wgpu::RenderPipeline {
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        self.device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("terrain depth prepass"),
             layout: Some(&self.layout),
             vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_main"), buffers: &[Some(CHUNK_INSTANCES)], compilation_options: Default::default() },

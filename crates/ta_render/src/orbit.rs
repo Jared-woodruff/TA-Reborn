@@ -22,6 +22,7 @@ use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Vec3, Vec4};
 
+use crate::compiling::Pipelines as _;
 use crate::daylight::Daylight;
 use crate::util::Target;
 
@@ -488,7 +489,7 @@ impl Orbit {
 
 /// One of its pipelines.
 fn pipeline(device: &wgpu::Device, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, label: &str, vertex: &str, fragment: &str, blend: Option<wgpu::BlendState>) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState { module: shader, entry_point: Some(vertex), buffers: &[], compilation_options: Default::default() },

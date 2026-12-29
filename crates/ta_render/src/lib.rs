@@ -48,6 +48,7 @@ pub mod shields;
 pub mod camera;
 pub mod clouds;
 pub mod cockpit;
+pub mod compiling;
 pub mod terrain_detail;
 pub mod daylight;
 pub mod foliage;
@@ -1715,11 +1716,8 @@ impl Renderer {
             ground.extend(self.terrain_pipeline.space_depth());
         }
         let water = water.then(|| self.water_pipeline.by_shores.clone());
-        let compiling = self.gpu.compiling.clone();
         Some(move || {
             let started = Instant::now();
-            // (The window keeps its surface as it is meanwhile: see `Gpu::fit_surface`.)
-            let _at_work = compiling.read().unwrap_or_else(|p| p.into_inner());
             let ground: Vec<_> = ground.iter().map(|later| &**later).collect();
             util::with_laters(water.as_deref().as_slice(), || util::with_laters(&ground, || ()));
             let names: Vec<String> = kinds.iter().map(|kind| kind.name()).chain(water.is_some().then(|| "water_shores".to_owned())).collect();

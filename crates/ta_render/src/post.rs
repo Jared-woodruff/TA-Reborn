@@ -2,6 +2,7 @@
 //! field before them (`shaders/dof.wgsl`).
 
 use bytemuck::{Pod, Zeroable};
+use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::timing::PassTimestamps;
@@ -341,7 +342,7 @@ impl Post {
                 bind_group_layouts: &[Some(layout)],
                 immediate_size: 0,
             });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
