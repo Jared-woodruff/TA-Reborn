@@ -20,7 +20,8 @@
 //! - the far model's name (a u16 length and that many bytes of UTF-8; none: empty);
 //! - each material: its name (as the primitives give it, any case) and its three textures' paths,
 //!   each a u16 length and that many bytes of UTF-8; then its colour on average (sRGB, three
-//!   bytes: what it is drawn in from afar, or before its textures are read) and a byte unused;
+//!   bytes: what it is drawn in from afar, or before its textures are read) and its finish (a
+//!   byte: [`Finish`]);
 //! - each piece in the 3DO's order (as [`Model3do::parse`](crate::model3do::Model3do::parse)
 //!   lists them): its number of vertices (the piece's own), then each vertex's texture
 //!   coordinates (two f32: u from the picture's left, v from its top, 1 its far side) and normal
@@ -33,7 +34,33 @@ const VERSION: u32 = 1;
 /// The most materials, pieces or vertices a surface may claim.
 const MAX_ITEMS: u32 = 1 << 20;
 
-/// A material: the name the primitives give it, its textures, and its colour on average.
+/// What a material is beyond what its textures say, by the byte a file holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Finish {
+    /// Paint, the player's colour a paint too, and metal where it mirrors its surroundings.
+    #[default]
+    Paint = 0,
+    /// Black chrome where it mirrors them, and the player's colour a play of light over it, by how
+    /// it is turned to the eye (Supreme Commander's Seraphim).
+    Lustre = 1,
+    /// Paint with small lights running through it where the colour map's alpha is cut out (its
+    /// Aeon CZAR).
+    Energy = 2,
+}
+
+impl Finish {
+    /// The finish a file's byte says (any it does not know, as a later version's: paint).
+    pub fn of(byte: u8) -> Finish {
+        match byte {
+            1 => Finish::Lustre,
+            2 => Finish::Energy,
+            _ => Finish::Paint,
+        }
+    }
+}
+
+/// A material: the name the primitives give it, its textures, its colour on average, and its finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Material {
     pub name: String,
@@ -41,6 +68,7 @@ pub struct Material {
     pub specular: String,
     pub normals: String,
     pub mean: [u8; 3],
+    pub finish: Finish,
 }
 
 /// A vertex's texture coordinates and normal (32,767ths).
@@ -93,7 +121,7 @@ impl Surface {
         for _ in 0..material_count {
             let (name, albedo, specular, normals) = (r.string()?, r.string()?, r.string()?, r.string()?);
             let mean = r.take(4)?;
-            materials.push(Material { name, albedo, specular, normals, mean: [mean[0], mean[1], mean[2]] });
+            materials.push(Material { name, albedo, specular, normals, mean: [mean[0], mean[1], mean[2]], finish: Finish::of(mean[3]) });
         }
         let mut pieces = Vec::with_capacity(piece_count.min(1024) as usize);
         for _ in 0..piece_count {
@@ -130,7 +158,7 @@ impl Surface {
             for s in [&m.name, &m.albedo, &m.specular, &m.normals] {
                 put(&mut out, s);
             }
-            out.extend_from_slice(&[m.mean[0], m.mean[1], m.mean[2], 0]);
+            out.extend_from_slice(&[m.mean[0], m.mean[1], m.mean[2], m.finish as u8]);
         }
         for p in &self.pieces {
             out.extend_from_slice(&(p.vertices.len() as u32).to_le_bytes());
@@ -178,7 +206,7 @@ mod tests {
 
     fn sample() -> Surface {
         Surface {
-            materials: vec![Material { name: "uel0201".into(), albedo: "textures/supcom/uel0201_albedo.dds".into(), specular: "textures/supcom/uel0201_specteam.dds".into(), normals: "textures/supcom/uel0201_normals.dds".into(), mean: [90, 100, 110] }],
+            materials: vec![Material { name: "uel0201".into(), albedo: "textures/supcom/uel0201_albedo.dds".into(), specular: "textures/supcom/uel0201_specteam.dds".into(), normals: "textures/supcom/uel0201_normals.dds".into(), mean: [90, 100, 110], finish: Finish::Lustre }],
             pieces: vec![
                 Piece { vertices: vec![Vertex { uv: [0.0, 0.5], normal: [0, 32767, 0] }, Vertex { uv: [1.0, 0.25], normal: [-32767, 0, 0] }] },
                 Piece::default(),
@@ -194,6 +222,15 @@ mod tests {
         assert_eq!(back, s);
         assert_eq!(back.material("UEL0201"), Some(0));
         assert_eq!(back.material("other"), None);
+    }
+
+    /// Every finish reads back as written; a byte of none, or of a later version's, is paint.
+    #[test]
+    fn a_finish_is_a_byte() {
+        for f in [Finish::Paint, Finish::Lustre, Finish::Energy] {
+            assert_eq!(Finish::of(f as u8), f);
+        }
+        assert_eq!((Finish::of(0), Finish::of(3), Finish::of(255)), (Finish::Paint, Finish::Paint, Finish::Paint));
     }
 
     #[test]

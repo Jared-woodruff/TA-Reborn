@@ -795,7 +795,7 @@ pub fn projectile_model(files: &Files, path: &str, shot: &crate::projectile::Pro
         };
         paint.push((format!("textures/supcom/{name}_{kind}.dds"), bytes));
     }
-    let material = ta_formats::surface::Material { name: name.clone(), albedo: paint[0].0.clone(), specular: paint[1].0.clone(), normals: paint[2].0.clone(), mean: textures::mean(&paint[0].1) };
+    let material = ta_formats::surface::Material { name: name.clone(), albedo: paint[0].0.clone(), specular: paint[1].0.clone(), normals: paint[2].0.clone(), mean: textures::mean(&paint[0].1), finish: Default::default() };
     paint[0].1 = textures::opaque(&paint[0].1);
     let Ok(converted) = model::convert(&mesh, scale, material) else { return Ok(None) };
     let mut out = paint;

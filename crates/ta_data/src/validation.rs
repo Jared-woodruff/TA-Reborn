@@ -3089,7 +3089,7 @@ mod tests {
         let f = Fixture::new(); f.valid("mod");
         f.put("mod", "objects3d/painted.3do", textured_model(&["hull"]));
         let surface = |vertices: usize| Surface {
-            materials: vec![Material { name: "Hull".into(), albedo: "textures/painted/colour.dds".into(), specular: "textures/painted/finish.dds".into(), normals: "textures/painted/relief.dds".into(), mean: [90; 3] }],
+            materials: vec![Material { name: "Hull".into(), albedo: "textures/painted/colour.dds".into(), specular: "textures/painted/finish.dds".into(), normals: "textures/painted/relief.dds".into(), mean: [90; 3], finish: Default::default() }],
             pieces: vec![Piece { vertices: vec![Vertex { uv: [0.0; 2], normal: [0, 32767, 0] }; vertices] }],
             far: String::new(),
         };
@@ -3152,7 +3152,7 @@ mod tests {
         stranger[at..at + 4].copy_from_slice(b"hulk");
         f.put("mod", "objects3d/painted_far.3do", stranger);
         let surface = Surface {
-            materials: vec![Material { name: "Hull".into(), albedo: "textures/p/endless.dds".into(), specular: "textures/p/whole.dds".into(), normals: "textures/p/relief.png".into(), mean: [90; 3] }],
+            materials: vec![Material { name: "Hull".into(), albedo: "textures/p/endless.dds".into(), specular: "textures/p/whole.dds".into(), normals: "textures/p/relief.png".into(), mean: [90; 3], finish: Default::default() }],
             pieces: vec![Piece { vertices: vec![Vertex { uv: [0.0; 2], normal: [0, 32767, 0] }; 3] }],
             far: "painted_far".into(),
         };

@@ -1758,10 +1758,14 @@ Supreme Commander's units are painted so. The format is in [FORMATS.md](FORMATS.
   near model's: while that is being read, the near model is drawn in its place.
 - Models with surfaces take no skins, liveries or Reborn's wear and plates: their paint is their
   own, in either art style. Enhanced Classic lights it as Supreme Commander does (the specular
-  map's green a broad, cool sheen); Reborn finishes it as it finishes TA's paint (greys without
-  their cast, painted highlights on a shoulder, matte paint as glossy as the green is round about,
-  the green's outlines worn bright, strong red polished metal; its colour map read sharp where it
-  is magnified): see docs/SUPCOM_UNITS.md, "Light".
+  map's green a broad, cool sheen); Reborn finishes it as it finishes TA's paint (cold greys
+  without their cast, painted highlights on a shoulder, matte paint as glossy as the green is round
+  about, the green's outlines worn bright; its colour map read sharp where it is magnified): see
+  docs/SUPCOM_UNITS.md, "Light".
+- A material also has a **finish**, a byte: 0, paint (the player's colour laid on as paint, metal in
+  the paint's own tint where the red says it mirrors); 1, a lustre (black chrome where it mirrors,
+  the player's colour a play of light over it that changes as the unit turns: Supreme Commander's
+  Seraphim); 2, paint with small lights running through it where the colour map's alpha is cut out.
 - In TA itself, such a model shows its palette colours.
 
 #### Models that move by clips of their own

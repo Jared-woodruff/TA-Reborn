@@ -485,7 +485,7 @@ model, of the same name. Little-endian:
 | --- | --- |
 | 0 | `TASURF`, two zero bytes; the version (1); the number of materials; of pieces (u32 each) |
 | 20 | the far model's name: a u16 length and that many bytes of UTF-8 (none: 0) |
-| materials | each: its name, its colour map's path, its specular map's, its normal map's (each a u16 length and UTF-8), its colour on average (sRGB, 3 bytes) and a byte unused |
+| materials | each: its name, its colour map's path, its specular map's, its normal map's (each a u16 length and UTF-8), its colour on average (sRGB, 3 bytes) and its finish (a byte, below) |
 | pieces | in the 3DO's order (depth first, as `Model3do::parse` lists them): the piece's number of vertices (u32, its own), then for each vertex its texture coordinates (two f32: u from the picture's left, v from its top) and normal (three i16 of 32,767ths, in the 3DO's axes as its vertices are, and one unused): 16 bytes |
 
 * A primitive whose texture name is one of the surface's materials (any case) is painted with it;
@@ -497,10 +497,16 @@ model, of the same name. Little-endian:
   in alpha and y in green (z made up), x along u and y along v down the picture, as Direct3D's are.
   Each is drawn at its own size, 512 or (with HD surfaces) 1024 texels a side (see DDS textures
   below): a material's three may differ.
+* The finish says what the maps do not (`surface::Finish`; a byte it does not know, and the 0 of a
+  file written before 1.1.7, is paint). 0, paint: the player's colour is laid on as paint, and what
+  mirrors its surroundings (the red) is metal in its paint's tint. 1, a lustre (the Seraphim's):
+  what mirrors them is black chrome, and the player's colour is light playing over it, by how it is
+  turned to the eye. 2, lights (the CZAR's): paint with small lights running through it where the
+  colour map's alpha is cut out (0; so its colour map keeps an alpha: DXT5, or DXT1's one bit).
 * How the channels are lit goes by the art style (docs/SUPCOM_UNITS.md, "Light"): Enhanced Classic
   as Forged Alliance lights them (the green a broad, cool sheen); Reborn as a physically based
   finish (the green, over some six texels round each, how glossy its paint is; where it is glossier
-  than round about, an edge worn to bare metal; strong red polished metal).
+  than round about, an edge worn to bare metal).
 * `far`: a lighter model (a 3DO with its own surface, of the same pieces in the same order) drawn
   in this one's place when it is under 48 pixels across on screen; a model drawn as itself the
   frame before stays so down to 42 (no swapping back and forth as the camera shakes). Its surface

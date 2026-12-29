@@ -42,20 +42,30 @@ const UNIT_WEATHER: u32 = 1u;
 const PAINT_TILE: f32 = 14.0;
 const WEATHER_TILE: f32 = 56.0;
 
+// A table word's layer (the top bit: of the fine array); and, in its second texture's, the material's
+// finish (`ta_formats::surface::Finish`).
+const SLOT_LAYER: u32 = 0x1FFFFFFFu;
+const LUSTRE: u32 = 1u;
+const ENERGY: u32 = 2u;
+
+fn slot_finish(word: u32) -> u32 {
+    return (word >> 29u) & 3u;
+}
+
 // A texel of a model's own surface's texture, by its table word (`surface_slots`).
 fn surface_texel(word: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     if ((word & 0x80000000u) != 0u) {
-        return textureSampleGrad(surface_paint_fine, tex_sampler, uv, word & 0x7FFFFFFFu, dx, dy);
+        return textureSampleGrad(surface_paint_fine, tex_sampler, uv, word & SLOT_LAYER, dx, dy);
     }
-    return textureSampleGrad(surface_paint, tex_sampler, uv, word, dx, dy);
+    return textureSampleGrad(surface_paint, tex_sampler, uv, word & SLOT_LAYER, dx, dy);
 }
 
 // Its first level's texel at `uv`, between texels as the sampler blends them.
 fn surface_level0(word: u32, uv: vec2<f32>) -> vec4<f32> {
     if ((word & 0x80000000u) != 0u) {
-        return textureSampleLevel(surface_paint_fine, tex_sampler, uv, word & 0x7FFFFFFFu, 0.0);
+        return textureSampleLevel(surface_paint_fine, tex_sampler, uv, word & SLOT_LAYER, 0.0);
     }
-    return textureSampleLevel(surface_paint, tex_sampler, uv, word, 0.0);
+    return textureSampleLevel(surface_paint, tex_sampler, uv, word & SLOT_LAYER, 0.0);
 }
 
 // A model's own surface's texture where it is magnified (`bilinear` its plain lookup): from as
@@ -258,6 +268,11 @@ fn piece_matrix(base: u32, piece: u32) -> Affine {
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let l = max(c, vec3<f32>(0.0));
+    return select(1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3<f32>(0.0031308));
 }
 
 // `TA_SHOW_BACKS=1` (model.rs): the models drawn again, their back faces alone, in magenta,
@@ -874,57 +889,156 @@ fn war_paint(s: ptr<function, Surface>, close: vec4<f32>, broad: vec4<f32>, wall
 const SPRAY: f32 = 0.012;
 const BRUSH: f32 = 0.005;
 
-// Reborn's finish of a model's own surface (Supreme Commander's units: model/surfaced.rs), from its
-// paint (linear), its specular map's texel (`finish`) and the same blurred over some six texels
-// round it (`wide`), and the player's colour (`player`), burnt out as far as `burnt`.
+// A model's own surface (Supreme Commander's units: model/surfaced.rs) as it is finished: what light falls on, how it
+// takes it, and what shines by itself.
 struct SurfacedFinish {
     albedo: vec3<f32>,
     // Roughness and metalness.
     material: vec2<f32>,
+    glow: vec3<f32>,
 };
 
-// How far greys lose their cast; the paint's level where its painted highlights start rising on a
-// shoulder, and how steeply they rise past it; and how bright the gloss map's outlines wear it.
+// What it is finished from: its paint (sRGB) and specular map's texel and that blurred over some six texels round it,
+// the player's colour, burnt out as far as `burnt`, how squarely it faces the eye (1 square on), and its material's
+// finish (`slot_finish`).
+struct SurfacedPaint {
+    paint: vec3<f32>,
+    map: vec4<f32>,
+    wide: vec4<f32>,
+    player: vec3<f32>,
+    burnt: f32,
+    squarely: f32,
+    finish: u32,
+};
+
+// How far cold greys lose their cast; the paint's level where its painted highlights start rising
+// on a shoulder, and how steeply they rise past it; and how bright the gloss map's outlines wear it.
 const SURFACED_GREYS: f32 = 0.75;
 const SURFACED_KNEE: f32 = 0.12;
 const SURFACED_SHOULDER: f32 = 0.6;
 const SURFACED_GAIN: f32 = 0.95;
 const SURFACED_EDGES: f32 = 0.45;
+// What mirrors its surroundings is so much brighter than its paint, a cool silver, and so much brighter where it wears
+// the player's colour, and so much of a metal, this rough (Forged Alliance adds the sky it mirrors and a broad, cool
+// highlight to the light on its paint: the Aeon's is a dark grey, and they shine).
+const MIRROR_SILVER: vec3<f32> = vec3<f32>(2.7, 2.9, 2.9);
+const MIRROR_COLOUR: f32 = 1.9;
+const MIRROR_METAL: f32 = 0.68;
+const MIRROR_ROUGH: f32 = 0.31;
+// Black chrome (a lustre's hull, the Seraphim's: a mirror over a near black paint): what it has beyond its paint; and
+// how much of the light its paint takes (Forged Alliance shows it the shadows' cool light alone, never the sun).
+const LUSTRE_CHROME: vec3<f32> = vec3<f32>(0.03, 0.038, 0.044);
+const LUSTRE_SHADE: vec3<f32> = vec3<f32>(0.27, 0.27, 0.4);
 
-fn surfaced_finish(paint: vec3<f32>, finish: vec4<f32>, wide: vec4<f32>, player: vec3<f32>, burnt: f32) -> SurfacedFinish {
+// How well a surface mirrors its surroundings, by its specular map's red.
+fn mirroring(red: f32) -> f32 {
+    return smoothstep(0.3, 0.9, red);
+}
+
+// The player's colour as a surface wears it: on matte paint as bright as Forged Alliance lights it (its light multiplies
+// the colour as it does the paint, which the converter has brightened), if no brighter than a white paint; polished,
+// a little darker, as TA's units wear it.
+fn worn(player: vec3<f32>, mirror: f32) -> vec3<f32> {
+    let most = max(max(player.r, player.g), max(player.b, 0.01));
+    return player * mix(min(1.5, 0.9 / most), 0.85, mirror);
+}
+
+// The player's colour laid on a paint (sRGB) as Forged Alliance lays it, in the measure both are painted in (blended as
+// light is, a panel marked by half was pale grey), and polished as far as it mirrors its surroundings.
+fn laid_on(paint: vec3<f32>, player: vec3<f32>, mark: f32, mirror: f32) -> vec3<f32> {
+    let colour = srgb_to_linear(mix(paint, linear_to_srgb(worn(player, mirror)), mark));
+    // (Ever less the brighter the paint is: the Galactic Colossus' white armour burnt out.)
+    let polished = colour * mix(MIRROR_SILVER, vec3<f32>(MIRROR_COLOUR), mark);
+    return mix(colour, polished / (1.0 + 0.6 * polished), mirror);
+}
+
+// The player's colour as a play of light, not a paint (the Seraphim's lines), by how squarely the surface faces the eye:
+// near white seen square on, the colour as it turns, with a paler band beside it (red's towards orange, green's towards
+// teal, blue's towards cyan), deep where it stands slantwise, and bright again at a hull's edges. (Never out: whose unit
+// it is shows from everywhere. And a black player's lines are a dull gold, or nobody saw them on a black hull.)
+fn lustre(player: vec3<f32>, squarely: f32) -> vec3<f32> {
+    let turned = pow(1.0 - saturate(squarely), 0.6);
+    let near = 1.0 - smoothstep(0.24, 0.5, turned);
+    let far = smoothstep(0.66, 0.88, turned);
+    let hot = 1.0 - smoothstep(0.02, 0.14, turned);
+    let band = vec2<f32>(turned - 0.2, turned - 0.88) / vec2<f32>(0.05, 0.06);
+    let pale = exp(-band.x * band.x) + exp(-band.y * band.y);
+    let level = dot(player, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let own = player + vec3<f32>(0.11, 0.075, 0.035) * (1.0 - smoothstep(0.02, 0.08, level));
+    let beside = own + vec3<f32>(0.0, 0.5 * own.r + 0.75 * own.b, 0.75 * own.g);
+    return mix(own, beside, 0.6 * pale) * (0.3 + near + 0.6 * far) + (own * 0.4 + vec3<f32>(0.5)) * hot * 0.5;
+}
+
+// A lustre's finish: black chrome under the player's colour as light.
+fn lustrous(base: vec3<f32>, p: SurfacedPaint, rough: f32) -> SurfacedFinish {
     var f: SurfacedFinish;
-    let team = finish.a;
-    // What mirrors its surroundings well (red) is polished metal (the Seraphim's chrome, the
-    // Aeon's): as bright as metal is, in its paint's tint (Forged Alliance added the mirrored sky
-    // over a dark paint).
-    let mirror = smoothstep(0.35, 0.9, finish.r) * (1.0 - team);
+    let mirror = mirroring(p.map.r) * (1.0 - p.burnt);
+    let light = lustre(p.player, p.squarely) * p.map.a * (1.0 - p.burnt);
+    f.albedo = (base * LUSTRE_SHADE + LUSTRE_CHROME * mirror) * (1.0 - 0.6 * p.map.a) + light * 0.4;
+    f.glow = light * 0.5;
+    f.material = vec2<f32>(mix(mix(rough, 0.2, mirror), 0.9, p.burnt), mirror * 0.92);
+    return f;
+}
+
+// Reborn's finish.
+fn surfaced_finish(p: SurfacedPaint) -> SurfacedFinish {
+    var f: SurfacedFinish;
+    let paint = srgb_to_linear(p.paint);
+    let team = p.map.a;
+    // What mirrors its surroundings is polished metal, in its paint's tint, the player's colour's too (the Aeon's).
+    let mirror = mirroring(p.map.r) * (1.0 - p.burnt);
     // The gloss map's outlines (glossier than round about): the panels' edges, where Forged
     // Alliance's highlights catch, worn to bare metal; the rest is paint, as glossy as the gloss
     // map is round about (its outlines left out: they glittered all over every panel).
-    let edge = saturate((finish.g - wide.g) * 3.0) * (1.0 - team) * (1.0 - mirror) * (1.0 - burnt);
+    let edge = saturate((p.map.g - p.wide.g) * 3.0) * (1.0 - team) * (1.0 - mirror) * (1.0 - p.burnt);
     let lum = dot(paint, vec3<f32>(0.2126, 0.7152, 0.0722));
     let hi = max(max(paint.r, paint.g), paint.b);
     let chroma = (hi - min(min(paint.r, paint.g), paint.b)) / max(hi, 1e-3);
-    // Greys lose most of their cast (the UEF's blue-grey becomes gunmetal), coloured paint keeps
-    // it; the paint's own painted highlights (its sheen streaked over the panels, which under
+    // Cold greys lose most of their cast (the UEF's blue-grey becomes gunmetal; the Cybran's warm black stays as it is),
+    // coloured paint keeps it; the paint's own painted highlights (its sheen streaked over the panels, which under
     // Reborn's light read as frost) rise on a shoulder, so the light shines on the metal itself.
     // (Saturation reckoned in light's own measure, where a grey's cast is half again its painted
     // one: the UEF's paint about 0.36.)
-    var base = mix(paint, vec3<f32>(lum), SURFACED_GREYS * (1.0 - smoothstep(0.3, 0.7, chroma)));
+    let cold = smoothstep(0.0, 0.2, (paint.b - paint.r) / max(hi, 1e-3));
+    var base = mix(paint, vec3<f32>(lum), SURFACED_GREYS * cold * (1.0 - smoothstep(0.3, 0.7, chroma)));
     let shouldered = select(lum, SURFACED_KNEE + (lum - SURFACED_KNEE) * SURFACED_SHOULDER, lum > SURFACED_KNEE);
     base *= SURFACED_GAIN * shouldered / max(lum, 1e-4);
-    // The player's colour as Forged Alliance lays it on (a little darker, as TA's units wear it in
-    // Reborn's light, so the light shapes it).
-    base = mix(base, player * 0.85, team);
-    base = mix(base, vec3<f32>(0.5) + paint * 0.7, mirror * 0.85);
+    let gloss = saturate(p.wide.g * 1.4);
+    if (p.finish == LUSTRE) {
+        return lustrous(base, p, mix(0.7, 0.4, gloss));
+    }
+    base = laid_on(linear_to_srgb(base), p.player, team, mirror);
     base = mix(base, base * 1.3 + vec3<f32>(0.02), edge * SURFACED_EDGES);
     // Matte paint (as glossy as the gloss map says round about), its edges smoother, polished
     // metal smoothest; soot rough.
-    let gloss = saturate(wide.g * 1.4);
-    let rough = mix(mix(mix(0.8, 0.46, gloss), 0.3, edge * 0.8), 0.16, mirror);
+    let rough = mix(mix(mix(0.8, 0.46, gloss), 0.3, edge * 0.8), MIRROR_ROUGH, mirror);
     f.albedo = base;
-    f.material = vec2<f32>(mix(rough, 0.9, burnt), max(mirror * 0.9, edge * 0.75) * (1.0 - burnt));
+    f.glow = vec3<f32>(0.0);
+    f.material = vec2<f32>(mix(rough, 0.9, p.burnt), max(mirror * MIRROR_METAL, edge * 0.75) * (1.0 - p.burnt));
     return f;
+}
+
+// Enhanced Classic's finish: Forged Alliance's paint as it is.
+fn surfaced_as_painted(p: SurfacedPaint) -> SurfacedFinish {
+    var f: SurfacedFinish;
+    let rough = mix(0.82, 0.2, p.map.g);
+    if (p.finish == LUSTRE) {
+        return lustrous(srgb_to_linear(p.paint), p, rough);
+    }
+    let mirror = mirroring(p.map.r) * (1.0 - p.burnt);
+    f.albedo = laid_on(p.paint, p.player, p.map.a, mirror);
+    f.glow = vec3<f32>(0.0);
+    f.material = vec2<f32>(mix(rough, MIRROR_ROUGH, mirror), mirror * MIRROR_METAL);
+    return f;
+}
+
+// The lights that run through a great hull (the CZAR's), where its paint is cut out: waves of them passing along it,
+// and sparks among them.
+fn running_lights(uv: vec2<f32>) -> vec3<f32> {
+    let t = frame.world.x;
+    let waves = value_noise3(vec3<f32>(uv * vec2<f32>(22.0, 14.0) - vec2<f32>(t * 0.45, t * 0.07), t * 0.1));
+    let sparks = value_noise3(vec3<f32>(uv * 150.0 + vec2<f32>(t * 1.3, -t * 0.3), t * 0.9));
+    return vec3<f32>(0.2, 0.7, 1.0) * (0.12 + 1.5 * smoothstep(0.42, 0.8, waves) + 0.9 * smoothstep(0.55, 0.9, sparks));
 }
 
 fn model_surface(in: VOut, front: bool) -> Surface {
@@ -985,43 +1099,39 @@ fn model_surface(in: VOut, front: bool) -> Surface {
         let words = vec3<u32>(surface_slots[layer * 3u], surface_slots[layer * 3u + 1u], surface_slots[layer * 3u + 2u]);
         if (all(words != vec3<u32>(0xFFFFFFFFu))) {
             let paint = surface_texel(words.x, in.uv, duv_x, duv_y);
-            let finish = surface_texel(words.y, in.uv, duv_x, duv_y);
+            var p: SurfacedPaint;
+            p.map = surface_texel(words.y, in.uv, duv_x, duv_y);
             let relief = surface_texel(words.z, in.uv, duv_x, duv_y);
-            let burnt = f32(in.tint >> 24u) / 255.0;
-            let player = player_colour((in.tint >> 8u) & 255u, burnt);
+            p.burnt = f32(in.tint >> 24u) / 255.0;
+            p.player = player_colour((in.tint >> 8u) & 255u, p.burnt);
+            p.finish = slot_finish(words.y);
             let lit = 1.0 - f32(in.flags >> 24u) / 255.0;
-            if (reborn_paint) {
-                // Reborn's: its paint sharp where it is magnified, finished as Reborn finishes
-                // TA's (see `surfaced_finish`), lit as every model is (no sheen of Forged
-                // Alliance's: its cool highlight over the paint read as frost).
-                let sharp = surface_sharp(words.x, in.uv, duv_x, duv_y, paint);
-                let wide = surface_texel(words.y, in.uv, duv_x * 6.0, duv_y * 6.0);
-                let f = surfaced_finish(srgb_to_linear(sharp.rgb), finish, wide, player, burnt);
-                s.albedo = f.albedo;
-                s.material = f.material;
-                s.glow += f.albedo * finish.b * lit * 2.5;
-            } else {
-                // Enhanced Classic's: Forged Alliance's look. The player's colour as Forged
-                // Alliance lays it on (the paint blended into it as far as the alpha says, the
-                // colour as bright as TA's units wear it).
-                var albedo = srgb_to_linear(paint.rgb);
-                albedo = mix(albedo, player, finish.a);
-                // What mirrors its surroundings well (red) is polished metal: as bright as metal
-                // is, in its paint's tint (Forged Alliance added the mirrored sky over a dark
-                // paint: the Seraphim's chrome, the Aeon's).
-                let mirror = smoothstep(0.35, 0.9, finish.r) * (1.0 - finish.a);
-                albedo = mix(albedo, vec3<f32>(0.5) + albedo * 0.7, mirror * 0.85);
-                s.albedo = albedo;
-                s.material = vec2<f32>(mix(0.82, 0.2, max(finish.g, mirror * 0.8)), mirror * 0.9);
-                // (Its sheen where it is painted rather than polished: polished metal shines as
-                // metal does. A burnt-out wreck's sooted paint shines no more.)
-                s.sheen = finish.g * (1.0 - mirror) * (1.0 - burnt);
-                s.glow += albedo * finish.b * lit * 2.5;
-            }
             // (Direct3D's way: x along u, y along v, down the picture.)
             let xy = vec2<f32>(relief.a, relief.g) * 2.0 - 1.0;
             let z = sqrt(max(1.0 - dot(xy, xy), 0.0));
             s.normal = mapped_normal(n, position_x, position_y, duv_x, duv_y, vec3<f32>(xy, z) * 0.5 + 0.5);
+            p.squarely = dot(s.normal, normalize(frame.camera_pos.xyz - in.world));
+            var f: SurfacedFinish;
+            if (reborn_paint) {
+                // Reborn's: its paint sharp where it is magnified, finished as Reborn finishes
+                // TA's (see `surfaced_finish`), lit as every model is (no sheen of Forged
+                // Alliance's: its cool highlight over the paint read as frost).
+                p.paint = surface_sharp(words.x, in.uv, duv_x, duv_y, paint).rgb;
+                p.wide = surface_texel(words.y, in.uv, duv_x * 6.0, duv_y * 6.0);
+                f = surfaced_finish(p);
+            } else {
+                p.paint = paint.rgb;
+                f = surfaced_as_painted(p);
+                // (Its sheen where it is painted rather than polished: polished metal shines as
+                // metal does. A burnt-out wreck's sooted paint shines no more.)
+                s.sheen = p.map.g * (1.0 - mirroring(p.map.r)) * (1.0 - p.burnt);
+            }
+            s.albedo = f.albedo;
+            s.material = f.material;
+            s.glow += (f.albedo * p.map.b * 2.5 + f.glow) * lit;
+            if (p.finish == ENERGY) {
+                s.glow += running_lights(in.uv) * (1.0 - paint.a) * (1.0 - p.burnt) * lit;
+            }
         }
     } else if (layer != 0xFFFFu) {
         let uv = select(in.uv, vec2<f32>(fract(in.uv.x), in.uv.y), (in.emissive & 8u) != 0u);
