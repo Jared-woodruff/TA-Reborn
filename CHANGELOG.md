@@ -74,6 +74,8 @@
   does, or to give it to the action waiting for one. A volume is heard as you set it.
 
 ### Changed
+- What a unit or building costs and does shows as soon as the pointer is on its picture in the build
+  menu, the classic interface's too. The pointer had to rest there for most of a second.
 - The benchmark's scenes are staged, lit and filmed anew: a landing under a fortress's guns at dawn, a
   thunderstorm at nightfall, a station high over a planet, a nuclear strike between two armies of
   thousands. While it runs, a panel of steel shows the frame rate and where the time goes. Scores stay

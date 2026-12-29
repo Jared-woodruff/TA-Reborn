@@ -67,6 +67,9 @@ pub trait TooltipExt: Sized {
     /// A hint beside the widget (to its right, else its left), its top level with the widget's:
     /// for a rail's or a list's items, where a hint under the pointer would cover the next item.
     fn side_tip(self, text: impl Into<WidgetText>) -> Self;
+    /// egui's own `on_hover_text`, up as soon as the pointer is on the widget, moving or not: for
+    /// what is read before it is pressed (a build menu's pictures).
+    fn hover_text_at_once(self, text: impl Into<WidgetText>) -> Self;
 }
 
 impl TooltipExt for Response {
@@ -98,6 +101,30 @@ impl TooltipExt for Response {
         side_hint(&self, text);
         self
     }
+
+    fn hover_text_at_once(self, text: impl Into<WidgetText>) -> Self {
+        at_once(&self, || self.clone().on_hover_text(text))
+    }
+}
+
+/// `show` with no wait for the hints of `response`, the pointer on it. (egui has one wait for all of
+/// them, in the context's style, and looks at it as a hint is asked for: it is put back after.)
+fn at_once<R>(response: &Response, show: impl FnOnce() -> R) -> R {
+    if !response.hovered() {
+        return show();
+    }
+    let ctx = &response.ctx;
+    let set = |delay: f32, still: bool| {
+        ctx.global_style_mut(|style| {
+            style.interaction.tooltip_delay = delay;
+            style.interaction.show_tooltips_only_when_still = still;
+        });
+    };
+    let was = ctx.global_style().interaction.clone();
+    set(0.0, false);
+    let shown = show();
+    set(was.tooltip_delay, was.show_tooltips_only_when_still);
+    shown
 }
 
 // ---- Hints that follow the keyboard's focus ----------------------------------------------------
@@ -328,6 +355,30 @@ mod tests {
         let hint = hint.expect("the side hint shows");
         assert!(hint.left() >= item.right(), "beside the item, not over it: {hint:?} {item:?}");
         assert!(hint.top() >= item.top() - 1.0 && hint.top() <= item.top() + 1.0, "level with the item: {hint:?} {item:?}");
+    }
+
+    /// A hint shown at once is up while the pointer still moves over its widget; one beside it
+    /// waits as long as ever, and the wait is left as it was.
+    #[test]
+    fn a_hint_at_once_does_not_wait_for_the_pointer_to_rest() {
+        for at_once in [true, false] {
+            let ctx = Context::default();
+            ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.8);
+            let mut shown = false;
+            for frame in 0..6 {
+                let at = egui::pos2(20.0 + 3.0 * frame as f32, 20.0);
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(f64::from(frame) / 60.0), events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    let tile = ui.add(egui::Button::new("A picture").min_size(vec2(200.0, 60.0)));
+                    let tile = if at_once { tile.hover_text_at_once("Its cost") } else { tile.on_hover_text("Its cost") };
+                    shown = tile.is_tooltip_open();
+                })
+                .drop_without_applying_deltas();
+            }
+            assert_eq!(shown, at_once);
+            let after = ctx.global_style().interaction.clone();
+            assert_eq!((after.tooltip_delay, after.show_tooltips_only_when_still), (0.8, true));
+        }
     }
 
     /// Where a host turns them on, the hints follow the keyboard's focus: Tab stops on a disabled

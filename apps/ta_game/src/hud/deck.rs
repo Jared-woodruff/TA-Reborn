@@ -18,6 +18,7 @@ use ta_sim::{Fx, Locomotion, Order, Seen, Target, Unit, UnitId, UnitType};
 use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::metal::{self, Slab};
 use ta_ui::steel::{self, Works};
+use ta_ui::tooltip::TooltipExt;
 use ta_vfs::Vfs;
 
 use super::domain::{self, Domain};
@@ -1118,7 +1119,7 @@ impl Hud {
                 chosen_frame(painter, rect);
             }
         }
-        let resp = resp.on_hover_text(crate::orders::upgrade_tip(game));
+        let resp = resp.hover_text_at_once(crate::orders::upgrade_tip(game));
         resp.clicked().then(|| ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift)
     }
 
@@ -1162,7 +1163,7 @@ impl Hud {
                 count(ui, rect.right_top() + EVec2::new(-4.0, 5.0), Align2::RIGHT_TOP, queued, 15.0);
             }
         }
-        let resp = resp.on_hover_text(super::enhance::tip(game, u, ty, index));
+        let resp = resp.hover_text_at_once(super::enhance::tip(game, u, ty, index));
         if resp.clicked() && matches!(fit, Fit::Free { .. } | Fit::Needs(_)) {
             // (One needing another: that one first, then it.)
             Some(EnhanceClick::Install { index, queue: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
@@ -1251,7 +1252,7 @@ impl Hud {
         if builder.is_factory {
             tip.push(t("Click: one more  ·  Shift+click: five  ·  Right-click: fewer").to_string());
         }
-        let resp = resp.on_hover_text(tip.join("\n"));
+        let resp = resp.hover_text_at_once(tip.join("\n"));
         if resp.clicked() {
             Some(Picked::Listed { id: o, secondary: false, shift: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
         } else if resp.secondary_clicked() {
