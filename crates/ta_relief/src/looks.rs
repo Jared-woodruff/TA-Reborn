@@ -100,7 +100,7 @@ impl Kind {
             Kind::Optimizer => "optimizer_",
             Kind::Ruin => "block_",
             Kind::Stumps => "stump_",
-            Kind::Rubble => "boulder_",
+            Kind::Rubble => "rubble_",
         }
     }
 

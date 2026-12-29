@@ -1,7 +1,7 @@
 //! Terrain resources: heightmap, tile map, tile atlas with per-tile mips, and chunked drawing.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{UVec2, Vec2};
+use glam::{UVec2, Vec2, Vec3};
 use ta_formats::image::Palette;
 use ta_formats::tnt::{TILE_SIZE, TntMap};
 use wgpu::util::DeviceExt;
@@ -26,7 +26,19 @@ pub(crate) struct TerrainParams {
     atlas_cols: u32,
     chunk_cells: u32,
     detail: f32,
-    _pad: u32,
+    /// 1 where the tiles are shown as plating ([`TileLook::Plated`]): their alpha is then their height.
+    plated: f32,
+}
+
+/// How the map's tiles are shown (see [`TerrainGpu::show_tiles`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TileLook {
+    /// As TA painted them.
+    Painted,
+    /// With TA's hair-like strands painted over (terrain_strands.rs).
+    Combed,
+    /// A metal world's, as plating (terrain_plating.rs).
+    Plated,
 }
 
 /// The most used of a map's plain ground tiles (mirrors `PlainTiles` in terrain_common.wgsl).
@@ -65,6 +77,12 @@ pub struct HeightField {
 }
 
 impl HeightField {
+    /// Whether the ground of tile position (`tx`, `ty`), two cells a side, stands above the sea on average.
+    fn tile_on_land(&self, tx: usize, ty: usize) -> bool {
+        let h: f32 = (0..4).map(|k| self.heights.get((ty * 2 + k / 2) * self.width as usize + tx * 2 + k % 2).copied().unwrap_or(0) as f32).sum();
+        h >= self.sea_level * 4.0
+    }
+
     /// Height at a vertex of the cell grid as it is drawn (clamped at the edges).
     #[inline]
     pub fn vertex(&self, x: i32, z: i32) -> f32 {
@@ -200,23 +218,21 @@ pub fn cell_height(h: [f32; 4], tx: f32, tz: f32) -> f32 {
     }
 }
 
-/// The key of `map`'s land (linear luminance): the log-average of its tiles' mean painted
+/// The key of a map's land (linear luminance): the log-average of its tiles' mean painted
 /// luminance (`means`, by the tiles `shown` at each tile position) over those standing above the
 /// sea, or over all of them on a map under water; and its colour balance, the mean of those
 /// tiles' colours brought to luminance 1. What a world's colour grade draws towards its own key and
 /// balance (`terrain_detail::WorldGrade`): the sea, painted dark, would make a coast look dimmer
 /// than its land is.
-fn land_key(map: &TntMap, shown: &[u16], means: &[[f32; 3]]) -> (f32, [f32; 3]) {
-    let (tiles_x, tiles_y) = ((map.width / 2) as usize, (map.height / 2) as usize);
+fn land_key(field: &HeightField, shown: &[u16], means: &[[f32; 3]]) -> (f32, [f32; 3]) {
+    let (tiles_x, tiles_y) = ((field.width / 2) as usize, (field.height / 2) as usize);
     // (Sums of ln luminance, of the colours, and counts: [under the sea, above it].)
     let mut sums = [(0.0f64, [0.0f64; 3], 0u32); 2];
     for ty in 0..tiles_y {
         for tx in 0..tiles_x {
             let c = shown.get(ty * tiles_x + tx).and_then(|&t| means.get(t as usize)).copied().unwrap_or([0.0; 3]);
             let l = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(1e-4);
-            // (A tile is two cells a side; land where they stand above the sea on average.)
-            let h: i32 = (0..4).map(|k| map.heights.get((ty * 2 + k / 2) * map.width as usize + tx * 2 + k % 2).copied().unwrap_or(0) as i32).sum();
-            let s = &mut sums[usize::from(h >= map.sea_level * 4)];
+            let s = &mut sums[usize::from(field.tile_on_land(tx, ty))];
             s.0 += (l as f64).ln();
             for (b, v) in s.1.iter_mut().zip(c) {
                 *b += v as f64;
@@ -257,14 +273,19 @@ pub struct TerrainGpu {
     around: wgpu::Buffer,
     around_shape: [[f32; 4]; crate::surroundings::AROUND],
     bind_group: wgpu::BindGroup,
-    /// Chunk instances: this frame's visible chunks, then (from `chunks.x * chunks.y`) those
-    /// the reflection pass draws.
+    /// Chunk instances: this frame's visible chunks, those drawn with their shores last (from
+    /// `plain_chunks` on), then (from `chunks.x * chunks.y`) those the reflection pass draws.
     instance_buffer: wgpu::Buffer,
     visible_chunks: u32,
+    plain_chunks: u32,
     reflected_chunks: u32,
     chunks: UVec2,
     /// Highest vertex of each chunk (row-major): chunks entirely under the sea mirror nothing.
     chunk_tops: Vec<u8>,
+    /// Which chunks have a shore near (row-major, see [`chunks_by_shores`]), and the painted land's
+    /// and sea's colours they were told by (as the shaders have them, `PaintedSea::shore_uniforms`).
+    by_shore: Vec<bool>,
+    painted: Option<[Vec3; 2]>,
     /// Map overlay colours, one RGBA texel per heightmap cell (see `set_overlay`).
     overlay: wgpu::Texture,
     cells: (u32, u32),
@@ -293,19 +314,22 @@ struct TerrainEdit {
     /// as nothing (a world in space, see `set_space`).
     void: Vec<bool>,
     space: bool,
-    /// The tile atlas, its tiles a row, and what painting over TA's hair-like strands needs
-    /// (see `set_strands`): the tiles (palette indices) and the palette, the tiles as shown,
-    /// the tiles cleaned (once asked for) and whether they are shown cleaned.
+    /// The tile atlas, its tiles a row, and what showing the tiles otherwise than painted needs (see
+    /// `show_tiles`): the tiles (palette indices) and the palette, the tile shown at each tile
+    /// position, and the tiles whose strands are painted over (once asked for).
     atlas: wgpu::Texture,
     atlas_cols: u32,
     tiles: Vec<[u8; TILE_SIZE * TILE_SIZE]>,
     palette: Palette,
     shown: Vec<u16>,
     strands: Option<Vec<(u32, Box<crate::terrain_strands::TilePixels>)>>,
-    strands_cleaned: bool,
+    /// The tiles as plating (once asked for), how they are shown now, and the shaders' word on it.
+    plates: Option<Vec<crate::terrain_plating::PlateTexels>>,
+    look: TileLook,
+    params: wgpu::Buffer,
     occlusion: wgpu::Texture,
     /// The relief's ambient occlusion as baked (each vertex's sky visibility), which shares
-    /// `occlusion` with the waterline's distances.
+    /// `occlusion` with the shores (see `water::shores`).
     visibility: Vec<u8>,
     tile_map: wgpu::Texture,
     tile_avg: wgpu::Texture,
@@ -315,12 +339,49 @@ struct TerrainEdit {
     avg_levels: Vec<(u32, u32, Vec<[f32; 3]>)>,
 }
 
+/// What a stretch of ground is, as far as its shader goes: what only some of it needs is in the code of
+/// that kind's pipelines alone (see [`shader_source_for`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GroundKind {
+    /// It lies beyond the map's edges (the skirt, sky.rs: the same fragment shader, the skirt mesh's
+    /// vertices); the map's own ground has none that does.
+    pub beyond: bool,
+    /// Its shores are drawn (see "The shore as drawn" in water_common.wgsl), not as TA painted them: the
+    /// chunks that have one near ([`TerrainGpu::cull`]).
+    pub shores: bool,
+    /// It is a metal world's, shown as plating (see terrain_plating.rs).
+    pub plated: bool,
+}
+
+impl GroundKind {
+    /// Every kind, in the order of its [`GroundKind::index`].
+    pub(crate) const ALL: [GroundKind; 8] = {
+        let mut all = [GroundKind { beyond: false, shores: false, plated: false }; 8];
+        let mut i = 0;
+        while i < 8 {
+            all[i] = GroundKind { beyond: i & 1 != 0, shores: i & 2 != 0, plated: i & 4 != 0 };
+            i += 1;
+        }
+        all
+    };
+
+    fn index(self) -> usize {
+        self.beyond as usize | (self.shores as usize) << 1 | (self.plated as usize) << 2
+    }
+
+    /// Its name, for its pipeline's label and its shader's in the tests.
+    pub(crate) fn name(self) -> String {
+        format!("terrain{}{}{}", if self.beyond { "_far" } else { "" }, if self.shores { "_shores" } else { "" }, if self.plated { "_plated" } else { "" })
+    }
+}
+
 pub struct TerrainPipeline {
     pub layout: wgpu::BindGroupLayout,
-    pub pipeline: wgpu::RenderPipeline,
-    /// The extended ground beyond the map (sky.rs): same fragment shader, skirt mesh vertices.
-    pub(crate) skirt: wgpu::RenderPipeline,
-    /// Both of the above mirrored in the water (reflection.rs): only the ground above it.
+    /// The scene pass's, one for each [`GroundKind`]: the plain ones and, but on Direct3D 12, the shores'
+    /// are made with the renderer, the rest for the first map that needs them ([`crate::Renderer::make_ground`]).
+    scene: [std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>>; 8],
+    /// The map's ground and the ground beyond it mirrored in the water (reflection.rs): only what
+    /// stands above it, its shores as TA painted them.
     pub(crate) reflection: wgpu::RenderPipeline,
     pub(crate) skirt_reflection: wgpu::RenderPipeline,
     /// Ray tracing's depth prepass (raytrace.rs): the map's ground, depth only, single-sampled.
@@ -331,20 +392,17 @@ pub struct TerrainPipeline {
 
 /// Terrain shader: shared terrain bindings and sampling, noise, procedural water (the sea
 /// bed's caustics, shoreline foam), then the terrain and skirt entry
-/// points. `common.wgsl` is prepended by [`crate::util::shader`]. The ground beyond the map's
-/// edges (the skirt's pipelines) shades as [`shader_source_for`] with `far_land` has it.
-#[cfg(test)]
-pub(crate) fn shader_source() -> String {
-    shader_source_for(true)
-}
-
-/// The terrain shader with the ground beyond the map's edges shaded (`far_land`: the skirt's
-/// pipelines), or without (the map's own: no point of it lies beyond the map). Only the skirt's
-/// carry that code: a fragment shader runs as slowly as its longest path makes it, however rarely
-/// taken, and the map's ground drew some tenth slower for the far land's.
-pub(crate) fn shader_source_for(far_land: bool) -> String {
+/// points. `common.wgsl` is prepended by [`crate::util::shader`].
+///
+/// The terrain shader for one kind of ground: with what only the ground beyond the map's edges needs,
+/// or its shores drawn, or a metal world's plating, or without. Only the pipelines that need it carry
+/// that code: a fragment shader runs as slowly as its longest path makes it, however rarely taken, and
+/// the map's ground drew some tenth slower for the far land's, again for the shores' and a twentieth for
+/// the plating's.
+pub(crate) fn shader_source_for(GroundKind { beyond, shores, plated }: GroundKind) -> String {
     format!(
-        "const FAR_LAND: bool = {far_land};\n{}\n{}\n{}\n{}",
+        "const FAR_LAND: bool = {beyond};\nconst SHORES: bool = {shores};\nconst PLATED: bool = {plated};\n{}\n{}\n{}\n{}\n{}",
+        crate::wgsl!("ground_mesh.wgsl"),
         crate::wgsl!("terrain_common.wgsl"),
         crate::wgsl!("noise.wgsl"),
         crate::wgsl!("water_common.wgsl"),
@@ -396,6 +454,55 @@ fn upload_tile(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, t: u32, pi
         let bytes: Vec<u8> = level.iter().flat_map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]).collect();
         write_packed(queue, atlas, l, [(t % cols) * ts, (t / cols) * ts, (t % cols + 1) * ts, (t / cols + 1) * ts], &bytes, 4);
     }
+}
+
+/// Uploads all `count` tiles' texels (sRGB, the alpha as it is) into the atlas (`cols` tiles a row), all its
+/// levels, a row of tiles at a time on every core; their mean colours (linear).
+fn fill_atlas(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, count: usize, texels: impl Fn(usize) -> crate::terrain_plating::PlateTexels + Sync) -> Vec<[f32; 3]> {
+    use rayon::prelude::*;
+    let lut = srgb_to_linear_lut();
+    let (cols, tile) = (cols as usize, TILE_SIZE);
+    let rows = count.div_ceil(cols);
+    // (A row's levels one after another, and its tiles' means.)
+    let made: Vec<(Vec<Vec<u8>>, Vec<[f32; 3]>)> = (0..rows)
+        .into_par_iter()
+        .map(|row| {
+            let mut levels: Vec<Vec<u8>> = (0..ATLAS_LEVELS).map(|l| vec![0u8; cols * (tile >> l) * (tile >> l) * 4]).collect();
+            let mut means = Vec::with_capacity(cols);
+            for col in 0..cols.min(count - row * cols) {
+                let mut level: Vec<[f32; 4]> = texels(row * cols + col).iter().map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize], p[3] as f32]).collect();
+                for l in 0..=ATLAS_LEVELS {
+                    let size = tile >> l;
+                    if l > 0 {
+                        level = (0..size * size)
+                            .map(|i| {
+                                let at = |dx: usize, dy: usize| level[(i / size * 2 + dy) * size * 2 + i % size * 2 + dx];
+                                let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+                                std::array::from_fn(|k| (a[k] + b[k] + c[k] + d[k]) * 0.25)
+                            })
+                            .collect();
+                    }
+                    if l == ATLAS_LEVELS {
+                        means.push([level[0][0], level[0][1], level[0][2]]);
+                        break;
+                    }
+                    for (y, line) in level.chunks_exact(size).enumerate() {
+                        let o = (y * cols * size + col * size) * 4;
+                        for (out, c) in levels[l as usize][o..o + size * 4].chunks_exact_mut(4).zip(line) {
+                            out.copy_from_slice(&[linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), (c[3] + 0.5) as u8]);
+                        }
+                    }
+                }
+            }
+            (levels, means)
+        })
+        .collect();
+    for l in 0..ATLAS_LEVELS {
+        let size = (tile >> l) as u32;
+        let bytes: Vec<u8> = made.iter().flat_map(|(levels, _)| &levels[l as usize]).copied().collect();
+        write_packed(queue, atlas, l, [0, 0, cols as u32 * size, rows as u32 * size], &bytes, 4);
+    }
+    made.into_iter().flat_map(|(_, means)| means).collect()
 }
 
 /// How far (cells) a change to TA's heights changes the drawn ones (the smoothing's passes and
@@ -578,7 +685,75 @@ fn write_float_region(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, 
     write_packed(queue, texture, level, rect, &packed, channels as u32 * 2);
 }
 
+/// What the ground's pipelines are made with.
+#[derive(Clone)]
+struct GroundPipelines {
+    device: wgpu::Device,
+    layout: wgpu::PipelineLayout,
+    hdr_format: wgpu::TextureFormat,
+    samples: u32,
+}
+
+/// The map's ground is drawn a chunk an instance.
+pub(crate) const CHUNK_INSTANCES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: 8,
+    step_mode: wgpu::VertexStepMode::Instance,
+    attributes: &wgpu::vertex_attr_array![0 => Uint32x2],
+};
+
+impl GroundPipelines {
+    fn shader(&self, kind: GroundKind) -> wgpu::ShaderModule {
+        crate::util::shader(&self.device, &kind.name(), &shader_source_for(kind))
+    }
+
+    /// A pipeline of the scene pass, or with `mirrored` of the reflection pass, for the map's ground or
+    /// (`skirt`) for the ground beyond it, whose shader `shader` is. The skirt's is blended by its
+    /// alpha: 1 but where a battle's shelf dissolves into the clouds (see `shelf` in
+    /// terrain_common.wgsl).
+    fn make(&self, label: &str, shader: &wgpu::ShaderModule, skirt: bool, mirrored: bool) -> wgpu::RenderPipeline {
+        let blended = skirt && !mirrored;
+        let buffers = [Some(if skirt { crate::sky::SKIRT_VERTEX_LAYOUT } else { CHUNK_INSTANCES })];
+        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: shader, entry_point: Some(if skirt { "vs_skirt" } else { "vs_main" }), buffers: &buffers, compilation_options: Default::default() },
+            primitive: if mirrored { crate::reflection::primitive() } else { wgpu::PrimitiveState { cull_mode: None, ..Default::default() } },
+            depth_stencil: Some(crate::util::depth_state(true)),
+            multisample: wgpu::MultisampleState { count: if mirrored { 1 } else { self.samples }, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(if mirrored { "fs_reflection" } else { "fs_main" }),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.hdr_format,
+                    blend: blended.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: if blended { wgpu::ColorWrites::COLOR } else { wgpu::ColorWrites::ALL },
+                })],
+                compilation_options: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+}
+
 impl TerrainPipeline {
+    /// Whether what draws ground of this kind is there.
+    pub(crate) fn made(&self, kind: GroundKind) -> bool {
+        std::sync::LazyLock::get(&*self.scene[kind.index()]).is_some()
+    }
+
+    /// What draws ground of this kind, to make it (`LazyLock::force`).
+    pub(crate) fn later(&self, kind: GroundKind) -> std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>> {
+        self.scene[kind.index()].clone()
+    }
+
+    /// The pipeline that draws ground of this kind, or while that is not there one with less.
+    pub(crate) fn of(&self, kind: GroundKind) -> &wgpu::RenderPipeline {
+        let plain = GroundKind { plated: false, ..kind };
+        let there = |kind: GroundKind| std::sync::LazyLock::get(&*self.scene[kind.index()]);
+        there(kind).or_else(|| there(plain)).unwrap_or_else(|| std::sync::LazyLock::force(&self.scene[GroundKind { shores: false, ..plain }.index()]))
+    }
+
     /// The layout of the terrain's own bind group (group 1 of its pipelines and the water's).
     pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         use wgpu::{BindingType as B, ShaderStages as S, TextureSampleType as T};
@@ -623,18 +798,23 @@ impl TerrainPipeline {
                     ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
-                // The terrain's ambient occlusion (sky visibility per heightmap vertex).
-                tex(11, T::Float { filterable: true }),
+                // The terrain's ambient occlusion (sky visibility per heightmap vertex) and the
+                // shores (`water::shores`), in two layers.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: S::VERTEX | S::FRAGMENT,
+                    ty: B::Texture { sample_type: T::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                    count: None,
+                },
                 // Map overlays (metal, movement, sight): a colour per heightmap cell.
                 tex(12, T::Float { filterable: true }),
             ],
         })
     }
 
-    /// The terrain's pipelines, its bind group's layout `layout` (see [`TerrainPipeline::bind_group_layout`]).
-    pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, layout: wgpu::BindGroupLayout, detail: &crate::terrain_detail::TerrainDetail, hdr_format: wgpu::TextureFormat, samples: u32) -> Self {
-        let shader = crate::util::shader(device, "terrain", &shader_source_for(false));
-        let skirt_shader = crate::util::shader(device, "terrain skirt", &shader_source_for(true));
+    /// The terrain's pipelines, its bind group's layout `layout` (see [`TerrainPipeline::bind_group_layout`]);
+    /// with `shores`, those that draw the shores too, else they wait for [`crate::Renderer::make_ground`].
+    pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, layout: wgpu::BindGroupLayout, detail: &crate::terrain_detail::TerrainDetail, hdr_format: wgpu::TextureFormat, samples: u32, shores: bool) -> Self {
         // (The detail materials in a group of their own: the water's pipeline shares the
         // terrain's group, and already binds all the textures a stage may have.)
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -642,49 +822,14 @@ impl TerrainPipeline {
             bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(&detail.layout)],
             immediate_size: 0,
         });
-        let chunk_instances = wgpu::VertexBufferLayout {
-            array_stride: 8,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![0 => Uint32x2],
-        };
-        // The scene pass's pipelines, or with `mirrored` those of the reflection pass (`shader`:
-        // the map's or the skirt's). The skirt's is blended by its alpha: 1 but where a battle's
-        // shelf dissolves into the clouds (see `shelf` in terrain_common.wgsl).
-        let make = |label: &str, shader: &wgpu::ShaderModule, vs: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], mirrored: bool| {
-            let blended = vs == "vs_skirt" && !mirrored;
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pl),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some(vs),
-                    buffers,
-                    compilation_options: Default::default(),
-                },
-                primitive: if mirrored { crate::reflection::primitive() } else { wgpu::PrimitiveState { cull_mode: None, ..Default::default() } },
-                depth_stencil: Some(crate::util::depth_state(true)),
-                multisample: wgpu::MultisampleState { count: if mirrored { 1 } else { samples }, ..Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some(if mirrored { "fs_reflection" } else { "fs_main" }),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: hdr_format,
-                        blend: blended.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: if blended { wgpu::ColorWrites::COLOR } else { wgpu::ColorWrites::ALL },
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let chunks = [Some(chunk_instances)];
-        let skirt_vertices = [Some(crate::sky::SKIRT_VERTEX_LAYOUT)];
+        let ground = GroundPipelines { device: device.clone(), layout: pl, hdr_format, samples };
+        let [map, beyond] = [false, true].map(|beyond| GroundKind { beyond, shores: false, plated: false });
+        let (shader, skirt_shader) = (ground.shader(map), ground.shader(beyond));
         let prepass = crate::util::ray_traced().then(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("terrain depth prepass"),
-                layout: Some(&pl),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &chunks, compilation_options: Default::default() },
+                layout: Some(&ground.layout),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[Some(CHUNK_INSTANCES)], compilation_options: Default::default() },
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
                 depth_stencil: Some(crate::util::depth_state(true)),
                 multisample: wgpu::MultisampleState::default(),
@@ -693,23 +838,18 @@ impl TerrainPipeline {
                 cache: None,
             })
         });
+        let scene = GroundKind::ALL.map(|kind| {
+            let ground = ground.clone();
+            // (The plain kinds' shaders are the reflection's as well.)
+            let shared = [(map, &shader), (beyond, &skirt_shader)].into_iter().find(|&(k, _)| k == kind).map(|(_, module)| module.clone());
+            std::sync::Arc::new(crate::util::Later::new(Box::new(move || ground.make(&kind.name(), &shared.unwrap_or_else(|| ground.shader(kind)), kind.beyond, false))))
+        });
         // (Side by side where their shaders take long to compile: see `util::side_by_side`.)
-        let builds: [&(dyn Fn() -> wgpu::RenderPipeline + Sync); 4] = [
-            &|| make("terrain", &shader, "vs_main", &chunks, false),
-            &|| make("terrain skirt", &skirt_shader, "vs_skirt", &skirt_vertices, false),
-            &|| make("terrain reflection", &shader, "vs_main", &chunks, true),
-            &|| make("terrain skirt reflection", &skirt_shader, "vs_skirt", &skirt_vertices, true),
-        ];
-        let [pipeline, skirt, reflection, skirt_reflection] = crate::util::side_by_side(builds);
-        TerrainPipeline {
-            layout,
-            pipeline,
-            skirt,
-            reflection,
-            skirt_reflection,
-            prepass,
-            detail: detail.bind_group.clone(),
-        }
+        let now: Vec<_> = scene.iter().zip(GroundKind::ALL).filter(|(_, kind)| !kind.plated && (shores || !kind.shores)).map(|(later, _)| &**later).collect();
+        let [reflection, skirt_reflection] = crate::util::with_laters(&now, || {
+            crate::util::side_by_side([&|| ground.make("terrain reflection", &shader, false, true), &|| ground.make("terrain skirt reflection", &skirt_shader, true, true)])
+        });
+        TerrainPipeline { layout, scene, reflection, skirt_reflection, prepass, detail: detail.bind_group.clone() }
     }
 }
 
@@ -858,8 +998,6 @@ impl TerrainGpu {
         }
         // The last level is the mean colour of the whole map.
         let average_color = cur.first().copied().unwrap_or([0.0; 3]);
-        let (land_key, land_balance) = land_key(map, &shown, &levels[5]);
-
         // The heights the ground is drawn at (see terrain_surface.rs; a metal or urban world's
         // squarer ones are set by `set_built`).
         let sea = map.sea_level as f32;
@@ -884,23 +1022,25 @@ impl TerrainGpu {
         for (level, (w, h, data)) in height_mips.iter().enumerate() {
             crate::util::write_texture_level(queue, &heightmap, level as u32, *w, *h, &halves(data), 4);
         }
-        // Ambient occlusion of the relief, baked once (see occlusion.rs), and next to it each
-        // vertex's distance from the waterline (`water::shore_distances`; a texture of its own
-        // would be one more than the water's shaders may bind).
+        // Ambient occlusion of the relief, baked once (see occlusion.rs), and next to it where the
+        // shore is from each vertex and how it lies (`water::shores`); what it is made of in a second
+        // layer. (A texture of their own would be one more than the water's shaders may bind.)
         let started = std::time::Instant::now();
         let visibility = crate::occlusion::terrain_visibility(map.width, map.height, &map.heights);
-        let shore = crate::water::shore_distances(map.width, map.height, &display, sea, [0, 0, map.width, map.height]);
-        log::info!("terrain occlusion and shore distances baked in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
-        let occlusion_texels: Vec<u8> = visibility.iter().zip(&shore).flat_map(|(&v, &d)| [v, d]).collect();
+        let ground = crate::water::ShoreGround { width: map.width, height: map.height, heights: &display, sea };
+        let shore = crate::water::shores(&ground, Some(&avg_store[0].2), [0, 0, map.width, map.height]);
+        log::info!("terrain occlusion and shores baked in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+        let mut occlusion_texels: Vec<u8> = visibility.iter().zip(&shore.lie).flat_map(|(&v, s)| [v, s[0], s[1], s[2]]).collect();
+        occlusion_texels.extend(shore.strand.as_flattened());
         let occlusion = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
                 label: Some("terrain occlusion"),
-                size: wgpu::Extent3d { width: map.width, height: map.height, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: map.width, height: map.height, depth_or_array_layers: 2 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rg8Unorm,
+                format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             },
@@ -909,6 +1049,7 @@ impl TerrainGpu {
         );
 
         let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: map.sea_level as f32, display };
+        let (land_key, land_balance) = land_key(&field, &shown, &levels[5]);
         set_drawn(&field);
         // The ground beyond the map mirrors the map's next to it, seas and all; further out its
         // seas are those round the map's edges.
@@ -963,12 +1104,12 @@ impl TerrainGpu {
             atlas_cols,
             chunk_cells: CHUNK_CELLS,
             detail: 0.6,
-            _pad: 0,
+            plated: 0.0,
         };
         let params_buf = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain params"),
             contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("terrain linear clamp"),
@@ -1018,6 +1159,7 @@ impl TerrainGpu {
             mapped_at_creation: false,
         });
         let chunk_tops = chunk_tops(&field, chunks);
+        let by_shore = vec![false; (chunks.x * chunks.y) as usize];
         let edit = TerrainEdit {
             heightmap,
             height_mips,
@@ -1030,7 +1172,9 @@ impl TerrainGpu {
             palette: palette.clone(),
             shown: shown.clone(),
             strands: None,
-            strands_cleaned: false,
+            plates: None,
+            look: TileLook::Painted,
+            params: params_buf,
             occlusion,
             visibility,
             tile_map,
@@ -1059,9 +1203,12 @@ impl TerrainGpu {
             bind_group,
             instance_buffer,
             visible_chunks: 0,
+            plain_chunks: 0,
             reflected_chunks: 0,
             chunks,
             chunk_tops,
+            by_shore,
+            painted: None,
             overlay,
             cells: (map.width, map.height),
             edit,
@@ -1103,13 +1250,44 @@ impl TerrainGpu {
         list
     }
 
-    /// Selects chunks overlapping the visible ground rectangle.
-    pub fn cull(&mut self, queue: &wgpu::Queue, min: Vec2, max: Vec2) {
-        let list = self.chunks_in(min, max, |_| true);
+    /// Selects chunks overlapping the visible ground rectangle; with `shores` drawn, those that have
+    /// one near apart from the others.
+    pub fn cull(&mut self, queue: &wgpu::Queue, min: Vec2, max: Vec2, shores: bool) {
+        let mut list = self.chunks_in(min, max, |i| !(shores && self.by_shore[i]));
+        self.plain_chunks = list.len() as u32;
+        if shores {
+            list.extend(self.chunks_in(min, max, |i| self.by_shore[i]));
+        }
         if !list.is_empty() {
             queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&list));
         }
         self.visible_chunks = list.len() as u32;
+    }
+
+    /// Which chunks (row-major) have a shore near.
+    pub(crate) fn chunks_by_shores(&self) -> &[bool] {
+        &self.by_shore
+    }
+
+    /// Tells the chunks with a shore near by the colours of the map's painted land and sea
+    /// (`PaintedSea::shore_uniforms`, `None` where they are not known), once the map is loaded.
+    pub(crate) fn tell_shores(&mut self, painted: Option<[Vec3; 2]>) {
+        self.painted = painted;
+        self.mark_shores([0, 0, self.field.width, self.field.height]);
+    }
+
+    /// Tells the chunks near the vertices of `rect` (`[x0, z0, x1, z1)`), whose heights or painting
+    /// changed.
+    fn mark_shores(&mut self, rect: [u32; 4]) {
+        let r = self.round(rect, BY_SHORE_CELLS + CHUNK_CELLS / 2);
+        let near = [r[0] / CHUNK_CELLS, r[1] / CHUNK_CELLS, r[2].div_ceil(CHUNK_CELLS).min(self.chunks.x), r[3].div_ceil(CHUNK_CELLS).min(self.chunks.y)];
+        let (tw, th, tiles) = &self.edit.avg_levels[0];
+        let painted = self.painted.map(|[land, sea]| PaintedTiles { land, sea, width: *tw, height: *th, tiles });
+        let told = chunks_by_shores(&self.field, painted.as_ref(), near);
+        for (row, z) in told.chunks((near[2] - near[0]).max(1) as usize).zip(near[1]..) {
+            let at = (z * self.chunks.x + near[0]) as usize;
+            self.by_shore[at..at + row.len()].copy_from_slice(row);
+        }
     }
 
     /// Selects the chunks the reflection pass mirrors: those overlapping the ground rectangle
@@ -1133,15 +1311,21 @@ impl TerrainGpu {
         &self.bind_group
     }
 
-    pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a TerrainPipeline) {
+    /// Draws the map's ground, its chunks as [`TerrainGpu::cull`] has them; `plated` as a metal world's.
+    pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a TerrainPipeline, plated: bool) {
         if self.visible_chunks == 0 {
             return;
         }
-        pass.set_pipeline(&pipeline.pipeline);
         pass.set_bind_group(1, &self.bind_group, &[]);
         pass.set_bind_group(2, &pipeline.detail, &[]);
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        pass.draw(0..CHUNK_VERTICES, 0..self.visible_chunks);
+        for (shores, chunks) in [(false, 0..self.plain_chunks), (true, self.plain_chunks..self.visible_chunks)] {
+            if chunks.is_empty() {
+                continue;
+            }
+            pass.set_pipeline(pipeline.of(GroundKind { beyond: false, shores, plated }));
+            pass.set_vertex_buffer(0, self.instance_buffer.slice(chunks.start as u64 * 8..));
+            pass.draw(0..CHUNK_VERTICES, 0..chunks.end - chunks.start);
+        }
     }
 
     /// Draws the visible chunks' depth for ray tracing (raytrace.rs).
@@ -1182,7 +1366,7 @@ impl TerrainGpu {
 
     /// Copies the heights of cells `x0..x1` × `z0..z1` from `heights` (the whole map's,
     /// row-major) into the height field, the heightmap texture and its mips, the terrain's
-    /// ambient occlusion, the distances from the waterline and the chunk bounds.
+    /// ambient occlusion, the shores and the chunk bounds.
     pub fn update_heights(&mut self, queue: &wgpu::Queue, heights: &[u8], x0: u32, z0: u32, x1: u32, z1: u32) {
         let (w, h) = (self.field.width, self.field.height);
         let (x0, z0, x1, z1) = (x0.min(w), z0.min(h), x1.min(w), z1.min(h));
@@ -1215,22 +1399,28 @@ impl TerrainGpu {
         for (level, rect) in update_height_mips(&mut e.height_mips, &self.field.display, w, changed, sea).into_iter().enumerate() {
             write_float_region(queue, &e.heightmap, level as u32, e.height_mips[level].0, &e.height_mips[level].2, 2, rect);
         }
-        // (The occlusion of the relief, from TA's heights, reaches further than the change; the
-        // waterline's distances, from the drawn ones, 3 cells further than they change.)
+        // (The occlusion of the relief, from TA's heights, reaches further than the change, and the
+        // shores, from the drawn ones, further still.)
         let (rect, occlusion) = occlusion_around(w, h, &self.field.heights, changed);
         for z in rect[1]..rect[3] {
             let (row, at) = (((z - rect[1]) * (rect[2] - rect[0])) as usize, (z * w + rect[0]) as usize);
             let n = (rect[2] - rect[0]) as usize;
             e.visibility[at..at + n].copy_from_slice(&occlusion[row..row + n]);
         }
-        let shore = crate::water::shore_distances(w, h, &self.field.display, sea, rect);
-        let texels: Vec<u8> = occlusion.iter().zip(&shore).flat_map(|(&v, &d)| [v, d]).collect();
-        write_packed(queue, &e.occlusion, 0, rect, &texels, 2);
+        let shores = self.round(changed, crate::water::SHORE_SPREAD);
+        self.push_shores(queue, [rect[0].min(shores[0]), rect[1].min(shores[1]), rect[2].max(shores[2]), rect[3].max(shores[3])], true);
         set_drawn(&self.field);
         self.measure_surroundings(queue);
-        // Chunk bounds (a chunk's vertices include its far edges).
-        let (cx0, cz0) = (ix0.saturating_sub(1) / CHUNK_CELLS, iz0.saturating_sub(1) / CHUNK_CELLS);
-        let (cx1, cz1) = ((ix1 / CHUNK_CELLS + 1).min(self.chunks.x), (iz1 / CHUNK_CELLS + 1).min(self.chunks.y));
+        self.bound_chunks(changed);
+    }
+
+    /// What is known of the chunks round the vertices of `rect` (`[x0, z0, x1, z1)`), whose drawn
+    /// heights changed: their highest vertices and whether they have a shore near.
+    fn bound_chunks(&mut self, rect: [u32; 4]) {
+        let [x0, z0, x1, z1] = rect;
+        // (A chunk's vertices include its far edges.)
+        let (cx0, cz0) = (x0.saturating_sub(1) / CHUNK_CELLS, z0.saturating_sub(1) / CHUNK_CELLS);
+        let (cx1, cz1) = ((x1 / CHUNK_CELLS + 1).min(self.chunks.x), (z1 / CHUNK_CELLS + 1).min(self.chunks.y));
         for cz in cz0..cz1 {
             for cx in cx0..cx1 {
                 let mut top = 0.0f32;
@@ -1242,6 +1432,7 @@ impl TerrainGpu {
                 self.chunk_tops[(cz * self.chunks.x + cx) as usize] = top as u8;
             }
         }
+        self.mark_shores(rect);
     }
 
     /// Draws the ground as a metal or urban world's (`built`: walls and terraces built square,
@@ -1296,11 +1487,10 @@ impl TerrainGpu {
         for (level, (lw, lh, data)) in e.height_mips.iter().enumerate() {
             crate::util::write_texture_level(queue, &e.heightmap, level as u32, *lw, *lh, &halves(data), 4);
         }
-        let shore = crate::water::shore_distances(w, h, &self.field.display, sea, [0, 0, w, h]);
         e.visibility = crate::occlusion::terrain_visibility(w, h, &self.field.heights);
-        let texels: Vec<u8> = e.visibility.iter().zip(&shore).flat_map(|(&v, &d)| [v, d]).collect();
-        write_packed(queue, &e.occlusion, 0, [0, 0, w, h], &texels, 2);
+        self.push_shores(queue, [0, 0, w, h], true);
         self.chunk_tops = chunk_tops(&self.field, self.chunks);
+        self.mark_shores([0, 0, w, h]);
         set_drawn(&self.field);
         self.measure_surroundings(queue);
     }
@@ -1359,11 +1549,35 @@ impl TerrainGpu {
         Some(PadChange { area, top })
     }
 
+    /// The vertices up to `cells` round those of `rect` (`[x0, z0, x1, z1)`), on the map.
+    fn round(&self, rect: [u32; 4], cells: u32) -> [u32; 4] {
+        [rect[0].saturating_sub(cells), rect[1].saturating_sub(cells), (rect[2] + cells).min(self.field.width), (rect[3] + cells).min(self.field.height)]
+    }
+
+    /// The shores of the vertices of `rect` (`[x0, z0, x1, z1)`), measured again from the drawn heights
+    /// and pushed, with the occlusion that shares their texture; and, `strands`, what they are made of
+    /// (from the map's painting; a building's levelled ground leaves that as it is).
+    fn push_shores(&self, queue: &wgpu::Queue, rect: [u32; 4], strands: bool) {
+        let (w, e) = (self.field.width, &self.edit);
+        let ground = crate::water::ShoreGround { width: w, height: self.field.height, heights: &self.field.display, sea: self.field.sea_level };
+        let shore = crate::water::shores(&ground, strands.then_some(&e.avg_levels[0].2), rect);
+        let across = (rect[2] - rect[0]) as usize;
+        let mut texels = Vec::with_capacity(shore.lie.len() * 4);
+        for (k, s) in shore.lie.iter().enumerate() {
+            let (x, z) = (rect[0] as usize + k % across, rect[1] as usize + k / across);
+            texels.extend_from_slice(&[e.visibility[z * w as usize + x], s[0], s[1], s[2]]);
+        }
+        write_packed(queue, &e.occlusion, 0, rect, &texels, 4);
+        if strands {
+            write_packed_layer(queue, &e.occlusion, 0, 1, rect, shore.strand.as_flattened(), 4);
+        }
+    }
+
     /// Pushes the drawn heights of the vertices of `rect` (`[x0, z0, x1, z1)`, changed in the
-    /// height field) to the heightmap and its levels, the waterline's distances (2 cells round
-    /// a vertex reach it), the chunk bounds and what stands on the ground.
+    /// height field) to the heightmap and its levels, the shores round them, the chunk bounds and
+    /// what stands on the ground.
     fn push_drawn(&mut self, queue: &wgpu::Queue, rect: [u32; 4]) {
-        let (w, h) = (self.field.width, self.field.height);
+        let w = self.field.width;
         let [x0, z0, x1, z1] = rect;
         if x0 >= x1 || z0 >= z1 {
             return;
@@ -1373,39 +1587,67 @@ impl TerrainGpu {
         for (level, r) in update_height_mips(&mut e.height_mips, &self.field.display, w, rect, sea).into_iter().enumerate() {
             write_float_region(queue, &e.heightmap, level as u32, e.height_mips[level].0, &e.height_mips[level].2, 2, r);
         }
-        let shore_rect = [x0.saturating_sub(3), z0.saturating_sub(3), (x1 + 3).min(w), (z1 + 3).min(h)];
-        let shore = crate::water::shore_distances(w, h, &self.field.display, sea, shore_rect);
-        let sw = (shore_rect[2] - shore_rect[0]) as usize;
-        let mut texels = Vec::with_capacity(shore.len() * 2);
-        for (k, &d) in shore.iter().enumerate() {
-            let (x, z) = (shore_rect[0] as usize + k % sw, shore_rect[1] as usize + k / sw);
-            texels.extend_from_slice(&[e.visibility[z * w as usize + x], d]);
-        }
-        write_packed(queue, &e.occlusion, 0, shore_rect, &texels, 2);
-        // Chunk bounds (a chunk's vertices include its far edges).
-        let (cx0, cz0) = (x0.saturating_sub(1) / CHUNK_CELLS, z0.saturating_sub(1) / CHUNK_CELLS);
-        let (cx1, cz1) = ((x1 / CHUNK_CELLS + 1).min(self.chunks.x), (z1 / CHUNK_CELLS + 1).min(self.chunks.y));
-        for cz in cz0..cz1 {
-            for cx in cx0..cx1 {
-                let mut top = 0.0f32;
-                for z in cz * CHUNK_CELLS..=(cz + 1) * CHUNK_CELLS {
-                    for x in cx * CHUNK_CELLS..=(cx + 1) * CHUNK_CELLS {
-                        top = top.max(self.field.vertex(x as i32, z as i32));
-                    }
-                }
-                self.chunk_tops[(cz * self.chunks.x + cx) as usize] = top as u8;
-            }
-        }
+        self.push_shores(queue, self.round(rect, crate::water::SHORE_SPREAD), false);
+        self.bound_chunks(rect);
         update_drawn(&self.field, rect);
     }
 
-    /// Shows the map's tiles with TA's hair-like strands painted over (see terrain_strands.rs),
-    /// or as painted. Found the first time they are asked for.
-    pub fn set_strands(&mut self, queue: &wgpu::Queue, cleaned: bool) {
-        let e = &mut self.edit;
-        if e.strands_cleaned == cleaned || (!cleaned && e.strands.is_none()) {
-            return;
+    /// Shows the map's tiles as `look` has them, each look made the first time it is asked for. Whether
+    /// the ground's colours changed with it (its average, its land's, see [`TerrainGpu::average_color`]).
+    pub(crate) fn show_tiles(&mut self, queue: &wgpu::Queue, look: TileLook) -> bool {
+        let was = std::mem::replace(&mut self.edit.look, look);
+        if was == look {
+            return false;
         }
+        if was == TileLook::Combed {
+            self.show_combed(queue, false);
+        }
+        let plated = look == TileLook::Plated;
+        let turned = plated != (was == TileLook::Plated);
+        if turned {
+            self.show_plated(queue, plated);
+        }
+        if look == TileLook::Combed {
+            self.show_combed(queue, true);
+        }
+        turned
+    }
+
+    /// The tiles as plating (see terrain_plating.rs), or as painted again.
+    fn show_plated(&mut self, queue: &wgpu::Queue, plated: bool) {
+        use rayon::prelude::*;
+        let started = std::time::Instant::now();
+        let e = &mut self.edit;
+        let pixels = |tile: &[u8; TILE_SIZE * TILE_SIZE]| -> crate::terrain_strands::TilePixels { std::array::from_fn(|i| e.palette.rgb(tile[i])) };
+        if plated && e.plates.is_none() {
+            let tiles: Vec<crate::terrain_strands::TilePixels> = e.tiles.par_iter().map(pixels).collect();
+            let (across, down) = (e.avg_levels[0].0 as usize, e.avg_levels[0].1 as usize);
+            let land: Vec<bool> = (0..across * down).map(|p| self.field.tile_on_land(p % across, p / across)).collect();
+            let sea = self.painted.map(|[_, sea]| crate::terrain_plating::painted_colour(sea));
+            let painting = crate::terrain_plating::Painting { tiles: &tiles, shown: &e.shown, across, down, land: &land, sea };
+            e.plates = Some(crate::terrain_plating::forge(&painting));
+            log::info!("{} tiles made plating in {:.1} ms", tiles.len(), started.elapsed().as_secs_f64() * 1000.0);
+        }
+        let means = match e.plates.as_deref().filter(|_| plated) {
+            Some(plates) => fill_atlas(queue, &e.atlas, e.atlas_cols, plates.len(), |t| plates[t]),
+            None => fill_atlas(queue, &e.atlas, e.atlas_cols, e.tiles.len(), |t| pixels(&e.tiles[t]).map(|[r, g, b]| [r, g, b, 255])),
+        };
+        queue.write_buffer(&e.params, std::mem::offset_of!(TerrainParams, plated) as u64, bytemuck::bytes_of(&f32::from(plated)));
+        // Everything made of the tiles' mean colours, again.
+        e.tile_means = means;
+        let (tw, th) = (e.avg_levels[0].0, e.avg_levels[0].1);
+        for (c, &t) in e.avg_levels[0].2.iter_mut().zip(&e.shown) {
+            *c = e.tile_means.get(t as usize).copied().unwrap_or([0.0; 3]);
+        }
+        self.push_means(queue, [0, 0, tw, th]);
+        self.average_color = self.edit.avg_levels.last().and_then(|l| l.2.first()).copied().unwrap_or([0.0; 3]);
+        (self.land_key, self.land_balance) = land_key(&self.field, &self.edit.shown, &self.edit.tile_means);
+        log::debug!("tiles shown {} in {:.1} ms", if plated { "as plating" } else { "as painted" }, started.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    /// The tiles with TA's hair-like strands painted over (see terrain_strands.rs), or as painted.
+    fn show_combed(&mut self, queue: &wgpu::Queue, combed: bool) {
+        let e = &mut self.edit;
         let pixels = |tile: &[u8; TILE_SIZE * TILE_SIZE]| -> crate::terrain_strands::TilePixels { std::array::from_fn(|i| e.palette.rgb(tile[i])) };
         if e.strands.is_none() {
             let started = std::time::Instant::now();
@@ -1416,10 +1658,9 @@ impl TerrainGpu {
             e.strands = Some(found);
         }
         for (t, clean) in e.strands.as_deref().unwrap_or_default() {
-            let shown = if cleaned { **clean } else { pixels(&e.tiles[*t as usize]) };
+            let shown = if combed { **clean } else { pixels(&e.tiles[*t as usize]) };
             upload_tile(queue, &e.atlas, e.atlas_cols, *t, &shown);
         }
-        e.strands_cleaned = cleaned;
     }
 
     /// Copies the tile indices of 32 px tiles `x0..x1` × `z0..z1` from `tile_map` (the whole
@@ -1456,10 +1697,18 @@ impl TerrainGpu {
                 let i = (z * tw + x) as usize;
                 let t = if (tile_map[i] as usize) < count { tile_map[i] } else { 0 };
                 indices.extend_from_slice(&t.to_le_bytes());
+                e.shown[i] = t;
                 e.avg_levels[0].2[i] = e.tile_means[t as usize];
             }
         }
         write_packed(queue, &e.tile_map, 0, [x0, z0, x1, z1], &indices, 2);
+        self.push_means(queue, [x0, z0, x1, z1]);
+    }
+
+    /// Pushes the mean colours of the tiles at tile positions `[x0, z0, x1, z1)`, changed in the first
+    /// level of the tile averages: their coarser levels, the shores and what lies round the map with them.
+    fn push_means(&mut self, queue: &wgpu::Queue, [x0, z0, x1, z1]: [u32; 4]) {
+        let e = &mut self.edit;
         // The changed texels of a level as sRGB, row by row.
         let pack = |level: &[[f32; 3]], width: u32, [x0, y0, x1, y1]: [u32; 4]| -> Vec<u8> {
             let mut out = Vec::with_capacity(((x1 - x0) * (y1 - y0) * 4) as usize);
@@ -1473,6 +1722,13 @@ impl TerrainGpu {
         for (level, rect) in update_color_mips(&mut e.avg_levels, [x0, z0, x1, z1]).into_iter().enumerate() {
             let (width, texels) = (e.avg_levels[level].0, &e.avg_levels[level].2);
             write_packed(queue, &e.tile_avg, level as u32, rect, &pack(texels, width, rect), 4);
+        }
+        // (The shores whose land is painted there: a tile shows on ground up to eight cells further
+        // down the map, by its height.)
+        if self.field.sea_level > 0.0 {
+            let shown = self.round([x0 * 2, z0 * 2, x1 * 2, z1 * 2 + 8], 0);
+            self.push_shores(queue, self.round(shown, crate::water::SHORE_SPREAD), true);
+            self.mark_shores(shown);
         }
         self.measure_surroundings(queue);
     }
@@ -1604,12 +1860,17 @@ fn drawn_around(width: u32, height: u32, heights: &[u8], sea: f32, built: bool, 
 
 /// Uploads `packed`, the texels of `rect` (x0, y0, x1, y1) row by row, `bytes` per texel.
 fn write_packed(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, rect: [u32; 4], packed: &[u8], bytes: u32) {
+    write_packed_layer(queue, texture, level, 0, rect, packed, bytes);
+}
+
+/// [`write_packed`] into layer `layer` of a texture that has several.
+fn write_packed_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, layer: u32, rect: [u32; 4], packed: &[u8], bytes: u32) {
     let [x0, y0, x1, y1] = rect;
     if x0 >= x1 || y0 >= y1 {
         return;
     }
     queue.write_texture(
-        wgpu::TexelCopyTextureInfo { texture, mip_level: level, origin: wgpu::Origin3d { x: x0, y: y0, z: 0 }, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo { texture, mip_level: level, origin: wgpu::Origin3d { x: x0, y: y0, z: layer }, aspect: wgpu::TextureAspect::All },
         packed,
         wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some((x1 - x0) * bytes), rows_per_image: Some(y1 - y0) },
         wgpu::Extent3d { width: x1 - x0, height: y1 - y0, depth_or_array_layers: 1 },
@@ -1735,6 +1996,81 @@ fn shown_tiles_with(tile_map: &[u16], tw: usize, th: usize, means: &[[f32; 3]], 
     out
 }
 
+/// How far (heightmap cells) from a shore a chunk may lie and still have one near: as far as anything
+/// is drawn by one, 128 units (`shore_at` in terrain_common.wgsl), and no less.
+const BY_SHORE_CELLS: u32 = 9;
+
+/// The map's painting a colour a tile (linear RGB, row-major), and the colours of its painted land and
+/// sea (`PaintedSea::shore_uniforms`: the square roots of linear ones).
+struct PaintedTiles<'a> {
+    land: Vec3,
+    sea: Vec3,
+    width: u32,
+    height: u32,
+    tiles: &'a [[f32; 3]],
+}
+
+impl PaintedTiles<'_> {
+    /// Whether any of the tiles `x0..=x1` × `z0..=z1` has some sea painted on it, by how far its hue
+    /// goes from the land's towards the sea's, as light or as dark as either may be (`sea_hued` in
+    /// terrain.wgsl; there a pool begins at some three times as far).
+    fn sea_in(&self, x0: i32, z0: i32, x1: i32, z1: i32) -> bool {
+        let hue = |c: Vec3| (c + 1e-4).normalize();
+        let (land, sea) = (hue(self.land), hue(self.sea));
+        let axis = sea - land;
+        let (w, h) = (self.width as i32, self.height as i32);
+        (z0.max(0)..=z1.min(h - 1)).any(|z| {
+            (x0.max(0)..=x1.min(w - 1)).any(|x| {
+                let own = Vec3::from(self.tiles[(z * w + x) as usize].map(f32::sqrt));
+                (hue(own) - land).dot(axis) > 0.01 * axis.length_squared()
+            })
+        })
+    }
+}
+
+/// Which of the chunks `[x0, z0, x1, z1)` (row-major) have a shore near, and are drawn by the shader
+/// that has the shores in it where those are drawn: both land and water within [`BY_SHORE_CELLS`] of them;
+/// or land hardly higher than the sea with some of it painted on (`painted`; a marsh's pools, which that
+/// shader draws too: see `pooled` in terrain.wgsl).
+fn chunks_by_shores(field: &HeightField, painted: Option<&PaintedTiles<'_>>, chunks: [u32; 4]) -> Vec<bool> {
+    use rayon::prelude::*;
+    let [x0, z0, x1, z1] = chunks;
+    let sea = field.sea_level;
+    let (w, h) = (field.width as usize, field.height as usize);
+    if sea <= 0.0 || w == 0 || h == 0 {
+        return vec![false; ((x1 - x0) * (z1 - z0)) as usize];
+    }
+    // (The lowest and the highest vertex up to `reach` cells round a chunk, its far edges its own.)
+    let bounds = |cx: u32, cz: u32, reach: u32| {
+        let span = |c: u32, most: usize| ((c * CHUNK_CELLS).saturating_sub(reach) as usize)..(((c + 1) * CHUNK_CELLS + reach + 1) as usize).min(most);
+        let (mut low, mut high) = (f32::MAX, f32::MIN);
+        for z in span(cz, h) {
+            for &v in &field.display[z * w..][span(cx, w)] {
+                low = low.min(v);
+                high = high.max(v);
+            }
+        }
+        (low, high)
+    };
+    let near = |cx: u32, cz: u32| {
+        let (low, high) = bounds(cx, cz, BY_SHORE_CELLS);
+        if low < sea && high >= sea {
+            return true;
+        }
+        painted.is_some_and(|p| {
+            low >= sea && bounds(cx, cz, 0).0 < sea + 5.0 && {
+                // (Its painting lies half its height up the map, see `VsOut::art_px`; and a tile more
+                // round it, the colours between two tiles being a mix of theirs.)
+                let tiles = (CHUNK_CELLS / 2) as i32;
+                let top = ((cz * CHUNK_CELLS * 16) as f32 - (sea + 5.0) * 0.5) / 32.0;
+                let foot = (((cz + 1) * CHUNK_CELLS * 16) as f32 - sea * 0.5) / 32.0;
+                p.sea_in(cx as i32 * tiles - 1, top.floor() as i32 - 1, (cx as i32 + 1) * tiles + 1, foot.ceil() as i32 + 1)
+            }
+        })
+    };
+    (z0..z1).into_par_iter().flat_map_iter(|cz| (x0..x1).map(move |cx| (cx, cz))).map(|(cx, cz)| near(cx, cz)).collect()
+}
+
 /// Highest vertex of every chunk, row-major (a chunk's vertices include its far edges, which
 /// it shares with its neighbours).
 fn chunk_tops(field: &HeightField, chunks: UVec2) -> Vec<u8> {
@@ -1751,6 +2087,85 @@ fn chunk_tops(field: &HeightField, chunks: UVec2) -> Vec<u8> {
         }
     }
     tops
+}
+
+#[cfg(test)]
+mod shore_chunk_tests {
+    use super::*;
+
+    /// A map of `chunks` each way whose heights are `height`'s, its sea at 20.
+    fn field(chunks: u32, height: impl Fn(u32, u32) -> f32) -> HeightField {
+        let side = chunks * CHUNK_CELLS;
+        let drawn: Vec<f32> = (0..side * side).map(|i| height(i % side, i / side)).collect();
+        HeightField { width: side, height: side, heights: drawn.iter().map(|&h| h as u8).collect(), display: drawn, sea_level: 20.0 }
+    }
+
+    /// The chunks as rows of a map: `#` those with a shore near.
+    fn map(field: &HeightField, painted: Option<&PaintedTiles<'_>>) -> Vec<String> {
+        let n = field.width / CHUNK_CELLS;
+        let told = chunks_by_shores(field, painted, [0, 0, n, n]);
+        told.chunks(n as usize).map(|row| row.iter().map(|&b| if b { '#' } else { '.' }).collect()).collect()
+    }
+
+    /// A pond of a few cells in the middle of a dry map marks its own chunk, and only it: the others
+    /// lie further off than anything is drawn by its shore. One near a chunk's corner marks all four.
+    #[test]
+    fn a_shore_marks_the_chunks_it_reaches() {
+        let pond = |x0: u32, z0: u32| field(5, move |x, z| if (x0..x0 + 4).contains(&x) && (z0..z0 + 4).contains(&z) { 10.0 } else { 60.0 });
+        assert_eq!(map(&pond(78, 78), None), [".....", ".....", "..#..", ".....", "....."]);
+        assert_eq!(map(&pond(62, 62), None), [".....", ".##..", ".##..", ".....", "....."]);
+        // Nearer to a chunk's edge than the shore reaches.
+        assert_eq!(map(&pond(64 + BY_SHORE_CELLS - 1, 78), None), [".....", ".....", ".##..", ".....", "....."]);
+        // An isle out at sea the same; dry land and open sea have none at all.
+        assert_eq!(map(&field(5, |x, z| if (78..82).contains(&x) && (78..82).contains(&z) { 60.0 } else { 0.0 }), None), [".....", ".....", "..#..", ".....", "....."]);
+        for h in [0.0, 60.0] {
+            assert_eq!(map(&field(3, |_, _| h), None), ["...", "...", "..."]);
+        }
+        // A map without a sea has no shores, however low it lies.
+        let mut dry = field(3, |x, _| x as f32);
+        dry.sea_level = 0.0;
+        assert_eq!(map(&dry, None), ["...", "...", "..."]);
+    }
+
+    /// Everything a shore reaches lies in a chunk with one near: no vertex of another is nearer to a
+    /// waterline than what the shaders draw by it, 128 units.
+    #[test]
+    fn no_other_chunk_comes_near_a_shore() {
+        let wavy = field(6, |x, z| 20.0 + 14.0 * (x as f32 / 31.0).sin() + 11.0 * (z as f32 / 47.0).cos() + 8.0 * ((x + z) as f32 / 90.0).sin());
+        let told = map(&wavy, None);
+        assert!(told.concat().contains('.') && told.concat().contains('#'), "{told:?}");
+        let side = wavy.width as i32;
+        let wet = |x: i32, z: i32| wavy.display[(z * side + x) as usize] < 20.0;
+        for (cz, row) in told.iter().enumerate() {
+            for (cx, _) in row.chars().enumerate().filter(|&(_, c)| c == '.') {
+                let (x0, z0) = (cx as i32 * 32, cz as i32 * 32);
+                let own = wet(x0, z0);
+                for z in (z0 - 8).max(0)..(z0 + 41).min(side) {
+                    for x in (x0 - 8).max(0)..(x0 + 41).min(side) {
+                        assert_eq!(wet(x, z), own, "chunk {cx},{cz} has a shore at {x},{z}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Low land with the sea painted on it, however far from the water, is drawn with the shores: its
+    /// pools are. Not land as low with none, nor pools painted on high ground.
+    #[test]
+    fn painted_pools_on_low_land_are_told() {
+        let (sand, blue) = ([0.5, 0.42, 0.28], [0.05, 0.12, 0.35]);
+        let n = 5 * CHUNK_CELLS / 2;
+        let mut tiles = vec![sand; (n * n) as usize];
+        // (A pool painted over two tiles in the middle of the chunk 2,2.)
+        for x in 39..41 {
+            tiles[(40 * n + x) as usize] = blue;
+        }
+        let root = |c: [f32; 3]| Vec3::from(c.map(f32::sqrt));
+        let painted = PaintedTiles { land: root(sand), sea: root(blue), width: n, height: n, tiles: &tiles };
+        let told = |h: f32| map(&field(5, |_, _| h), Some(&painted));
+        assert_eq!(told(21.0), [".....", ".....", "..#..", ".....", "....."]);
+        assert_eq!(told(26.0), [".....", ".....", ".....", ".....", "....."]);
+    }
 }
 
 #[cfg(test)]

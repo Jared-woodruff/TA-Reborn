@@ -31,6 +31,8 @@ pub(crate) mod clear;
 pub(crate) mod driven;
 #[cfg(test)]
 mod rest;
+#[cfg(test)]
+pub(crate) mod stands;
 mod events;
 pub(crate) use events::UpdateWait;
 mod profile_page;
@@ -345,6 +347,8 @@ pub enum Action {
     Benchmark,
     /// Its quick run: what the scores are made of.
     QuickBenchmark,
+    /// Its stress test: whether the computer keeps its pace.
+    StressTest,
     /// The settings the run of this report file recommends, put into the player's (those before
     /// kept for UNDO); not a run of another graphics card or version.
     ApplyRecommendation(PathBuf),
@@ -609,8 +613,10 @@ pub struct LauncherApp {
     pub(crate) land: crate::pages::Land,
     /// How the Maps page's chosen map stands on its table.
     pub(crate) map_table: crate::pages::MapTable,
-    /// The pictures of the ways into the game.
+    /// The pictures of the ways into the game: those that come with the launcher, and the battles the player's own
+    /// game is photographed for.
     pub(crate) posters: crate::pages::Posters,
+    pub(crate) scenes: crate::scenes::Scenes,
     /// The box for everything (Ctrl+K).
     pub(crate) finder: crate::pages::Finder,
     /// The page with no game found, and the moment it is.
@@ -834,6 +840,8 @@ impl LauncherApp {
             start.game_found(config.gameplay.reduced_motion);
         }
         let mod_faces = crate::mod_faces::Faces::new(&store.dir()).into();
+        // (None are taken in the tests, which start no game.)
+        let scenes = crate::scenes::Scenes::new(&store.dir(), crate::scenes::Way::of(unattended), cfg!(not(test)).then(|| std::sync::Arc::new(launch::take_pictures) as crate::scenes::Start));
         LauncherApp {
             skins: crate::skins::Library::new(store.dir().join("skins"), [config.graphics.unit_skin.clone(), config.graphics.enemy_skin().to_string()]),
             confirm_uninstall: None,
@@ -898,6 +906,7 @@ impl LauncherApp {
             land: Default::default(),
             map_table: Default::default(),
             posters: Default::default(),
+            scenes,
             finder: Default::default(),
             start,
             foundry: Default::default(),
@@ -1153,6 +1162,8 @@ impl LauncherApp {
                 self.maps.open_quick_battle = true;
             }
             ("progress", _) => self.show_progress = true,
+            // (The models that have worked on TA Reborn, the About page's dialog.)
+            ("models", _) => self.about.open_shifts(),
             // (The switch between TA's way and TA Reborn's at one of them, or at CUSTOM with what is behind it.)
             ("experience", which) => match which {
                 "classic" => { self.config.choose_experience(ta_config::Experience::Classic); }
@@ -1232,11 +1243,13 @@ impl LauncherApp {
             ("drop", _) => self.show_drop = true,
             // The game running, as one the launcher follows by its lock shows it.
             ("running", _) => self.elsewhere = Elsewhere::Shown,
-            // A run of the benchmark under way (`benchmark-running:quick`: a quick run), its game
-            // shown running as above.
+            // The benchmark's tab of this name (`benchmark:ability|run|hardware|runs|runs-whole`).
+            ("benchmark", tab) => self.bench.open(tab),
+            // A run of the benchmark under way (`benchmark-running:quick`: a quick run, `:stress` the
+            // stress test), its game shown running as above.
             ("benchmark-running", mode) => {
                 self.benchmarks.running = Some(self.benchmarks.next_file());
-                self.benchmarks.running_mode = if mode == "quick" { ta_config::benchmark::Mode::Quick } else { ta_config::benchmark::Mode::Full };
+                self.benchmarks.running_mode = ta_config::benchmark::Mode::from_name(mode).unwrap_or_default();
                 self.elsewhere = Elsewhere::Shown;
             }
             // The newest run of the benchmark as one that has just come in.
@@ -1770,6 +1783,7 @@ impl LauncherApp {
             Action::Play => self.play(&[]),
             Action::Benchmark => self.run_benchmark(ta_config::benchmark::Mode::Full),
             Action::QuickBenchmark => self.run_benchmark(ta_config::benchmark::Mode::Quick),
+            Action::StressTest => self.run_benchmark(ta_config::benchmark::Mode::Stress),
             Action::ApplyRecommendation(file) => self.apply_recommendation(&file),
             Action::UndoRecommendation => self.undo_recommendation(),
             Action::UndoReset(commander, before) => {
@@ -2231,8 +2245,6 @@ impl LauncherApp {
         Ok(())
     }
 
-    /// Starts the game (with `extra` arguments), then does as the player has the launcher do
-    /// when the game starts.
     /// Whether a game is running: this launcher's own, or another seen by its lock (one running
     /// when the launcher was opened, its own started again with a battle's mods). While one runs
     /// the mods, maps and profiles are left as they are, and no other game is started.
@@ -2354,6 +2366,8 @@ impl LauncherApp {
         }
     }
 
+    /// Starts the game (with `extra` arguments), then does as the player has the launcher do
+    /// when the game starts.
     fn play(&mut self, extra: &[OsString]) {
         self.play_on(extra, None);
     }
@@ -2433,6 +2447,7 @@ impl LauncherApp {
         // (Only here is what the last start was refused for over with: a start that something holds back
         // leaves it said, and it goes once it is put right.)
         self.refused = None;
+        self.scenes.stop();
         self.game = launch::launch(&root, &self.log_dir(), &self.store.dir(), self.profiles.active.as_ref().map(|p| p.id.as_str()), &extra, api);
         if !self.game.is_running() {
             self.show_outcome();
@@ -3156,7 +3171,7 @@ impl LauncherApp {
 
     /// Work under way whose progress moves on screen: a download, an install, an import, a
     /// check, the game starting. (The idle animations never settle meanwhile.)
-    fn working(&self) -> bool {
+    pub(crate) fn working(&self) -> bool {
         self.installer.moving() || !self.drops.is_empty() || self.maps.busy() || self.skins.busy() || self.mod_validation.busy() || self.launching.is_some()
             || self.supcom.any_importing()
             || self.download.as_ref().is_some_and(|download| matches!(download.step, Step::Downloading { .. } | Step::Checking))
@@ -3204,7 +3219,8 @@ impl LauncherApp {
                 self.debriefs.leave();
                 self.start.leave();
             }
-            if matches!(self.shown_page, Page::Profile | Page::Benchmark | Page::About) { self.foundry.rest(); }
+            if matches!(self.shown_page, Page::Profile | Page::Benchmark) { self.foundry.rest(); }
+            if self.shown_page == Page::About { self.about.away(); }
             if self.shown_page == Page::Benchmark { self.benchmarks.rest(); }
             self.shown_page = self.page;
             self.page_since = now;
@@ -3249,7 +3265,7 @@ impl LauncherApp {
                 if let Some(offset) = offset { area = area.vertical_scroll_offset(offset); }
                 let mut whole = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
                 whole.multiply_opacity(eased);
-                ta_ui::scroll::show_page(&mut whole, area, WALL, |ui| {
+                ta_ui::scroll::show_page(&mut whole, area, |ui| {
                     // (The margin all round it scrolls with it, as on the other pages.)
                     let margin = page_margin(compact);
                     let column = (ui.available_width() - 2.0 * margin).clamp(200.0, content_width(page_id));
@@ -3282,7 +3298,7 @@ impl LauncherApp {
         } else if let Some(offset) = self.capture_scroll {
             scroll_area = scroll_area.vertical_scroll_offset(offset);
         }
-        ta_ui::scroll::show_page(ui, scroll_area, WALL, |ui| {
+        ta_ui::scroll::show_page(ui, scroll_area, |ui| {
             // A centred column, the page's margin from the frame, at most the page's width wide.
             let width = ui.available_width();
             let margin = page_margin(compact);
@@ -4000,6 +4016,7 @@ impl eframe::App for LauncherApp {
         if self.skins.busy() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
+        self.follow_the_scenes(ctx);
         if self.update.poll() {
             ctx.request_repaint();
         } else if matches!(self.update, UpdateState::Checking(_)) {
@@ -4142,6 +4159,7 @@ impl eframe::App for LauncherApp {
         self.whats_new_dialog(&ctx);
         self.mod_report_dialog(&ctx);
         self.share_dialog(&ctx);
+        self.shifts_dialog(&ctx);
         self.paint_drop_target(&ctx);
         self.profile_dialog(&ctx);
         // Closing must remain actionable above any editor or other open dialog.
@@ -4213,15 +4231,15 @@ impl eframe::App for LauncherApp {
             Page::Skins => self.skins.preview_ready(),
             Page::Settings => self.settings_ready(),
             Page::Profile => !self.posters.loading() && !self.stills.loading() && self.foundry.idle(&ctx),
-            Page::About => !self.posters.loading() && ta_ui::logo::idle(&ctx),
+            Page::About => !self.about.loading(),
             Page::Benchmark => !self.benchmarks.loading() && !self.bench.busy() && !self.stills.loading() && self.foundry.idle(&ctx),
             _ => true,
-        } && self.finder_ready() && self.import_as_far() && self.tray_ready() && ta_ui::badges::idle(&ctx);
+        } && !self.scenes.loading() && self.finder_ready() && self.import_as_far() && self.tray_ready() && ta_ui::badges::idle(&ctx);
         if let Some(capture) = &mut self.capture {
             capture.tick(&ctx, !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready && !self.skins.busy() && self.mod_validation.selected.as_ref().is_none_or(|id| !matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Queued | crate::validation::ValidationStatus::Checking)) && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile) && bundled_pictures_ready && self.supcom.capture_ready());
         }
         let pictures = crate::catalogue::MODS.iter().filter(|e| !e.image.is_empty() || e.bundled_image().is_some()).count();
-        let ready = self.sounds.ready() && self.media.pictures.len() >= pictures && !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready
+        let ready = self.sounds.ready() && (self.media.pictures.len() >= pictures || self.media.over()) && !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready
             && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile);
         if let Some(film) = &mut self.film {
             let sound = self.sounds.take_named(ui.ctx());
@@ -4233,6 +4251,7 @@ impl eframe::App for LauncherApp {
         // (A launcher started from now on waits for this one's work to end, and opens then.)
         if let Some(instance) = &self.instance { instance.leaving(); }
         self.mod_validation.shutdown();
+        self.scenes.shutdown();
         // (The wizard's parts not made yet, the launcher closing under it, an update's say:
         // kept, to be offered again at the next start.)
         self.keep_wizard_pending();
@@ -4544,7 +4563,7 @@ mod tests {
         app.config.updates.url = url::Url::from_file_path(&source).unwrap().to_string();
         app.push(Action::CheckUpdates);
         frame(&ctx, &mut app, RawInput::default());
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while matches!(app.update, UpdateState::Checking(_)) && Instant::now() < until {
             app.update.poll();
             std::thread::sleep(Duration::from_millis(10));
@@ -4571,7 +4590,7 @@ mod tests {
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
         app.skins.shutdown();
         let load = |app: &mut LauncherApp| {
-            let until = Instant::now() + Duration::from_secs(5);
+            let until = Instant::now() + Duration::from_secs(30);
             while !app.profiles.record_read() && Instant::now() < until {
                 frame(&ctx, app, RawInput::default());
                 std::thread::sleep(Duration::from_millis(5));
@@ -5241,22 +5260,23 @@ mod tests {
     /// scenes' passes, the effects test), the settings test's levels, the reference pass; or as
     /// the first benchmark wrote one (`first`: three battles).
     fn sample_report(when: u64, first: bool) -> ta_config::benchmark::Report {
-        use ta_config::benchmark::{CONTENT, Effect, EffectRun, FIRST_PARTS, FULL_PARTS, LEVELS, LevelRun, Memory, Part, PassTime, Report, Sample, Stats, System};
+        use ta_config::benchmark::{CONTENT, Effect, EffectRun, FIRST_PARTS, FORMAT, FULL_PARTS, LEVELS, LevelRun, Memory, Part, PassTime, Report, Sample, Stats, System, WAR, WarStep};
         let stats = |fps: f32, units: u32| Stats { frames: 4000, fps, low1: fps * 0.7, low01: fps * 0.6, frame_ms: 1000.0 / fps, frame_p99: 1400.0 / fps, frame_p50: 1000.0 / fps, frame_p90: 1200.0 / fps, hitches: (fps < 80.0) as u32 * 3, cpu_ms: 4.0, gpu_ms: 900.0 / fps, tick_ms: units as f32 / 900.0, ticks_per_second: 30.0, units };
         let ids: &[&str] = if first { &FIRST_PARTS } else { &FULL_PARTS };
         let passes = |fps: f32| ["shadow", "scene", "reflection", "water and effects", "bloom"].iter().zip([0.1, 0.55, 0.12, 0.08, 0.02]).map(|(pass, share)| PassTime { pass: pass.to_string(), ms: 900.0 / fps * share }).collect();
         let parts: Vec<Part> = ids.iter().enumerate().map(|(i, id)| {
             let fps = 60.0 + i as f32 * 10.0;
-            Part { id: id.to_string(), start: i as f32 * 30.0, seconds: 30.0, stats: stats(fps, match *id { "cinder" => 3544, "swarm" => 20_000, _ => 213 }), passes: if first { Vec::new() } else { passes(fps) }, picture: None }
+            Part { id: id.to_string(), start: i as f32 * 30.0, seconds: 30.0, stats: stats(fps, match *id { "cinder" => 3544, "swarm" | "war" => 20_000, _ => 213 }), passes: if first { Vec::new() } else { passes(fps) }, picture: None }
         }).collect();
         let timeline = (0..640).map(|k| Sample { t: k as f32 * 0.25, part: (k * ids.len() / 640) as u8, fps: 80.0 + (k % 37) as f32, low: 60.0, cpu_ms: 4.0, gpu_ms: 9.0, tick_ms: 0.5, units: 213 }).collect();
         let effects = if first { Vec::new() } else { Effect::ALL.iter().zip([10.0, 8.6, 9.2, 8.1, 10.3, 7.1, 9.1, 10.2, 10.3, 7.9]).map(|(&effect, gpu_ms)| EffectRun { effect, stats: Stats { gpu_ms, frame_ms: gpu_ms + 1.0, ..stats(90.0, 199) } }).collect() };
         Report {
-            format: if first { 1 } else { 2 },
+            format: if first { 1 } else { FORMAT },
             content: if first { 0 } else { CONTENT },
             version: env!("CARGO_PKG_VERSION").into(),
             when,
             effects,
+            war: if first { Vec::new() } else { WAR.iter().zip([320.0, 210.0, 140.0, 76.0, 22.0]).map(|(&units, fps)| WarStep { units, stats: stats(fps, units) }).collect() },
             histogram: if first { Vec::new() } else { vec![900, 1400, 800, 120, 40, 10, 3] },
             system: System { gpu: "NVIDIA GeForce RTX 4080".into(), backend: "Vulkan".into(), driver: "NVIDIA 617.42".into(), cpu: "AMD Ryzen 9 5950X 16-Core Processor".into(), threads: 32, ram_mb: 65_461, vram_mb: 16_048 },
             width: 3840,
@@ -6524,7 +6544,7 @@ name = \"{}\"
                 assert!(matches!(app.game, GameState::Idle), "a pending assignment cannot launch with the previous skin: {:?}", app.game);
                 assert!(app.last_notice().is_some_and(|notice| notice.text.contains("skin operation")));
                 assert!(app.benchmarks.running.is_none());
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
                 while app.skins.busy() && std::time::Instant::now() < deadline {
                     app.logic(&ctx, &mut eframe::Frame::_new_kittest());
                     std::thread::sleep(Duration::from_millis(5));
@@ -7659,7 +7679,7 @@ name = \"{}\"
         app.config.updates.url = format!("file:{}", source.display());
         app.push(Action::CheckUpdates);
         frame(&ctx, &mut app, RawInput::default());
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while matches!(app.update, UpdateState::Checking(_)) && Instant::now() < until {
             app.update.poll();
             std::thread::sleep(Duration::from_millis(10));

@@ -1420,7 +1420,7 @@ impl Editor {
         self.time += dt;
         let (min, max) = camera.ground_bounds(260.0);
         let ghost = self.ghost.filter(|_| self.layers.features && self.dialog == Dialog::None);
-        self.view.prepare(renderer, (min, max), self.time, camera.mode == ta_render::CameraMode::Perspective, self.layers.features, ghost);
+        self.view.prepare(renderer, camera, (min, max), self.time, self.layers.features, ghost);
         renderer.set_overlay(if self.height_map { ta_render::MapOverlay::Height } else { ta_render::MapOverlay::None });
     }
 

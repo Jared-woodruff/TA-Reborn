@@ -147,7 +147,7 @@ t = 15.5
 do = "fireworks"
 at = [4072, 4072]
 size = 700
-seconds = 9.5
+seconds = 16
 [[camera.key]]
 t = 0
 eye = [4040, 4330]
@@ -182,5 +182,12 @@ eye = [4620, 4820]
 height = 480
 look = [4072, 3900]
 look_height = 120
+fov = 46
+[[camera.key]]
+t = 32
+eye = [4860, 5180]
+height = 640
+look = [4072, 3950]
+look_height = 170
 fov = 46
 # Midnight Square: Arm 27 units, Core 42

@@ -4418,6 +4418,7 @@ dependencies = [
  "flate2",
  "log",
  "memmap2",
+ "rayon",
  "ta_vfs",
  "thiserror 2.0.21",
  "zlib-rs",

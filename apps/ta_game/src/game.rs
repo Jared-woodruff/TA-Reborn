@@ -936,7 +936,6 @@ impl Game {
 
         // (The game's features and this map's own alone: their numbers the same for every player.)
         let mut sim = Sim::new(assets.types.clone(), assets.data.for_map(vfs, map_name), &map, &info, schema_index, &players, setup.seed);
-        let (ore_w, ore_h, ore) = crate::ore::deposits(&sim);
         for (i, slot) in setup.players.iter().enumerate() {
             sim.set_team(i as u8, slot.team);
         }
@@ -1032,7 +1031,6 @@ impl Game {
             _ => None,
         };
         renderer.sprites.reset_atlas();
-        renderer.set_ore(ore_w, ore_h, &ore);
         reached(Step::Ground);
         let mut scene = Scene::default();
         // (The last battle's units' paint let go: this one's is read as they are first drawn.)
@@ -1640,9 +1638,11 @@ impl Game {
         self.net.as_ref().is_some_and(|n| n.is_host()) && !crate::lobby::battle_over(self)
     }
 
-    /// Whether the battle can be saved here (single player, live).
+    /// Whether the battle can be saved here (single player, live). Not a staged scene (the benchmark's, the launcher's
+    /// pictures'): nobody's battle, and one whose units were not all put down by orders, so that a save of it would play on
+    /// as another.
     pub fn can_save(&self) -> bool {
-        self.net.is_none() && self.playback.is_none() && !self.spectator && !self.tutorial
+        self.net.is_none() && self.playback.is_none() && !self.spectator && !self.tutorial && !self.staged
     }
 
     /// Whether this battle's replay is kept as it ends: one a player of ours played, whether or

@@ -9,8 +9,7 @@
 //! (Settings · Interface · MENU BACKDROP). Left alone on the title menu a while (or asked to: WATCH),
 //! the menu, and the wall with it, steps aside and the film plays on its own between black bars
 //! ([`Film::watching`]); any key, click or move brings the menu back. The camera is the scene's free
-//! camera ([`Film::camera`]), leaning a little towards the pointer; with reduced motion it holds each
-//! scene's first view.
+//! camera ([`Film::camera`]); with reduced motion it holds each scene's first view.
 //!
 //! A unit skin is seen in battle in a scene of its own ([`Plan::skin`]: `--skin-in-battle`, the
 //! launcher's SEE IT IN BATTLE), over and over, with no menu under it: a click, or Escape, closes the
@@ -220,14 +219,7 @@ const CAPTION_FADE: f32 = 0.8;
 /// long, the fades included.
 const HINT_FROM: f32 = 0.8;
 const HINT_FOR: f32 = 6.2;
-/// How far the eye leans towards the pointer: this share of the distance to what it looks at,
-/// at most this many world px (and half that up and down).
-const LEAN: f32 = 0.025;
-const MOST_LEAN: f32 = 28.0;
-/// The eye stays this far over the ground or the sea, leaning or not.
-const LOWEST_EYE: f32 = 2.0;
-/// How fast the lean and the watching ease to where they are going (per second, exponentially).
-const LEAN_EASE: f32 = 2.2;
+/// How fast the menu steps aside for the film, and comes back (per second, exponentially).
 const WATCH_EASE: f32 = 2.0;
 /// How fast what the camera looks at follows where the scene puts it (per second,
 /// exponentially): a camera tracking units turns smoothly when one of them dies or a new one
@@ -443,9 +435,7 @@ pub struct Film {
     rng: u64,
     /// The view held with reduced motion: the scene's first (a skin's, [`SKIN_HELD`]).
     held: Option<FreeView>,
-    /// Eased: how far the eye leans towards the pointer (-1..1 each way), and how far the menu
-    /// has stepped aside for the film (0..1).
-    lean: Vec2,
+    /// Eased: how far the menu has stepped aside for the film (0..1).
     watch: f32,
     /// What the camera looks at, following the scene's (see [`LOOK_EASE`]); none until the
     /// scene's first view (each cut starts it again).
@@ -494,7 +484,6 @@ impl Film {
             features,
             rng: plan.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             held: None,
-            lean: Vec2::ZERO,
             watch: 0.0,
             look: None,
             watching: std::env::var("TA_BACKDROP_WATCH").is_ok_and(|v| v == "1"),
@@ -652,9 +641,8 @@ impl Film {
     }
 
     /// The camera this frame: the scene's free camera at its clock (its first view held, a skin's last, with
-    /// `still`), leaning towards the `pointer` (-1..1 across and down the window, or None), its
-    /// depth of field focused on what it looks at (the distance, returned).
-    pub fn camera(&mut self, game: &Game, camera: &mut ta_render::Camera, pointer: Option<Vec2>, still: bool, dt: f32) -> Option<f32> {
+    /// `still`), its depth of field focused on what it looks at (the distance, returned).
+    pub fn camera(&mut self, game: &Game, camera: &mut ta_render::Camera, still: bool, dt: f32) -> Option<f32> {
         let k = |rate: f32| 1.0 - (-dt.max(0.0) * rate).exp();
         let landing = self.landing.as_mut().map(|over| std::mem::replace(over, *over + dt.clamp(0.0, 0.05)));
         self.watched = if self.watching { self.watched + dt.max(0.0) } else { 0.0 };
@@ -663,8 +651,6 @@ impl Film {
         if (self.watch - watch_to).abs() < 0.002 {
             self.watch = watch_to;
         }
-        let lean_to = if still { Vec2::ZERO } else { pointer.unwrap_or(Vec2::ZERO).clamp(Vec2::splat(-1.0), Vec2::splat(1.0)) };
-        self.lean += (lean_to - self.lean) * k(LEAN_EASE);
         let clock = self.clock(game);
         let view = if still {
             match self.held {
@@ -691,10 +677,6 @@ impl Film {
             self.look = Some(look);
             look_at(&mut v, look);
         }
-        let world = &game.sim.world;
-        let sea = world.sea_level.to_f32();
-        let ground = |x: f32, z: f32| crate::scene::drawn_ground(world, x, z).max(sea);
-        lean(&mut v, self.lean, &ground);
         if let Some(over) = landing.filter(|_| !still) {
             come_down(&mut v, over);
         }
@@ -755,33 +737,6 @@ fn start_scene(stage: &Stage, game: &mut Game, first: bool) -> StageRun {
     let run = StageRun::begin(stage, game);
     game.effects.scene_weather(stage.rain.unwrap_or(false), crate::scene::game_seconds(game.sim.tick, 0.0) as f32);
     run
-}
-
-/// Leans the eye `by` (-1..1 across and down) round what it looks at: a little to the side and
-/// up or down, still looking there, never under the ground.
-fn lean(v: &mut FreeView, by: Vec2, ground: &dyn Fn(f32, f32) -> f32) {
-    if by.length_squared() < 1e-6 {
-        return;
-    }
-    let (sy, cy) = v.yaw.sin_cos();
-    let (sp, cp) = v.pitch.sin_cos();
-    let forward = Vec3::new(sy * cp, -sp, -cy * cp);
-    let look = v.eye + forward * v.distance;
-    let right = Vec3::new(cy, 0.0, sy);
-    let up = right.cross(forward).normalize_or(Vec3::Y);
-    let reach = (v.distance * LEAN).min(MOST_LEAN);
-    let mut eye = v.eye + right * (by.x * reach) - up * (by.y * reach * 0.5);
-    let floor = ground(eye.x, eye.z);
-    eye.y = eye.y.max(floor + LOWEST_EYE);
-    let d = look - eye;
-    if d.length() < 1.0 {
-        return;
-    }
-    v.yaw = d.x.atan2(-d.z);
-    v.pitch = -d.y.atan2(Vec2::new(d.x, d.z).length());
-    v.distance = d.length();
-    v.near = ((eye.y - floor) * 0.5).clamp(1.0, 10.0);
-    v.eye = eye;
 }
 
 #[cfg(test)]
@@ -873,20 +828,5 @@ mod tests {
         let mut v = scene;
         come_down(&mut v, LANDS);
         assert_eq!((v.eye, v.yaw, v.pitch, v.distance), (scene.eye, scene.yaw, scene.pitch, scene.distance), "the scene's own view from then on");
-    }
-
-    #[test]
-    fn leaning_keeps_looking_at_the_same_place() {
-        let mut v = FreeView { eye: Vec3::new(100.0, 50.0, 100.0), yaw: 0.7, pitch: 0.2, roll: 0.0, fov: 0.6, distance: 400.0, near: 5.0 };
-        let forward = |v: &FreeView| Vec3::new(v.yaw.sin() * v.pitch.cos(), -v.pitch.sin(), -v.yaw.cos() * v.pitch.cos());
-        let look = v.eye + forward(&v) * v.distance;
-        lean(&mut v, Vec2::new(1.0, -0.5), &|_, _| 0.0);
-        let after = v.eye + forward(&v) * v.distance;
-        assert!(after.distance(look) < 0.01, "looks at {after:?}, not {look:?}");
-        assert!(v.eye.distance(Vec3::new(100.0, 50.0, 100.0)) > 5.0, "the eye moved");
-        // Never under the ground.
-        let mut low = FreeView { eye: Vec3::new(0.0, 3.0, 0.0), yaw: 0.0, pitch: -0.3, roll: 0.0, fov: 0.6, distance: 300.0, near: 1.0 };
-        lean(&mut low, Vec2::new(0.0, 1.0), &|_, _| 0.0);
-        assert!(low.eye.y >= LOWEST_EYE - 1e-4, "eye at {}", low.eye.y);
     }
 }

@@ -1,26 +1,31 @@
 //! The credits' film in the app (`credits_show.rs` is the film itself): the credits' page opening
-//! it, each act's world made under a black chapter card (a new battle, as the encyclopaedia's
-//! showroom makes one), its scene played, its camera and time of day, its blasts, its names laid
-//! in the world; and the page closing it, the menu's own backdrop and music coming back.
+//! it, each act's world made while the steel doors are shut (a new battle, as the encyclopaedia's
+//! showroom makes one), its scene played, its camera and time of day, its signs of steel letters;
+//! and the page closing it, the menu's own backdrop and music coming back.
 //!
 //! The film plays to its song ("The War Reborn", `credits_song.rs`): the menu's music steps aside
-//! as the page opens, the song begins as the first act's picture comes in, and the film follows
-//! the song's clock as the mixer plays it, not its frames: however long a world takes to make, an
-//! act comes in where the song is (its battle moved on to it), and what the film lands on the song
-//! lands there. On a capture's fixed clock, or with no sound, the film keeps its own time.
+//! as the page opens, the song begins as the first picture comes out of the dark, and the film
+//! follows the song's clock as the mixer plays it, not its frames: however long a world takes to
+//! make, an act comes in where the song is (its battle moved on to it). On a capture's fixed clock,
+//! or with no sound, the film keeps its own time. (`TA_CREDITS_AT=<seconds>` takes it up at that
+//! second of its song, `TA_CREDITS_ACT=<n>` at that act, the first 0.)
+//!
+//! It begins and ends in the room of 1997 (`intro_room.rs`, one of its own, up as long as the page is open): there the
+//! battle is drawn into the picture on the tube (`ta_render::tube`), that night as the war looked then: TA's own camera,
+//! its painted units and land, none of the light of today.
+
+use std::sync::mpsc;
 
 use anyhow::{Result, anyhow};
 use glam::Vec2;
 
 use super::*;
-use crate::credits_show::{Battle, Blast, CARD_FIRST, FADE_OUT, Phase, Show};
+use crate::credits_show::{Battle, Picture, Room, Show};
 
 /// The act's battle as the film moves it on: the game and the scene playing on it.
 struct FilmBattle<'a> {
     game: &'a mut Game,
     run: &'a mut crate::stage::StageRun,
-    /// Where the act is on the song (for the log).
-    start: f32,
 }
 
 impl Battle for FilmBattle<'_> {
@@ -34,63 +39,74 @@ impl Battle for FilmBattle<'_> {
         }
         self.run.seconds(self.game)
     }
-
-    fn blast(&mut self, blast: &Blast, heard: bool) {
-        log::debug!("credits: a blast due at {:.3} s of the song goes off at {:.3} s{}", self.start + blast.at, self.start + self.run.seconds(self.game), if heard { "" } else { ", unheard" });
-        crate::stage::explode(self.game, blast.weapon, blast.size, blast.x, blast.z, heard);
-    }
 }
 
 /// How loud the battle is under the credits' music (the film behind the title menu's is
 /// [`crate::backdrop::SOUND_LEVEL`]): the credits are for watching, and their song leads. (At
 /// the default volumes the battle then sits about as loud as the song on the whole, its blasts
-/// over it; at 0.8 it was 3 dB over the song.)
+/// over it; at 0.8 it was 3 dB over the song.) And out of the set in the room.
 const SOUND_LEVEL: f32 = 0.55;
+const SOUND_ON_THE_TUBE: f32 = 0.2;
 /// How quickly the menu's music steps aside for the film's, and comes back after it (seconds).
 const MUSIC_ASIDE: f32 = 1.0;
 const MUSIC_BACK: f32 = 0.8;
-/// How quickly the song comes in when the film starts it somewhere in its middle (an act begun
-/// later, a skip).
+/// How quickly the song comes in when the film starts it somewhere in its middle, and goes when it is skipped on.
 const MUSIC_IN_MIDDLE: f32 = 0.35;
+const MUSIC_SKIPPED: f32 = 0.3;
+/// How long a unit just selected shows it (seconds), how much brighter than a battle's its ring is after that, and how
+/// wide the ring's line and its dark edge are (points): they are read from high above.
+const PICKED: f32 = 0.45;
+const RING_LIT: f32 = 1.7;
+const RING_LINE: f32 = 2.2;
+const RING_EDGE: f32 = 2.0;
+/// The lines a monitor of 1997 had: what TA's own camera sees of the world from top to bottom.
+const LINES: f32 = 480.0;
+/// The world from orbit (`TA_CREDITS_DIR`'s in place of it).
+const SPACE: &str = include_str!("../../credits/space.toml");
+
+/// The world from orbit, as far as it is made: the film gets there two minutes on.
+pub(super) enum Orbit {
+    Coming(mpsc::Receiver<Result<(crate::space::Scene, ta_render::workshop::MadeSpace)>>),
+    There(crate::space::Scene),
+}
 
 impl State {
     /// The credits' page opened starts the film; closed (or the menu left), it ends it.
     pub(super) fn credits_sync(&mut self) {
         let on = self.screen == Screen::Menu && self.menu.page == crate::menu::Page::Credits && self.showroom.is_none();
         if on && self.credits_show.is_none() {
-            let mut sections = crate::credits::sections(&self.assets.vfs);
-            self.menu.credits_disclaimer = crate::credits::disclaimer(&mut sections);
-            let first = std::env::var("TA_CREDITS_ACT").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-            match Show::new(&sections, first) {
-                Some(show) => {
-                    log::info!(
-                        "credits: {} acts, {} cards, {:.0} s on the song arranged to {:.0} s ({} bars, jumps back {:?})",
-                        show.acts.len(),
-                        show.cards.len(),
-                        show.length(),
-                        show.score.length,
-                        show.score.count,
-                        show.score.jumps
-                    );
-                    let s = &show.score;
-                    log::info!("credits: the song's moments: the band at {:.3} s, drops at {:?}, the loudest bar at {:.3} s, the flash at {:.3} s, the stop at {:.3} s", s.band, s.drops, s.loudest, s.flash, s.stop);
-                    for (i, a) in show.acts.iter().enumerate() {
-                        log::info!("credits: act {i} ({}) from {:.2} s to {:.2} s, {} cards{}", show.scenes[a.scene].id, a.start, a.end(), a.slots.len(), a.drop.map_or(String::new(), |d| format!(", on a drop at {:.2} s", a.start + d)));
+            let sections = crate::credits::sections(&self.assets.vfs);
+            let asked = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<f64>().ok());
+            match Show::new(&sections, asked("TA_CREDITS_AT").unwrap_or(0.0)) {
+                Ok(mut show) => {
+                    if let Some(act) = asked("TA_CREDITS_ACT") {
+                        let act = (act.max(0.0) as usize).min(show.acts.len() - 1);
+                        show.take_up(show.acts[act].part.start());
+                    }
+                    for (k, act) in show.acts.iter().enumerate() {
+                        log::info!("credits: act {k} ({}, {}) from {:.2} s to {:.2} s, {} shots, {} cards", act.part.id, act.world(), act.part.start(), act.part.end(), act.stage.shots.len(), act.cards.iter().flatten().count());
                     }
                     // The menu's music steps aside for the film's.
                     self.audio.hush_music(MUSIC_ASIDE);
+                    self.intro_room = Some(crate::intro_room::IntroRoom::new(&self.assets, crate::intro_room::season(&self.settings.launcher), self.settings.gameplay.reduced_flashes, self.renderer.workshop()));
+                    self.credits_orbit = self.make_orbit().map_err(|e| log::warn!("credits: the world from orbit: {e:#}")).ok();
                     self.credits_show = Some(show);
                 }
-                None => {
+                Err(e) => {
                     // (No scene to play: the page has nothing to show: back to the title.)
-                    log::warn!("credits: no scene could be read");
+                    log::warn!("credits: {e:#}");
                     self.menu.page = crate::menu::Page::Title;
                 }
             }
         } else if !on && let Some(show) = self.credits_show.take() {
-            self.world_text.clear();
+            self.raise_signs(Vec::new());
             self.renderer.post.settings.dof = None;
             self.camera.view_offset = Vec2::ZERO;
+            self.credits_light(false);
+            self.intro_room = None;
+            self.renderer.set_room(None);
+            self.credits_orbit = None;
+            let _ = self.renderer.set_space(None);
             // The film's music goes; the menu's comes back.
             self.audio.end_score(MUSIC_BACK);
             // (The menu's own battle comes back, unless the film never took its world away.)
@@ -101,16 +117,118 @@ impl State {
         if std::mem::take(&mut self.menu.credits_restart)
             && let Some(show) = self.credits_show.as_mut()
         {
-            show.restart();
+            show.take_up(0.0);
             self.audio.hush_music(0.2);
         }
         if std::mem::take(&mut self.menu.credits_skip)
             && let Some(show) = self.credits_show.as_mut()
             && show.skip()
         {
-            // (The song comes back at the next act's place in it, as its picture comes in.)
-            self.audio.hush_music(FADE_OUT);
+            // (The song comes back at the next act's place in it, as the doors open on it.)
+            self.audio.hush_music(MUSIC_SKIPPED);
         }
+    }
+
+    /// Begins to make the world from orbit: on a thread of its own, or, where the graphics driver makes one thing at a
+    /// time, here and now.
+    fn make_orbit(&mut self) -> Result<Orbit> {
+        let own = std::env::var_os("TA_CREDITS_DIR").and_then(|dir| std::fs::read_to_string(std::path::Path::new(&dir).join("space.toml")).ok());
+        let started = Instant::now();
+        let scene = crate::space::Scene::parse(own.as_deref().unwrap_or(SPACE))?;
+        let Some(workshop) = self.renderer.workshop() else {
+            self.renderer.set_space(Some(&scene.scene))?;
+            log::info!("credits: the world from orbit made in {:.2} s", started.elapsed().as_secs_f32());
+            return Ok(Orbit::There(scene));
+        };
+        let (made, coming) = mpsc::channel();
+        // (A driver compiles its shaders on it.)
+        std::thread::Builder::new().name("credits' orbit".into()).stack_size(16 << 20).spawn(move || {
+            let space = workshop.space(&scene.scene).map(|space| (scene, space));
+            log::info!("credits: the world from orbit made in {:.2} s, beside the film", started.elapsed().as_secs_f32());
+            let _ = made.send(space);
+        })?;
+        Ok(Orbit::Coming(coming))
+    }
+
+    /// Puts the world from orbit up once it is made; whether it is there. (On a capture's fixed clock the film waits for it.)
+    fn orbit_there(&mut self) -> bool {
+        if let Some(Orbit::Coming(coming)) = &self.credits_orbit {
+            let come = if self.capture_dt().is_some() { coming.recv().map_err(|_| mpsc::TryRecvError::Disconnected) } else { coming.try_recv() };
+            let made = match come {
+                Ok(made) => made,
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => Err(anyhow!("nothing makes it")),
+            };
+            self.credits_orbit = match made {
+                Ok((scene, space)) => { self.renderer.put_up_space(space); Some(Orbit::There(scene)) }
+                Err(e) => { log::warn!("credits: the world from orbit: {e:#}"); None }
+            };
+        }
+        self.credits_orbit.is_some()
+    }
+
+    /// Lights the battle as TA did (`then`), or as the settings have it.
+    fn credits_light(&mut self, then: bool) {
+        if std::mem::replace(&mut self.credits_then, then) == then { return; }
+        let mut config = ta_config::Config { graphics: self.settings.graphics.clone(), ..Default::default() };
+        if then { ta_config::Part::Effects.set_classic(&mut config); }
+        let renderer = &mut *self.renderer;
+        // (The battle's alone: the room has its own light, and keeps its glow.)
+        let mut post = renderer.post.settings;
+        apply_effect_settings(&config.graphics, &mut renderer.lighting, &mut post);
+        renderer.lighting.terrain_relight = config.graphics.terrain_relight;
+    }
+
+    /// The styles the units and the world are drawn in, if the film has its own say.
+    pub(super) fn credits_styles(&self) -> Option<(bool, bool)> {
+        self.credits_show.as_ref().is_some_and(Show::in_1997).then_some((false, false))
+    }
+
+    /// The film's frame of the room, the battle drawn onto its tube (call it once the frame's battle is ready to be
+    /// drawn). None while the picture is of something else.
+    pub(super) fn credits_room_frame(&mut self, dt: f32) -> Option<ta_render::room::RoomFrame> {
+        let show = self.credits_show.as_ref()?;
+        if show.picture() != Picture::Room { return None; }
+        let film = show.filmed();
+        let room = self.intro_room.as_mut()?;
+        if film.power > 0.0 {
+            let own = self.renderer.post.settings;
+            if show.in_1997() {
+                let post = &mut self.renderer.post.settings;
+                (post.bloom, post.heat_haze, post.grade, post.sharpen, post.dof) = (0.0, 0.0, 0.0, 0.0, None);
+            }
+            self.renderer.battle_on_tube(&self.camera);
+            self.renderer.post.settings = own;
+        }
+        Some(room.filmed(dt, &film, self.renderer.tube_colours()))
+    }
+
+    /// The rings on the ground round the units a scene has selected, as a battle shows its player's: bright as they are
+    /// picked, wide for a moment.
+    pub(super) fn credits_rings(&mut self, alpha: f32) -> Vec<ta_render::RingInstance> {
+        let Some(show) = self.credits_show.as_mut() else { return Vec::new() };
+        show.pick(&self.game.selection);
+        let ppp = self.egui.ctx.pixels_per_point();
+        let calm = self.settings.gameplay.reduced_flashes;
+        let ring = |id: &ta_sim::UnitId, since: f32| {
+            let unit = self.game.sim.unit(*id)?;
+            let at = self.game.scene.unit_position(*id, alpha)?;
+            let new = 1.0 - ((show.clock - since) / PICKED).clamp(0.0, 1.0);
+            let mut ring = crate::hud::ground_ring(&self.game, unit, at, 1.0 + 0.35 * new * new, 1.0, RING_LINE * ppp, RING_EDGE * ppp);
+            let bright = if calm { RING_LIT } else { RING_LIT + 4.0 * new * new };
+            for c in &mut ring.color[..3] { *c *= bright; }
+            Some(ring)
+        };
+        // (In the selection's order, not the map's.)
+        self.game.selection.iter().filter_map(|id| ring(id, *show.picked.get(id)?)).collect()
+    }
+
+    /// The film's frame of the world from orbit, while the picture is of it.
+    pub(super) fn credits_space_frame(&self) -> Option<ta_render::space::SpaceFrame> {
+        let show = self.credits_show.as_ref()?;
+        if show.picture() != Picture::Space { return None; }
+        let Some(Orbit::There(scene)) = &self.credits_orbit else { return None };
+        Some(scene.frame(show.space_clock()?))
     }
 
     /// Whether the film keeps its own time: a capture's fixed clock (the film is in step with its
@@ -119,104 +237,70 @@ impl State {
         self.capture_dt().is_some() || self.audio.is_silent()
     }
 
-    /// What the film asks of the frame's update: its acts begun, played and cut, on the song's clock.
+    /// What the film asks of the frame's update: its worlds made, its music begun, its battle where the song is.
     pub(super) fn credits_update(&mut self, dt: f32) {
         let Some(mut show) = self.credits_show.take() else { return };
-        show.frames += 1;
-        show.calm = self.settings.gameplay.reduced_flashes;
+        show.calm = self.settings.gameplay.reduced_motion;
+        show.space = self.orbit_there();
         let free = self.credits_free();
         let music = self.audio.score_position();
+        if show.room == Room::Coming && let Some(room) = self.intro_room.as_mut() {
+            if room.poll(&mut self.renderer) { show.room = Room::Up; } else if room.failed() { show.room = Room::Missing; }
+        }
         show.follow(music, dt, free);
-        if show.frames % 120 == 0 && show.scored {
-            log::debug!("credits: the film at {:.3} s of its song, the music at {}", show.song, music.map_or("-".to_string(), |m| format!("{m:.3} s")));
-        }
-        match show.phase {
-            Phase::Chapter => {
-                show.since += dt;
-                // (The card is on the screen before the world is made: it takes a few seconds, the
-                // screen standing still. The card's time starts again after it.)
-                if !show.ready && show.since >= CARD_FIRST && show.frames >= 3 {
-                    match self.credits_begin_act(&mut show) {
-                        Ok(()) => {
-                            show.ready = true;
-                            show.since = 0.0;
-                        }
-                        Err(e) => {
-                            log::warn!("credits: act {}: {e:#}", show.act);
-                            // (Skipped: the next, or the end.)
-                            show.next_act();
-                            self.credits_show = Some(show);
-                            return;
-                        }
-                    }
-                }
-                if show.picture_due() {
-                    if !show.scored {
-                        // The film's music begins with the picture: the song from the act's place
-                        // in it (its first note for the first act).
-                        let from = show.plan().start as f64;
-                        let fade = if from > 0.0 { MUSIC_IN_MIDDLE } else { 0.0 };
-                        let arrangement = show.score.arrangement.clone();
-                        let path = show.score.path.clone();
-                        show.music_begins(free);
-                        if !self.audio.play_score(&path, arrangement, from, fade) {
-                            // (No song: the menu's music again, the film on its own time.)
-                            log::warn!("credits: the song {path} cannot be played");
-                            self.audio.end_score(0.0);
-                            show.waiting = None;
-                        }
-                        log::info!("credits: the song from {from:.2} s with act {} (frame {})", show.act, self.frames);
-                    } else {
-                        log::info!("credits: act {} comes in at {:.3} s of the song (due at {:.3} s; frame {})", show.act, show.song, show.plan().start, self.frames);
-                    }
-                    show.phase = Phase::Play;
-                    show.since = 0.0;
-                    show.shown = 0.0;
+        if let Some(k) = show.wants() {
+            match self.credits_world(&mut show, k) {
+                Ok(run) => show.made(k, Some(run)),
+                Err(e) => {
+                    // (The song goes on: the doors tell what the act would have shown.)
+                    log::warn!("credits: act {k}: {e:#}");
+                    self.raise_signs(Vec::new());
+                    show.lose(k);
                 }
             }
-            Phase::Play | Phase::Out => {
-                // The battle moved on to where the song is (all at once after a world was made
-                // late, a quarter of a second at a time), its blasts going off on their own
-                // times among the steps.
-                if let Some(mut run) = show.run.take() {
-                    show.clock = run.seconds(&self.game);
-                    let to = if show.waiting.is_some() { show.clock } else { show.act_clock() };
-                    let start = show.plan().start;
-                    show.catch_up(to, &mut FilmBattle { game: &mut self.game, run: &mut run, start });
-                    show.run = Some(run);
-                }
-                show.shown += dt;
-                if show.phase == Phase::Play && show.clock >= show.plan().length {
-                    if show.scene().finale() {
-                        // (The song stops dead: the picture is cut to black with it.)
-                        show.next_act();
-                    } else {
-                        show.phase = Phase::Out;
-                        show.since = 0.0;
-                    }
-                } else if show.phase == Phase::Out {
-                    show.since += dt;
-                    if show.since >= FADE_OUT {
-                        show.next_act();
-                    }
-                }
-            }
-            Phase::End => show.since += dt,
         }
+        // The battle moved on to where the song is (all at once after its world was made, or made late).
+        if let Some(mut run) = show.run.take() {
+            show.clock = run.seconds(&self.game);
+            let to = show.battle_clock();
+            show.catch_up(to, &mut FilmBattle { game: &mut self.game, run: &mut run });
+            show.run = Some(run);
+        } else {
+            show.clock = show.battle_clock();
+        }
+        if let Some(from) = show.music_due(free) {
+            let fade = if from > 0.0 { MUSIC_IN_MIDDLE } else { 0.0 };
+            if !self.audio.play_score(&show.sheet.path, show.sheet.score(), from, fade) {
+                // (No song: the menu's music again, the film on its own time.)
+                log::warn!("credits: the song {} cannot be played", show.sheet.path);
+                self.audio.end_score(0.0);
+                show.without_music();
+            }
+            log::info!("credits: the song from {from:.2} s, {:.2} s after it was asked for (frame {})", show.asked.elapsed().as_secs_f32(), self.frames);
+        }
+        self.credits_light(show.in_1997());
         self.credits_show = Some(show);
     }
 
-    /// The film's camera this frame, if an act plays: its lens's focus.
+    /// The film's camera this frame, if it is out in the battle: its lens's focus.
     pub(super) fn credits_camera(&mut self) -> Option<f32> {
         let show = self.credits_show.as_mut()?;
-        if !matches!(show.phase, Phase::Play | Phase::Out) {
+        let viewport = self.camera.viewport;
+        if show.in_1997() {
+            // (TA's own camera, straight over the battle as its players scrolled over it.)
+            let at = show.run.as_ref()?.over(show.clock)?;
+            let camera = &mut self.camera;
+            *camera = ta_render::Camera { mode: ta_render::CameraMode::Classic, zoom: viewport.y / LINES, ..ta_render::Camera::new(viewport) };
+            camera.focus = glam::Vec3::new(at.x, crate::scene::drawn_ground(&self.game.sim.world, at.x, at.y).max(self.game.sim.world.sea_level.to_f32()), at.y);
             return None;
         }
-        let mut clock = show.run.as_ref()?.seconds(&self.game).max(0.0);
-        if self.settings.gameplay.reduced_motion {
-            clock = show.held_clock(clock);
-        }
-        let view = show.run.as_mut()?.free_view(&self.game, clock)?;
+        if show.picture() == Picture::Space { return None; }
+        let clock = if show.calm { show.held(show.clock) } else { show.clock };
+        let run = show.run.as_mut()?;
+        let view = match run.shot_view(&self.game, clock, viewport.x / viewport.y.max(1.0)) {
+            Some(view) => view,
+            None => run.free_view(&self.game, clock)?,
+        };
         let camera = &mut self.camera;
         camera.view_offset = Vec2::ZERO;
         camera.fov_y = view.fov;
@@ -226,10 +310,12 @@ impl State {
         Some(view.distance)
     }
 
-    /// The time of day the act has now, and where its moon is.
+    /// The time of day the act has now.
     pub(super) fn credits_hours(&self) -> Option<f32> {
-        let run = self.credits_show.as_ref()?.run.as_ref()?;
-        run.hours(run.seconds(&self.game).max(0.0))
+        let show = self.credits_show.as_ref()?;
+        // (TA knew no hours but its own.)
+        if show.in_1997() { return Some(12.0); }
+        show.run.as_ref()?.hours(show.clock.max(0.0))
     }
 
     /// Whether a film is playing (the battle behind is the film's).
@@ -238,18 +324,26 @@ impl State {
     }
 
     pub(super) fn credits_sound_level(&self) -> Option<f32> {
-        self.credits_show.is_some().then_some(SOUND_LEVEL)
+        let show = self.credits_show.as_ref()?;
+        let shut = show.showing().doors.map_or(0.0, |d| d.shut);
+        Some(match show.picture() {
+            Picture::Battle => SOUND_LEVEL * (1.0 - shut),
+            Picture::Room => SOUND_ON_THE_TUBE * (1.0 - shut),
+            Picture::Dark | Picture::Space => 0.0,
+        })
     }
 
-    /// Makes the world of the act (a new battle: its scene's map, nobody's eyes on it), puts its
-    /// scene on it and its cards in it, from the first second.
-    fn credits_begin_act(&mut self, show: &mut Show) -> Result<()> {
-        let act = show.plan().clone();
-        let scene = show.scene().clone();
-        let ending = show.ending();
-        let stage = crate::credits_show::build_stage(&scene, &act, ending)?;
-        let world = scene.stage.map.clone().ok_or_else(|| anyhow!("the scene names no map"))?;
-        let mut setup = stage.setup(Some(&world), &self.assets)?;
+    /// Makes the world of act `k` (a new battle: its scene's map, nobody's eyes on it), puts its scene on it
+    /// and its signs up in it, from its first second.
+    fn credits_world(&mut self, show: &mut Show, k: usize) -> Result<crate::stage::StageRun> {
+        let act = &show.acts[k];
+        let world = act.stage.map.clone().ok_or_else(|| anyhow!("the scene names no map"))?;
+        // (What its armies say themselves they say whole, or the doors do: a mod may have no such units.)
+        if act.stage.shots.is_empty() {
+            let gone = act.stage.clone().prune_missing(|kind| self.assets.types.id(kind).is_some());
+            anyhow::ensure!(gone.is_empty(), "its armies are not in the game: {}", gone.join(", "));
+        }
+        let mut setup = act.stage.setup(Some(&world), &self.assets)?;
         setup.local_player = None;
         let started = Instant::now();
         // The menu's battle (its film) goes; so does the last act's world.
@@ -258,32 +352,17 @@ impl State {
         self.renderer.clear_particles();
         self.game = Game::new(&self.assets, &mut self.renderer, &setup)?;
         self.game.tally.enabled = false;
-        let run = crate::stage::StageRun::begin(&stage, &mut self.game);
+        let run = crate::stage::StageRun::begin(&act.stage, &mut self.game);
         let start = crate::scene::game_seconds(self.game.sim.tick, 0.0);
-        self.game.effects.scene_weather(stage.rain.unwrap_or(false), start as f32);
-        self.renderer.lighting.moon_dir = stage.moon_dir();
-        // The cards, laid out in the world to come at their times.
+        self.game.effects.scene_weather(act.stage.rain.unwrap_or(false), start as f32);
+        self.renderer.lighting.moon_dir = act.stage.moon_dir();
         self.world_text.clear();
-        let viewport = self.camera.viewport;
-        let aspect = (viewport.x / viewport.y.max(1.0)).clamp(1.2, 2.4);
-        let beat = (show.score.bar / 4.0) as f32;
-        show.blasts = crate::credits_show::place_texts(&mut self.world_text, &mut self.renderer, &show.cards, &scene, &act, start as f32, aspect, beat, ending);
-        show.start = start as f32;
-        show.run = Some(run);
-        show.stage = Some(stage);
-        show.world = Some(world.clone());
-        show.clock = 0.0;
-        log::info!(
-            "credits: act {} ({}) on {world} made in {:.1} s: {} cards over {:.0} s, {} blasts; the song at {:.2} s, the act's picture due at {:.2} s",
-            show.act,
-            scene.act.title,
-            started.elapsed().as_secs_f32(),
-            act.slots.len(),
-            act.length,
-            show.blasts.len(),
-            show.song,
-            act.start
-        );
-        Ok(())
+        let field = &self.game.sim.world;
+        let sea = field.sea_level.to_f32();
+        let signs = act.signs(&show.sheet, show.calm, &|x, z| crate::scene::drawn_ground(field, x, z).max(sea));
+        let count = signs.len();
+        self.raise_signs(signs);
+        log::info!("credits: act {k} ({}) on {world} made in {:.2} s, {count} signs; the song at {:.2} s", act.part.id, started.elapsed().as_secs_f32(), show.song);
+        Ok(run)
     }
 }

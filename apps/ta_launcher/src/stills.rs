@@ -21,7 +21,7 @@ const WHOLE: char = '\u{1}';
 
 /// The map a still is of, by what it is known as here, how large it is and how the land stands on it.
 fn cut(known: &str) -> (&str, [usize; 2], Look) {
-    known.strip_prefix(WHOLE).map_or((known, SIZE, Look::STANDING), |map| (map, MODEL, Look::model(0.0, 0.0, MODEL)))
+    known.strip_prefix(WHOLE).map_or((known, SIZE, Look::STANDING), |map| (map, MODEL, Look::model(MODEL)))
 }
 /// How many are kept on disk, those last drawn (the box for everything has one of every map looked at); and how
 /// many stay loaded, those last asked for (some 2 MB of the graphics card's memory each).

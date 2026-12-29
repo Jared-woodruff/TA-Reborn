@@ -1,0 +1,3142 @@
+# The credits' act finale (tools/credits/acts.py writes it; credits_show.rs plays it): two armies, and what they say in the end
+map = "Frostfall Hollow"
+time = [[0, 17.25], [6.036, 17.62], [12.378, 18.3], [15.998, 18.5]]
+seed = 57
+missing = "skip"
+
+[act]
+part = "finale"
+lead = 4
+title = "Cease fire"
+
+[[player]]
+index = 0
+invulnerable = true
+team = 1
+
+[[player]]
+index = 1
+invulnerable = true
+team = 1
+
+[[clear]]
+at = [980, 2400]
+radius = 1500
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [580, 2688]
+heading = 0
+label = "m0"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m0"
+do = "move"
+at = [580, 2512]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [580, 2724]
+heading = 0
+label = "m1"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m1"
+do = "move"
+at = [580, 2627]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [580, 2760]
+heading = 0
+label = "m2"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m2"
+do = "move"
+at = [580, 2659]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [580, 2791]
+heading = 0
+label = "m3"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m3"
+do = "move"
+at = [580, 2691]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [580, 2827]
+heading = 0
+label = "m4"
+hold = true
+
+[[order]]
+t = 5.856
+units = "m4"
+do = "move"
+at = [580, 2806]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [580, 2858]
+heading = 0
+label = "m5"
+hold = true
+
+[[order]]
+t = 5.846
+units = "m5"
+do = "move"
+at = [580, 2934]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [612, 2690]
+heading = 0
+label = "m6"
+hold = true
+
+[[order]]
+t = 5.656
+units = "m6"
+do = "move"
+at = [612, 2512]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [612, 2726]
+heading = 0
+label = "m7"
+hold = true
+
+[[order]]
+t = 5.646
+units = "m7"
+do = "move"
+at = [612, 2595]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [612, 2757]
+heading = 0
+label = "m8"
+hold = true
+
+[[order]]
+t = 5.776
+units = "m8"
+do = "move"
+at = [612, 2723]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [612, 2793]
+heading = 0
+label = "m9"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m9"
+do = "move"
+at = [612, 2806]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [612, 2824]
+heading = 0
+label = "m10"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m10"
+do = "move"
+at = [612, 2934]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [644, 2690]
+heading = 0
+label = "m11"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m11"
+do = "move"
+at = [644, 2512]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [644, 2726]
+heading = 0
+label = "m12"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m12"
+do = "move"
+at = [644, 2595]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [644, 2757]
+heading = 0
+label = "m13"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m13"
+do = "move"
+at = [644, 2723]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [644, 2793]
+heading = 0
+label = "m14"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m14"
+do = "move"
+at = [644, 2806]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [644, 2824]
+heading = 0
+label = "m15"
+hold = true
+
+[[order]]
+t = 5.836
+units = "m15"
+do = "move"
+at = [644, 2934]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2690]
+heading = 0
+label = "m16"
+hold = true
+
+[[order]]
+t = 5.676
+units = "m16"
+do = "move"
+at = [676, 2512]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2726]
+heading = 0
+label = "m17"
+hold = true
+
+[[order]]
+t = 5.666
+units = "m17"
+do = "move"
+at = [676, 2595]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2757]
+heading = 0
+label = "m18"
+hold = true
+
+[[order]]
+t = 5.796
+units = "m18"
+do = "move"
+at = [676, 2627]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2793]
+heading = 0
+label = "m19"
+hold = true
+
+[[order]]
+t = 5.786
+units = "m19"
+do = "move"
+at = [676, 2659]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2824]
+heading = 0
+label = "m20"
+hold = true
+
+[[order]]
+t = 5.776
+units = "m20"
+do = "move"
+at = [676, 2691]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2860]
+heading = 0
+label = "m21"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m21"
+do = "move"
+at = [676, 2723]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2896]
+heading = 0
+label = "m22"
+hold = true
+
+[[order]]
+t = 5.896
+units = "m22"
+do = "move"
+at = [676, 2806]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2927]
+heading = 0
+label = "m23"
+hold = true
+
+[[order]]
+t = 5.886
+units = "m23"
+do = "move"
+at = [676, 2838]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2963]
+heading = 0
+label = "m24"
+hold = true
+
+[[order]]
+t = 5.876
+units = "m24"
+do = "move"
+at = [676, 2870]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 2994]
+heading = 0
+label = "m25"
+hold = true
+
+[[order]]
+t = 6.006
+units = "m25"
+do = "move"
+at = [676, 2902]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [676, 3030]
+heading = 0
+label = "m26"
+hold = true
+
+[[order]]
+t = 5.996
+units = "m26"
+do = "move"
+at = [676, 2934]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [708, 2692]
+heading = 0
+label = "m27"
+hold = true
+
+[[order]]
+t = 5.656
+units = "m27"
+do = "move"
+at = [708, 2512]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [708, 2723]
+heading = 0
+label = "m28"
+hold = true
+
+[[order]]
+t = 5.646
+units = "m28"
+do = "move"
+at = [708, 2595]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [708, 2759]
+heading = 0
+label = "m29"
+hold = true
+
+[[order]]
+t = 5.776
+units = "m29"
+do = "move"
+at = [708, 2723]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [708, 2790]
+heading = 0
+label = "m30"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m30"
+do = "move"
+at = [708, 2806]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [708, 2826]
+heading = 0
+label = "m31"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m31"
+do = "move"
+at = [708, 2934]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [740, 2692]
+heading = 0
+label = "m32"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m32"
+do = "move"
+at = [740, 2416]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [740, 2723]
+heading = 0
+label = "m33"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m33"
+do = "move"
+at = [740, 2480]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [740, 2759]
+heading = 0
+label = "m34"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m34"
+do = "move"
+at = [740, 2595]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [740, 2790]
+heading = 0
+label = "m35"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m35"
+do = "move"
+at = [740, 2723]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [740, 2826]
+heading = 0
+label = "m36"
+hold = true
+
+[[order]]
+t = 5.836
+units = "m36"
+do = "move"
+at = [740, 2806]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [740, 2862]
+heading = 0
+label = "m37"
+hold = true
+
+[[order]]
+t = 5.826
+units = "m37"
+do = "move"
+at = [740, 2934]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [772, 2689]
+heading = 0
+label = "m38"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m38"
+do = "move"
+at = [772, 2448]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [772, 2725]
+heading = 0
+label = "m39"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m39"
+do = "move"
+at = [772, 2595]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [772, 2756]
+heading = 0
+label = "m40"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m40"
+do = "move"
+at = [772, 2723]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [772, 2792]
+heading = 0
+label = "m41"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m41"
+do = "move"
+at = [772, 2806]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [772, 2828]
+heading = 0
+label = "m42"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m42"
+do = "move"
+at = [772, 2934]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [884, 2689]
+heading = 0
+label = "m43"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m43"
+do = "move"
+at = [884, 2474]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [884, 2725]
+heading = 0
+label = "m44"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m44"
+do = "move"
+at = [884, 2506]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [884, 2756]
+heading = 0
+label = "m45"
+hold = true
+
+[[order]]
+t = 5.696
+units = "m45"
+do = "move"
+at = [884, 2538]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [884, 2792]
+heading = 0
+label = "m46"
+hold = true
+
+[[order]]
+t = 5.826
+units = "m46"
+do = "move"
+at = [884, 2621]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [884, 2828]
+heading = 0
+label = "m47"
+hold = true
+
+[[order]]
+t = 5.816
+units = "m47"
+do = "move"
+at = [884, 2749]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [916, 2689]
+heading = 0
+label = "m48"
+hold = true
+
+[[order]]
+t = 5.656
+units = "m48"
+do = "move"
+at = [916, 2506]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [916, 2725]
+heading = 0
+label = "m49"
+hold = true
+
+[[order]]
+t = 5.646
+units = "m49"
+do = "move"
+at = [916, 2621]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [916, 2756]
+heading = 0
+label = "m50"
+hold = true
+
+[[order]]
+t = 5.776
+units = "m50"
+do = "move"
+at = [916, 2717]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [916, 2792]
+heading = 0
+label = "m51"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m51"
+do = "move"
+at = [916, 2749]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [948, 2692]
+heading = 0
+label = "m52"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m52"
+do = "move"
+at = [948, 2506]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [948, 2723]
+heading = 0
+label = "m53"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m53"
+do = "move"
+at = [948, 2621]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [948, 2759]
+heading = 0
+label = "m54"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m54"
+do = "move"
+at = [948, 2717]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [948, 2790]
+heading = 0
+label = "m55"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m55"
+do = "move"
+at = [948, 2749]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [980, 2690]
+heading = 0
+label = "m56"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m56"
+do = "move"
+at = [980, 2506]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [980, 2726]
+heading = 0
+label = "m57"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m57"
+do = "move"
+at = [980, 2621]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [980, 2757]
+heading = 0
+label = "m58"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m58"
+do = "move"
+at = [980, 2685]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [980, 2793]
+heading = 0
+label = "m59"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m59"
+do = "move"
+at = [980, 2749]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1012, 2688]
+heading = 0
+label = "m60"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m60"
+do = "move"
+at = [1012, 2506]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1012, 2724]
+heading = 0
+label = "m61"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m61"
+do = "move"
+at = [1012, 2621]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1012, 2760]
+heading = 0
+label = "m62"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m62"
+do = "move"
+at = [1012, 2653]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1012, 2791]
+heading = 0
+label = "m63"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m63"
+do = "move"
+at = [1012, 2749]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1044, 2691]
+heading = 0
+label = "m64"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m64"
+do = "move"
+at = [1044, 2506]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1044, 2722]
+heading = 0
+label = "m65"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m65"
+do = "move"
+at = [1044, 2621]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1044, 2758]
+heading = 0
+label = "m66"
+hold = true
+
+[[order]]
+t = 5.696
+units = "m66"
+do = "move"
+at = [1044, 2653]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1044, 2794]
+heading = 0
+label = "m67"
+hold = true
+
+[[order]]
+t = 5.826
+units = "m67"
+do = "move"
+at = [1044, 2749]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1076, 2689]
+heading = 0
+label = "m68"
+hold = true
+
+[[order]]
+t = 5.696
+units = "m68"
+do = "move"
+at = [1076, 2474]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1076, 2725]
+heading = 0
+label = "m69"
+hold = true
+
+[[order]]
+t = 5.686
+units = "m69"
+do = "move"
+at = [1076, 2506]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1076, 2756]
+heading = 0
+label = "m70"
+hold = true
+
+[[order]]
+t = 5.676
+units = "m70"
+do = "move"
+at = [1076, 2538]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1076, 2792]
+heading = 0
+label = "m71"
+hold = true
+
+[[order]]
+t = 5.806
+units = "m71"
+do = "move"
+at = [1076, 2621]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1076, 2828]
+heading = 0
+label = "m72"
+hold = true
+
+[[order]]
+t = 5.796
+units = "m72"
+do = "move"
+at = [1076, 2749]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1188, 2689]
+heading = 0
+label = "m73"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m73"
+do = "move"
+at = [1188, 2432]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1188, 2725]
+heading = 0
+label = "m74"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m74"
+do = "move"
+at = [1188, 2579]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1188, 2756]
+heading = 0
+label = "m75"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m75"
+do = "move"
+at = [1188, 2611]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1188, 2792]
+heading = 0
+label = "m76"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m76"
+do = "move"
+at = [1188, 2643]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1188, 2828]
+heading = 0
+label = "m77"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m77"
+do = "move"
+at = [1188, 2675]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1220, 2689]
+heading = 0
+label = "m78"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m78"
+do = "move"
+at = [1220, 2464]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1220, 2725]
+heading = 0
+label = "m79"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m79"
+do = "move"
+at = [1220, 2547]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1220, 2756]
+heading = 0
+label = "m80"
+hold = true
+
+[[order]]
+t = 5.696
+units = "m80"
+do = "move"
+at = [1220, 2675]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1252, 2690]
+heading = 0
+label = "m81"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m81"
+do = "move"
+at = [1252, 2464]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1252, 2726]
+heading = 0
+label = "m82"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m82"
+do = "move"
+at = [1252, 2547]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1252, 2757]
+heading = 0
+label = "m83"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m83"
+do = "move"
+at = [1252, 2675]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1284, 2691]
+heading = 0
+label = "m84"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m84"
+do = "move"
+at = [1284, 2432]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1284, 2722]
+heading = 0
+label = "m85"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m85"
+do = "move"
+at = [1284, 2464]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1284, 2758]
+heading = 0
+label = "m86"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m86"
+do = "move"
+at = [1284, 2547]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1284, 2794]
+heading = 0
+label = "m87"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m87"
+do = "move"
+at = [1284, 2675]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1316, 2689]
+heading = 0
+label = "m88"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m88"
+do = "move"
+at = [1316, 2464]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1316, 2725]
+heading = 0
+label = "m89"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m89"
+do = "move"
+at = [1316, 2547]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1316, 2756]
+heading = 0
+label = "m90"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m90"
+do = "move"
+at = [1316, 2675]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1348, 2690]
+heading = 0
+label = "m91"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m91"
+do = "move"
+at = [1348, 2464]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1348, 2726]
+heading = 0
+label = "m92"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m92"
+do = "move"
+at = [1348, 2547]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1348, 2757]
+heading = 0
+label = "m93"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m93"
+do = "move"
+at = [1348, 2675]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1380, 2691]
+heading = 0
+label = "m94"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m94"
+do = "move"
+at = [1380, 2464]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1380, 2722]
+heading = 0
+label = "m95"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m95"
+do = "move"
+at = [1380, 2579]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1380, 2758]
+heading = 0
+label = "m96"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m96"
+do = "move"
+at = [1380, 2611]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1380, 2794]
+heading = 0
+label = "m97"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m97"
+do = "move"
+at = [1380, 2643]
+formation = false
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [1380, 2825]
+heading = 0
+label = "m98"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m98"
+do = "move"
+at = [1380, 2675]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 2109]
+heading = 180
+label = "m99"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m99"
+do = "move"
+at = [580, 2384]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 2078]
+heading = 180
+label = "m100"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m100"
+do = "move"
+at = [580, 2301]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 2042]
+heading = 180
+label = "m101"
+hold = true
+
+[[order]]
+t = 5.696
+units = "m101"
+do = "move"
+at = [580, 2269]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 2006]
+heading = 180
+label = "m102"
+hold = true
+
+[[order]]
+t = 5.826
+units = "m102"
+do = "move"
+at = [580, 2237]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 1975]
+heading = 180
+label = "m103"
+hold = true
+
+[[order]]
+t = 5.816
+units = "m103"
+do = "move"
+at = [580, 2205]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 1939]
+heading = 180
+label = "m104"
+hold = true
+
+[[order]]
+t = 5.806
+units = "m104"
+do = "move"
+at = [580, 2173]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 1908]
+heading = 180
+label = "m105"
+hold = true
+
+[[order]]
+t = 5.796
+units = "m105"
+do = "move"
+at = [580, 1962]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 1872]
+heading = 180
+label = "m106"
+hold = true
+
+[[order]]
+t = 5.926
+units = "m106"
+do = "move"
+at = [580, 1930]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [580, 1836]
+heading = 180
+label = "m107"
+hold = true
+
+[[order]]
+t = 5.916
+units = "m107"
+do = "move"
+at = [580, 1898]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [612, 2111]
+heading = 180
+label = "m108"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m108"
+do = "move"
+at = [612, 2384]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [612, 2075]
+heading = 180
+label = "m109"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m109"
+do = "move"
+at = [612, 2301]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [612, 2044]
+heading = 180
+label = "m110"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m110"
+do = "move"
+at = [612, 1994]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [612, 2008]
+heading = 180
+label = "m111"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m111"
+do = "move"
+at = [612, 1866]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [644, 2108]
+heading = 180
+label = "m112"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m112"
+do = "move"
+at = [644, 2384]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [644, 2077]
+heading = 180
+label = "m113"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m113"
+do = "move"
+at = [644, 2301]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [644, 2041]
+heading = 180
+label = "m114"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m114"
+do = "move"
+at = [644, 1994]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [644, 2010]
+heading = 180
+label = "m115"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m115"
+do = "move"
+at = [644, 1866]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 2110]
+heading = 180
+label = "m116"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m116"
+do = "move"
+at = [676, 2384]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 2074]
+heading = 180
+label = "m117"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m117"
+do = "move"
+at = [676, 2301]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 2043]
+heading = 180
+label = "m118"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m118"
+do = "move"
+at = [676, 2269]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 2007]
+heading = 180
+label = "m119"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m119"
+do = "move"
+at = [676, 2237]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 1976]
+heading = 180
+label = "m120"
+hold = true
+
+[[order]]
+t = 5.836
+units = "m120"
+do = "move"
+at = [676, 2205]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 1940]
+heading = 180
+label = "m121"
+hold = true
+
+[[order]]
+t = 5.826
+units = "m121"
+do = "move"
+at = [676, 1994]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 1904]
+heading = 180
+label = "m122"
+hold = true
+
+[[order]]
+t = 5.816
+units = "m122"
+do = "move"
+at = [676, 1962]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 1873]
+heading = 180
+label = "m123"
+hold = true
+
+[[order]]
+t = 5.946
+units = "m123"
+do = "move"
+at = [676, 1930]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 1837]
+heading = 180
+label = "m124"
+hold = true
+
+[[order]]
+t = 5.936
+units = "m124"
+do = "move"
+at = [676, 1898]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [676, 1806]
+heading = 180
+label = "m125"
+hold = true
+
+[[order]]
+t = 5.926
+units = "m125"
+do = "move"
+at = [676, 1866]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [708, 2110]
+heading = 180
+label = "m126"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m126"
+do = "move"
+at = [708, 2384]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [708, 2074]
+heading = 180
+label = "m127"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m127"
+do = "move"
+at = [708, 2301]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [708, 2043]
+heading = 180
+label = "m128"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m128"
+do = "move"
+at = [708, 1994]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [708, 2007]
+heading = 180
+label = "m129"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m129"
+do = "move"
+at = [708, 1866]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [740, 2112]
+heading = 180
+label = "m130"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m130"
+do = "move"
+at = [740, 2301]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [740, 2076]
+heading = 180
+label = "m131"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m131"
+do = "move"
+at = [740, 1994]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [740, 2040]
+heading = 180
+label = "m132"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m132"
+do = "move"
+at = [740, 1866]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [772, 2111]
+heading = 180
+label = "m133"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m133"
+do = "move"
+at = [772, 2301]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [772, 2075]
+heading = 180
+label = "m134"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m134"
+do = "move"
+at = [772, 2269]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [772, 2044]
+heading = 180
+label = "m135"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m135"
+do = "move"
+at = [772, 2237]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [772, 2008]
+heading = 180
+label = "m136"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m136"
+do = "move"
+at = [772, 2205]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [772, 1972]
+heading = 180
+label = "m137"
+hold = true
+
+[[order]]
+t = 5.856
+units = "m137"
+do = "move"
+at = [772, 2173]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [772, 1941]
+heading = 180
+label = "m138"
+hold = true
+
+[[order]]
+t = 5.846
+units = "m138"
+do = "move"
+at = [772, 1994]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [772, 1905]
+heading = 180
+label = "m139"
+hold = true
+
+[[order]]
+t = 5.836
+units = "m139"
+do = "move"
+at = [772, 1866]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 2112]
+heading = 180
+label = "m140"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m140"
+do = "move"
+at = [884, 2358]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 2076]
+heading = 180
+label = "m141"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m141"
+do = "move"
+at = [884, 2326]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 2040]
+heading = 180
+label = "m142"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m142"
+do = "move"
+at = [884, 2294]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 2009]
+heading = 180
+label = "m143"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m143"
+do = "move"
+at = [884, 2262]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 1973]
+heading = 180
+label = "m144"
+hold = true
+
+[[order]]
+t = 5.856
+units = "m144"
+do = "move"
+at = [884, 2179]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 1942]
+heading = 180
+label = "m145"
+hold = true
+
+[[order]]
+t = 5.846
+units = "m145"
+do = "move"
+at = [884, 2147]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 1906]
+heading = 180
+label = "m146"
+hold = true
+
+[[order]]
+t = 5.836
+units = "m146"
+do = "move"
+at = [884, 2115]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 1870]
+heading = 180
+label = "m147"
+hold = true
+
+[[order]]
+t = 5.826
+units = "m147"
+do = "move"
+at = [884, 2083]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [884, 1839]
+heading = 180
+label = "m148"
+hold = true
+
+[[order]]
+t = 5.956
+units = "m148"
+do = "move"
+at = [884, 2051]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [916, 2109]
+heading = 180
+label = "m149"
+hold = true
+
+[[order]]
+t = 5.676
+units = "m149"
+do = "move"
+at = [916, 2390]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [916, 2078]
+heading = 180
+label = "m150"
+hold = true
+
+[[order]]
+t = 5.666
+units = "m150"
+do = "move"
+at = [916, 2179]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [948, 2110]
+heading = 180
+label = "m151"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m151"
+do = "move"
+at = [948, 2390]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [948, 2074]
+heading = 180
+label = "m152"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m152"
+do = "move"
+at = [948, 2179]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [980, 2111]
+heading = 180
+label = "m153"
+hold = true
+
+[[order]]
+t = 5.656
+units = "m153"
+do = "move"
+at = [980, 2390]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [980, 2075]
+heading = 180
+label = "m154"
+hold = true
+
+[[order]]
+t = 5.646
+units = "m154"
+do = "move"
+at = [980, 2179]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [980, 2044]
+heading = 180
+label = "m155"
+hold = true
+
+[[order]]
+t = 5.776
+units = "m155"
+do = "move"
+at = [980, 2147]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [980, 2008]
+heading = 180
+label = "m156"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m156"
+do = "move"
+at = [980, 2115]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [980, 1972]
+heading = 180
+label = "m157"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m157"
+do = "move"
+at = [980, 2083]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1012, 2111]
+heading = 180
+label = "m158"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m158"
+do = "move"
+at = [1012, 2390]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1012, 2075]
+heading = 180
+label = "m159"
+hold = true
+
+[[order]]
+t = 5.726
+units = "m159"
+do = "move"
+at = [1012, 2179]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1044, 2112]
+heading = 180
+label = "m160"
+hold = true
+
+[[order]]
+t = 5.656
+units = "m160"
+do = "move"
+at = [1044, 2390]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1044, 2076]
+heading = 180
+label = "m161"
+hold = true
+
+[[order]]
+t = 5.646
+units = "m161"
+do = "move"
+at = [1044, 2179]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 2108]
+heading = 180
+label = "m162"
+hold = true
+
+[[order]]
+t = 5.716
+units = "m162"
+do = "move"
+at = [1076, 2358]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 2077]
+heading = 180
+label = "m163"
+hold = true
+
+[[order]]
+t = 5.706
+units = "m163"
+do = "move"
+at = [1076, 2326]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 2041]
+heading = 180
+label = "m164"
+hold = true
+
+[[order]]
+t = 5.696
+units = "m164"
+do = "move"
+at = [1076, 2294]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 2010]
+heading = 180
+label = "m165"
+hold = true
+
+[[order]]
+t = 5.826
+units = "m165"
+do = "move"
+at = [1076, 2262]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 1974]
+heading = 180
+label = "m166"
+hold = true
+
+[[order]]
+t = 5.816
+units = "m166"
+do = "move"
+at = [1076, 2179]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 1938]
+heading = 180
+label = "m167"
+hold = true
+
+[[order]]
+t = 5.806
+units = "m167"
+do = "move"
+at = [1076, 2147]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 1907]
+heading = 180
+label = "m168"
+hold = true
+
+[[order]]
+t = 5.796
+units = "m168"
+do = "move"
+at = [1076, 2115]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 1871]
+heading = 180
+label = "m169"
+hold = true
+
+[[order]]
+t = 5.926
+units = "m169"
+do = "move"
+at = [1076, 2083]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1076, 1840]
+heading = 180
+label = "m170"
+hold = true
+
+[[order]]
+t = 5.916
+units = "m170"
+do = "move"
+at = [1076, 2051]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1188, 2110]
+heading = 180
+label = "m171"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m171"
+do = "move"
+at = [1188, 2400]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1188, 2074]
+heading = 180
+label = "m172"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m172"
+do = "move"
+at = [1188, 2368]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1188, 2043]
+heading = 180
+label = "m173"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m173"
+do = "move"
+at = [1188, 2253]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1188, 2007]
+heading = 180
+label = "m174"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m174"
+do = "move"
+at = [1188, 2125]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1220, 2112]
+heading = 180
+label = "m175"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m175"
+do = "move"
+at = [1220, 2336]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1220, 2076]
+heading = 180
+label = "m176"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m176"
+do = "move"
+at = [1220, 2253]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1220, 2040]
+heading = 180
+label = "m177"
+hold = true
+
+[[order]]
+t = 5.736
+units = "m177"
+do = "move"
+at = [1220, 2125]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1252, 2111]
+heading = 180
+label = "m178"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m178"
+do = "move"
+at = [1252, 2336]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1252, 2075]
+heading = 180
+label = "m179"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m179"
+do = "move"
+at = [1252, 2221]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1252, 2044]
+heading = 180
+label = "m180"
+hold = true
+
+[[order]]
+t = 5.756
+units = "m180"
+do = "move"
+at = [1252, 2157]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1284, 2110]
+heading = 180
+label = "m181"
+hold = true
+
+[[order]]
+t = 5.656
+units = "m181"
+do = "move"
+at = [1284, 2400]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1284, 2074]
+heading = 180
+label = "m182"
+hold = true
+
+[[order]]
+t = 5.646
+units = "m182"
+do = "move"
+at = [1284, 2368]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1284, 2043]
+heading = 180
+label = "m183"
+hold = true
+
+[[order]]
+t = 5.776
+units = "m183"
+do = "move"
+at = [1284, 2336]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1284, 2007]
+heading = 180
+label = "m184"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m184"
+do = "move"
+at = [1284, 2189]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1316, 2112]
+heading = 180
+label = "m185"
+hold = true
+
+[[order]]
+t = 5.636
+units = "m185"
+do = "move"
+at = [1316, 2336]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1316, 2076]
+heading = 180
+label = "m186"
+hold = true
+
+[[order]]
+t = 5.766
+units = "m186"
+do = "move"
+at = [1316, 2189]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1348, 2108]
+heading = 180
+label = "m187"
+hold = true
+
+[[order]]
+t = 5.696
+units = "m187"
+do = "move"
+at = [1348, 2336]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1348, 2077]
+heading = 180
+label = "m188"
+hold = true
+
+[[order]]
+t = 5.686
+units = "m188"
+do = "move"
+at = [1348, 2189]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1380, 2109]
+heading = 180
+label = "m189"
+hold = true
+
+[[order]]
+t = 5.616
+units = "m189"
+do = "move"
+at = [1380, 2336]
+formation = false
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [1380, 2078]
+heading = 180
+label = "m190"
+hold = true
+
+[[order]]
+t = 5.746
+units = "m190"
+do = "move"
+at = [1380, 2189]
+formation = false
+
+[[camera.key]]
+t = 0
+eye = [1813.566, 2400]
+height = 15.816
+look = [980, 2400]
+look_height = 26
+fov = 42
+
+[[camera.key]]
+t = 6.706
+eye = [1830.379, 2400]
+height = 34.118
+look = [980, 2400]
+look_height = 25.48
+fov = 41.52
+
+[[camera.key]]
+t = 7.092
+eye = [1842.393, 2400]
+height = 47.657
+look = [980, 2400]
+look_height = 25.109
+fov = 41.177
+
+[[camera.key]]
+t = 7.477
+eye = [1876.025, 2400]
+height = 87.695
+look = [980, 2400]
+look_height = 24.069
+fov = 40.217
+
+[[camera.key]]
+t = 7.863
+eye = [1927.479, 2400]
+height = 155.619
+look = [980, 2400]
+look_height = 22.471
+fov = 38.743
+
+[[camera.key]]
+t = 8.249
+eye = [1992.445, 2400]
+height = 254.835
+look = [980, 2400]
+look_height = 20.429
+fov = 36.857
+
+[[camera.key]]
+t = 8.635
+eye = [2065.787, 2400]
+height = 389.721
+look = [980, 2400]
+look_height = 18.051
+fov = 34.663
+
+[[camera.key]]
+t = 9.02
+eye = [2141.427, 2400]
+height = 564.611
+look = [980, 2400]
+look_height = 15.451
+fov = 32.263
+
+[[camera.key]]
+t = 9.406
+eye = [2212.516, 2400]
+height = 782.633
+look = [980, 2400]
+look_height = 12.74
+fov = 29.76
+
+[[camera.key]]
+t = 9.792
+eye = [2272.009, 2400]
+height = 1044.224
+look = [980, 2400]
+look_height = 10.029
+fov = 27.257
+
+[[camera.key]]
+t = 10.177
+eye = [2313.695, 2400]
+height = 1345.12
+look = [980, 2400]
+look_height = 7.429
+fov = 24.857
+
+[[camera.key]]
+t = 10.563
+eye = [2333.727, 2400]
+height = 1673.564
+look = [980, 2400]
+look_height = 5.051
+fov = 22.663
+
+[[camera.key]]
+t = 10.949
+eye = [2332.473, 2400]
+height = 2006.828
+look = [980, 2400]
+look_height = 3.009
+fov = 20.777
+
+[[camera.key]]
+t = 11.335
+eye = [2316.1, 2400]
+height = 2308.186
+look = [980, 2400]
+look_height = 1.411
+fov = 19.303
+
+[[camera.key]]
+t = 11.72
+eye = [2296.482, 2400]
+height = 2527.617
+look = [980, 2400]
+look_height = 0.371
+fov = 18.343
+
+[[camera.key]]
+t = 12.106
+eye = [2287.506, 2400]
+height = 2611.029
+look = [980, 2400]
+look_height = 0
+fov = 18
+
+[[camera.key]]
+t = 51.98
+eye = [2264.899, 2400]
+height = 2795.747
+look = [980, 2400]
+look_height = -0.78
+fov = 17.28
+
+[[event]]
+t = 12.378
+do = "select"
+units = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m16", "m17", "m18", "m19", "m20", "m21", "m22", "m23", "m24", "m25", "m26", "m27", "m28", "m29", "m30", "m31", "m32", "m33", "m34", "m35", "m36", "m37", "m38", "m39", "m40", "m41", "m42", "m99", "m100", "m101", "m102", "m103", "m104", "m105", "m106", "m107", "m108", "m109", "m110", "m111", "m112", "m113", "m114", "m115", "m116", "m117", "m118", "m119", "m120", "m121", "m122", "m123", "m124", "m125", "m126", "m127", "m128", "m129", "m130", "m131", "m132", "m133", "m134", "m135", "m136", "m137", "m138", "m139"]
+
+[[event]]
+t = 12.898
+do = "select"
+units = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m16", "m17", "m18", "m19", "m20", "m21", "m22", "m23", "m24", "m25", "m26", "m27", "m28", "m29", "m30", "m31", "m32", "m33", "m34", "m35", "m36", "m37", "m38", "m39", "m40", "m41", "m42", "m99", "m100", "m101", "m102", "m103", "m104", "m105", "m106", "m107", "m108", "m109", "m110", "m111", "m112", "m113", "m114", "m115", "m116", "m117", "m118", "m119", "m120", "m121", "m122", "m123", "m124", "m125", "m126", "m127", "m128", "m129", "m130", "m131", "m132", "m133", "m134", "m135", "m136", "m137", "m138", "m139", "m43", "m44", "m45", "m46", "m47", "m48", "m49", "m50", "m51", "m52", "m53", "m54", "m55", "m56", "m57", "m58", "m59", "m60", "m61", "m62", "m63", "m64", "m65", "m66", "m67", "m68", "m69", "m70", "m71", "m72", "m140", "m141", "m142", "m143", "m144", "m145", "m146", "m147", "m148", "m149", "m150", "m151", "m152", "m153", "m154", "m155", "m156", "m157", "m158", "m159", "m160", "m161", "m162", "m163", "m164", "m165", "m166", "m167", "m168", "m169", "m170"]
+
+[[event]]
+t = 13.328
+do = "select"
+units = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15", "m16", "m17", "m18", "m19", "m20", "m21", "m22", "m23", "m24", "m25", "m26", "m27", "m28", "m29", "m30", "m31", "m32", "m33", "m34", "m35", "m36", "m37", "m38", "m39", "m40", "m41", "m42", "m99", "m100", "m101", "m102", "m103", "m104", "m105", "m106", "m107", "m108", "m109", "m110", "m111", "m112", "m113", "m114", "m115", "m116", "m117", "m118", "m119", "m120", "m121", "m122", "m123", "m124", "m125", "m126", "m127", "m128", "m129", "m130", "m131", "m132", "m133", "m134", "m135", "m136", "m137", "m138", "m139", "m43", "m44", "m45", "m46", "m47", "m48", "m49", "m50", "m51", "m52", "m53", "m54", "m55", "m56", "m57", "m58", "m59", "m60", "m61", "m62", "m63", "m64", "m65", "m66", "m67", "m68", "m69", "m70", "m71", "m72", "m140", "m141", "m142", "m143", "m144", "m145", "m146", "m147", "m148", "m149", "m150", "m151", "m152", "m153", "m154", "m155", "m156", "m157", "m158", "m159", "m160", "m161", "m162", "m163", "m164", "m165", "m166", "m167", "m168", "m169", "m170", "m73", "m74", "m75", "m76", "m77", "m78", "m79", "m80", "m81", "m82", "m83", "m84", "m85", "m86", "m87", "m88", "m89", "m90", "m91", "m92", "m93", "m94", "m95", "m96", "m97", "m98", "m171", "m172", "m173", "m174", "m175", "m176", "m177", "m178", "m179", "m180", "m181", "m182", "m183", "m184", "m185", "m186", "m187", "m188", "m189", "m190"]
+
+[[event]]
+t = 12.378
+do = "firework"
+at = [720, 3050]
+size = 230
+
+[[event]]
+t = 12.898
+do = "firework"
+at = [800, 1750]
+size = 267
+
+[[event]]
+t = 13.328
+do = "firework"
+at = [1220, 3000]
+size = 304
+
+[[event]]
+t = 13.769
+do = "firework"
+at = [1280, 1760]
+size = 261
+
+[[event]]
+t = 14.21
+do = "firework"
+at = [420, 2730]
+size = 298
+
+[[event]]
+t = 14.651
+do = "firework"
+at = [400, 2050]
+size = 255
+
+[[event]]
+t = 15
+do = "firework"
+at = [1040, 1700]
+size = 292
+
+[[event]]
+t = 15.511
+do = "firework"
+at = [1000, 3100]
+size = 249
+
+[[event]]
+t = 15.998
+do = "firework"
+at = [340, 2400]
+size = 286
+
+[[event]]
+t = 16.37
+do = "firework"
+at = [720, 3050]
+size = 243
+
+[[event]]
+t = 16.799
+do = "firework"
+at = [800, 1750]
+size = 280
+
+[[event]]
+t = 17.24
+do = "firework"
+at = [1220, 3000]
+size = 237
+
+[[event]]
+t = 17.67
+do = "firework"
+at = [1280, 1760]
+size = 274
+
+[[event]]
+t = 18.1
+do = "firework"
+at = [420, 2730]
+size = 231
+
+[[event]]
+t = 18.529
+do = "firework"
+at = [400, 2050]
+size = 268
+
+[[event]]
+t = 18.97
+do = "firework"
+at = [1040, 1700]
+size = 305
+
+[[event]]
+t = 19.4
+do = "firework"
+at = [1000, 3100]
+size = 262
