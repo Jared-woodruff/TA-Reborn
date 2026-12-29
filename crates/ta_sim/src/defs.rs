@@ -1342,6 +1342,12 @@ impl WeaponType {
         if self.acceleration < Fx::ZERO { self.velocity.min(self.start_velocity) } else { self.velocity.max(self.start_velocity) }
     }
 
+    /// Whether its shots go off on the rock they fly into ([`crate::spires`]): not those that run on
+    /// through all they meet, interceptors, or what runs under the water.
+    pub(crate) fn meets_rock(&self) -> bool {
+        !self.no_explode && !self.def.interceptor && !self.water
+    }
+
     /// A missile's speed a tick on from `speed` (px a tick along its way; a vertically launched one's
     /// climb counts up): its acceleration added, as far as its [`WeaponType::speed_limit`].
     pub fn speed_after(&self, speed: Fx) -> Fx {

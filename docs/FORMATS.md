@@ -864,6 +864,11 @@ take up to all 32 bits of a texel.
   teeth, fortifications, scars) and the unit wrecks (`corpses`) go anywhere. Green and water
   worlds also use urban features. Categories include `trees`, `foliage`, `rocks`, `spires`,
   `metal`, `steamvents`, `arm_corpses`/`core_corpses`, `heaps`, `buildings`, `scars`.
+* **`hitdensity`** says how many in a hundred of the shots into a feature hit it, `height` how tall
+  it stands. TA Reborn goes by them for the rock nothing destroys (`indestructible`, `blocking`,
+  `hitdensity=100`, 40 px or taller: the `spires`): shots go off on it, in the
+  shape its painting and its 3D stand-in have together (`ta_sim`'s `spires.rs`). They fly through every other
+  feature, whatever its file says.
 * Categories carry tech tags `LEVEL1`..`LEVEL3` (advanced factories are `LEVEL2`, nuke silos
   and anti-nukes `LEVEL3`). Nukes: `stockpile=1 commandfire=1 targetable=1`, 180,000 E +
   2,000 M per missile over `reloadtime` 180 s, `areaofeffect=512`; anti-nukes

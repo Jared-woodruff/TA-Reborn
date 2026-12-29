@@ -343,6 +343,11 @@
 - With orders on the left button, a box dragged round nobody keeps the units you have selected. An
   order clicked as the mouse moved drew a small box, and let go of them. A box round units of yours
   selects those as before, and the right button still clears the selection.
+- Stone spires stop shots. Lasers, shells and missiles flew through the rock of lava, slate and
+  crystal worlds. Units left to themselves hold their fire at what a spire hides, as behind a hill.
+  What stops them has the shape of the painted rock and the 3D one together, the same in both views.
+- In the classic view a stone spire no longer covers units standing beside it or in front of it, on
+  the rock painted lying round its foot: only those behind it.
 - Constructors on REPAIR duty no longer help factories build their units, and leave one they were
   helping. They mend what is damaged and finish buildings left unfinished.
 - On Linux the game closes at once. With an NVIDIA card it sometimes hung for 5 to 10 seconds first:

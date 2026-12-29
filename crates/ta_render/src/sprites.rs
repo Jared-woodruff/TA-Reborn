@@ -85,6 +85,18 @@ impl SpriteInstance {
         self.params[2] = s.clamp(0.0, 1.0);
         self
     }
+
+    /// Billboards: rock on a footprint of so many squares, under the classic camera: what is painted
+    /// lying round it is drawn as the ground is, under what stands there (see `fs_rock` in
+    /// sprite.wgsl). It does not sway.
+    pub fn rock(mut self, footprint: (u32, u32)) -> Self {
+        self.tint[3] = (2 + footprint.0.min(63) + 64 * footprint.1.min(63)) as f32;
+        self
+    }
+
+    fn is_rock(&self) -> bool {
+        self.tint[3] >= 2.0
+    }
 }
 
 /// A cell of the ground that a flat picture lies on (`vs_laid` in sprite.wgsl): the picture, by its
@@ -671,6 +683,8 @@ pub struct SpriteRenderer {
     decal: wgpu::RenderPipeline,
     laid: [wgpu::RenderPipeline; 2],
     cutout: wgpu::RenderPipeline,
+    /// Billboards that are rock ([`SpriteInstance::rock`]).
+    rock: wgpu::RenderPipeline,
     additive: wgpu::RenderPipeline,
     smoke: wgpu::RenderPipeline,
     /// Billboards, effects and smoke mirrored in the water (reflection.rs).
@@ -678,6 +692,8 @@ pub struct SpriteRenderer {
     instance_buffer: wgpu::Buffer,
     /// Each layer's instances (first, count): decals, billboards, effects, smoke, lying.
     batches: [(u32, u32); 5],
+    /// How many of the billboards, the last of them, are rock.
+    rocks: u32,
     staging: Vec<SpriteInstance>,
     /// The ground the flat pictures lie on: its heights, and its size in cells.
     ground: (wgpu::TextureView, [u32; 2]),
@@ -749,7 +765,7 @@ impl SpriteRenderer {
         // The scene pass's pipelines, or with `mirrored` those of the reflection pass.
         let make_for = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>, depth: wgpu::DepthStencilState, mirrored: bool| {
             // Billboards' outlines become coverage (anti-aliased edges) when multisampling.
-            let coverage = !mirrored && samples > 1 && fs == "fs_cutout";
+            let coverage = !mirrored && samples > 1 && matches!(fs, "fs_cutout" | "fs_rock");
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
@@ -787,6 +803,7 @@ impl SpriteRenderer {
             make("sprite lying", "vs_laid", "fs_lying", premultiplied, decal_depth),
         ];
         let cutout = make("sprite billboard", "vs_billboard", "fs_cutout", None, depth_state(true));
+        let rock = make("sprite rock", "vs_rock", "fs_rock", None, depth_state(true));
         let additive = make("sprite additive", "vs_effect", "fs_additive", additive_blend, wgpu::DepthStencilState { depth_write_enabled: Some(false), ..depth_state(false) });
         let smoke = make("sprite smoke", "vs_effect", "fs_smoke", premultiplied, wgpu::DepthStencilState { depth_write_enabled: Some(false), ..depth_state(false) });
         let reflection = [
@@ -838,11 +855,13 @@ impl SpriteRenderer {
             decal,
             laid,
             cutout,
+            rock,
             additive,
             smoke,
             reflection,
             instance_buffer,
             batches: [(0, 0); 5],
+            rocks: 0,
             staging: Vec::new(),
             ground,
             cells: Vec::new(),
@@ -971,6 +990,13 @@ impl SpriteRenderer {
             batches[i] = (self.staging.len() as u32, list.len() as u32);
             self.staging.extend_from_slice(list);
         }
+        // (The rock last of the billboards, in its order.)
+        let (first, count) = batches[1];
+        let standing = &mut self.staging[first as usize..(first + count) as usize];
+        self.rocks = standing.iter().filter(|s| s.is_rock()).count() as u32;
+        if self.rocks > 0 {
+            standing.sort_by_key(SpriteInstance::is_rock);
+        }
         self.batches = batches;
         if self.staging.is_empty() {
             return;
@@ -1024,7 +1050,14 @@ impl SpriteRenderer {
             SpriteLayer::Smoke => (3, &self.smoke),
             SpriteLayer::Lying => return self.draw_laid(pass, 1),
         };
-        self.draw_batch(pass, index, pipeline);
+        let batch = self.batches[index];
+        if layer == SpriteLayer::Billboard {
+            let trees = batch.1 - self.rocks;
+            self.draw_batch(pass, (batch.0, trees), pipeline);
+            self.draw_batch(pass, (batch.0 + trees, self.rocks), &self.rock);
+        } else {
+            self.draw_batch(pass, batch, pipeline);
+        }
     }
 
     /// Draws the pictures laid on the ground: the decals (0) or the features painted lying (1).
@@ -1087,11 +1120,10 @@ impl SpriteRenderer {
             }
             return;
         }
-        self.draw_batch(pass, index, pipeline);
+        self.draw_batch(pass, self.batches[index], pipeline);
     }
 
-    fn draw_batch<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, index: usize, pipeline: &'a wgpu::RenderPipeline) {
-        let (first, count) = self.batches[index];
+    fn draw_batch<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, (first, count): (u32, u32), pipeline: &'a wgpu::RenderPipeline) {
         if count == 0 {
             return;
         }
@@ -1111,6 +1143,17 @@ fn sort_back_to_front(sprites: &mut [SpriteInstance], depth: [f32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rock is told from the sprites that sway, and says its footprint as `fs_rock` reads it.
+    #[test]
+    fn rock_carries_its_footprint_to_the_shader() {
+        let sprite = SpriteInstance::new([0.0; 3], SpriteId(0));
+        assert!(!sprite.is_rock() && !sprite.sway(1.0).is_rock() && !sprite.cover(0.5).is_rock());
+        let rock = sprite.rock((8, 7));
+        assert!(rock.is_rock());
+        let size = rock.tint[3].floor() - 2.0;
+        assert_eq!(((size % 64.0) * 8.0, (size / 64.0).floor() * 8.0), (64.0, 56.0), "half its footprint, px");
+    }
 
     #[test]
     fn translucent_sprites_follow_view_depth_including_reflections() {

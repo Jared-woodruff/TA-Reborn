@@ -525,6 +525,8 @@ pub struct Sim {
     pub features: Vec<Feature>,
     /// The features by square (`Sim::features_near`).
     pub(crate) feature_grid: crate::features::FeatureGrid,
+    /// Those of them that stop shots.
+    pub(crate) spires: crate::spires::Spires,
     pub projectiles: Vec<Projectile>,
     /// The projectiles that ended in the last tick (their `pos` where the tick's flight would
     /// have taken them), each with how far through the tick (0 to 1) it met what it hit: for
@@ -756,6 +758,7 @@ impl Sim {
         let pathfinder = Pathfinder::new(world.width, world.height);
         let grid = UnitGrid::new(&world);
         let feature_grid = crate::features::FeatureGrid::new(&world, &features);
+        let spires = crate::spires::Spires::new(&features, &data.features);
         // (Routes and distance fields start from the map as it stands now.)
         world.forget_changes();
         let weapon_types = Arc::new(WeaponTypes::compile(&data));
@@ -787,6 +790,7 @@ impl Sim {
             map_keys,
             features,
             feature_grid,
+            spires,
             projectiles: Vec::new(),
             spent: Vec::new(),
             next_projectile_id: 1,
@@ -893,6 +897,8 @@ impl Sim {
         let index = self.features.len();
         self.features.push(f);
         self.feature_grid.add(index, &self.features);
+        let f = &self.features[index];
+        self.spires.add(index, f, &self.data.features[f.def]);
         index
     }
 

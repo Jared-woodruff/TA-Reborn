@@ -56,6 +56,8 @@ struct VOut {
     // frame's corners in the atlas (uv: min xy, max zw; a magnified effect keeps to them).
     @location(5) @interpolate(flat) extent: f32,
     @location(6) @interpolate(flat) rect: vec4<f32>,
+    // A billboard's anchor.
+    @location(7) @interpolate(flat) foot: vec3<f32>,
 };
 
 fn corner(vi: u32) -> vec2<f32> {
@@ -117,8 +119,50 @@ fn billboard_vertex(in: VIn, standing: bool) -> VOut {
     out.anchor_y = in.pos.y;
     out.extent = max(f.geom.x, f.geom.y) * in.params.y;
     out.rect = f.uv;
+    out.foot = in.pos;
     return out;
 }
+
+// Rock under the classic camera (`SpriteInstance::rock`): TA painted what lies on the ground round a
+// spire (its plate, its rubble) and what stands of it in one picture. Flattened to one depth, the
+// whole of it was drawn over a unit beside it or in front of it, there on the painted plate. So each
+// pixel takes a depth of its own (`fs_rock`).
+@vertex
+fn vs_rock(in: VIn) -> VOut {
+    return billboard_vertex(in, true);
+}
+
+struct RockOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
+    @builtin(frag_depth) depth: f32,
+};
+
+// What is painted below the anchor, or beside the footprint, lies on the ground: as deep as the ground
+// there. The rest stands over the anchor, and hides what is behind it.
+@fragment
+fn fs_rock(in: VOut) -> RockOut {
+    let covered = cutout(in);
+    // (The classic view shows the point (x, y, z) at (x, z - y / 2), nearer the eye by 2 y + z.)
+    let row = in.world.z - in.world.y * 0.5;
+    let up = in.foot.z - in.foot.y * 0.5 - row;
+    let size = floor(in.tint.a) - 2.0;
+    let half = vec2<f32>(size % 64.0, floor(size / 64.0)) * 8.0;
+    var y = in.foot.y;
+    for (var i = 0; i < 4; i++) {
+        y = ground_height(vec2<f32>(in.world.x, row + y * 0.5));
+    }
+    var near = 2.5 * y + row + ROCK_LIFT;
+    if (up > 0.0 && (abs(in.world.x - in.foot.x) <= half.x || up > half.y)) {
+        near = max(near, 2.0 * in.foot.y + in.foot.z + 4.0 * up + standing_order(in.foot));
+    }
+    let clip = frame.view_proj * vec4<f32>(in.world.x, near * 0.5, 0.0, 1.0);
+    return RockOut(covered.color, covered.mask, clip.z / clip.w);
+}
+
+// How far over the ground (2 y + z) painted rock lying on it is taken to be: over the ground's own
+// triangles, under a unit's hull.
+const ROCK_LIFT: f32 = 4.0;
 
 // How much nearer the eye than its place says (world units) the card of what stands at `pos`
 // (a tree, a rock) is taken. Trees side by side in a wood stand as far from the eye as each other,
@@ -300,6 +344,10 @@ fn hd_sprite(uv: vec2<f32>, rect: vec4<f32>) -> vec3<f32> {
 // (alpha to coverage) anti-aliases the edge.
 @fragment
 fn fs_cutout(in: VOut) -> Covered {
+    return cutout(in);
+}
+
+fn cutout(in: VOut) -> Covered {
     var t = textureSample(atlas, atlas_sampler, in.uv);
     // Shrunk, the texels the pixel covers (see `footprint`).
     let dx = dpdx(in.uv);

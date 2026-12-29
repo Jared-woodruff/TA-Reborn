@@ -411,7 +411,8 @@ pub const RECORD_VERSION: u32 = 51;
 /// and shots at a place on the water are aimed at its surface.
 /// 164: what costs no metal is built at full pace without any and leaves no wreck, and a unit
 /// at work with its nano-lathe holds its fire.
-pub const SIMULATION_VERSION: u32 = 164;
+/// 165: stone spires stop shots (`spires.rs`).
+pub const SIMULATION_VERSION: u32 = 165;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
