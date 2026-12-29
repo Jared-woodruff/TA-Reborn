@@ -551,7 +551,9 @@ impl Sim {
 
     /// Torpedoes intercept the wet part of a surface hull, not its deck in the air; a weapon that
     /// stays over the water aims at the part of a unit out of it, not at its middle under the
-    /// surface, where the shot would go off on the water in front of it (`reach_sphere`).
+    /// surface, where the shot would go off on the water in front of it (`reach_sphere`), and at
+    /// the surface over a place under it (aimed at the sea bed, its shot met the surface short of
+    /// the mark, the farther the flatter it came in).
     fn weapon_target_point(&self, w: &WeaponType, target: Target) -> Option<FxVec3> {
         let mut p = self.target_point(target)?;
         if w.torpedo {
@@ -559,6 +561,8 @@ impl Sim {
             p.y = p.y.min(self.world.sea_level - Fx::from_int(2));
         } else if !w.water && p.y < self.world.sea_level + Fx::from_int(2) && matches!(target, Target::Unit(_)) && self.target_in_water(target) {
             p.y = self.world.sea_level + Fx::from_int(2);
+        } else if !w.water && matches!(target, Target::Ground(_)) && self.target_in_water(target) {
+            p.y = self.world.sea_level;
         }
         Some(p)
     }

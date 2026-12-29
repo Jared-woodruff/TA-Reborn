@@ -407,7 +407,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// 160: computer players' bases leave their units a way out.
 /// 161: idle aircraft wait a second before they land.
 /// 162: units cross the sea bed as steep as their movement class's `MaxWaterSlope` allows.
-pub const SIMULATION_VERSION: u32 = 162;
+/// 163: a patrol queued behind work closes where the work left the unit (`Unit::patrol_guess`),
+/// and shots at a place on the water are aimed at its surface.
+pub const SIMULATION_VERSION: u32 = 163;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

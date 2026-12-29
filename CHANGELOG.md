@@ -387,6 +387,10 @@
   closes, when a key is set, when a question is answered and while a line comes and goes above the
   page. The way began again at the top of the window. A list opens on what is chosen, and Enter
   chooses and closes it.
+- A patrol given with Shift behind a building, an attack or other work goes round between its points
+  and where the work left the unit. It went back to where the unit stood when you gave the order.
+- Shots told to land on water come down on the mark. They were aimed at the sea bed under it and met
+  the water short of it.
 - The launcher's side rail keeps the keyboard's or the gamepad's place as you go from Play to another
   page and back. It was lost on the way, and the next arrow began at the top of the window.
 - The launcher's libraries go by the arrow keys, and by a gamepad, all the way: an arrow goes to the
