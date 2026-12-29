@@ -1,5 +1,5 @@
 //! The commander's plate, at the head of the Profile page: a screen with their rank's insignia in its left bay, a
-//! piece of metal that turns to the pointer (`crate::foundry`), or their own picture with the insignia in its corner;
+//! piece of metal (`crate::foundry`), or their own picture with the insignia in its corner;
 //! beside it their rank and their words, the way to the next rank as a row of lights, and their career in numbers,
 //! each running on from what it was to what it has become.
 //!
@@ -25,7 +25,6 @@ use super::posters;
 use crate::app::LauncherApp;
 use crate::foundry::{self, Foundry, Piece, Stance};
 use crate::library::screen::{self, Screen, by, level_with, lettered, standing_on};
-use crate::relief::{Look, Place, Source};
 use crate::theme::*;
 use crate::widgets;
 
@@ -104,9 +103,6 @@ pub(crate) struct Plate {
     came: f64,
     side: f32,
     change: Option<Change>,
-    /// How the model of the land stood last: turned to the pointer (radians, to the right and down), and how
-    /// large it is (pixels).
-    pub(super) model: Option<(Vec2, [usize; 2])>,
 }
 
 /// Another commander taking over.
@@ -232,7 +228,7 @@ impl Plate {
             painter.add(metal::shade_inside(bay, 14.0 * weight, 0.75));
         }
         let insignia = place(if who.portrait.is_some() { plan.corner } else { plan.insignia });
-        let stance = foundry::follows(ui, plate.id.with("stance"), insignia, rect);
+        let stance = foundry::gleams(ui, plate.id.with("stance"), ui.rect_contains_pointer(insignia));
 
         // What they are, and what they say; how far along the ranks.
         let words = Rangef::new(rect.min.x + plan.words.min, rect.min.x + plan.words.max);
@@ -435,18 +431,17 @@ pub(super) fn worn(ui: &mut Ui, foundry: &mut Foundry, id: Id, room: Rect, shown
 }
 
 /// A medal among others at `rect`, `cast` of it (0 to 1), in as much `light` (0 to 1): its picture; under the
-/// pointer it comes nearer, a piece of metal that turns to it.
+/// pointer a piece of metal, all in the light, that goes round it once.
 pub(super) fn medal(ui: &Ui, foundry: &mut Foundry, rect: Rect, piece: Piece, cast: f32, light: f32, response: &Response) {
     let on = response.hovered() || response.has_focus();
     let hot = motion::smooth(ui.ctx().animate_bool_with_time(response.id.with("hot"), on, if motion::reduced(ui.ctx()) { 0.0 } else { 0.16 }));
-    let at = rect.expand(rect.width() * 0.11 * hot);
+    let stance = foundry::gleams(ui, response.id.with("stance"), on);
     if hot < 1.0 {
         let light = Color32::from_gray((255.0 * egui::lerp(light..=1.0, hot)) as u8);
-        ta_ui::badges::paint_piece(ui.ctx(), ui.painter(), at, piece, cast, light);
+        ta_ui::badges::paint_piece(ui.ctx(), ui.painter(), rect, piece, cast, light);
     }
     if hot > 0.0 {
-        let stance = foundry::follows(ui, response.id.with("stance"), rect, rect.expand(4.0));
-        foundry.paint(ui, ui.painter(), at, piece, stance, cast, hot);
+        foundry.paint(ui, ui.painter(), rect, piece, stance, cast, hot);
     }
 }
 
@@ -590,7 +585,7 @@ impl LauncherApp {
                 match self.stills.model(map) {
                     Ok(Some((picture, since))) => {
                         let (picture, come) = (picture.clone(), posters::come(ctx, since));
-                        return Some(Ground { picture: self.turned_model(ctx, map).unwrap_or(picture), come, of: Some((map.clone(), wins)) });
+                        return Some(Ground { picture, come, of: Some((map.clone(), wins)) });
                     }
                     // (On its way.)
                     Ok(None) => return None,
@@ -600,32 +595,6 @@ impl LauncherApp {
         }
         let (picture, come) = self.posters.world(ctx)?;
         Some(Ground { picture, come, of: None })
-    }
-
-    /// The model of `map` as it turns to the pointer, drawn anew for as long as that moves it: from where its
-    /// picture stands, into the turn. None until it has been read for that, with nothing moving it, and on a card
-    /// far too slow for it.
-    fn turned_model(&mut self, ctx: &Context, map: &str) -> Option<TextureHandle> {
-        /// How far it turns and tips for what the insignia does, and how long it takes to come into that.
-        const TURNS: Vec2 = vec2(0.42, -0.24);
-        const TAKES_UP: f32 = 0.7;
-        let (stance, size) = self.plate.model?;
-        let packs = self.field_now(map.to_string()).packs(&self.mods);
-        let source = Source::installed(&self.detection.install()?.root, ta_vfs::builtin_dir(), map, packs);
-        let last = self.reliefs.last(Place::Plate).filter(|shown| shown.key == source.key);
-        let still = self.capture.is_some() || motion::still(ctx) || motion::reduced(ctx) || self.stage() == Stage::Away;
-        if self.reliefs.pace(Place::Plate).stands() {
-            return None;
-        }
-        if still || stance.length() < 0.004 {
-            return last.map(|shown| shown.texture);
-        }
-        let taken = last.as_ref().map_or(0.0, |shown| motion::progress(ctx.input(|i| i.time), shown.since, TAKES_UP));
-        if last.is_some() && taken < 1.0 {
-            ctx.request_repaint();
-        }
-        let turn = stance * TURNS * motion::smooth(taken);
-        self.reliefs.show(ctx, Place::Plate, &source, Look::model(turn.x, turn.y, size), size, false).filter(|shown| shown.key == source.key).map(|shown| shown.texture)
     }
 }
 

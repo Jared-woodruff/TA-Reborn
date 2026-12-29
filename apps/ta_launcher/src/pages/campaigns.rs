@@ -18,7 +18,6 @@ use super::plate::Asked;
 use super::service::{land_name, nothing_yet};
 use crate::app::LauncherApp;
 use crate::battles::NextMission;
-use crate::foundry;
 use crate::library::screen::{self, Screen, Stand, by, lettered};
 use crate::library::{self, Fact};
 use crate::theme::*;
@@ -179,7 +178,7 @@ impl LauncherApp {
         let marches = March::all(data);
         if marches.is_empty() {
             list.glass(ui);
-            nothing_yet(ui, list.path, self.posters.picture(ui.ctx(), Mode::Campaign), t("Your campaign story starts here."), t("Complete a campaign mission to add it to your service record."));
+            nothing_yet(ui, list.path, self.way_picture(ui.ctx(), Mode::Campaign), t("Your campaign story starts here."), t("Complete a campaign mission to add it to your service record."));
             list.steel(ui, |_| {});
             if let Some(stand) = stand { stand.unlit(ui); }
             return None;
@@ -270,7 +269,7 @@ impl LauncherApp {
         painter.rect_filled(bay.picture, 0.0, INSET);
         if let Some((picture, come)) = self.battlefield_of(ctx, march.map(march.at()), Mode::Campaign) {
             let lit = egui::lerp(0.82..=1.0, hot.max(if chosen { 1.0 } else { 0.0 }));
-            painter.image(picture.id(), bay.picture, deck::window(picture.size_vec2(), bay.picture, 0.94 - 0.03 * hot, Vec2::ZERO), Color32::from_gray((255.0 * come * lit) as u8));
+            painter.image(picture.id(), bay.picture, deck::window(picture.size_vec2(), bay.picture, 1.0, Vec2::ZERO), Color32::from_gray((255.0 * come * lit) as u8));
         }
         painter.add(metal::shade_inside(bay.picture, 12.0 * weight, 0.75));
         // Its seal and its name, and how many of its missions are done.
@@ -346,10 +345,8 @@ impl LauncherApp {
             let this = this.borrow();
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 0.0, INSET);
-            let stance = foundry::follows(ui, Id::new("mission_land"), rect, rect);
             if let Some((picture, come)) = map.as_deref().and_then(|map| this.battlefield_of(ui.ctx(), Some(map), Mode::Campaign)) {
-                let lean = vec2(-stance.right / 0.44, -stance.down / 0.30) * 0.7;
-                painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 0.92, lean), Color32::from_gray((255.0 * come) as u8));
+                painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0, Vec2::ZERO), Color32::from_gray((255.0 * come) as u8));
             }
             land_name(ui, rect, weight, &named, Id::new("mission_land_name"));
             if known { library::ribbon(ui, rect, t(march.stands(at))); }

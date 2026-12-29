@@ -26,7 +26,7 @@ from PIL import Image, ImageChops, ImageEnhance, ImageFilter
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "apps" / "ta_launcher" / "posters"
-SIZE = (640, 800)
+SIZE = (960, 540)
 QUALITY = 86
 
 
@@ -43,11 +43,11 @@ def test_program(package):
 
 def vignette(size):
     """Light in the middle, a little less towards the edges and the corners."""
-    small = Image.new("L", (64, 80))
-    for y in range(80):
-        for x in range(64):
-            u, v = (x + 0.5) / 32 - 1, (y + 0.5) / 40 - 1
-            away = min(1.0, (u * u * 0.8 + v * v * 0.6) ** 0.5)
+    small = Image.new("L", (96, 54))
+    for y in range(54):
+        for x in range(96):
+            u, v = (x + 0.5) / 48 - 1, (y + 0.5) / 27 - 1
+            away = min(1.0, (u * u * 0.7 + v * v * 0.6) ** 0.5)
             small.putpixel((x, y), int(255 * (1 - 0.34 * max(0.0, away - 0.45) / 0.55)))
     return small.resize(size, Image.Resampling.BICUBIC)
 

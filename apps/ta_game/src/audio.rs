@@ -393,7 +393,9 @@ impl GameAudio {
             audio.unit_replies = config.unit_replies;
             return audio;
         }
-        let engine = match AudioEngine::new(settings.clone(), bank.clone()) {
+        // (The launcher's pictures are taken in silence, no sound device opened.)
+        let opened = if crate::app::launcher_pictures::running() { None } else { Some(AudioEngine::new(settings.clone(), bank.clone())) };
+        let engine = match opened.unwrap_or_else(|| Ok(AudioEngine::new_silent(settings.clone(), bank.clone()))) {
             Ok(e) => e,
             Err(e) => {
                 log::warn!("audio disabled: {e}");
@@ -1721,7 +1723,7 @@ number = 1
         let at = ta_sim::FxVec3::from_ints(100, 0, 100);
         let [own, other] = [0, 0].map(|t| sim.spawn_unit(t, 0, at, 0, true).unwrap());
         audio.engine.set_listener(at.to_f32(), [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], EAR_WIDTH);
-        let mut heard = |audio: &mut GameAudio, unit| {
+        let heard = |audio: &mut GameAudio, unit| {
             audio.update_idle(0.2);
             audio.engine.take_log();
             audio.on_event(&SimEvent::WeaponFired { unit, weapon: 1, pos: at, target: at, burst_start: true, piece: None, projectile: 0 }, &sim, 0, None);

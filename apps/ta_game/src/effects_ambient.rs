@@ -1100,26 +1100,37 @@ impl Effects {
             self.ambient.next_bolt = now + 7.0 + self.rand() * 16.0;
             let strike = Vec2::new(lo.x + self.rand() * (hi.x - lo.x), lo.y + self.rand() * (hi.y - lo.y));
             let (ground, beyond) = Self::weather_ground(sim, land, strike.x, strike.y);
-            let foot = Vec3::new(strike.x, ground.max(sea), strike.y);
-            let top = foot + Vec3::new(self.rand() * 160.0 - 80.0, 900.0, self.rand() * 160.0 - 80.0);
-            let mut points = vec![top];
-            for i in 1..10 {
-                let t = i as f32 / 10.0;
-                let jitter = Vec3::new(self.rand() - 0.5, 0.0, self.rand() - 0.5) * 70.0 * (1.0 - t * 0.6);
-                points.push(top.lerp(foot, t) + jitter);
-            }
-            points.push(foot);
-            self.ambient.bolt = Some((points, now));
-            self.ambient.struck = Some(now);
-            // The crack of the strike, then the rumble rolling in.
-            self.sounds.push(("lghthvy1", foot, 0.7).into());
-            let rumble = now + 0.6 + self.rand() * 0.9;
-            self.ambient.thunder.push((rumble, "xplolrg3", foot, 0.55));
-            self.light(foot + Vec3::Y * 110.0, now, 0.4, 700.0, [7.0, 7.5, 9.0]);
-            self.burst(Burst::new(Kind::Glow, (foot + Vec3::Y * 4.0).to_array(), 1).size(60.0, 90.0).life(0.2, 0.3).color([0.7, 0.8, 1.0]).intensity(4.0));
-            let sparks = Burst::new(Kind::Spark, (foot + Vec3::Y * 3.0).to_array(), 40).toward([0.0, 1.0, 0.0], 1.3).speed(60.0, 220.0).life(0.2, 0.5).size(1.8, 0.8).color([0.75, 0.85, 1.0]).intensity(8.0).cold();
-            self.burst(if beyond { past_the_edge(sparks) } else { sparks });
+            self.strike_down(Vec3::new(strike.x, ground.max(sea), strike.y), beyond, now);
         }
+    }
+
+    /// Lightning down to `foot` (`beyond` the map's edge or on it): the bolt, its light, its crack and the rumble after.
+    fn strike_down(&mut self, foot: Vec3, beyond: bool, now: f32) {
+        let top = foot + Vec3::new(self.rand() * 160.0 - 80.0, 900.0, self.rand() * 160.0 - 80.0);
+        let mut points = vec![top];
+        for i in 1..10 {
+            let t = i as f32 / 10.0;
+            let jitter = Vec3::new(self.rand() - 0.5, 0.0, self.rand() - 0.5) * 70.0 * (1.0 - t * 0.6);
+            points.push(top.lerp(foot, t) + jitter);
+        }
+        points.push(foot);
+        self.ambient.bolt = Some((points, now));
+        self.ambient.struck = Some(now);
+        // The crack of the strike, then the rumble rolling in.
+        self.sounds.push(("lghthvy1", foot, 0.7).into());
+        let rumble = now + 0.6 + self.rand() * 0.9;
+        self.ambient.thunder.push((rumble, "xplolrg3", foot, 0.55));
+        self.light(foot + Vec3::Y * 110.0, now, 0.4, 700.0, [7.0, 7.5, 9.0]);
+        self.burst(Burst::new(Kind::Glow, (foot + Vec3::Y * 4.0).to_array(), 1).size(60.0, 90.0).life(0.2, 0.3).color([0.7, 0.8, 1.0]).intensity(4.0));
+        let sparks = Burst::new(Kind::Spark, (foot + Vec3::Y * 3.0).to_array(), 40).toward([0.0, 1.0, 0.0], 1.3).speed(60.0, 220.0).life(0.2, 0.5).size(1.8, 0.8).color([0.75, 0.85, 1.0]).intensity(8.0).cold();
+        self.burst(if beyond { past_the_edge(sparks) } else { sparks });
+    }
+
+    /// A staged scene's lightning: it strikes at `foot` now, in the scene's rain, and the storm's own holds off as after
+    /// any strike.
+    pub fn lightning(&mut self, foot: Vec3, now: f32) {
+        self.ambient.next_bolt = now + 7.0 + self.rand() * 16.0;
+        self.strike_down(foot, false, now);
     }
 
     /// The lightning bolt on screen, flickering, for the moment it lasts.
@@ -1236,7 +1247,7 @@ impl Effects {
                     let walker = crate::scene::walks(t);
                     let tracked = !walker && matches!(t.def.tedclass.as_str(), "TANK" | "CNSTR");
                     let Some(tread) = self.ambient.track_sprite else { continue };
-                    if !self.detail.tracks || p.y < sea || !(tracked || walker) {
+                    if !self.detail.tracks || p.y < sea || !(tracked || walker && self.detail.prints) {
                         continue;
                     }
                     let size = t.footprint.0.min(t.footprint.1) as f32;

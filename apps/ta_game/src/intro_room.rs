@@ -14,6 +14,7 @@ use std::sync::mpsc;
 
 use glam::{Vec2, Vec3};
 use ta_render::room::{FestiveLight, GLOWS, LAYER_SIZE, RoomFrame, RoomModel, RoomScene, Season};
+use ta_render::workshop::{MadeRoom, Workshop};
 
 use crate::intro_room_art as art;
 
@@ -65,8 +66,33 @@ struct View {
 /// ready, modem ready.
 const MODEM: usize = 8;
 
+/// What the credits' film has the room do in a frame (`credits_show/room.rs`): the intro's room plays by its own clock,
+/// this one by the film's song.
+#[derive(Clone, Copy, Debug)]
+pub struct Filmed {
+    /// The film's clock (seconds).
+    pub time: f32,
+    /// How far the tube is on (under 0.35 its picture is a line across, then a dot), and how much it swirls.
+    pub power: f32,
+    pub degauss: f32,
+    /// How far the camera has come to the seat from where it begins (0..1), and how far in from there to the glass (1: it
+    /// fills the view from top to bottom).
+    pub seat: f32,
+    pub glass: f32,
+    /// How far the morning has come (0 night .. 1).
+    pub dawn: f32,
+}
+
+/// The room as its worker hands it over.
+enum Built {
+    /// Made, for the renderer to put up.
+    Whole(Box<MadeRoom>),
+    /// What the renderer is to make it of.
+    Scene(RoomScene),
+}
+
 pub struct IntroRoom {
-    building: Option<mpsc::Receiver<Option<(RoomScene, View)>>>,
+    building: Option<mpsc::Receiver<Option<(Built, View)>>>,
     /// The room is up in the renderer.
     pub ready: bool,
     /// Building it failed (the intro plays full screen instead).
@@ -98,14 +124,18 @@ pub struct IntroRoom {
 
 impl IntroRoom {
     /// Starts building the room, dressed for `season`: its model, and its pictures from the
-    /// install's art.
-    pub fn new(assets: &crate::setup::Assets, season: Season, reduced_flashes: bool) -> IntroRoom {
+    /// install's art; with a `workshop`, all that the renderer has of it too, which otherwise makes
+    /// that as the room comes up ([`IntroRoom::poll`]).
+    pub fn new(assets: &crate::setup::Assets, season: Season, reduced_flashes: bool, workshop: Option<Workshop>) -> IntroRoom {
         let (tx, rx) = mpsc::channel();
         let vfs = assets.vfs.clone();
         let data = assets.data.clone();
         std::thread::spawn(move || {
             let t0 = std::time::Instant::now();
-            let built = build(&vfs, &data, season);
+            let built = build(&vfs, &data, season).map(|(scene, view)| match workshop {
+                Some(workshop) => (Built::Whole(Box::new(workshop.room(&scene))), view),
+                None => (Built::Scene(scene), view),
+            });
             match &built {
                 Ok(_) => log::info!("intro room built in {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0),
                 Err(e) => log::warn!("the intro room could not be built: {e:#}"),
@@ -137,8 +167,11 @@ impl IntroRoom {
     pub fn poll(&mut self, renderer: &mut ta_render::Renderer) -> bool {
         if let Some(rx) = &self.building {
             match rx.try_recv() {
-                Ok(Some((scene, view))) => {
-                    renderer.set_room(Some(&scene));
+                Ok(Some((built, view))) => {
+                    match built {
+                        Built::Whole(room) => renderer.put_up_room(*room),
+                        Built::Scene(scene) => renderer.set_room(Some(&scene)),
+                    }
                     self.view = view;
                     self.building = None;
                     self.ready = true;
@@ -214,6 +247,84 @@ impl IntroRoom {
         }
         let pull = mouse.unwrap_or(Vec2::ZERO).clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
         self.look += (pull - self.look) * (1.0 - (-dt * 2.5).exp());
+        let power = smooth((t - DARK) / WARM_UP);
+        let mut glows = self.lamps(dt, picture, power);
+        // The tube degausses as its picture opens: the colours swirl and settle.
+        let opened = DARK + WARM_UP * 0.55;
+        let degauss = if t > opened { (1.0 - (t - opened) / DEGAUSS).clamp(0.0, 1.0).powi(2) } else { 0.0 };
+        let (moon, lava) = breathing(t);
+        // The view: drifting a little, pulled by the mouse; leaning in to the screen at the end.
+        let v = self.view;
+        let drift = drift(t);
+        let pull = Vec3::new(self.look.x * 0.09, -self.look.y * 0.045, 0.0);
+        let arriving = 1.0 - smooth(t / ARRIVE);
+        let mut eye = v.eye + drift + pull + ARRIVE_EYE * arriving;
+        let mut target = v.target + pull / 3.0 + ARRIVE_LOOK * arriving;
+        let mut fov = FOV.to_radians();
+        let mut dof = DOF;
+        // The main intro, closer: the glass fills most of the view, a little from above, the
+        // drift and the mouse's pull calmer.
+        if let Some(start) = self.focus_at {
+            let k = smooth((t - start) / FOCUS_IN);
+            let near = v.screen + v.facing * FOCUS_DISTANCE + Vec3::Y * 0.035 + (drift + pull) * 0.35;
+            eye = eye.lerp(near, k);
+            target = target.lerp(v.screen + pull * 0.1, k);
+            fov += (FOV_FOCUS.to_radians() - fov) * k;
+            dof += (DOF_FOCUS - dof) * k;
+        }
+        if let Some(start) = self.closing {
+            let k = smooth((t - start) / LEAN_IN);
+            eye = eye.lerp(v.at_the_glass(), k);
+            target = target.lerp(v.screen, k);
+            fov += (FOV_CLOSE.to_radians() - fov) * k;
+            dof += (DOF_CLOSE - DOF) * k;
+        }
+        // Captures: `TA_ROOM_CAMERA=x,y,z,tx,ty,tz,fov` puts the camera anywhere (metres, the
+        // model's space; degrees).
+        if let Some(c) = camera_override() {
+            (eye, target, fov) = (Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5]), c[6].to_radians());
+        }
+        let (lights, bursts, flash) = self.festive(t, &mut glows);
+        RoomFrame { eye, target, fov_y: fov, time: t, power, picture, glow: self.glow, glows, moon, dawn: 0.0, lava, degauss, flare: self.flare(), dof, lights, bursts, flash }
+    }
+
+    /// This frame of the room as the credits' film has it, `dt` seconds on: a battle on its tube, `colours` the
+    /// ninths of its picture.
+    pub fn filmed(&mut self, dt: f32, film: &Filmed, colours: Option<[[f32; 3]; 9]>) -> RoomFrame {
+        self.time = film.time;
+        let t = film.time;
+        if let Some(colours) = colours {
+            self.regions = colours;
+        }
+        let picture = film.power > 0.0;
+        let mut glows = self.lamps(dt, picture, film.power);
+        // (The windows across the street go dark towards morning.)
+        glows[12] = 1.0 - film.dawn;
+        let (moon, lava) = breathing(t);
+        let v = self.view;
+        let away = 1.0 - film.seat;
+        let mut eye = v.eye + drift(t) + ARRIVE_EYE * away;
+        let mut target = v.target + ARRIVE_LOOK * away;
+        let k = film.glass;
+        eye = eye.lerp(v.at_the_glass(), k);
+        target = target.lerp(v.screen, k);
+        let fov = (FOV + (FOV_CLOSE - FOV) * k).to_radians();
+        let dof = DOF + (DOF_CLOSE - DOF) * k;
+        if let Some(c) = camera_override() {
+            (eye, target) = (Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5]));
+        }
+        let (lights, bursts, flash) = self.festive(t, &mut glows);
+        RoomFrame { eye, target, fov_y: fov, time: t, power: film.power, picture, glow: self.glow, glows, moon, dawn: film.dawn, lava, degauss: film.degauss, flare: self.flare(), dof, lights, bursts, flash }
+    }
+
+    /// How white the tube flares as its picture opens or closes: a line's worth of light with reduced flashes.
+    fn flare(&self) -> f32 {
+        if self.quiet { 0.06 } else { 1.0 }
+    }
+
+    /// The room's little lamps, the tube on as far as `power`, and the light it throws on the room following its picture.
+    fn lamps(&mut self, dt: f32, picture: bool, power: f32) -> [f32; GLOWS] {
+        let t = self.time;
         // The room's light follows the picture, smoothly (a cut lights it at once; the frames'
         // own noise does not flicker it); it fades with the picture.
         if !picture {
@@ -236,7 +347,6 @@ impl IntroRoom {
             }
         }
         let on = |until: f32| if t < until { 1.0 } else { 0.0 };
-        let power = smooth((t - DARK) / WARM_UP);
         let mut glows = [0.0f32; GLOWS];
         // The computer's power lamp, its drive's, the monitor's (dim in standby).
         glows[0] = 1.0;
@@ -248,47 +358,7 @@ impl IntroRoom {
         glows[11] = 1.0;
         glows[12] = 1.0;
         glows[13] = 1.0;
-        // The tube degausses as its picture opens: the colours swirl and settle.
-        let opened = DARK + WARM_UP * 0.55;
-        let degauss = if t > opened { (1.0 - (t - opened) / DEGAUSS).clamp(0.0, 1.0).powi(2) } else { 0.0 };
-        // Clouds cross the moon now and then; the lava lamp's light breathes with its wax.
-        let moon = (0.84 + 0.1 * (t * 0.083).sin() + 0.06 * (t * 0.031 + 1.0).sin()).clamp(0.0, 1.0);
-        let lava = 0.93 + 0.05 * (t * 0.61).sin() + 0.02 * (t * 2.3).sin();
-        // The view: drifting a little, pulled by the mouse; leaning in to the screen at the end.
-        let v = self.view;
-        let drift = Vec3::new((t * 0.13).sin() * 0.012, (t * 0.09).sin() * 0.007, (t * 0.07).sin() * 0.01);
-        let pull = Vec3::new(self.look.x * 0.09, -self.look.y * 0.045, 0.0);
-        let arriving = 1.0 - smooth(t / ARRIVE);
-        let mut eye = v.eye + drift + pull + ARRIVE_EYE * arriving;
-        let mut target = v.target + pull / 3.0 + ARRIVE_LOOK * arriving;
-        let mut fov = FOV.to_radians();
-        let mut dof = DOF;
-        // The main intro, closer: the glass fills most of the view, a little from above, the
-        // drift and the mouse's pull calmer.
-        if let Some(start) = self.focus_at {
-            let k = smooth((t - start) / FOCUS_IN);
-            let near = v.screen + v.facing * FOCUS_DISTANCE + Vec3::Y * 0.035 + (drift + pull) * 0.35;
-            eye = eye.lerp(near, k);
-            target = target.lerp(v.screen + pull * 0.1, k);
-            fov += (FOV_FOCUS.to_radians() - fov) * k;
-            dof += (DOF_FOCUS - dof) * k;
-        }
-        if let Some(start) = self.closing {
-            // In until the glass fills the view from top to bottom.
-            let k = smooth((t - start) / LEAN_IN);
-            let close = v.screen_half / (FOV_CLOSE.to_radians() * 0.5).tan() + v.bulge;
-            eye = eye.lerp(v.screen + v.facing * close, k);
-            target = target.lerp(v.screen, k);
-            fov += (FOV_CLOSE.to_radians() - fov) * k;
-            dof += (DOF_CLOSE - DOF) * k;
-        }
-        // Captures: `TA_ROOM_CAMERA=x,y,z,tx,ty,tz,fov` puts the camera anywhere (metres, the
-        // model's space; degrees).
-        if let Some(c) = camera_override() {
-            (eye, target, fov) = (Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5]), c[6].to_radians());
-        }
-        let (lights, bursts, flash) = self.festive(t, &mut glows);
-        RoomFrame { eye, target, fov_y: fov, time: t, power, picture, glow: self.glow, glows, moon, lava, degauss, dof, lights, bursts, flash }
+        glows
     }
 
     /// The season's lights at time `t`: the glowing parts it puts up (`glows`), the light the tree
@@ -338,6 +408,25 @@ impl IntroRoom {
         self.rng ^= self.rng << 5;
         (self.rng >> 8) as f32 / (1u32 << 24) as f32
     }
+}
+
+impl View {
+    /// Where the glass fills the view from top to bottom.
+    fn at_the_glass(&self) -> Vec3 {
+        self.screen + self.facing * (self.screen_half / (FOV_CLOSE.to_radians() * 0.5).tan() + self.bulge)
+    }
+}
+
+/// The view's own drifting at time `t`.
+fn drift(t: f32) -> Vec3 {
+    Vec3::new((t * 0.13).sin() * 0.012, (t * 0.09).sin() * 0.007, (t * 0.07).sin() * 0.01)
+}
+
+/// The moon's light and the lava lamp's at time `t`: clouds cross the one now and then, the other breathes with its wax.
+fn breathing(t: f32) -> (f32, f32) {
+    let moon = (0.84 + 0.1 * (t * 0.083).sin() + 0.06 * (t * 0.031 + 1.0).sin()).clamp(0.0, 1.0);
+    let lava = 0.93 + 0.05 * (t * 0.61).sin() + 0.02 * (t * 2.3).sin();
+    (moon, lava)
 }
 
 /// The season the room is dressed for: `TA_ROOM_SEASON=normal|christmas|newyear` (captures), else

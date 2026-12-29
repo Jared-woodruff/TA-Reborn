@@ -72,6 +72,8 @@ enum Key {
     /// The check of the mods.
     Check,
     Skins,
+    /// The Play page's battles, photographed by the game (`crate::scenes`).
+    Scenes,
     /// The launcher's own.
     Update,
 }
@@ -195,7 +197,7 @@ impl LauncherApp {
         let mut mods: Vec<(u64, &String)> = self.installer.stages.iter().filter(|(_, stage)| stage.active()).map(|(id, _)| (self.installer.turn(id), id)).collect();
         mods.sort();
         keys.extend(mods.into_iter().map(|(_, id)| Key::Mod(id.clone())));
-        keys.extend([Key::Maps, Key::Supcom(Tab::Maps), Key::Supcom(Tab::Factions), Key::Supcom(Tab::Music), Key::Supcom(Tab::Menus), Key::Check, Key::Skins, Key::Update]
+        keys.extend([Key::Maps, Key::Supcom(Tab::Maps), Key::Supcom(Tab::Factions), Key::Supcom(Tab::Music), Key::Supcom(Tab::Menus), Key::Check, Key::Skins, Key::Scenes, Key::Update]
             .into_iter().filter(|key| self.stands(key).is_some()));
         keys
     }
@@ -236,6 +238,10 @@ impl LauncherApp {
                 At::Working(self.mod_validation.fraction(), match self.mod_validation.round() { (_, 0 | 1) => name, (at, all) => count(&name, at, all) })
             }
             Key::Skins => At::Working(None, t(self.skins.status()?).to_string()),
+            Key::Scenes => {
+                let (at, all) = self.scenes.under_way()?;
+                At::Working(Some(at as f32 / all.max(1) as f32), count("", at, all))
+            }
             Key::Update => match &self.download.as_ref()?.step {
                 Step::Downloading { got, total, since } => {
                     let stage = Stage::Downloading { got: *got, total: *total, since: *since };
@@ -261,7 +267,7 @@ impl LauncherApp {
             }.max(3.0),
             Key::File(_) => 1.0,
             Key::Skins => 2.0,
-            Key::Maps | Key::Check => 6.0,
+            Key::Maps | Key::Check | Key::Scenes => 6.0,
             Key::Supcom(_) => 60.0,
             Key::Update => 48.0,
         }
@@ -281,6 +287,7 @@ impl LauncherApp {
             }).to_string(),
             Key::Check => t("Checking your mods").to_string(),
             Key::Skins => t("SKINS").to_string(),
+            Key::Scenes => t("BATTLE PICTURES").to_string(),
             Key::Update => format!("TA Reborn {}", self.download.as_ref().map_or("", |download| download.version.as_str())).trim_end().to_string(),
         }
     }
@@ -915,7 +922,7 @@ fn page_of(key: &Key) -> Page {
     match key {
         Key::Maps | Key::Supcom(Tab::Maps) => Page::Maps,
         Key::Skins => Page::Skins,
-        Key::Update => Page::Play,
+        Key::Scenes | Key::Update => Page::Play,
         Key::Mod(_) | Key::File(_) | Key::Check | Key::Supcom(_) => Page::Mods,
     }
 }

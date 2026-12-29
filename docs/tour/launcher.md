@@ -25,9 +25,10 @@ page has the ways back in: from the autosave, without mods, or with safe graphic
 </p>
 
 **OPTIMISE FOR THIS PC** measures it in about a minute and a half and shows every change before it is
-made. The whole **benchmark** plays eight staged scenes, up to twenty thousand units at once, and
-scores your graphics card, processor and memory against an RTX 4080 with a Ryzen 9 5950X (10,000
-each).
+made. The whole **benchmark** plays eight staged scenes, one of them a war that grows to twenty
+thousand units, and tells how large a battle your computer keeps smooth. It scores your graphics card,
+processor and memory against an RTX 4080 with a Ryzen 9 5950X (10,000 each). A **stress test** shows
+whether the computer keeps its pace as it gets warm.
 
 ## Mods
 

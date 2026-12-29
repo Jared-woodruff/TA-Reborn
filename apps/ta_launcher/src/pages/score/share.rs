@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureFilter, TextureOptions};
+use ta_config::benchmark::Tier;
 use ta_ui::panel::{Exit, Panel};
 
 use super::*;
@@ -31,9 +32,9 @@ const FOLDER: &str = "Benchmarks";
 // ---- The card --------------------------------------------------------------------------------
 
 impl Plan {
-    /// The card's, from its frame's corner ([`AROUND`]): the picture as large as leaves its foot to the computer's parts,
-    /// over it the scenes in a row where most have a picture (`film`).
-    fn card(film: bool) -> Plan {
+    /// The card's, from its frame's corner ([`AROUND`]): the picture as large as leaves its foot to the computer's parts
+    /// (`parts` of them), over it the scenes in a row where most have a picture (`film`).
+    fn card(film: bool, parts: usize) -> Plan {
         const FOOT: f32 = 66.0;
         let size = SIZE - Vec2::splat(2.0 * AROUND);
         let edge = steel::half(WEIGHT);
@@ -46,15 +47,15 @@ impl Plan {
         let told = Rect::from_min_max(pos2(edge + 14.0, 76.0), pos2(screen.min.x + screen.width() * 0.30, top - 8.0));
         let medal = told.height().min(216.0);
         let medal = Rect::from_min_size(pos2(told.min.x - medal * 0.06, told.center().y - medal / 2.0), Vec2::splat(medal));
-        let third = road.width() / 3.0;
-        let scales = std::array::from_fn(|k| Rect::from_min_size(pos2(road.min.x + k as f32 * third, road.min.y), vec2(third, road.height())).shrink2(vec2(14.0, 7.0)));
+        let each = road.width() / parts as f32;
+        let scales = (0..parts).map(|k| Rect::from_min_size(pos2(road.min.x + k as f32 * each, road.min.y), vec2(each, road.height())).shrink2(vec2(if parts > 3 { 11.0 } else { 14.0 }, 7.0))).collect();
         Plan { size, weight: WEIGHT, beside: true, screen, film, scenes, rows: 1, told, medal, scales, road, score: 80.0, class: 34.0 }
     }
 }
 
 /// A part's name as it is spoken of: without its maker, its marks and what is told in brackets.
 fn spoken(name: &str) -> String {
-    let name = crate::pages::benchmark::short_cpu(name);
+    let name = ta_ui::benchmark::short_cpu(name);
     let name = name.split(" (").next().unwrap_or(&name);
     let maker = ["NVIDIA ", "AMD ", "Intel "].into_iter().filter_map(|maker| Some(name.find(maker)? + maker.len())).next();
     let bare = maker.map_or(name, |at| &name[at..]).trim();
@@ -64,8 +65,9 @@ fn spoken(name: &str) -> String {
 /// The card, over all of `ui`: `scene` large, or the world from orbit where the run has no pictures.
 fn card(ui: &mut Ui, foundry: &mut Foundry, run: &Run, scene: Option<usize>, seen: &Seen, world: Option<&TextureHandle>) {
     let (ctx, painter, report) = (ui.ctx().clone(), ui.painter().clone(), run.report);
-    let film = (0..8).filter(|&k| seen.taken.picture(SCENES[k].id).is_some()).count() >= 5;
-    let plan = Plan::card(film);
+    let film = (0..8).filter(|&k| taken_at(seen.taken, k).is_some()).count() >= 5;
+    let battle = report.battle(TARGET_FPS);
+    let plan = Plan::card(film, if battle.is_some() { 4 } else { 3 });
     let all = Rect::from_min_size(Pos2::ZERO, SIZE);
     let id = Id::new("score_card");
     painter.add(steel::wall(&ctx, all, crate::app::WALL));
@@ -80,7 +82,7 @@ fn card(ui: &mut Ui, foundry: &mut Foundry, run: &Run, scene: Option<usize>, see
     let board = Scoreboard { looks: scene.map(|scene| (scene, None, f64::NEG_INFINITY)), ..Default::default() };
     match (scene, world) {
         (Some(_), _) => {
-            board.screen(ui, id, place(plan.screen), Some(run), seen, &plan, false);
+            board.screen(ui, id, place(plan.screen), Some(run), seen, &plan);
         }
         (None, Some(world)) => {
             let screen = place(plan.screen);
@@ -91,7 +93,7 @@ fn card(ui: &mut Ui, foundry: &mut Foundry, run: &Run, scene: Option<usize>, see
     }
     if film {
         for (k, at) in plan.scenes.into_iter().enumerate() {
-            board.scene(ui, id, place(at), k, report.part(SCENES[k].id), &Tells::Run(*run), seen, 1.0, WEIGHT);
+            board.scene(ui, id, place(at), k, part_at(report, k), &Tells::Run(*run), seen, 1.0, WEIGHT);
         }
     }
     let scores = report.scores();
@@ -117,7 +119,7 @@ fn card(ui: &mut Ui, foundry: &mut Foundry, run: &Run, scene: Option<usize>, see
 
     // Its class and its score.
     let medal = place(plan.medal);
-    board.medal(ui, foundry, medal, tier as usize, Stance::STILL, 1.0, f64::NEG_INFINITY);
+    board.medal(ui, foundry, medal, tier as usize, Stance::STILL);
     let x = medal.max.x + 2.0;
     let room = place(plan.told).max.x + 40.0 - x;
     let name = widgets::fitted_galley(ui, |size| RichText::new(tier.name()).font(display(size)), plan.class, room, 0.6);
@@ -130,11 +132,16 @@ fn card(ui: &mut Ui, foundry: &mut Foundry, run: &Run, scene: Option<usize>, see
     // What it was made on: each part by its name, over a scale of its own.
     let s = &report.system;
     let ram = if s.ram_mb > 0 { crate::pages::benchmark::gb(s.ram_mb) } else { crate::pages::benchmark::known("") };
-    let parts = [(n("GRAPHICS CARD"), spoken(&s.gpu), scores.gpu, GPU), (n("PROCESSOR"), spoken(&s.cpu), scores.cpu, CPU), (n("MEMORY"), ram, scores.ram, RAM)];
-    for ((title, name, score, colour), cell) in parts.into_iter().zip(plan.scales) {
-        let cell = place(cell);
-        let share = dialled(score as f32);
-        let score = widgets::galley(ui, RichText::new(grouped(u64::from(score))).font(strong(21.0)).color(Color32::PLACEHOLDER));
+    let score = |score: u32, colour: Color32| (grouped(u64::from(score)), Lights::Score(dialled(score as f32), colour), colour);
+    let mut parts = vec![(n("GRAPHICS CARD"), spoken(&s.gpu), score(scores.gpu, GPU)), (n("PROCESSOR"), spoken(&s.cpu), score(scores.cpu, CPU)), (n("MEMORY"), ram, score(scores.ram, RAM))];
+    if battle.is_some() {
+        // (And how large a battle that keeps smooth.)
+        let lights = Lights::Battles(battle_share(battle), battle_share(report.battle(LEAST_FPS)));
+        parts.push((n("SMOOTH BATTLES"), tf("units at {fps} FPS", &[("fps", &format!("{TARGET_FPS:.0}"))]), (battle_words(battle), lights, TEXT_BRIGHT)));
+    }
+    for ((title, name, (score, shows, colour)), cell) in parts.into_iter().zip(&plan.scales) {
+        let cell = place(*cell);
+        let score = widgets::galley(ui, RichText::new(score).font(strong(21.0)).color(Color32::PLACEHOLDER));
         let room = cell.width() - score.size().x - 12.0;
         let title = widgets::fitted_galley(ui, |size| RichText::new(t(title)).font(label(size)), 10.5, room, 0.7);
         let name = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), 15.0, room, 0.6);
@@ -144,7 +151,10 @@ fn card(ui: &mut Ui, foundry: &mut Foundry, run: &Run, scene: Option<usize>, see
         let (top, base) = metal::cap_band(&name);
         metal::outlined(&painter, screen::standing_on(&name, cell.min.x, foot), name, TEXT_BRIGHT);
         metal::outlined(&painter, screen::standing_on(&title, cell.min.x, foot - (base - top) - 5.0), title, STEEL);
-        gauge(&painter, lights, share, colour);
+        match shows {
+            Lights::Score(share, colour) => gauge(&painter, lights, share, colour),
+            Lights::Battles(smooth, played) => battle_gauge(&painter, lights, smooth, played),
+        }
     }
 }
 
@@ -156,7 +166,7 @@ fn drawn(report: &Report, file: &Path, scene: usize) -> Option<ColorImage> {
     let dir = ta_config::benchmark::pictures_dir(file);
     let taken = Pictures::now(&ctx, report.scenes().filter_map(|part| Some((part.id.clone(), dir.join(part.picture.as_deref()?)))));
     let seen = Seen { taken: &taken, worlds: Default::default() };
-    let scene = std::iter::once(scene).chain(0..8).find(|&k| k < 8 && taken.picture(SCENES[k].id).is_some());
+    let scene = std::iter::once(scene).chain(0..8).find(|&k| k < 8 && taken_at(&taken, k).is_some());
     let world = scene.is_none().then(|| ctx.load_texture("world", posters::orbit(), TextureOptions::LINEAR));
     let run = Run { report, file, before: None, best: false };
     let (mut foundry, mut textures, since) = (Foundry::default(), raster::Textures::default(), Instant::now());
@@ -297,7 +307,7 @@ impl Share {
         }
     }
 
-    /// The card in `rect`, turning to the pointer; its scenes to be put on it. The one asked for.
+    /// The card in `rect`; its scenes to be put on it. The one asked for.
     fn plate(&self, ui: &mut Ui, rect: Rect) -> Option<usize> {
         let ctx = ui.ctx().clone();
         let id = ui.id().with("card");
@@ -320,9 +330,8 @@ impl Share {
         if come < 1.0 {
             ctx.request_repaint();
         }
-        // (It comes round from its side; a plate this wide turns less far than a medal does.)
-        let held = foundry::follows(ui, id.with("stance"), rect, rect.expand(60.0));
-        let stance = Stance { right: held.right * 0.34 + 1.1 * (1.0 - motion::out_back(come, 1.0)), down: held.down * 0.34, ..held };
+        // (It comes round from its side, and stands.)
+        let stance = Stance { right: 1.1 * (1.0 - motion::out_back(come, 1.0)), ..Stance::STILL };
         let seen = foundry::seen_at(rect, stance, 0.0);
         let shadow = egui::Shadow { offset: [0, 10], blur: 26, spread: 0, color: Color32::from_black_alpha((190.0 * come) as u8) };
         painter.add(shadow.as_shape(Rect::from_two_pos(seen(vec2(0.02, 0.02)), seen(vec2(0.98, 0.98))), CornerRadius::ZERO));
@@ -337,12 +346,12 @@ impl Share {
             }
         }
         painter.add(foundry::turned(texture.id(), rect, stance, 0.0, Color32::WHITE.gamma_multiply(shows), 12));
-        if moves {
+        if come < 1.0 {
             painter.add(gleam(&seen, stance, come));
         }
         // The scenes on it, each a press away from being the large one.
-        let film = Plan::card(true).scenes;
-        let taken = |k: usize| self.report.part(SCENES[k].id).is_some_and(|part| part.picture.is_some());
+        let film = Plan::card(true, 3).scenes;
+        let taken = |k: usize| part_at(&self.report, k).is_some_and(|part| part.picture.is_some());
         if (0..8).filter(|&k| taken(k)).count() < 5 {
             return None;
         }
@@ -367,12 +376,12 @@ impl Share {
     }
 }
 
-/// A gleam across the turned plate, where the lamp would be seen in it: it runs over the plate as it turns.
+/// A gleam across the plate as it comes round, where the lamp would be seen in it: it runs over all of it, and off it.
 fn gleam(seen: &impl Fn(Vec2) -> Pos2, stance: Stance, come: f32) -> Shape {
     const ACROSS: u32 = 36;
     const DOWN: u32 = 6;
     let mut mesh = Mesh::default();
-    let middle = 0.62 + 2.6 * stance.right - 0.9 * stance.down;
+    let middle = 1.5 - 2.0 * stance.right;
     for k in 0..(ACROSS + 1) * (DOWN + 1) {
         let at = vec2((k % (ACROSS + 1)) as f32 / ACROSS as f32, (k / (ACROSS + 1)) as f32 / DOWN as f32);
         let off = (at.x + 0.22 * at.y - middle) / 0.13;
@@ -528,8 +537,8 @@ mod tests {
     /// scenes stand flush in a row between the great one and what the run was made on.
     #[test]
     fn the_card_has_room_for_everything() {
-        for film in [true, false] {
-            let plan = Plan::card(film);
+        for (film, parts) in [(true, 3), (true, 4), (false, 3), (false, 4)] {
+            let plan = Plan::card(film, parts);
             let frame = Rect::from_min_size(Pos2::ZERO, plan.size);
             assert!(Rect::from_min_size(Pos2::ZERO, SIZE).contains_rect(frame.translate(Vec2::splat(AROUND)).expand(steel::reach(WEIGHT))), "{plan:?}");
             let inside = frame.expand(0.01);
@@ -556,7 +565,7 @@ mod tests {
         assert_eq!(card.size, [1600, 900]);
         assert!(card.pixels.iter().all(|pixel| pixel.a() == 255), "it is a plate, not glass");
         // (What it plans is measured from its frame's corner.)
-        let plan = Plan::card(true);
+        let plan = Plan::card(true, 4);
         let at = |card: &ColorImage, at: Pos2| card.pixels[((at.y + AROUND) * SHARP) as usize * card.size[0] + ((at.x + AROUND) * SHARP) as usize].to_array();
         // (Which scene's colours these are: their brightest and darkest parts, however dimmed.)
         let told = |[r, g, b, _]: [u8; 4]| {
@@ -581,7 +590,7 @@ mod tests {
         assert!(gold(&card, plan.medal) as f32 > square * 0.08, "a gold medal: {} of {square}", gold(&card, plan.medal));
 
         let card = drawn(&bare, &file, 5).expect("a card");
-        let screen = Plan::card(false).screen;
+        let screen = Plan::card(false, 4).screen;
         let light: u32 = (0..40).map(|k| at(&card, pos2(screen.min.x + screen.width() * (0.4 + 0.014 * k as f32), screen.min.y + screen.height() * 0.6))).map(|[r, g, b, _]| u32::from(r) + u32::from(g) + u32::from(b)).sum();
         assert!(light > 2_000, "the world is on it: {light}");
         let _ = std::fs::remove_dir_all(dir);
@@ -613,7 +622,7 @@ mod tests {
         launcher.app.open_page(Page::Benchmark);
         launcher.until(|launcher| !launcher.app.benchmarks.loading());
         launcher.settle();
-        for tab in ["THE RUN", "THIS COMPUTER", "EARLIER RUNS"] {
+        for tab in ["WHAT IT CAN DO", "THE RUN", "HARDWARE", "ALL RUNS", "SCORE"] {
             launcher.click(tab);
             assert_eq!(launcher.rests(), Ok(()), "{tab}");
         }

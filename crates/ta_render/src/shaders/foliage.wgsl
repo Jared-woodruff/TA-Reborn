@@ -8,6 +8,8 @@
 // A unit followed from behind (Perspective): xyz where it is, w how far round the line from the
 // eye to it the leaves and branches give way (0: none).
 @group(1) @binding(3) var<uniform> sight: vec4<f32>;
+// The painted ground's colours, a texel to each of its 32 px tiles.
+@group(1) @binding(4) var ground_colors: texture_2d<f32>;
 
 // The leaves' layers come before this one; then bark and rock.
 const FIRST_OPAQUE: u32 = 7u;
@@ -18,9 +20,13 @@ const LEAF_LIGHT: f32 = 0.95;
 const BARK_LIGHT: f32 = 1.2;
 
 // The rock's layer, laid on along the world's three axes (the rocks have no texture
-// coordinates), and how many world units its texture spans; and the crystal's, so too.
+// coordinates), and how many world units its texture spans; and the crystal's, so too. The rock's
+// is no colour but its relief (tools/features/textures.py's `rock`): red how light it is, green
+// and blue its slope along u and v (0.5 level, ROCK_SLOPE at either end), alpha how weathered
+// (0.5 fresh, 1 all over).
 const ROCK_LAYER: u32 = 9u;
 const ROCK_TILE: f32 = 44.0;
+const ROCK_SLOPE: f32 = 1.6;
 const CRYSTAL_LAYER: u32 = 11u;
 const CRYSTAL_TILE: f32 = 24.0;
 // How much of an energy node's light shows through its fingers (as their `emit`, see `crystal`).
@@ -90,6 +96,7 @@ struct VOut {
     @location(9) gloss: f32,
     @location(10) emit: f32,
     // A crystal's light within (linear): what shines through it and from an energy node's tips.
+    // A rock's: the colour of the ground round it, whose dust lies on it (black: none).
     @location(11) @interpolate(flat) light: vec3<f32>,
     @location(12) @interpolate(flat) lod_range: vec2<f32>,
     // Leaves: how much snow lies on them (a snowy fir's); a festive light: the phase it
@@ -138,6 +145,13 @@ fn place(in: VIn) -> Placed {
     return Placed(world, n);
 }
 
+// The painted ground's colour round `foot` (linear), over some 64 px of it (the map art shows
+// ground point (x, h, z) at art pixel (x, z - h / 2)).
+fn painted_ground(foot: vec3<f32>) -> vec3<f32> {
+    let uv = vec2<f32>(foot.x, foot.z - foot.y * 0.5) / (32.0 * vec2<f32>(textureDimensions(ground_colors)));
+    return textureSampleLevel(ground_colors, los_sampler, uv, 1.0).rgb;
+}
+
 @vertex
 fn vs_main(in: VIn) -> VOut {
     let p = place(in);
@@ -169,14 +183,16 @@ fn vs_main(in: VIn) -> VOut {
     // camera): its shadow side shows its form instead of a black cut-out. (Charred, it stays
     // charcoal; rock TA painted dark itself, `light.a`, an energy node's mound, stays as dark as
     // painted.)
+    var light = select(in.i_light.rgb, vec3<f32>(0.0), in.layer == ROCK_LAYER);
     if (in.layer == ROCK_LAYER && frame.ground_bounce.a > 0.0) {
         let average = world_graded(frame.ground_bounce.rgb / max(frame.sun_color.rgb * frame.sun_dir.w * max(frame.sun_dir.y, 0.0) + frame.ambient.rgb, vec3<f32>(1e-3)));
         let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
         let want = 0.5 * dot(average, lum) * frame.ground_bounce.a * (1.0 - in.i_leaf.a) * (1.0 - in.i_light.a);
         colour *= clamp(want / max(dot(colour, lum), 1e-4), 1.0, 3.0);
+        light = world_graded(painted_ground(in.i_pos)) * frame.ground_bounce.a;
     }
     out.tint = vec4<f32>(colour / max(layer_means[in.layer].rgb, vec3<f32>(0.002)), in.i_leaf.a);
-    out.light = in.i_light.rgb;
+    out.light = light;
     out.glow = in.i_bark.a;
     out.fade = in.i_fade;
     out.lod_range = in.i_lod_range;
@@ -506,7 +522,7 @@ fn opaque_colour(in: VOut) -> vec3<f32> {
 // Explicit gradients let reflections reject hidden fragments before any texture or shading
 // work, without changing their mip selection along the water's edge.
 fn opaque_colour_with_gradients(in: VOut, duv: vec4<f32>, dw: array<vec3<f32>, 2>) -> vec3<f32> {
-    let n = normalize(in.normal);
+    var n = normalize(in.normal);
     // Bark by its texture coordinates; rock along the world's axes, blended by the normal.
     var t: vec3<f32>;
     if (in.layer == ROCK_LAYER || in.layer == CRYSTAL_LAYER || in.layer == HULL_LAYER || in.layer == METAL_LAYER || in.layer == TRIM_LAYER || in.layer == SNOW_LAYER) {
@@ -517,9 +533,20 @@ fn opaque_colour_with_gradients(in: VOut, duv: vec4<f32>, dw: array<vec3<f32>, 2
         let gx = array<vec2<f32>, 2>(dw[0].zy / tile, dw[1].zy / tile);
         let gy = array<vec2<f32>, 2>(dw[0].xz / tile, dw[1].xz / tile);
         let gz = array<vec2<f32>, 2>(dw[0].xy / tile, dw[1].xy / tile);
-        t = textureSampleGrad(layers, layer_sampler, p.zy, in.layer, gx[0], gx[1]).rgb * wsum.x
-            + textureSampleGrad(layers, layer_sampler, p.xz, in.layer, gy[0], gy[1]).rgb * wsum.y
-            + textureSampleGrad(layers, layer_sampler, p.xy, in.layer, gz[0], gz[1]).rgb * wsum.z;
+        let a = textureSampleGrad(layers, layer_sampler, p.zy, in.layer, gx[0], gx[1]) * wsum.x;
+        let b = textureSampleGrad(layers, layer_sampler, p.xz, in.layer, gy[0], gy[1]) * wsum.y;
+        let c = textureSampleGrad(layers, layer_sampler, p.xy, in.layer, gz[0], gz[1]) * wsum.z;
+        t = a.rgb + b.rgb + c.rgb;
+        if (in.layer == ROCK_LAYER) {
+            // Its relief turns its normal: how it rises along the world's axes, as far as that
+            // runs along its face.
+            let half = 0.5 * wsum;
+            let rise = vec3<f32>(b.g - half.y + c.g - half.z, a.b - half.x + c.b - half.z, a.g - half.x + b.b - half.y) * 2.0 * ROCK_SLOPE;
+            let face = n;
+            n = normalize(n - rise + n * dot(rise, n));
+            let albedo = weathered(in, face, t.r, saturate((a.a + b.a + c.a) * 2.0 - 1.0));
+            return shade(in, charred(albedo, char_of(in)), n, false);
+        }
     } else {
         t = textureSampleGrad(layers, layer_sampler, in.uv, in.layer, duv.xy, duv.zw).rgb;
     }
@@ -535,6 +562,22 @@ fn opaque_colour_with_gradients(in: VOut, duv: vec4<f32>, dw: array<vec3<f32>, 2
         return shade_glowing(in, albedo, n, false, glow);
     }
     return shade(in, albedo, n, false);
+}
+
+// The colour of a rock's stone, `light` how light it is there and `worn` how weathered: where it
+// has weathered, on what of its `face` lies turned up and round its foot, the ground's own dust
+// (its moss, its rust, its snow) has taken to it, so that it belongs where it lies.
+fn weathered(in: VOut, face: vec3<f32>, light: f32, worn: f32) -> vec3<f32> {
+    let stone = in.tint.rgb * light;
+    if (dot(in.light, vec3<f32>(1.0)) <= 0.0) {
+        return stone;
+    }
+    let mean = max(layer_means[ROCK_LAYER].r, 0.002);
+    let over = above_ground(in.world);
+    let foot = 1.0 - smoothstep(0.0, 1.5 + 5.0 * worn, over);
+    let lies = smoothstep(0.6, 0.98, face.y) * (0.25 + 0.75 * worn);
+    let dust = saturate(0.16 * worn + 0.4 * lies + 0.6 * foot);
+    return mix(stone, in.light * light / mean, dust);
 }
 
 // Crystal (a crystal spire's, an energy node's fingers): glassy and dark in its body as painted,

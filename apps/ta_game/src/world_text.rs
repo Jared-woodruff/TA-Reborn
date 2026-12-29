@@ -1,5 +1,5 @@
 //! Text in the world: names and words laid on the ground, burning, projected as light or built by
-//! a nanolathe, over the battle they are part of (the credits' roll, `credits_show.rs`).
+//! a nanolathe, over the battle they are part of (a staged scene's `[[text]]`, `stage.rs`).
 //!
 //! The renderer draws glyphs from an atlas of signed distance fields (`ta_render::world_text`);
 //! this module cuts them: each character of the interface's face (Sofia Sans, with the system's
@@ -23,6 +23,9 @@ use ab_glyph::{Font, FontRef, FontVec, GlyphId, PxScale, point};
 use glam::{Vec2, Vec3};
 use ta_render::Renderer;
 use ta_render::world_text::{Cell, GlyphInstance, SPREAD, style};
+
+/// The lichen a small line over the others is set in (sRGB).
+pub const LICHEN: [f32; 3] = [0.76, 0.8, 0.54];
 
 /// Texels an em is across in a glyph's cell.
 pub const EM_TEXELS: f32 = 64.0;
@@ -352,10 +355,6 @@ pub struct Block {
 impl Block {
     pub fn glyph_count(&self) -> usize {
         self.lines.iter().map(|l| l.glyphs.len()).sum()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.glyph_count() == 0
     }
 }
 

@@ -204,7 +204,7 @@ const NO_SKIN: &str = "reborn";
 /// neither experience's way.)
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-struct Light {
+pub(crate) struct Light {
     bloom: bool,
     weather: bool,
     ambient_occlusion: bool,
@@ -240,7 +240,7 @@ impl Light {
         ground_life: false,
     };
 
-    fn of(g: &Graphics) -> Light {
+    pub(crate) fn of(g: &Graphics) -> Light {
         Light {
             bloom: g.bloom,
             weather: g.weather,
@@ -263,7 +263,32 @@ impl Light {
         Light::of(&lit)
     }
 
-    fn give(self, g: &mut Graphics) {
+    /// The light of `g` as the player means it, on a computer that keeps up with all of it (`whole`): what the graphics
+    /// level leaves out for this one's sake is in it, what the player has switched off is not.
+    pub(crate) fn meant(g: &Graphics, whole: Light) -> Light {
+        let (own, level) = (Light::of(g), Light::of_level(g));
+        if own == Light::TA {
+            return own;
+        }
+        fn of<T: PartialEq>(own: T, level: T, whole: T) -> T {
+            if own == level { whole } else { own }
+        }
+        Light {
+            bloom: of(own.bloom, level.bloom, whole.bloom),
+            weather: of(own.weather, level.weather, whole.weather),
+            ambient_occlusion: of(own.ambient_occlusion, level.ambient_occlusion, whole.ambient_occlusion),
+            cloud_shadows: of(own.cloud_shadows, level.cloud_shadows, whole.cloud_shadows),
+            heat_haze: of(own.heat_haze, level.heat_haze, whole.heat_haze),
+            hd_surfaces: of(own.hd_surfaces, level.hd_surfaces, whole.hd_surfaces),
+            trees_3d: of(own.trees_3d, level.trees_3d, whole.trees_3d),
+            water_reflections: of(own.water_reflections, level.water_reflections, whole.water_reflections),
+            terrain_relight: of(own.terrain_relight, level.terrain_relight, whole.terrain_relight),
+            directional_impacts: of(own.directional_impacts, level.directional_impacts, whole.directional_impacts),
+            ground_life: of(own.ground_life, level.ground_life, whole.ground_life),
+        }
+    }
+
+    pub(crate) fn give(self, g: &mut Graphics) {
         g.bloom = self.bloom;
         g.weather = self.weather;
         g.ambient_occlusion = self.ambient_occlusion;

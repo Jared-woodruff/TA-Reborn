@@ -142,6 +142,18 @@ at = [9831, 8723]
 heading = 221
 label = "core_towers"
 [[unit]]
+type = "CORKROG"
+side = 1
+at = [10130, 8390]
+heading = 221
+label = "krogoth"
+[[order]]
+t = 14
+units = "krogoth"
+do = "move"
+at = [9900, 8690]
+formation = false
+[[unit]]
 type = "ARMTHUND"
 side = 0
 at = [8493, 10581]
@@ -179,4 +191,4 @@ fov = 48
 [[ride]]
 t = 3
 unit = "lead"
-# Greenmantle: Arm 17 units, Core 12
+# Greenmantle: Arm 17 units, Core 13

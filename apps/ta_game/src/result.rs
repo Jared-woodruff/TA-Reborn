@@ -6,8 +6,8 @@
 
 mod career;
 mod moments;
-mod plan;
-mod show;
+pub(crate) mod plan;
+pub(crate) mod show;
 mod table;
 mod ways;
 
@@ -17,7 +17,7 @@ use ta_config::profiles::Allegiance;
 use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::mint::armour::Plate;
 use ta_ui::screen;
-use ta_ui::steel::{self, Piece, Works};
+use ta_ui::steel::{Piece, Works};
 use ta_ui::widgets::{self as w, ActionButton};
 use ta_ui::{faction, panel, sound};
 
@@ -31,6 +31,8 @@ use plan::Plan;
 use show::{Great, Show};
 use table::{Fate, Row, Said};
 use ways::{Way, Ways};
+
+pub(crate) use table::HAIR;
 
 /// The pages of the great screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,7 +184,7 @@ pub fn word(game: &Game, outcome: Outcome) -> (&'static str, bool) {
 }
 
 /// `TA_RESULT_AT=<seconds>`: the result as it is that far in, held there (captures).
-fn held_at() -> Option<f32> {
+pub(crate) fn held_at() -> Option<f32> {
     static AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *AT.get_or_init(|| std::env::var("TA_RESULT_AT").ok().and_then(|v| v.parse().ok()))
 }
@@ -271,10 +273,7 @@ impl Page<'_> {
         let mut choice = None;
         if let Some(moved) = show::up(window, &self.show) {
             ui.with_visual_transform(TSTransform::from_translation(moved), |ui| {
-                show::wall(ui, window);
-                if let Some(victor) = self.s.victor {
-                    ui.painter().add(steel::sign(ui.ctx(), plan.sign, victor == Allegiance::Arm, 0.9));
-                }
+                show::wall(ui, window, &plan, self.s.victor);
                 steelwork(ui, window, &plan);
                 self.told(ui, &plan, &rows);
                 self.career(ui, &plan);
@@ -463,7 +462,7 @@ impl Page<'_> {
 
 /// The steel the page hangs in: the conduits from the great screen to the one beside it, to the way on, off the window at
 /// its left and down to the one the wall stands on, and those that go on from the others to the window's right edge.
-fn steelwork(ui: &Ui, window: Rect, plan: &Plan) {
+pub(crate) fn steelwork(ui: &Ui, window: Rect, plan: &Plan) {
     let beyond = window.expand(panel::PAGE_BEYOND);
     let mut works = Works::new(ui.ctx(), plan.weight);
     works.of(beyond);

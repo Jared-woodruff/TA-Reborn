@@ -1,0 +1,91 @@
+# SCENARIOS: Redstone Mesas at the end of the day. The Arm Commander's last stand before the red rock: the D-gun fired
+# into the tank that got through.
+map = "Redstone Mesas"
+time = 17.0
+rain = false
+seed = 3
+missing = "skip"
+
+[picture]
+at = 3.8
+above = [5230, 5200, 420]
+
+# (Nobody falls but those told to: the picture is the same however the battle would have gone.)
+[[player]]
+index = 0
+invulnerable = true
+
+[[player]]
+index = 1
+invulnerable = true
+
+[[clear]]
+at = [5200, 5200]
+radius = 460
+
+[[unit]]
+type = "ARMCOM"
+side = 0
+at = [5180, 5230]
+heading = 70
+label = "com"
+
+[[unit]]
+type = "ARMHLT"
+side = 0
+at = [5060, 5150]
+heading = 60
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [5085, 5215]
+heading = 70
+label = "guard"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [5380, 5190]
+heading = 260
+label = "lead"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [5470, 5130]
+heading = 250
+label = "core"
+count = 2
+spacing = 90
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [5410, 5260]
+heading = 260
+label = "core"
+count = 6
+rows = 2
+spacing = 36
+
+[[order]]
+t = 0
+units = ["lead", "core"]
+do = "fight"
+by = [-90, 0]
+
+[[order]]
+t = 3.0
+units = "com"
+do = "dgun"
+target = "lead"
+
+# Low behind the Commander.
+[[camera.key]]
+t = 0
+eye = [5100, 5310]
+height = 40
+look = [5240, 5195]
+look_height = 22
+fov = 34

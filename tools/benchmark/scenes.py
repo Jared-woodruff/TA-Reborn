@@ -15,8 +15,9 @@ each showing off what the game draws there (their lengths and pictures' times ar
   void, fighters and bombers over it, the planet far below.
 * build: Redstone Mesas at sunset: a base rising under the nano-lathes, the Commander rising out
   of its lattice first.
-* swarm: Reactor Grid filled edge to edge, ten thousand a side in contact (the processor's test),
-  the camera rising from the front to the whole map in strategic icons.
+* war: Reactor Grid at dusk, a war that doubles again and again, 1,250 units to 20,000 (the
+  processor's test): the camera rises from the front all the while and each time the reinforcements
+  come in just outside the picture, so that it never runs out of war.
 * cinder: Cinder Basin from dusk into the night, some 1,800 a side meeting on the eastern plain,
   the lava pool at the end of the front, a nuclear blast on the Core's rear.
 * winter: Midnight Square a minute to midnight: the Core storms the town round its clock tower,
@@ -28,8 +29,8 @@ scenes). Units of the expansions (`missing = "skip"`) are left out where they ar
     python tools/benchmark/scenes.py [--heights scratch/bench/maps] [scene ...]   (from the repository root)
 
 `--heights` is a folder with `ta-tools map "Cinder Basin" <folder>`'s and `ta-tools map "Reactor
-Grid" <folder>`'s heightmaps (`<map>_height.png`: those armies stand on level ground only). numpy
-and Pillow. Scouting a scene: `--demo stage` with `TA_STAGE=apps/ta_game/benchmark/<scene>.toml`
+Grid" <folder>`'s heightmaps (`<map>_height.png`: those armies stand on level ground only; the
+maps' whole pictures beside them are not needed). numpy and Pillow. Scouting a scene: `--demo stage` with `TA_STAGE=apps/ta_game/benchmark/<scene>.toml`
 (a contact sheet with `TA_SHOTS`, `TA_SHOT_STEP`, `TA_CAPTURE_FPS=30`).
 """
 import argparse
@@ -188,12 +189,14 @@ def sapphire():
     s.unit("CORVAMP", 1, 0.52 * PX, 0.55 * PX, 270, "core_fighters", count=8, rows=2, spacing=130, airborne=True)
     s.order(0.5, "arm_fighters", "patrol", at=[round(mid + 0.02 * PX), round(cz)])
     s.order(0.5, "core_fighters", "patrol", at=[round(mid - 0.02 * PX), round(cz)])
-    # The camera: low over the sea between the fleets, out to the landing, round to the plateau,
-    # down among the lines, and up over all of it at sunrise.
+    # The camera: low over the sea between the fleets; behind the landing as it comes in under the
+    # fortress's guns; the plateau, down among the lines, and up over all of it at sunrise.
     s.key(0, (3700, 6520), 38, (3650, 5860), 12, 50)
-    s.key(6, (4500, 6560), 60, (4650, 5860), 14, 48)
-    s.key(11, (5350, 5650), 240, (5650, 4200), 0, 46)
-    s.key(15, (6250, 7350), 230, (7250, 8900), 10, 46)
+    s.key(5.5, (4430, 6560), 56, (4570, 5860), 14, 48)
+    s.key(5.51, (5760, 4860), 26, (5920, 4400), 22, 52)
+    s.key(11, (5640, 4800), 84, (5960, 4260), 14, 50)
+    s.key(11.01, (6000, 7500), 300, (7230, 8850), 0, 46)
+    s.key(15.5, (6530, 8110), 82, (7330, 8920), 14, 48)
     s.key(20, (6750, 8300), 50, (7400, 8950), 25, 50)
     s.key(24, (7700, 9750), 95, (7200, 8900), 20, 46)
     s.key(28, (5400, 11400), 1500, (6300, 6600), 0, 46)
@@ -201,9 +204,10 @@ def sapphire():
 
 
 def highland():
-    """The Commander trailer's battle south of the western lake (scratch/cine), larger: the Arm's
-    army north of the Core's line and towers, the woods to the west of it set alight."""
-    s = Scene(HEADER.format(what="Highland Rift in a thunderstorm", map="Highland Rift", time="[[0, 15.1], [30, 15.7]]", seed=11) + "rain = true\norders_per_tick = 20\n")
+    """The Commander trailer's battle south of the western lake (scratch/cine), larger, in a storm at
+    nightfall: the Arm's army north of the Core's line and towers, the woods to the west of it set
+    alight."""
+    s = Scene(HEADER.format(what="Highland Rift in a thunderstorm", map="Highland Rift", time="[[0, 18.05], [16, 18.3], [30, 18.6]]", seed=11) + "rain = true\norders_per_tick = 20\n")
     s.w("[[clear]]\nat = [5800, 9150]\nradius = 1150")
     # The Arm: ranks facing south, a second wave behind.
     s.line(["ARMBULL", "ARMSTUMP"], 0, 5800, 8640, 20, 180, 52, "arm_front")
@@ -237,12 +241,16 @@ def highland():
     s.order(18, "arm_wave", "fight", by=[0, 900], formation=False)
     s.event(12, "fire", at=[4950, 8120], size=320)
     s.event(15, "fire", at=[6650, 7900], size=260)
-    # The camera: low behind the Arm in the rain, round the western flank, then from behind the
-    # Core's towers looking north over the whole battle to the burning woods and the lake beyond
-    # (the settings test's and the effects test's seconds, 16 to 22.5: everything at once), and up
-    # over the lake.
-    s.key(0, (5650, 8000), 24, (5800, 9300), 30, 52)
-    s.key(8, (4950, 9050), 90, (5850, 9200), 10, 48)
+    # Lightning where the camera looks. (None in the tests' seconds, 16 to 22.5.)
+    for t, x, z in ((1.3, 5620, 7950), (7.4, 6750, 8900), (12.2, 5480, 8150), (14.6, 6250, 7950), (24.4, 5900, 7700), (27.2, 5150, 7650)):
+        s.event(t, "lightning", at=[x, z])
+    # The camera: low in the rain on the crest the Arm's ranks come over, lightning behind them; back
+    # over the ground between the lines as the Core's open fire; then from behind the Core's towers looking north
+    # over the whole battle to the burning woods and the lake beyond (the settings test's and the
+    # effects test's seconds, 16 to 22.5: everything at once), and up over the lake.
+    s.key(0, (5670, 8815), 13, (5640, 8620), 38, 52)
+    s.key(4.5, (5560, 9010), 34, (5740, 8770), 34, 50)
+    s.key(9, (5080, 9330), 110, (5820, 9130), 10, 48)
     s.key(15, (5450, 10450), 240, (5800, 8350), 0, 48)
     s.key(23, (6150, 10350), 270, (5700, 8250), 0, 48)
     s.key(30, (6900, 9500), 520, (5600, 7900), 0, 46)
@@ -301,20 +309,22 @@ def cinder(heights_dir):
     for i in range(12):
         z = z_lo + 300 + i * (z_hi - z_lo - 600) / 11
         s.unit("ARMBRTHA", 0, 11300, z, 90, "berthas")
-    s.order(0.5, "arm", "fight", at=[13900, 4800])
-    s.order(0.5, "core", "fight", at=[13800, 4800])
+    # (Each straight ahead at its own pace: in one formation of them all they first formed up.)
+    s.order(0.3, "arm", "fight", by=[1500, 0], formation=False)
+    s.order(0.3, "core", "fight", by=[-1500, 0], formation=False)
     s.order(2, "krogoths", "fight", by=[-2200, 0], formation=False)
     # A nuclear strike on the Core's rear, on cue: the Retaliator's blast, seen and heard (it harms
     # nothing: the battle plays the same whatever the computer).
-    s.event(19.5, "explosion", at=[15300, 4800], weapon="NUCLEAR_MISSILE")
-    # The camera: high behind the Arm at dusk, down to the clash from the north, south along the
-    # front to the lava pool glowing at its end, then back for the strike.
-    s.key(0, (12100, 4800), 700, (13700, 4800), 0, 46)
-    s.key(5, (12950, 2350), 230, (13650, 4300), 10, 48)
-    s.key(10, (13300, 5600), 160, (13600, 8800), 0, 50)
-    s.key(14.5, (13900, 6800), 140, (12800, 9300), 0, 50)
-    s.key(19, (12600, 4300), 700, (15100, 4900), 0, 46)
-    s.key(25, (11500, 4500), 1100, (15200, 4800), 0, 46)
+    s.event(19.2, "explosion", at=[14080, 4930], weapon="NUCLEAR_MISSILE")
+    # The camera: low over the Arm's ranks as they set off at dusk, along the front from the north
+    # as the lines meet, south to the lava pool glowing at its end, then from the west for the
+    # strike, and up over all of it in the night.
+    s.key(0, (12700, 4350), 70, (13700, 4950), 20, 50)
+    s.key(6, (13250, 3500), 120, (13750, 4700), 10, 50)
+    s.key(13, (13450, 5750), 110, (13500, 8800), 0, 50)
+    s.key(13.01, (13100, 6950), 90, (13900, 5700), 20, 50)
+    s.key(18.8, (13470, 5400), 120, (14080, 4930), 120, 52)
+    s.key(25, (12650, 5950), 620, (14100, 4850), 70, 48)
     s.save("cinder", "Cinder Basin")
 
 
@@ -357,6 +367,9 @@ def cockpit():
     for side in (-170, 170):
         s.unit("CORLLT", 1, *along(ford, 620, side), face, "core_towers")
     s.unit("CORHLT", 1, *along(ford, 720), face, "core_towers")
+    # And past the towers, in the meadow the ride comes out in, what they were there to hold the way for: a Krogoth.
+    s.unit("CORKROG", 1, 10130, 8390, face, "krogoth")
+    s.order(14, "krogoth", "move", at=[9900, 8690], formation=False)
     # Thunders over the column at treetop height, on the towers.
     s.unit("ARMTHUND", 0, *along(start, -1000, 140), h, "thunders", count=5, spacing=60, airborne=True, altitude=150)
     s.order(4, "thunders", "attack", target="core_towers")
@@ -404,14 +417,13 @@ def space():
     s.unit("CORSHAD", 1, 6800, gz + 400, 270, "core_bombers", count=4, rows=2, spacing=140, airborne=True)
     s.order(5, "core_bombers", "attack", target="arm")
     s.order(5.1, "core_bombers", "patrol", at=[3500, gz], queue=True)
-    # The camera: over the void beside the gantry, looking along it at the station; gliding in, up
-    # over the terrace's fight, and away up over the whole station, the rocks round it and the
-    # planet below.
-    s.key(0, (2700, gz + 260), 112, (3900, gz - 40), 100, 50)
-    s.key(7, (3250, gz + 330), 120, (4200, gz - 60), 120, 50)
-    s.key(14, (3600, gz + 520), 210, (4300, gz - 80), 120, 48)
-    s.key(20, (3300, gz + 1300), 700, (4700, gz - 300), 100, 46)
-    s.key(25, (2900, gz + 2600), 1500, (5100, 5100), 60, 46)
+    # The camera: high over the station, the planet far below it, and down to the gantry's side, the
+    # column crossing over the void; round the terrace's fight, close; and away up over it all.
+    s.key(0, (3500, gz + 1150), 2500, (4250, gz - 60), 60, 50)
+    s.key(5.5, (3330, gz + 270), 122, (3900, gz - 30), 100, 52)
+    s.key(11, (3700, gz + 300), 128, (4060, gz - 30), 112, 52)
+    s.key(18, (4250, gz + 420), 190, (4010, gz - 60), 105, 50)
+    s.key(25, (4500, gz + 1500), 2100, (4300, gz - 100), 60, 48)
     s.save("space", "Lagrange Station")
 
 
@@ -458,29 +470,41 @@ def build():
     s.unit("ARMLAB", 0, 5390, 3270, 180, "lab")
     s.order(1, "lab", "produce", type="ARMPW", count=6, seconds=2.6)
     s.order(1, "lab", "move", at=[5470, 3000])
-    # The camera: low east of the Commander as it rises against the setting sun; round to the
-    # south-east to see its beam on the vehicle plant's lattice; past the solar collectors and the
-    # fusion plant's lattice; then up over the whole base, looking east to the mesas the sun lights.
-    s.key(0, (5110, 2930), 12, (4940, 2950), 24, 50)
-    s.key(3.5, (5010, 3110), 20, (4870, 2985), 14, 50)
+    # The camera: low before the Commander as it rises, the radar and the plants rising behind it;
+    # round to the south-east to see its beam on the vehicle plant's lattice; past the solar
+    # collectors and the fusion plant's lattice; then up over the whole base, looking east to the
+    # mesas the sun lights.
+    s.key(0, (4862, 3030), 8, (4962, 2920), 30, 50)
+    s.key(3.2, (4900, 3090), 16, (4930, 2950), 24, 50)
+    s.key(5.5, (5010, 3110), 20, (4880, 2985), 14, 50)
     s.key(9, (5200, 3240), 18, (5130, 3070), 15, 50)
     s.key(15, (4960, 3250), 30, (5080, 2830), 20, 48)
     s.key(25, (4640, 3460), 240, (5360, 2870), 0, 46)
     s.save("build", "Redstone Mesas")
 
 
-def swarm(heights_dir, per_side=10_000):
-    """Reactor Grid at dusk, filled edge to edge: the Arm's ten thousand on the west, the Core's on
-    the east, in contact along a wavy front through the middle and every unit attack-moving across
-    (the processor's test: the largest battle). The camera rises from the front to the whole map,
-    where every unit becomes an icon."""
+# The growing war: units (both sides together) from the start and from each arrival on, the second of
+# the scene they arrive at, and how far from the middle of the front they stand (half the side of a
+# square). `crates/ta_config/src/benchmark.rs`'s `WAR` has the sizes, and the game reads the seconds
+# from the scene: a step is measured once its army marches, till the next one comes.
+WAR = [(1_250, 0.0, 1150), (2_500, 6.0, 1650), (5_000, 12.0, 2520), (10_000, 18.0, 3620), (20_000, 24.0, 1e9)]
+WAR_ENDS = 32
+
+
+def war(heights_dir):
+    """Reactor Grid at dusk: the Arm on the west and the Core on the east of a wavy front through the
+    middle, every unit attack-moving across, twice as many again every six seconds. Each time the new
+    armies stand in a ring round those already there, just outside what the camera sees of it; it
+    rises all the while, so that each fills the picture before the next is needed. At the end the
+    whole map is one battle in strategic icons."""
     rng = random.Random(1997)
     heights = np.asarray(Image.open(pathlib.Path(heights_dir) / "Reactor Grid_height.png").convert("L")).astype(int)
     cells = heights.shape[0]
     size = cells * 16
-    s = Scene(HEADER.format(what="Reactor Grid, twenty thousand", map="Reactor Grid", time="[[0, 17.95], [30, 18.6]]", seed=51).replace("icons = false", "icons = true") + "orders_per_tick = 2500\n")
+    s = Scene(HEADER.format(what="Reactor Grid, a war that grows to twenty thousand", map="Reactor Grid", time=f"[[0, 17.1], [12, 17.45], [{WAR_ENDS}, 18.3]]", seed=51).replace("icons = false", "icons = true") + "orders_per_tick = 2500\n")
     across, rows, sp = 4, 2, 40.0
     bw, bd = across * sp, rows * sp
+    mid = size / 2
 
     def level(x, z, heading):
         """The block's ground: one deck (60 or 92), not by its edge."""
@@ -493,42 +517,57 @@ def swarm(heights_dir, per_side=10_000):
         return block.max() - block.min() <= 2 and int(block.mean()) in range(55, 98)
 
     def front(z):
-        return size / 2 + 260 * math.sin(z / 1500.0) + 140 * math.sin(z / 610.0 + 1.3)
+        return mid + 260 * math.sin(z / 1500.0) + 140 * math.sin(z / 610.0 + 1.3)
 
     tiers = {
         0: [(0.30, ["ARMPW", "ARMFLASH", "ARMHAM", "ARMSTUMP", "ARMWAR"]), (0.65, ["ARMSTUMP", "ARMROCK", "ARMHAM", "ARMBULL", "ARMZEUS"]), (1.01, ["ARMSAM", "ARMMART", "ARMBULL", "ARMMERL"])],
         1: [(0.30, ["CORAK", "CORGATOR", "CORTHUD", "CORRAID", "CORPYRO"]), (0.65, ["CORRAID", "CORSTORM", "CORTHUD", "CORREAP", "CORCAN"]), (1.01, ["CORMIST", "CORMART", "CORREAP", "CORVROC"])],
     }
     for side, heading in ((0, 90), (1, 270)):
-        spots = []
+        rings = [[] for _ in WAR]
         for z in np.arange(bw / 2 + 64, size - bw / 2 - 64, bw + 14):
             for x in np.arange(bd / 2 + 64, size - bd / 2 - 64, bd + 12):
                 d = x - front(z)
                 if (d < -70 if side == 0 else d > 70) and level(x, z, heading):
-                    spots.append((x + rng.uniform(-8, 8), z + rng.uniform(-8, 8), abs(d)))
-        rng.shuffle(spots)
-        need = per_side
-        for x, z, d in spots:
-            if need <= 0:
-                break
-            depth = min(d / (size / 2), 1.0)
-            kinds = next(k for edge, k in tiers[side] if depth <= edge)
-            n = min(across * rows, need)
-            s.unit(rng.choice(kinds), side, x, z, heading + rng.uniform(-6, 6), "arm" if side == 0 else "core", count=n, rows=rows if n == across * rows else 1, spacing=sp)
-            need -= n
-        if need > 0:
-            print(f"swarm: side {side} short by {need}")
-    s.order(0.4, "arm", "fight", by=[7000, 0], formation=False)
-    s.order(0.4, "core", "fight", by=[-7000, 0], formation=False)
-    # The camera: low at the front in the middle, looking along it as the lines meet; rising over
-    # it, then up and back until the whole map is in view, every unit an icon.
-    mid = size / 2
-    s.key(0, (front(mid - 900), mid - 900), 28, (front(mid - 100), mid - 100), 18, 50)
-    s.key(7, (front(mid - 700) - 80, mid - 700), 110, (front(mid + 300), mid + 300), 10, 48)
-    s.key(15, (mid - 1600, mid - 2200), 900, (mid, mid), 0, 46)
-    s.key(23, (mid - 1900, mid + 4300), 3800, (mid, mid - 200), 0, 48)
-    s.key(30, (mid - 1500, mid + 6200), 6200, (mid, mid - 500), 0, 50)
-    s.save("swarm", "Reactor Grid")
+                    far = max(abs(d), abs(z - mid))
+                    ring = next(k for k, (_, _, reach) in enumerate(WAR) if far <= reach)
+                    rings[ring].append((x + rng.uniform(-8, 8), z + rng.uniform(-8, 8), abs(d)))
+        for k, (units, arrive, _) in enumerate(WAR):
+            spots = rings[k]
+            rng.shuffle(spots)
+            need = (units - (WAR[k - 1][0] if k else 0)) // 2
+            for x, z, d in spots:
+                if need <= 0:
+                    break
+                depth = min(d / mid, 1.0)
+                kinds = next(names for edge, names in tiers[side] if depth <= edge)
+                n = min(across * rows, need)
+                extra = dict(arrive=arrive) if arrive > 0 else {}
+                s.unit(rng.choice(kinds), side, x, z, heading + rng.uniform(-6, 6), f"{'arm' if side == 0 else 'core'}{k + 1}", count=n, rows=rows if n == across * rows else 1, spacing=sp, **extra)
+                need -= n
+            if need > 0:
+                print(f"war: side {side} short by {need} of its army {k + 1}")
+    # (An army of ten thousand is in the game within two thirds of a second.)
+    for k, (_, arrive, _) in enumerate(WAR):
+        t = arrive + 0.9 if arrive > 0 else 0.3
+        s.order(t, f"arm{k + 1}", "fight", by=[7000, 0], formation=False)
+        s.order(t, f"core{k + 1}", "fight", by=[-7000, 0], formation=False)
+
+    # The camera: low between the lines as they meet; over them; then steeply down on the middle of
+    # the front, rising and slowly turning, each army's edge out of the picture till the next is in.
+    def over(t, height, yaw, tilt, fov, at=(front(mid), mid)):
+        back = height / math.tan(math.radians(tilt))
+        a = math.radians(yaw)
+        s.key(t, (at[0] - math.sin(a) * back, at[1] + math.cos(a) * back), height, at, 0, fov)
+
+    s.key(0, (front(mid + 820), mid + 820), 26, (front(mid + 100), mid + 100), 20, 50)
+    s.key(2.6, (front(mid + 700) - 30, mid + 760), 90, (front(mid + 60), mid + 60), 10, 50)
+    over(6, 0.33 * 2 * WAR[0][2], -10, 58, 50)
+    over(12, 0.33 * 2 * WAR[1][2], -4, 60, 50)
+    over(18, 0.33 * 2 * WAR[2][2], 3, 60, 50)
+    over(24, 0.33 * 2 * WAR[3][2], 10, 58, 50)
+    over(WAR_ENDS, 6400, 18, 50, 50, (mid, mid))
+    s.save("war", "Reactor Grid")
 
 
 def winter():
@@ -559,7 +598,8 @@ def winter():
     s.unit("CORAPE", 1, 4072, 2700, 180, "core_gunships", count=4, spacing=90, airborne=True, altitude=120)
     s.order(1.5, "core_gunships", "fight", at=[4072, 4000])
     # Midnight: every rack round the square sends its shells up, one after another.
-    s.event(15.5, "fireworks", at=list(tower), size=700, seconds=9.5)
+    # (They go on over the scene's end, and the camera with them, while the run's result comes in over it.)
+    s.event(15.5, "fireworks", at=list(tower), size=700, seconds=16)
     # The camera: low in the square south of the clock tower, looking up at it and the fireworks;
     # past the tower into the street fight to the north; up over the roofs, the fireworks at eye
     # level; and away up over the town.
@@ -568,10 +608,11 @@ def winter():
     s.key(11, (4380, 4020), 70, (4060, 3620), 10, 50)
     s.key(18, (4300, 4250), 200, (4072, 3850), 60, 48)
     s.key(25, (4620, 4820), 480, (4072, 3900), 120, 46)
+    s.key(32, (4860, 5180), 640, (4072, 3950), 170, 46)
     s.save("winter", "Midnight Square")
 
 
-SCENES = {"sapphire": sapphire, "cockpit": cockpit, "highland": highland, "space": space, "build": build, "swarm": swarm, "cinder": cinder, "winter": winter}
+SCENES = {"sapphire": sapphire, "cockpit": cockpit, "highland": highland, "space": space, "build": build, "war": war, "cinder": cinder, "winter": winter}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
@@ -580,7 +621,7 @@ if __name__ == "__main__":
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     for name in a.only or list(SCENES):
-        if name in ("cinder", "swarm"):
+        if name in ("cinder", "war"):
             SCENES[name](a.heights)
         else:
             SCENES[name]()

@@ -1,5 +1,5 @@
 //! The commanders of this device, the Profile page's COMMANDERS: a row each with their picture, name, rank and XP; beside
-//! them the chosen one, their insignia over the land they have won on most, turning to the pointer, and what can be done:
+//! them the chosen one, their insignia over the land they have won on most, and what can be done:
 //! switched to, or deleted; the active one edited. And the profiles that cannot be read, with what can be done with them.
 //! (Also what the page shows while nobody commands yet.)
 
@@ -323,7 +323,6 @@ impl LauncherApp {
         let (entry, weight) = (known.entry, stand.screen.weight);
         let land = match known.rank { Rank::Of(career) => homeland(career), _ => None };
         self.want_lands(ui.ctx(), land.map(str::to_string));
-        let page = crate::app::FramePlan::of(ui.ctx()).page;
         let LauncherApp { stills, foundry, .. } = self;
         let stage = |ui: &mut Ui, rect: Rect| {
             let painter = ui.painter_at(rect);
@@ -336,7 +335,7 @@ impl LauncherApp {
             }
             match known.rank {
                 Rank::Of(career) => {
-                    let stance = foundry::follows(ui, Id::new("commander_insignia"), at, page.union(rect));
+                    let stance = foundry::gleams(ui, Id::new("commander_insignia"), ui.rect_contains_pointer(at));
                     foundry.paint(ui, &painter, at, Piece::Insignia(career.rank().grade), stance, 1.0, 1.0);
                 }
                 _ => portrait(&painter, at.shrink(side * 0.12), known.portrait.as_ref(), Some(entry.allegiance)),
