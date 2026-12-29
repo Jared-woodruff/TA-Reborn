@@ -4,8 +4,7 @@
 //! has its lights come on: the lamps catch first, flickering, and the floods come up after them.
 //!
 //! Whoever stands in it ([`Face`]) was pictured from the same height and as steeply as the hangar was: their
-//! feet are on its floor wherever they are set, larger or smaller. A bay looked into from a little to one
-//! side or the other shifts behind them, as a room does.
+//! feet are on its floor wherever they are set, larger or smaller.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -21,10 +20,6 @@ const FIGURES: Vec2 = vec2(0.6498, 0.3249);
 /// Where somebody stands in an empty bay, in the same measure (down from the middle): what it is looked at
 /// for.
 const NOBODY: Rect = Rect { min: Pos2 { x: -0.36, y: -0.15 }, max: Pos2 { x: 0.36, y: 0.15 } };
-/// How far the view leans to a side, and up or down: the bay, and those standing in it before it.
-const LEANS: [Vec2; 2] = [vec2(0.012, 0.004), vec2(0.026, 0.008)];
-/// How much nearer they come under the pointer: the bay, and those before it.
-const NEARER: [f32; 2] = [0.035, 0.075];
 /// How those standing in the dark are seen: just.
 const DARK: [f32; 3] = [0.43, 0.50, 0.65];
 
@@ -96,7 +91,7 @@ impl Hangar {
         let held = stand.map_or(NOBODY, |face| Rect::from_min_max(measure(face.held.min), measure(face.held.max)));
         let eye = Eye::on(held, frame, room);
         if come > 0.0 && let Some(picture) = &self.picture {
-            let uv = eye.nearer(held, NEARER[0] * bay.near).kept(frame).leaning(LEANS[0] * bay.lean).sees(frame);
+            let uv = eye.sees(frame);
             let light = |strength: f32, colour: [f32; 3]| { let [r, g, b] = colour.map(|c| (c * strength * come * 255.0).clamp(0.0, 255.0) as u8); Color32::from_rgb(r, g, b) };
             let mut laid = Mesh::with_texture(picture.id());
             laid.add_rect_with_uv(frame, of_part(0, uv), Color32::from_gray((255.0 * come) as u8));
@@ -109,7 +104,7 @@ impl Hangar {
         }
         if let Some(face) = stand {
             let fits = eye.fits(held, frame, room);
-            let whole = eye.nearer(held, fits * (1.0 + NEARER[1] * bay.near) - 1.0).leaning(LEANS[1] * bay.lean).place(frame, FIGURES);
+            let whole = eye.nearer(held, fits - 1.0).place(frame, FIGURES);
             let seen = whole.intersect(frame);
             if seen.is_positive() {
                 let uv = Rect::from_min_max(((seen.min - whole.min) / whole.size()).to_pos2(), ((seen.max - whole.min) / whole.size()).to_pos2());
@@ -122,14 +117,11 @@ impl Hangar {
     }
 }
 
-/// What a bay shows: who stands in it, the colour its lamps burn in, how far they are lit, and how it is
-/// looked into (`lean`: -1 to 1 each way; `near`: 0, or 1 under the pointer).
+/// What a bay shows: who stands in it, the colour its lamps burn in, and how far they are lit.
 pub(super) struct Bay<'a> {
     pub face: Option<&'a Face>,
     pub hue: [f32; 3],
     pub lights: Lights,
-    pub lean: Vec2,
-    pub near: f32,
 }
 
 /// The hangar's parts, one under another in one picture no larger than `side` either way: at half their size,
@@ -186,9 +178,8 @@ impl Eye {
         Eye { at: held.center_bottom().to_vec2() - (room.center_bottom() - frame.center()) / scale, scale }.kept(frame)
     }
 
-    /// How far from its middle the hangar may be seen: a little less than its pictures show, for the view to
-    /// lean.
-    fn reach() -> Vec2 { HANGAR - LEANS[0] - Vec2::splat(0.002) }
+    /// How far from its middle the hangar may be seen: a hair less than its pictures show.
+    fn reach() -> Vec2 { HANGAR - Vec2::splat(0.002) }
 
     fn kept(self, frame: Rect) -> Eye {
         let room = (Self::reach() - frame.size() * 0.5 / self.scale).max(Vec2::ZERO);
@@ -210,8 +201,6 @@ impl Eye {
         let clear = (room.max.y - frame.min.y - 0.03 * frame.height()).max(1.0);
         (clear / (held.height() * self.scale).max(1.0)).min(1.0)
     }
-
-    fn leaning(self, by: Vec2) -> Eye { Eye { at: self.at + by, ..self } }
 
     /// What of the hangar's pictures shows in the `frame`.
     fn sees(&self, frame: Rect) -> Rect {
@@ -282,8 +271,7 @@ mod tests {
     use super::*;
 
     /// Whatever stands in a bay, however its frame is shaped and wherever in it they are given room: no edge
-    /// of the hangar shows, leant into or not, near or not, and they stand within their room, their feet at
-    /// its foot, unless that would show one.
+    /// of the hangar shows, and they stand within their room, their feet at its foot, unless that would show one.
     #[test]
     fn a_bay_fills_its_frame() {
         let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)).expand(1e-4);
@@ -292,22 +280,17 @@ mod tests {
             let room = Rect::from_min_max(frame.min + size * 0.06, frame.max - vec2(size.x * 0.06, size.y * 0.3));
             for held in [NOBODY, Rect::from_min_max(pos2(-0.6, -0.25), pos2(0.6, 0.2)), Rect::from_min_max(pos2(-0.1, -0.3), pos2(0.12, 0.24)), Rect::from_min_max(pos2(-0.64, 0.05), pos2(0.64, 0.12))] {
                 let eye = Eye::on(held, frame, room);
-                for (near, lean) in [(0.0, Vec2::ZERO), (1.0, vec2(1.0, 1.0)), (0.4, vec2(-1.0, -1.0)), (1.0, vec2(1.0, -1.0))] {
-                    let uv = eye.nearer(held, NEARER[0] * near).kept(frame).leaning(LEANS[0] * lean).sees(frame);
-                    assert!(whole.contains_rect(uv), "{size:?} {held:?}: {uv:?}");
-                    // (As wide as it is high: nothing drawn out.)
-                    assert!((uv.width() * HANGAR.x / (uv.height() * HANGAR.y) - size.x / size.y).abs() < 0.01);
-                }
+                let uv = eye.sees(frame);
+                assert!(whole.contains_rect(uv), "{size:?} {held:?}: {uv:?}");
+                // (As wide as it is high: nothing drawn out.)
+                assert!((uv.width() * HANGAR.x / (uv.height() * HANGAR.y) - size.x / size.y).abs() < 0.01);
                 let place = |p: Pos2| frame.center() + (p.to_vec2() - eye.at) * eye.scale;
                 let (head, foot) = (place(held.min), place(held.max));
                 let far = eye.scale <= (size * 0.5 / Eye::reach()).max_elem() * 1.001;
                 let moved = (place(held.center_bottom()) - room.center_bottom()).length();
                 assert!(far || moved < 0.5 || eye.at.x.abs() + size.x * 0.5 / eye.scale > Eye::reach().x - 0.001 || eye.at.y.abs() + size.y * 0.5 / eye.scale > Eye::reach().y - 0.001, "{size:?} {held:?}: {moved}");
                 assert!(far || foot.x - head.x <= room.width() + 0.5 && foot.y - head.y <= room.height() + 0.5);
-                // (Under the pointer they come nearer, and keep their feet where they are.)
-                let near = eye.nearer(held, NEARER[1]);
                 let at = |eye: Eye, p: Pos2| frame.center() + (p.to_vec2() - eye.at) * eye.scale;
-                assert!(near.scale > eye.scale && (at(near, held.center_bottom()) - at(eye, held.center_bottom())).length() < 0.5);
                 // (However low the frame, no head is over its top; nobody is made larger for it.)
                 let fits = eye.fits(held, frame, room);
                 let shown = eye.nearer(held, fits - 1.0);

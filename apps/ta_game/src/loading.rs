@@ -641,6 +641,8 @@ pub(crate) fn ui_renderer(device: &wgpu::Device, format: wgpu::TextureFormat, op
 fn loading_context(scale: f32) -> egui::Context {
     let ctx = egui::Context::default();
     crate::theme::install_compact(&ctx);
+    // (Its wall is the menus': the same plates, before and after.)
+    ta_ui::title::set_pages(&ctx, crate::menu::on_the_wall);
     ctx.options_mut(|options| options.zoom_factor = if scale.is_finite() { scale.clamp(0.5, 3.0) } else { 1.0 });
     ctx
 }

@@ -1,8 +1,8 @@
 // The ground's heights and the shadows the relief casts (see terrain_shadow.rs): for every
 // texel of the map, r = the ground height / 255, g = how far above the ground (world units /
-// 255) the light clears the ground between it and the light, b = the metal deposit's richness
-// there, a = how much of the ground around lies under the sea (`lava_nearness`). A point `y` units above the ground is in the shadow of the relief when `y` is less
-// than the clearance.
+// 255) the light clears the ground between it and the light, b = nothing, a = how much of the
+// ground around lies under the sea (`lava_nearness`). A point `y` units above the ground is in the
+// shadow of the relief when `y` is less than the clearance.
 
 struct Params {
     // Texels of the map per axis.
@@ -26,9 +26,8 @@ struct Params {
 @group(0) @binding(1) var heightmap: texture_2d<f32>;
 @group(0) @binding(2) var height_sampler: sampler;
 @group(0) @binding(3) var clearance: texture_storage_2d<rgba8unorm, write>;
-// Ore per heightmap cell (0..1), and how much sea lies around each.
-@group(0) @binding(4) var ore_map: texture_2d<f32>;
-@group(0) @binding(5) var sea_near: texture_2d<f32>;
+// How much sea lies around each heightmap cell (0..1).
+@group(0) @binding(4) var sea_near: texture_2d<f32>;
 
 // Ground height at world xz (bilinear between the heightmap vertices).
 fn height(xz: vec2<f32>) -> f32 {
@@ -62,7 +61,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         s += max(p.texel * 0.5, s * 0.045);
     }
     let cells = xz / (vec2<f32>(p.cells) * 16.0);
-    let ore = textureSampleLevel(ore_map, height_sampler, cells, 0.0).r;
     let sea = textureSampleLevel(sea_near, height_sampler, cells, 0.0).r;
-    textureStore(clearance, vec2<i32>(id), vec4<f32>(ground / 255.0, clear / 255.0, ore, sea));
+    textureStore(clearance, vec2<i32>(id), vec4<f32>(ground / 255.0, clear / 255.0, 0.0, sea));
 }

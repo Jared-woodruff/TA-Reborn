@@ -393,7 +393,9 @@ impl GameAudio {
             audio.unit_replies = config.unit_replies;
             return audio;
         }
-        let engine = match AudioEngine::new(settings.clone(), bank.clone()) {
+        // (The launcher's pictures are taken in silence, no sound device opened.)
+        let opened = if crate::app::launcher_pictures::running() { None } else { Some(AudioEngine::new(settings.clone(), bank.clone())) };
+        let engine = match opened.unwrap_or_else(|| Ok(AudioEngine::new_silent(settings.clone(), bank.clone()))) {
             Ok(e) => e,
             Err(e) => {
                 log::warn!("audio disabled: {e}");
@@ -714,9 +716,9 @@ impl GameAudio {
                 let reclaiming = sim.unit(*builder).is_some_and(|u| matches!(u.orders.front(), Some(ta_sim::Order::ReclaimUnit(_))));
                 // (Work on one being taken apart mends it.)
                 let repairing = !reclaiming && sim.unit(*target).is_some_and(|t| t.is_complete() || sim.being_taken_apart(t));
-                self.nano_sound(sim, *builder, if reclaiming { SoundEvent::Working } else if repairing { SoundEvent::Repair } else { SoundEvent::Build });
+                self.begin_work(sim, *builder, if reclaiming { SoundEvent::Working } else if repairing { SoundEvent::Repair } else { SoundEvent::Build });
             }
-            SimEvent::Reclaiming { builder, .. } => self.nano_sound(sim, *builder, SoundEvent::Working),
+            SimEvent::Reclaiming { builder, .. } => self.begin_work(sim, *builder, SoundEvent::Working),
             SimEvent::OrderFailed { unit, .. } => {
                 if sim.unit(*unit).is_some_and(|u| u.owner == local_player) {
                     self.unit_voice(sim, *unit, SoundEvent::Cant);
@@ -1721,7 +1723,7 @@ number = 1
         let at = ta_sim::FxVec3::from_ints(100, 0, 100);
         let [own, other] = [0, 0].map(|t| sim.spawn_unit(t, 0, at, 0, true).unwrap());
         audio.engine.set_listener(at.to_f32(), [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], EAR_WIDTH);
-        let mut heard = |audio: &mut GameAudio, unit| {
+        let heard = |audio: &mut GameAudio, unit| {
             audio.update_idle(0.2);
             audio.engine.take_log();
             audio.on_event(&SimEvent::WeaponFired { unit, weapon: 1, pos: at, target: at, burst_start: true, piece: None, projectile: 0 }, &sim, 0, None);
@@ -1815,6 +1817,97 @@ number = 1
         assert_eq!(started(&mut audio), ["fold"]);
         assert_eq!(audio.units.playing()[2], 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// TA's own units and sounds on a flat field (none without a TA install), logged.
+    fn sounding_ta() -> Option<(GameAudio, Sim)> {
+        use ta_sim::{Fx, FxVec3, PlayerSetup, UnitTypes};
+        let install = ta_vfs::install::discover(None).ok()?;
+        let mut vfs = Vfs::new();
+        vfs.mount_game_dir(&install.root, "base").ok()?;
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        let types = UnitTypes::compile(&data, &|p| vfs.read_opt(p));
+        let cells = 128 * 128;
+        let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; cells], features: vec![ta_formats::tnt::FEATURE_NONE; cells], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let player = PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false };
+        let sim = Sim::new(Arc::new(types), data, &map, &ta_data::MapInfo::default(), 0, &[player], 7);
+        let vfs = Arc::new(vfs);
+        let mut engine = AudioEngine::new_offline(AudioSettings::default(), Arc::new(SoundBank::from_vfs(vfs.clone())), 1000);
+        engine.set_logging(true);
+        Some((GameAudio::with_engine(engine, vfs), sim))
+    }
+
+    /// A construction kbot told to reclaim a wreck beside it is heard reclaiming with its spray,
+    /// not as it starts to unfold its arm; told to stop before, never.
+    #[test]
+    fn reclaiming_is_heard_as_the_spray_starts() {
+        use ta_sim::{Command, FxVec3, Order};
+        let Some((mut audio, mut sim)) = sounding_ta() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let builder = sim.spawn_unit(sim.types.id("ARMCK").unwrap(), 0, FxVec3::from_ints(500, 60, 500), 0, true).unwrap();
+        let wreck = sim.place_feature("ARMSTUMP_DEAD", FxVec3::from_ints(560, 60, 500), 0).expect("a Stumpy's wreck");
+        let order = |order| Command::Order { player: 0, units: vec![builder], order, queue: false };
+        step(&mut sim, &mut audio, 30, &[]);
+        started(&mut audio);
+        let sound = |audio: &mut GameAudio| started(audio).iter().any(|s| s.contains("reclaim"));
+        // Given up as the arm unfolds.
+        step(&mut sim, &mut audio, 3, &[order(Order::Reclaim(wreck))]);
+        assert!(sim.unit(builder).unwrap().build.is_some() && !sim.unit(builder).unwrap().in_build_stance, "its arm unfolding");
+        step(&mut sim, &mut audio, 90, &[order(Order::Stop)]);
+        assert!(!sound(&mut audio), "heard for work never begun");
+        // Seen through.
+        let mut waited = 0;
+        step(&mut sim, &mut audio, 1, &[order(Order::Reclaim(wreck))]);
+        while !sim.unit(builder).unwrap().in_build_stance {
+            assert!(!sound(&mut audio), "heard {waited} ticks in, before the spray");
+            step(&mut sim, &mut audio, 1, &[]);
+            waited += 1;
+            assert!(waited < 300, "it never started");
+        }
+        assert!(waited > 2, "no arm to unfold: {waited} ticks");
+        assert!(sound(&mut audio), "not heard with the spray");
+    }
+
+    /// An aircraft sent somewhere is heard landing (its `arrived`, TA's `vtolarld`) as it starts
+    /// down, not as it gets there and hovers.
+    #[test]
+    fn an_aircraft_is_heard_landing_as_it_starts_down() {
+        use ta_sim::{Command, FxVec3, Order};
+        let Some((mut audio, mut sim)) = sounding_ta() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        // (Each to a place of its own: one taken, a plane goes on to the nearest free.)
+        for (name, east) in [("ARMFIG", 1300), ("ARMATLAS", 1000)] {
+            let plane = sim.spawn_unit(sim.types.id(name).unwrap(), 0, FxVec3::from_ints(500, 60, 500), 0, true).unwrap();
+            step(&mut sim, &mut audio, 60, &[]);
+            audio.unit_voice(&sim, plane, SoundEvent::Ok);
+            step(&mut sim, &mut audio, 1, &[Command::Order { player: 0, units: vec![plane], order: Order::Move(FxVec3::from_ints(east, 60, 1200)), queue: false }]);
+            started(&mut audio);
+            let (mut there, mut heard, mut height) = (None, None, sim.unit(plane).unwrap().pos.y);
+            for tick in 0..1500 {
+                step(&mut sim, &mut audio, 1, &[]);
+                let u = sim.unit(plane).unwrap();
+                if u.orders.is_empty() && there.is_none() {
+                    there = Some(tick);
+                }
+                if started(&mut audio).iter().any(|s| s.contains("rld")) {
+                    assert!(heard.is_none(), "{name} heard twice");
+                    assert!(u.pos.y < height && !u.landed, "{name} heard at {tick}, not coming down (there at {there:?})");
+                    heard = Some(tick);
+                }
+                height = u.pos.y;
+                if u.landed && there.is_some() {
+                    break;
+                }
+            }
+            let (there, heard) = (there.expect("got there"), heard.unwrap_or_else(|| panic!("{name} never heard landing")));
+            // (A second after it got there, as it sets off down.)
+            assert!((there + 25..there + 45).contains(&heard), "{name} there at {there}, heard at {heard}");
+            assert!(sim.unit(plane).unwrap().landed);
+        }
     }
 
     /// A Commander heard coming onto the battlefield as it appears (`arrive`): made whole, as at the

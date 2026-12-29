@@ -1,0 +1,69 @@
+# The credits' interlude (credits_show.rs plays it over the song's one long note, 4.2 s of it): out of the white of the
+# last act's great blast, the world from orbit, its night side; and the sun comes up over its edge, into the next act's
+# morning. A space scene (space.rs says how one is written).
+seed = 41
+exposure = 0.1
+bloom = 0.42
+ambient = [0.0012, 0.0014, 0.002]
+vignette = 0.12
+
+[sun]
+direction = [3.5, -4.9]
+colour = [1.0, 0.94, 0.84]
+intensity = 2.8
+size = 0.5
+disc = 60
+glare = 1.7
+ghosts = 0.7
+
+[stars]
+count = 170000
+brightness = 1.15
+size = 0.8
+colour = 0.6
+
+[[nebula]]
+direction = [-34, 26]
+angle = 24
+length = 70
+width = 15
+colour = [0.30, 0.46, 0.95]
+colour2 = [0.72, 0.42, 0.62]
+brightness = 0.42
+core_brightness = 1.2
+dust = 0.5
+seed = 5
+
+[[body]]
+kind = "planet"
+world = "Green World"
+seed = 12
+position = [0, -103, -60]
+radius = 100
+axis = [90, 12]
+spin = 1.1
+turn = 40
+clouds = 0.85
+atmosphere = 0.026
+haze = 0.06
+lights = 1.6
+relief = 1.2
+
+[[body]]
+kind = "moon"
+seed = 21
+position = [-52, 34, -170]
+radius = 7
+tint = [0.6, 0.62, 0.66]
+
+[[camera]]
+t = -0.5
+position = [0, 1.5, 0]
+look_at = [2, -2, -60]
+fov = 42
+
+[[camera]]
+t = 4.7
+position = [3, 5.6, -8]
+look_at = [4, 5, -80]
+fov = 40

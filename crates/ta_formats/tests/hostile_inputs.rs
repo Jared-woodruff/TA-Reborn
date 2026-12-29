@@ -148,6 +148,77 @@ fn independent_zlib_chunks_reset_state_and_check_their_trailers() {
     assert!(a.read(&a.files()[0]).is_err());
 }
 
+/// A chunk of an archive's file, packed (zlib).
+fn packed(plain: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(plain).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let mut chunk = vec![0; 19];
+    chunk[..4].copy_from_slice(b"SQSH");
+    chunk[5] = 2;
+    put(&mut chunk, 7, compressed.len() as u32);
+    put(&mut chunk, 11, plain.len() as u32);
+    put(&mut chunk, 15, compressed.iter().map(|b| *b as u32).sum());
+    chunk.extend_from_slice(&compressed);
+    chunk
+}
+
+/// The archive obfuscated as TA's own are, with the header's key `hk`.
+fn obfuscated(mut data: Vec<u8>, hk: u8) -> Vec<u8> {
+    put(&mut data, 12, hk as u32);
+    let key = !((hk << 2) | (hk >> 6));
+    for (at, b) in data.iter_mut().enumerate().skip(20) {
+        *b = !(*b ^ (at as u8) ^ key);
+    }
+    data
+}
+
+#[test]
+fn a_large_file_read_on_every_core_is_as_read_on_one() {
+    // (Forty chunks and a bit, none like another.)
+    let plain: Vec<u8> = (0..40 * 65536 + 777usize).map(|i| ((i * 7) ^ (i >> 9) ^ (i >> 16)) as u8).collect();
+    let file = |chunks: &[Vec<u8>], size: usize| {
+        let mut payload: Vec<u8> = chunks.iter().flat_map(|c| (c.len() as u32).to_le_bytes()).collect();
+        payload.extend(chunks.concat());
+        archive("large.gaf", size as u32, 2, &payload)
+    };
+    // (What each way makes of the file: its bytes, or what is wrong with it.)
+    let both = |data: Vec<u8>| {
+        let a = HpiArchive::from_bytes("test", data).unwrap();
+        let said = |r: ta_formats::Result<Vec<u8>>| r.map_err(|e| e.to_string());
+        (said(a.read(&a.files()[0])), said(a.read_on_every_core(&a.files()[0])))
+    };
+    let chunks: Vec<Vec<u8>> = plain.chunks(65536).map(packed).collect();
+    for data in [file(&chunks, plain.len()), archive("large.gaf", plain.len() as u32, 0, &plain)] {
+        for data in [obfuscated(data.clone(), 0x7d), data] {
+            let (one, every) = both(data);
+            assert!(one.as_ref() == Ok(&plain), "read on one core");
+            assert!(every.as_ref() == Ok(&plain), "read on every core");
+        }
+    }
+    // A chunk that ends early, the next going on where it ended: read all the same.
+    let mut parts: Vec<&[u8]> = plain.chunks(65536).collect();
+    parts[20] = &parts[20][..65536 - 700];
+    let odd = parts.concat();
+    let (one, every) = both(file(&parts.iter().map(|p| packed(p)).collect::<Vec<_>>(), odd.len()));
+    assert!(one.as_ref() == Ok(&odd), "a short chunk, on one core");
+    assert!(every.as_ref() == Ok(&odd), "a short chunk, on every core");
+    // A damaged chunk, one that is not there, and lengths that lead out of the archive.
+    let mut damaged = chunks.clone();
+    *damaged[33].last_mut().unwrap() ^= 1;
+    let mut cut = file(&chunks, plain.len());
+    cut.truncate(cut.len() - 70_000);
+    let mut lengths = file(&chunks, plain.len());
+    let at = lengths.len() - chunks.iter().map(Vec::len).sum::<usize>() - 4 * 3;
+    put(&mut lengths, at, u32::MAX);
+    for (what, data) in [("damaged", file(&damaged, plain.len())), ("cut short", cut), ("a length out of bounds", lengths)] {
+        let (one, every) = both(data);
+        assert!(one.is_err(), "{what}: read whole");
+        assert!(one == every, "{what}: {:?}, {:?}", one.err(), every.err());
+    }
+}
+
 #[test]
 fn binary_counts_cannot_allocate_from_tiny_headers() {
     let mut model = vec![0; 64];

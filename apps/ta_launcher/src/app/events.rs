@@ -245,6 +245,8 @@ impl LauncherApp {
                     return;
                 };
                 let here = crate::launch::app_dir().unwrap_or_default();
+                // (Setup finds no game at work on the Play page's pictures.)
+                self.scenes.shutdown();
                 match crate::update::run_setup(&setup, &here) {
                     Ok(()) => {
                         download.retain_for_setup();

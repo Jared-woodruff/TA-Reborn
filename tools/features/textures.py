@@ -4,8 +4,10 @@ clusters on the foliage's cards, the twigs of burnt trees, bark and rock.
 Each is a 512x512 RGBA PNG (sRGB). The cut-out ones (leaves, needles, twigs) are drawn four
 times larger and averaged down, so their alpha is the coverage of each texel; the colour of the
 empty texels is carried out from the edges, so filtering never pulls in black. Bark and rock tile.
-The colours are plain middling ones: the renderer tints each tree and rock towards the colours of
-the TA feature it stands in for (`ta_render::foliage`).
+The colours are plain middling ones: the renderer tints each tree towards the colours of the TA
+feature it stands in for (`ta_render::foliage`). The rock has none: how light it is and which way
+its relief slopes, the rest being the feature's (`rock`). Beside the layers, the asteroids' rock,
+which has colours of its own (`OTHERS`).
 
     python tools/features/textures.py [--out crates/ta_render/features] [--preview <dir>]
 
@@ -20,7 +22,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "terrain"))
-import detail  # noqa: E402  (its periodic noise, for the bark and the rock)
+import detail  # noqa: E402  (its periodic noise, for the bark)
+import stone  # noqa: E402  (what the walls' faces are made of too, for the rock)
 import festive_textures  # noqa: E402
 
 N = 512
@@ -484,8 +487,54 @@ def warped_cells(grid, seed, warp, warp_seed, jitter=1.0):
     return f1, f2, idx
 
 
+# How steep the rock's relief is at either end of its two slopes (`ROCK_SLOPE` in foliage.wgsl).
+ROCK_SLOPE = 1.6
+
+
+def encoded(linear):
+    """What an sRGB texture must hold for the shader to read `linear` (0..1)."""
+    c = np.clip(linear, 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - 0.055)
+
+
 def rock():
-    """Rock for boulders and spires: weathered stone, its tone mottled, lumpy, a few fractures
+    """Rock for boulders, spires and the like: not a colour but its relief, as the walls' faces are
+    (tools/terrain/walls.py). Red how light it is there (0.5 as its colour: its broken faces' own
+    tones, the dark in its cracks), green and blue its slope along u and v (0.5 level, `ROCK_SLOPE`
+    at either end), all linear once read; alpha (0.5 to 1) how weathered: 0.5 fresh stone, 1 under
+    lichen and rust. Old broken faces that spall in thin sheets, a few long cracks, pits, a rough
+    grain."""
+    r = np.random.default_rng(941)
+    h = stone.fbm(r, 4, 3, 0.6) * 15.0
+    tone = stone.fbm(r, 3, 4) * 0.7
+    stone.slabs(r, h, tone, 30, (50, 110), (0.45, 0.9), 1.6, 0.045, 0.055, 0.9, 7)
+    stone.slabs(r, h, tone, 85, (14, 44), (0.4, 0.95), 1.6, 0.07, 0.09, 1.0, 5)
+    stone.slabs(r, h, tone, 110, (5, 13), (0.45, 1.0), 1.6, 0.08, 0.12, 0.9, 4)
+    # (Their edges worn: the sharp ones alone are its cracks'.)
+    h = stone.blur(h, 1.5)
+    # A few cracks, open in places and closed in others, their edges broken off a little.
+    crack = stone.cracks(r, 3, 2.6, 260, fork=0.25, wander=0.6)
+    crack = crack * smoothstep(-0.25, 0.25, stone.fbm(r, 4, 6))
+    hair = stone.cracks(r, 3, 0.7, 110, fork=0.2, wander=0.6)
+    h = h - crack * 4.5 - stone.blur(crack, 6.0) * 9.0 - hair * 1.0
+    # Pits weathered out of it, more in some places than in others.
+    pits, none = np.zeros((N, N)), np.zeros((N, N))
+    stone.stones(r, pits, none, 520, (1.6, 7.0), 0.55, bury=0.0, tonal=0.0)
+    gather = smoothstep(-0.12, 0.3, stone.fbm(r, 3, 4))
+    h = h - stone.blur(pits, 0.6) * gather
+    grain = stone.fbm(r, 4, 40, 0.8)
+    h = h + stone.fbm(r, 3, 14, 0.6) * 2.4 + grain * 1.0
+    u, v = stone.slope(h)
+    steep = np.maximum(np.hypot(u, v) / (ROCK_SLOPE * 0.98), 1.0)
+    fleck = r.normal(0, 1, (N, N))
+    light = (1.0 + 0.11 * np.tanh(tone) + 0.07 * grain + 0.10 * (fleck > 2.5) - 0.10 * (fleck < -2.4)) * (0.4 + 0.6 * stone.occlusion(h * 1.2)) * (1.0 - 0.4 * crack - 0.1 * hair)
+    light = light / light.mean()
+    worn = smoothstep(-0.05, 0.42, stone.fbm(r, 5, 4, 0.66) + 0.3 * stone.blur(crack, 6.0))
+    return np.dstack([encoded(light * 0.5), encoded(u / steep / ROCK_SLOPE * 0.5 + 0.5), encoded(v / steep / ROCK_SLOPE * 0.5 + 0.5), 0.5 + 0.5 * worn])
+
+
+def asteroid():
+    """Rock for space's asteroids (`ta_render::space`): weathered stone, its tone mottled, lumpy, a few fractures
     that wander and peter out (the sides of each a little offset), hairline cracks here and
     there, a fine grain and flecks of its minerals; not a paving of even cells."""
     f1, f2, idx = warped_cells(5, seed=911, warp=0.1, warp_seed=912)
@@ -669,6 +718,9 @@ def trim():
     return np.dstack([np.clip(color, 0, 1), np.ones((N, N))])
 
 
+# Beside the array's layers: space's (`ta_render::foliage::asteroid_texture`).
+OTHERS = [("asteroid", asteroid)]
+
 LAYERS = [
     ("broadleaf", broadleaf),
     ("needles", needles),
@@ -705,12 +757,12 @@ def main():
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     tiles = []
-    for name, make in LAYERS:
+    for name, make in LAYERS + OTHERS:
         if args.only and name != args.only:
             continue
         rgba = make()
         # (Every opaque layer tiles but the festive atlas, a sheet of cells.)
-        if rgba[..., 3].min() >= 0.999 and name != "festive":
+        if (rgba[..., 3].min() >= 0.999 and name != "festive") or name == "rock":
             detail.check_tiles(rgba[..., :3].mean(axis=2), name)
         to_png(rgba).save(os.path.join(args.out, f"{name}.png"), optimize=True)
         cover = rgba[..., 3].mean()

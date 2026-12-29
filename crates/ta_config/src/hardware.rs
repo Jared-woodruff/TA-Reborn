@@ -187,6 +187,62 @@ pub fn system_memory_mb() -> Option<(u64, u64)> {
     }
 }
 
+/// How long the processor has worked so far, in seconds of one of its threads: for every program together, and for
+/// this one alone. Only what they grow by from one time to another means something.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ProcessorTime {
+    pub all: f64,
+    pub own: f64,
+}
+
+impl ProcessorTime {
+    /// How many of its threads the other programs (and the system) kept busy since `before`, `seconds` ago.
+    pub fn others_since(self, before: ProcessorTime, seconds: f64) -> f32 {
+        (((self.all - before.all) - (self.own - before.own)) / seconds.max(1e-3)).max(0.0) as f32
+    }
+}
+
+/// [`ProcessorTime`] so far (Windows and Linux; none elsewhere).
+pub fn processor_time() -> Option<ProcessorTime> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
+        let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
+        let [mut born, mut ended, mut own_kernel, mut own_user] = [FILETIME::default(); 4];
+        // SAFETY: queries of the system and of this process, into structures of our own.
+        unsafe {
+            GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).ok()?;
+            GetProcessTimes(GetCurrentProcess(), &mut born, &mut ended, &mut own_kernel, &mut own_user).ok()?;
+        }
+        // (In ten millionths of a second; the time the threads had nothing to do counts as the kernel's.)
+        let seconds = |time: FILETIME| (u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)) as f64 / 1e7;
+        Some(ProcessorTime { all: seconds(kernel) + seconds(user) - seconds(idle), own: seconds(own_kernel) + seconds(own_user) })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        stat_times(&std::fs::read_to_string("/proc/stat").ok()?, &std::fs::read_to_string("/proc/self/stat").ok()?)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// [`ProcessorTime`] from /proc/stat's text (its first line, every thread together) and /proc/self/stat's, both in
+/// hundredths of a second.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn stat_times(all: &str, own: &str) -> Option<ProcessorTime> {
+    let every: Vec<u64> = all.lines().next()?.strip_prefix("cpu ")?.split_whitespace().map_while(|part| part.parse().ok()).collect();
+    // (user, nice, system, idle, waiting for a disk, interrupts, soft interrupts, stolen; guests count as the user's.)
+    let busy: u64 = every.iter().take(8).enumerate().filter(|(k, _)| !matches!(k, 3 | 4)).map(|(_, part)| part).sum();
+    // (After the program's name, in brackets, which may hold anything: its time in its own code is the twelfth, in
+    // the kernel's the next.)
+    let parts: Vec<&str> = own.rsplit_once(')')?.1.split_whitespace().collect();
+    let own = parts.get(11)?.parse::<u64>().ok()? + parts.get(12)?.parse::<u64>().ok()?;
+    (every.len() >= 4).then(|| ProcessorTime { all: busy as f64 / 100.0, own: own as f64 / 100.0 })
+}
+
 /// The memory free for programs in MB from /proc/meminfo's text (its `MemAvailable: <n> kB`).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn meminfo_available_mb(text: &str) -> Option<u64> {
@@ -575,6 +631,37 @@ mod tests {
         let cpuinfo = "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 9  5950X 16-Core Processor\nprocessor\t: 1\n";
         assert_eq!(cpuinfo_name(cpuinfo).as_deref(), Some("AMD Ryzen 9 5950X 16-Core Processor"));
         assert_eq!(cpuinfo_name("processor\t: 0\n"), None);
+    }
+
+    /// What the processor's threads worked for all programs and for this one, as Linux writes it: the time they had
+    /// nothing to do is no work, and a program's name may hold anything.
+    #[test]
+    fn linux_tells_the_processors_time() {
+        let all = "cpu  5000 100 1900 900000 700 0 300 0 0 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n";
+        let own = "4242 (ta reborn) x) S 1 4242 4242 0 -1 4194304 1 2 3 4 1500 500 0 0 20 0 40 0 12345 1 2 3\n";
+        let before = stat_times(all, own).unwrap();
+        assert_eq!(before, ProcessorTime { all: 73.0, own: 20.0 });
+        // Ten seconds on: 80 seconds of its threads' work, 50 of them ours: three threads busy for others.
+        let after = ProcessorTime { all: before.all + 80.0, own: before.own + 50.0 };
+        assert!((after.others_since(before, 10.0) - 3.0).abs() < 1e-5);
+        assert_eq!(before.others_since(after, 10.0), 0.0);
+        assert_eq!(stat_times("cpu\n", own), None);
+        assert_eq!(stat_times(all, "4242 (ta) S 1 2"), None);
+    }
+
+    /// The system tells of it here as well: it grows by what this program does.
+    #[test]
+    fn the_processors_time_grows() {
+        let Some(before) = processor_time() else { return };
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        let mut x = 1u64;
+        while std::time::Instant::now() < until {
+            x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
+        }
+        let after = processor_time().unwrap();
+        assert!(after.own > before.own + 0.03, "{before:?} {after:?}");
+        assert!(after.all >= before.all + 0.03, "{before:?} {after:?}");
+        assert!(after.all > after.own);
     }
 
     /// Linux's /proc tells how much memory is free for programs, and the game's own.

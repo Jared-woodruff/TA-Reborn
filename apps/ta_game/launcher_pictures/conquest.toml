@@ -1,0 +1,100 @@
+# CONQUEST: Sapphire Reach as night falls. Two battle lines side by side in the channel, broadside to broadside, the
+# moon's way on the water between them.
+map = "Sapphire Reach"
+time = 18.3
+moon = [276, 12]
+rain = false
+seed = 6
+missing = "skip"
+
+[picture]
+at = 5.0
+above = [7900, 5925, 760]
+
+# (Nobody falls but those told to: the picture is the same however the battle would have gone.)
+[[player]]
+index = 0
+invulnerable = true
+
+[[player]]
+index = 1
+invulnerable = true
+
+[[unit]]
+type = "ARMROY"
+side = 0
+at = [7560, 6060]
+heading = 270
+label = "arm"
+
+[[unit]]
+type = "ARMBATS"
+side = 0
+at = [7830, 6060]
+heading = 270
+label = "arm"
+
+[[unit]]
+type = "ARMCRUS"
+side = 0
+at = [8080, 6060]
+heading = 270
+label = "arm"
+
+[[unit]]
+type = "ARMBATS"
+side = 0
+at = [8320, 6060]
+heading = 270
+label = "arm"
+
+[[unit]]
+type = "CORROY"
+side = 1
+at = [7440, 5800]
+heading = 270
+label = "core"
+
+[[unit]]
+type = "CORBATS"
+side = 1
+at = [7700, 5800]
+heading = 270
+label = "core"
+
+[[unit]]
+type = "CORCRUS"
+side = 1
+at = [7950, 5800]
+heading = 270
+label = "core"
+
+[[unit]]
+type = "CORBATS"
+side = 1
+at = [8180, 5800]
+heading = 270
+label = "core"
+
+[[order]]
+t = 0.2
+units = "arm"
+do = "move"
+at = [6400, 6060]
+formation = true
+
+[[order]]
+t = 0.2
+units = "core"
+do = "move"
+at = [6300, 5800]
+formation = true
+
+# Over the water between the lines, up the gap at the moon.
+[[camera.key]]
+t = 0
+eye = [8480, 5960]
+height = 70
+look = [7500, 5925]
+look_height = 14
+fov = 34

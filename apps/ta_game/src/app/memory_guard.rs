@@ -14,6 +14,10 @@
 //!   start the game again from the autosave, before the system runs out and takes the battle with
 //!   it.
 //!
+//! A run nobody plays in (the benchmark, the launcher's pictures) is only logged: there is nobody
+//! to tell, the autosave is the player's, and stopping its battle would make its figures and its
+//! pictures wrong. The launcher's pictures are given up at the limit ([`State::out_of_memory`]).
+//!
 //! Captures: `TA_MEMORY_TOTAL_MB=<n>` takes the computer to have that much memory (all of it
 //! free but what the game holds), to try the warnings on any computer.
 
@@ -113,7 +117,15 @@ impl State {
                 self.game.tally.snapshots.len()
             );
         }
-        match level(m.private_mb, self.memory.baseline, total, free) {
+        let level = level(m.private_mb, self.memory.baseline, total, free);
+        if self.unmanned() {
+            if level == Level::Critical && !self.memory.critical {
+                self.memory.critical = true;
+                log::warn!("memory running out in a run nobody plays in: the game's own {} MB, the computer's {free} MB free of {total} MB", m.private_mb);
+            }
+            return;
+        }
+        match level {
             Level::Fine => {}
             Level::Warning if self.memory.warned_at.is_none_or(|w| m.private_mb >= w + AGAIN_MB) => self.memory_warning(m, total, free, false),
             Level::Critical if !self.memory.critical => {
@@ -122,6 +134,11 @@ impl State {
             }
             Level::Warning | Level::Critical => {}
         }
+    }
+
+    /// Whether the memory came to its limit in this battle.
+    pub(super) fn out_of_memory(&self) -> bool {
+        self.memory.critical
     }
 
     /// What the game holds logged, the highlights' copies let go, the battle saved (and paused,

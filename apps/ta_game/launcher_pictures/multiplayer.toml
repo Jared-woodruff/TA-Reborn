@@ -1,0 +1,138 @@
+# MULTIPLAYER: Foundry Deck by night. Four players' colours on a metal world: two allied armies against two.
+map = "Foundry Deck"
+time = 20.4
+moon = [300, 34]
+rain = false
+seed = 9
+missing = "skip"
+
+[picture]
+at = 3.6
+above = [3090, 3112, 440]
+
+[[player]]
+index = 0
+faction = "ARM"
+color = 0
+team = 0
+invulnerable = true
+
+[[player]]
+index = 1
+faction = "CORE"
+color = 1
+team = 1
+invulnerable = true
+
+[[player]]
+index = 2
+faction = "ARM"
+color = 6
+team = 0
+invulnerable = true
+
+[[player]]
+index = 3
+faction = "CORE"
+color = 5
+team = 1
+invulnerable = true
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [2990, 3050]
+heading = 90
+label = "west"
+count = 2
+spacing = 70
+
+[[unit]]
+type = "ARMZEUS"
+side = 0
+at = [3030, 3110]
+heading = 90
+label = "west"
+count = 3
+spacing = 40
+
+[[unit]]
+type = "ARMBULL"
+side = 2
+at = [2990, 3200]
+heading = 90
+label = "west"
+count = 2
+spacing = 70
+
+[[unit]]
+type = "ARMZEUS"
+side = 2
+at = [3040, 3220]
+heading = 90
+label = "west"
+count = 2
+spacing = 40
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [3190, 3050]
+heading = 270
+label = "east"
+count = 2
+spacing = 70
+
+[[unit]]
+type = "CORCAN"
+side = 1
+at = [3160, 3110]
+heading = 270
+label = "east"
+count = 3
+spacing = 40
+
+[[unit]]
+type = "CORREAP"
+side = 3
+at = [3190, 3190]
+heading = 270
+label = "east"
+count = 2
+spacing = 70
+
+[[unit]]
+type = "CORCAN"
+side = 3
+at = [3150, 3230]
+heading = 270
+label = "east"
+count = 2
+spacing = 40
+
+[[order]]
+t = 0.2
+units = "west"
+do = "fight"
+by = [40, 0]
+
+[[order]]
+t = 0.2
+units = "east"
+do = "fight"
+by = [-40, 0]
+
+[[event]]
+t = 3.4
+do = "explosion"
+at = [3100, 3040]
+weapon = "LARGE_BUILDINGEX"
+
+# From the south, both alliances in sight.
+[[camera.key]]
+t = 0
+eye = [3090, 3400]
+height = 92
+look = [3095, 3130]
+look_height = 8
+fov = 30

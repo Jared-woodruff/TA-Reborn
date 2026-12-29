@@ -58,7 +58,7 @@ fn levels(name: &str, built_in: &[u8], folder: Option<&Path>) -> Levels {
 }
 
 /// The maps on the card.
-pub(super) fn upload(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     let maps = maps();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("unit material"),

@@ -346,7 +346,7 @@ const IDLE_ALERT_END: f32 = 20.0;
 
 /// The ring round a unit at `pos` on the ground (an aircraft's under it, a ship's on the water), in
 /// health's green: `grow` of its own size, so opaque, its line and that line's dark edge so wide (pixels).
-fn ground_ring(game: &Game, u: &ta_sim::Unit, pos: Vec3, grow: f32, opacity: f32, line: f32, edge: f32) -> ta_render::RingInstance {
+pub(crate) fn ground_ring(game: &Game, u: &ta_sim::Unit, pos: Vec3, grow: f32, opacity: f32, line: f32, edge: f32) -> ta_render::RingInstance {
     let t = game.sim.unit_type(u);
     let sea = game.sim.world.sea_level.to_f32();
     let lowest = if t.locomotion == ta_sim::Locomotion::Air { sea } else { (pos.y - 2.0).max(sea) };
@@ -1557,7 +1557,9 @@ impl Hud {
                 if let Some(worth) = worth {
                     lines.push((worth, pal().metal_bar, 11.0));
                 }
-                if let Some(t) = game.sim.wreck_type(f) {
+                // (Not in a campaign's mission where the player can never have a unit that raises wrecks.)
+                let raised = game.mission.is_none() || game.sim.may_come_by(game.local_player, |t| t.def.can_resurrect);
+                if let Some(t) = game.sim.wreck_type(f).filter(|_| raised) {
                     lines.push((ta_ui::i18n::tf("Can be resurrected as {unit}", &[("unit", &crate::chat::unit_label(&game.sim, t))]), Color32::from_rgb(150, 220, 150), 11.0));
                 }
                 card = Some(HoverCard::new(view, &painter, mouse, lines, None, Vec::new()));

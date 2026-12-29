@@ -178,6 +178,13 @@ impl Effects {
         }
     }
 
+    /// A mote on its way from `from` to `to` (the letters', `effects_letters.rs`).
+    pub(super) fn mote(&mut self, from: Vec3, to: Vec3, now: f32) {
+        if self.nano.len() >= NANO_MAX { return; }
+        let swirl = (Vec3::new(self.rand(), self.rand(), self.rand()) - 0.5) * 18.0;
+        self.nano.push(Nano { from, to, born: now, life: (from.distance(to) / 260.0).clamp(0.2, 1.4), swirl });
+    }
+
     fn ambient_nano_len(&self) -> usize {
         self.nano.len()
     }
