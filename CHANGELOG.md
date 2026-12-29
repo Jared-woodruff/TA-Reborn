@@ -283,6 +283,11 @@
   you left it at. It opened at the tab last looked at with any constructor of its kind.
 - The tutorial's last lesson says where the fire order now is, on the screen and spoken, in every
   language.
+- The sound of reclaiming, and of a constructor's other work, starts with its spray. It was heard
+  while the builder still unfolded its arm.
+- An aircraft you send somewhere is heard landing as it starts down. The sound played as it got
+  there, seconds before it came down.
+- Aircraft with nothing to do hover for one second before they land, not two.
 - In the launcher's Settings, GRAPHICS, and on the Benchmark page, the settings that APPLY changes
   stand level with their values.
 - A unit you drove in first person no longer turns round and goes back once you leave it: driven

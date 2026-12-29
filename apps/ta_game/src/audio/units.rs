@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ta_audio::{PlayParams, Priority, SoundEvent, SoundHandle, SoundKind};
-use ta_sim::{Fx, FxVec3, Order, Sim, UnitId};
+use ta_sim::{Fx, FxVec3, Locomotion, Order, Sim, UnitId};
 
 use super::GameAudio;
 
@@ -143,6 +143,9 @@ pub(super) enum Arrival {
     /// Its order on its way (since that tick).
     Ordered { unit: UnitId, since: u64 },
     Moving { unit: UnitId, to: FxVec3 },
+    /// An aircraft there, still in the air (at that height when last looked at): heard as it
+    /// starts down to land.
+    Hovering { unit: UnitId, y: Fx },
 }
 
 /// A unit heard this frame, for a loop of one kind.
@@ -180,6 +183,9 @@ pub(super) struct UnitSounds {
     /// The unit whose weapon the player charges, and the sound of it.
     charging: Option<(UnitId, SoundHandle)>,
     pub(super) arrival: Option<Arrival>,
+    /// The builders whose work has begun but not their spray, their arms still unfolding, and the
+    /// sound of it, heard as it starts.
+    sprays: BTreeMap<UnitId, SoundEvent>,
     /// The tick of the last strategic launch announced.
     pub(super) announced: Option<u64>,
 }
@@ -340,10 +346,11 @@ impl GameAudio {
             let airborne = plane && !u.landed && u.carried_by.is_none() && u.is_complete();
             let moving = if plane { airborne } else { u.moving && u.is_complete() };
             // (Not a factory's that holds its build: one that builds only standing, on the move.)
-            let work = u.build.as_ref().filter(|j| j.started && u.build_hold.is_none()).map(|_| match u.orders.front() {
-                Some(Order::Reclaim(_) | Order::ReclaimUnit(_)) => Work::Reclaim,
-                Some(Order::Capture(_)) => Work::Capture,
-                _ => Work::Build,
+            // (Nor taking apart or capturing before it sprays, its arm still unfolding.)
+            let work = u.build.as_ref().filter(|j| j.started && u.build_hold.is_none()).and_then(|_| match u.orders.front() {
+                Some(Order::Reclaim(_) | Order::ReclaimUnit(_)) => u.in_build_stance.then_some(Work::Reclaim),
+                Some(Order::Capture(_)) => u.in_build_stance.then_some(Work::Capture),
+                _ => Some(Work::Build),
             });
             let active = u.activated && u.is_complete() && u.upkeep_paid;
             let pos = u.pos.to_f32();
@@ -399,6 +406,36 @@ impl GameAudio {
         self.follow_slides(sim, &seen);
         self.follow_charge(sim, local);
         self.follow_arrival(sim, local);
+        self.follow_sprays(sim, &seen);
+    }
+
+    /// `builder` begins a job, its sound `work`: heard with the spray, once the builder stands ready
+    /// for it (`IN_BUILD_STANCE`, as `Effects::update_nano` draws it). A factory's at once.
+    pub(super) fn begin_work(&mut self, sim: &Sim, builder: UnitId, work: SoundEvent) {
+        self.units.sprays.remove(&builder);
+        if sim.unit(builder).is_some_and(|u| !u.in_build_stance && !sim.unit_type(u).is_factory) {
+            self.units.sprays.insert(builder, work);
+        } else {
+            self.nano_sound(sim, builder, work);
+        }
+    }
+
+    /// The sounds of the work whose spray starts now; those of work given up before it, forgotten.
+    fn follow_sprays(&mut self, sim: &Sim, seen: &dyn Fn(FxVec3) -> bool) {
+        if self.units.sprays.is_empty() {
+            return;
+        }
+        let mut begun = Vec::new();
+        self.units.sprays.retain(|&id, &mut work| {
+            let Some(u) = sim.unit(id).filter(|u| !u.dead && u.build.is_some()) else { return false };
+            if u.in_build_stance && seen(u.pos) {
+                begun.push((id, work));
+            }
+            !u.in_build_stance
+        });
+        for (id, work) in begun {
+            self.nano_sound(sim, id, work);
+        }
     }
 
     /// The loops of one kind for the nearest `most` of `candidates` (those whose category gives
@@ -541,7 +578,8 @@ impl GameAudio {
     }
 
     /// The unit the player last ordered heard arriving where its move took it (`arrived`): its
-    /// order seen through to its end, near its goal (not another order in its place).
+    /// order seen through to its end, near its goal (not another order in its place). An aircraft,
+    /// whose `arrived` is the sound of its landing in TA, as it starts down.
     fn follow_arrival(&mut self, sim: &Sim, local: u8) {
         let next = match self.units.arrival {
             None => return,
@@ -558,12 +596,25 @@ impl GameAudio {
                     // (The next of a queue of moves: heard at the last.)
                     Some(Order::Move(next)) => Some(Arrival::Moving { unit, to: *next }),
                     _ => {
-                        if u.pos.within_xz(to, Fx::from_int(ARRIVED_WITHIN)) {
-                            self.unit_voice(sim, unit, SoundEvent::Arrived);
+                        let there = u.pos.within_xz(to, Fx::from_int(ARRIVED_WITHIN));
+                        if there && sim.unit_type(u).locomotion == Locomotion::Air && !u.landed {
+                            Some(Arrival::Hovering { unit, y: u.pos.y })
+                        } else {
+                            if there {
+                                self.unit_voice(sim, unit, SoundEvent::Arrived);
+                            }
+                            None
                         }
-                        None
                     }
                 },
+            },
+            Some(Arrival::Hovering { unit, y }) => match sim.unit(unit) {
+                Some(u) if u.landed || sim.may_set_down(u) && u.pos.y < y => {
+                    self.unit_voice(sim, unit, SoundEvent::Arrived);
+                    None
+                }
+                Some(u) if u.orders.is_empty() || u.holding() => Some(Arrival::Hovering { unit, y: u.pos.y }),
+                _ => None,
             },
         };
         self.units.arrival = next;
