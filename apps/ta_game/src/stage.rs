@@ -261,6 +261,12 @@
 //! unit = "lead"              #   orders; the first of `unit` (a label or type name) still there.
 //! leave = 20                 #   Out again at `leave` (by default it rides to the end), the
 //!                            #   camera back over the map, then the scene's own again
+//! look = 41                  #   Which way it looks: compass degrees (0 north, 90 east), or keys
+//!                            #   of [seconds, degrees] eased between (on past 360 to turn right
+//!                            #   through north). By default the way the unit happened to face as
+//!                            #   the view got in, kept to the end however it turns: a tank just
+//!                            #   then rounding a tree looks away from its battle. (An aircraft's
+//!                            #   view goes with its nose.)
 //! ```
 //!
 //! Units are placed exactly where they are asked for (buildings on their footprint's grid, as
@@ -437,6 +443,10 @@ pub struct RideSpec {
     pub unit: Names,
     #[serde(default)]
     pub leave: Option<f32>,
+    /// Which way it looks out of a unit that does not fly, compass degrees; without it the way the unit faced as the view got
+    /// in.
+    #[serde(default)]
+    pub look: Option<Keyed>,
 }
 
 /// What a scene's ride asks of the game this frame.
@@ -448,25 +458,35 @@ pub enum RideCue {
     Leave,
 }
 
-/// The time of day: hours, or keys of [seconds, hours] eased between.
+/// A number of the scene's: one from the start to the end, or keys of [seconds, number] eased between.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
-pub enum Hours {
+pub enum Keyed {
     At(f32),
     Keys(Vec<[f32; 2]>),
 }
 
-impl Hours {
-    /// The hours at `clock` seconds: the one, or the keys eased between (past 24 they go
-    /// round the clock: 30.5 is half past six the next morning).
+/// The time of day in hours (past 24 they go round the clock: 30.5 is half past six the next morning).
+pub type Hours = Keyed;
+
+impl Keyed {
+    /// The number at `clock` seconds: the one, or the keys eased between.
     pub fn at(&self, clock: f32) -> f32 {
         match self {
-            Hours::At(h) => *h,
-            Hours::Keys(keys) => {
-                let mut keys: Vec<(f32, f32)> = keys.iter().map(|&[t, h]| (t, h)).collect();
+            Keyed::At(v) => *v,
+            Keyed::Keys(keys) => {
+                let mut keys: Vec<(f32, f32)> = keys.iter().map(|&[t, v]| (t, v)).collect();
                 keys.sort_by(|a, b| a.0.total_cmp(&b.0));
                 eased(&keys, clock)
             }
+        }
+    }
+
+    /// Whether it says something at any second: a number, or keys from the scene's start on.
+    fn is_whole(&self) -> bool {
+        match self {
+            Keyed::At(v) => v.is_finite(),
+            Keyed::Keys(keys) => !keys.is_empty() && keys.iter().all(|[t, v]| t.is_finite() && *t >= 0.0 && v.is_finite()),
         }
     }
 }
@@ -1216,9 +1236,7 @@ impl Stage {
                 _ => Ok(()),
             }
         };
-        if let Some(Hours::Keys(keys)) = &self.time
-            && (keys.is_empty() || keys.iter().any(|[t, h]| !t.is_finite() || *t < 0.0 || !h.is_finite()))
-        {
+        if self.time.as_ref().is_some_and(|hours| !hours.is_whole()) {
             bail!("`time`: hours, or keys of [seconds from the start, hours]");
         }
         if let Some([_, elevation]) = self.moon
@@ -1417,6 +1435,9 @@ impl Stage {
             }
             if r.leave.is_some_and(|l| !l.is_finite() || l <= r.t) {
                 bail!("{}: `leave` is a second after `t`", what());
+            }
+            if r.look.as_ref().is_some_and(|look| !look.is_whole()) {
+                bail!("{}: `look` is compass degrees, or keys of [seconds from the start, degrees]", what());
             }
         }
         Ok(())
@@ -2196,6 +2217,12 @@ impl StageRun {
         None
     }
 
+    /// Which way the ride under way looks at `clock` seconds of the scene (compass degrees), if the scene says.
+    pub fn ride_look(&self, clock: f32) -> Option<f32> {
+        let (_, ride) = self.rides.iter().zip(&self.stage.rides).find(|&(&state, _)| state == 1)?;
+        ride.look.as_ref().map(|look| look.at(clock))
+    }
+
     /// The units `names` call for, alive: those so labelled, or else those of that type.
     fn find(&self, names: &Names, sim: &Sim) -> Vec<UnitId> {
         let mut out = Vec::new();
@@ -2906,6 +2933,9 @@ impl Raise {
 }
 
 #[cfg(test)]
+mod shown_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3149,6 +3179,30 @@ follow = "com"
         assert_eq!(run.ride_cue(&sim, 30.0), None, "ridden to the end");
     }
 
+    /// A ride looks where the scene says, while it lasts; one that does not say leaves the view as it got in.
+    #[test]
+    fn a_ride_looks_where_the_scene_says() {
+        let lead = "map = \"Highland Rift\"\n[[unit]]\ntype = \"ARMBULL\"\nat = [5800, 8640]\nlabel = \"lead\"\n";
+        let ride = |rest: &str| format!("[[ride]]\nunit = \"lead\"\n{rest}\n");
+        for bad in ["look = []", "look = [[-1, 40]]", "look = [[2, nan]]", "look = inf"] {
+            assert!(Stage::parse(&format!("{lead}{}", ride(&format!("t = 2\n{bad}")))).is_err(), "{bad} was taken");
+        }
+        let stage = [ride("t = 2\nleave = 8\nlook = [[4, 350], [6, 380]]"), ride("t = 9\nleave = 10\nlook = 41"), ride("t = 11")].concat();
+        let stage = Stage::parse(&format!("{lead}{stage}")).unwrap();
+        let Some(assets) = test_assets() else { return };
+        let mut sim = battle(&assets, &stage);
+        let mut run = StageRun::start(&stage, &mut sim);
+        let mut at = |t: f32| {
+            run.ride_cue(&sim, t);
+            run.ride_look(t)
+        };
+        assert_eq!(at(1.0), None, "not yet");
+        assert_eq!((at(2.0), at(4.0), at(5.0), at(7.0)), (Some(350.0), Some(350.0), Some(365.0), Some(380.0)), "right through north");
+        assert_eq!(at(8.5), None, "out again");
+        assert_eq!(at(9.5), Some(41.0));
+        assert_eq!((at(10.5), at(11.5)), (None, None), "none said: as it got in");
+    }
+
     #[test]
     fn headings_and_formations() {
         // Degrees clockwise from north to TA's angle (0 facing south, a quarter turn east).
@@ -3332,7 +3386,7 @@ altitude = 0",
         assert_eq!((c.focus.x, c.focus.y, c.focus.z, c.zoom), (5.0, 36.0, 6.0, 3.0));
     }
 
-    fn test_assets() -> Option<Assets> {
+    pub(super) fn test_assets() -> Option<Assets> {
         use std::sync::Arc;
         let install = ta_vfs::install::discover(None).ok()?;
         let mut vfs = ta_vfs::Vfs::new();
@@ -3347,7 +3401,7 @@ altitude = 0",
 
     /// The scene's battle as `Game::new` makes it (without the pictures): the duel's Commanders
     /// placed, the rules applied.
-    fn battle(assets: &Assets, stage: &Stage) -> Sim {
+    pub(super) fn battle(assets: &Assets, stage: &Stage) -> Sim {
         use ta_formats::tdf;
         use ta_formats::tnt::TntMap;
         let setup = stage.setup(None, assets).unwrap();

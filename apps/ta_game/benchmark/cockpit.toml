@@ -11,153 +11,291 @@ missing = "skip"
 index = 0
 faction = "ARM"
 invulnerable = true
+[[clear]]
+at = [8787, 10259]
+radius = 60
+[[clear]]
+at = [8826, 10213]
+radius = 60
+[[clear]]
+at = [8865, 10168]
+radius = 60
+[[clear]]
+at = [8904, 10122]
+radius = 60
+[[clear]]
+at = [8943, 10076]
+radius = 60
+[[clear]]
+at = [8982, 10031]
+radius = 60
+[[clear]]
+at = [9023, 9987]
+radius = 60
+[[clear]]
+at = [9063, 9942]
+radius = 60
+[[clear]]
+at = [9098, 9893]
+radius = 60
+[[clear]]
+at = [9132, 9845]
+radius = 60
+[[clear]]
+at = [9167, 9796]
+radius = 60
+[[clear]]
+at = [9203, 9747]
+radius = 60
+[[clear]]
+at = [9245, 9705]
+radius = 60
+[[clear]]
+at = [9285, 9660]
+radius = 60
+[[clear]]
+at = [9325, 9615]
+radius = 60
+[[clear]]
+at = [9367, 9573]
+radius = 60
+[[clear]]
+at = [9408, 9529]
+radius = 60
+[[clear]]
+at = [9448, 9485]
+radius = 60
+[[clear]]
+at = [9492, 9444]
+radius = 60
+[[clear]]
+at = [9538, 9405]
+radius = 60
+[[clear]]
+at = [9584, 9367]
+radius = 60
+[[clear]]
+at = [9633, 9333]
+radius = 60
+[[clear]]
+at = [9682, 9299]
+radius = 60
+[[clear]]
+at = [9726, 9258]
+radius = 60
+[[clear]]
+at = [9767, 9214]
+radius = 60
+[[clear]]
+at = [9802, 9166]
+radius = 60
+[[clear]]
+at = [9834, 9115]
+radius = 60
+[[clear]]
+at = [9863, 9063]
+radius = 60
+[[clear]]
+at = [9890, 9009]
+radius = 60
+[[clear]]
+at = [9912, 8954]
+radius = 60
+[[clear]]
+at = [9931, 8897]
+radius = 60
+[[clear]]
+at = [9945, 8838]
+radius = 60
+[[clear]]
+at = [9960, 8780]
+radius = 60
+[[clear]]
+at = [9975, 8722]
+radius = 60
+[[clear]]
+at = [9989, 8664]
+radius = 60
+[[clear]]
+at = [10004, 8605]
+radius = 60
+[[clear]]
+at = [10019, 8547]
+radius = 60
+[[clear]]
+at = [10037, 8490]
+radius = 60
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [9044, 9735]
-heading = 41
+at = [9288, 9593]
+heading = 45
+label = "left"
+[[unit]]
+type = "ARMSTUMP"
+side = 0
+at = [9347, 9652]
+heading = 45
+label = "right"
+[[order]]
+t = 0.3
+units = "left"
+do = "move"
+at = [9882, 8761]
+formation = false
+[[order]]
+t = 0.3
+units = "right"
+do = "move"
+at = [10002, 9165]
+formation = false
+[[unit]]
+type = "ARMSTUMP"
+side = 0
+at = [9156, 9812]
+heading = 36
 label = "lead"
 [[order]]
 t = 0.3
 units = "lead"
 do = "move"
-at = [10081, 8437]
+at = [9989, 8664]
 formation = false
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [8957, 9766]
-heading = 41
+at = [9077, 9854]
+heading = 36
 label = "wing"
 [[unit]]
 type = "ARMSTUMP"
 side = 0
-at = [9026, 9826]
-heading = 41
+at = [9142, 9900]
+heading = 36
 label = "wing"
 [[order]]
 t = 0.3
 units = "wing"
 do = "fight"
-by = [986, -1131]
+at = [9941, 8858]
 formation = false
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [8897, 9859]
+at = [9023, 9945]
+heading = 45
+label = "column"
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [9065, 9987]
+heading = 45
+label = "column"
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [8981, 9987]
+heading = 45
+label = "column"
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [9023, 10029]
+heading = 45
+label = "column"
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [8940, 10034]
 heading = 41
 label = "column"
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [8942, 9898]
-heading = 41
-label = "column"
-[[unit]]
-type = "ARMBULL"
-side = 0
-at = [8857, 9904]
-heading = 41
-label = "column"
-[[unit]]
-type = "ARMBULL"
-side = 0
-at = [8903, 9944]
-heading = 41
-label = "column"
-[[unit]]
-type = "ARMBULL"
-side = 0
-at = [8818, 9949]
-heading = 41
-label = "column"
-[[unit]]
-type = "ARMBULL"
-side = 0
-at = [8863, 9989]
+at = [8985, 10073]
 heading = 41
 label = "column"
 [[order]]
 t = 0.3
 units = "column"
 do = "fight"
-by = [986, -1131]
+at = [9912, 8954]
 formation = false
 [[unit]]
 type = "ARMMART"
 side = 0
-at = [8768, 10052]
+at = [8891, 10137]
 heading = 41
 label = "lugers"
 [[unit]]
 type = "ARMMART"
 side = 0
-at = [8729, 10097]
+at = [8852, 10183]
 heading = 41
 label = "lugers"
 [[unit]]
 type = "ARMMART"
 side = 0
-at = [8690, 10143]
+at = [8813, 10228]
 heading = 41
 label = "lugers"
 [[order]]
 t = 3
 units = "lugers"
 do = "fight"
-by = [394, -452]
+at = [9360, 9580]
 formation = false
 [[unit]]
 type = "CORRAID"
 side = 1
-at = [9621, 8964]
-heading = 221
+at = [9844, 9230]
+heading = 214
 label = "core_line"
 count = 5
-spacing = 70
+spacing = 62
 [[unit]]
 type = "CORREAP"
 side = 1
-at = [9673, 8904]
-heading = 221
+at = [9899, 9081]
+heading = 210
 label = "core_line"
 count = 4
-spacing = 90
+spacing = 72
 [[unit]]
 type = "CORLLT"
 side = 1
-at = [9637, 8687]
-heading = 221
+at = [9972, 9020]
+heading = 202
 label = "core_towers"
 [[unit]]
 type = "CORLLT"
 side = 1
-at = [9894, 8910]
-heading = 221
+at = [9855, 8935]
+heading = 198
 label = "core_towers"
 [[unit]]
 type = "CORHLT"
 side = 1
-at = [9831, 8723]
-heading = 221
+at = [10042, 8780]
+heading = 194
 label = "core_towers"
 [[unit]]
 type = "CORKROG"
 side = 1
-at = [10130, 8390]
-heading = 221
+at = [10037, 8490]
+heading = 197
 label = "krogoth"
 [[order]]
-t = 14
+t = 9
 units = "krogoth"
 do = "move"
-at = [9900, 8690]
+at = [9979, 8702]
 formation = false
 [[unit]]
 type = "ARMTHUND"
 side = 0
-at = [8493, 10581]
-heading = 41
+at = [8514, 10578]
+heading = 36
 label = "thunders"
 count = 5
 spacing = 60
@@ -172,18 +310,18 @@ target = "core_towers"
 t = 4.1
 units = "thunders"
 do = "patrol"
-at = [9818, 8738]
+at = [9912, 8954]
 queue = true
 [[camera.key]]
 t = 0
-eye = [9180, 9601]
+eye = [9291, 9678]
 height = 9
 track = "lead"
 look_height = 9
 fov = 50
 [[camera.key]]
 t = 2.5
-eye = [9162, 9619]
+eye = [9273, 9696]
 height = 8
 track = "lead"
 look_height = 9
@@ -191,4 +329,5 @@ fov = 48
 [[ride]]
 t = 3
 unit = "lead"
-# Greenmantle: Arm 17 units, Core 13
+look = [[3, 41], [8, 44], [12, 48], [16, 40], [19, 27], [22, 16], [25, 5]]
+# Greenmantle: Arm 19 units, Core 13

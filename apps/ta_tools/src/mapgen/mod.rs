@@ -49,6 +49,18 @@ pub struct Laid {
     pub tracks: Tracks,
     /// How far each cell lies from a vent (the painter crusts the ground round them).
     pub hot: field::Field,
+    /// What the sea took of the shores and the weathering left standing in it, and which of what stands on the map is small enough
+    /// to go with it: it goes under once the map is painted ([`Laid::to_the_sea`]).
+    pub taken: Vec<(usize, f32)>,
+    pub small: Vec<bool>,
+}
+
+impl Laid {
+    /// Gives the sea what it took. (After the painting, which picks its tiles among all the map's: painted without them, a few
+    /// dozen points of land had up to a third of a map's places take another tile, and the repository keeps every map there was.)
+    pub fn to_the_sea(&mut self) {
+        weather::sink(&mut self.land.height, &mut self.placed, &self.small, &self.taken);
+    }
 }
 
 /// The land of recipe `r`, its tracks, its features and, once they stand, its weather; an error where a tank
@@ -120,6 +132,7 @@ pub fn lay(r: &Recipe) -> Result<Laid> {
     let mut went = place::open_ways(&land, &mut placed, &small, &build_at, &terrain::TANK);
     // The land weathered, but for what a battle needs as it was laid out: the ground an extractor or a
     // geothermal plant stands on, the ways between the bases, and theirs (`weather::free`); and what is filmed there.
+    let (mut before, mut drowned) = (None, Vec::new());
     if r.weather != weather::Weather::NONE {
         let kept = [&placed.squares[..], filmed::places(r.name)].concat();
         let side = r.kit.vent_size.max(3);
@@ -143,7 +156,7 @@ pub fn lay(r: &Recipe) -> Result<Laid> {
                 // (Not even gentle hills on the ways, where those are what closes them.)
                 free.gentle = free.all.clone();
             }
-            weather::weather(&mut land, &r.weather, &free, &mut placed, &trees, seed ^ 0x57ea);
+            drowned = weather::weather(&mut land, &r.weather, &free, &mut placed, &trees, seed ^ 0x57ea);
             // Whatever a tank could drive to, round what stands there, it still can: where it cannot, the way there stays
             // as it was as well.
             let closed: Vec<bool> = placed.blocked.iter().enumerate().map(|(i, &b)| b || void.as_ref().is_some_and(|v| v[i])).collect();
@@ -162,6 +175,7 @@ pub fn lay(r: &Recipe) -> Result<Laid> {
             (placed.cells, placed.blocked, placed.count) = (cells.clone(), blocked.clone(), count);
         }
         eprintln!("  weathered  [{:.1}s]", t0.elapsed().as_secs_f32());
+        before = Some(height);
     }
     // (Once more on the land as it is now, and where only the smallest tank would get through at all.)
     for tank in [terrain::TANK, terrain::LEAST] {
@@ -228,7 +242,12 @@ pub fn lay(r: &Recipe) -> Result<Laid> {
         }
     }
     let hot = if vents.iter().any(|&v| v) { field::distance(w, h, &vents) } else { field::Field::new(w, h, 1e6) };
-    Ok(Laid { land, placed, tracks, hot })
+    let taken = before.filter(|_| land.sea > 0.0 && land.ice.is_empty()).map(|laid| weather::taken(&land.height, &laid, land.sea, &placed, &small, &drowned)).unwrap_or_default();
+    if !taken.is_empty() {
+        let grown = taken.iter().filter(|(i, _)| placed.cells[*i] < 0xFFF0).count();
+        eprintln!("  {} cells of the shores for the sea to have, {grown} trees and stones on them", taken.len());
+    }
+    Ok(Laid { land, placed, tracks, hot, taken, small })
 }
 
 /// Makes map `id` into `out` (a folder holding `maps/`), with pictures of it in `preview`.
@@ -237,13 +256,14 @@ pub fn run(id: &str, out: &Path, preview: Option<&Path>, palette: &Palette) -> R
     let t0 = Instant::now();
     let seed = r.shape.seed;
     eprintln!("{}: land", r.name);
-    let laid = lay(&r)?;
+    let mut laid = lay(&r)?;
     let (tiles, places) = match &r.paint {
         art::Paint::Ground(painter) => art::tiles(&laid, painter, seed, r.crags, palette),
         art::Paint::Hull(hull) => art::hull::tiles(&laid, hull, seed, palette),
     };
     ensure!(tiles.len() <= MOST_TILES, "{} tiles: the game holds {MOST_TILES}", tiles.len());
     eprintln!("  painted {} tiles  [{:.1}s]", tiles.len(), t0.elapsed().as_secs_f32());
+    laid.to_the_sea();
     let Laid { land, placed, tracks, .. } = &laid;
     let (w, h) = (land.w, land.h);
     // In space the void's cells are TA's void (nothing there, aircraft cross it).
@@ -507,7 +527,9 @@ mod tests {
             .par_iter()
             .filter_map(|id| {
                 let r = super::recipe(id).unwrap();
-                let super::Laid { land, placed, .. } = super::lay(&r).unwrap();
+                let mut laid = super::lay(&r).unwrap();
+                laid.to_the_sea();
+                let super::Laid { land, placed, .. } = laid;
                 let map = TntMap::parse(&std::fs::read(dir.join(format!("{}.tnt", r.name))).unwrap()).unwrap();
                 // (Heights as `run` stores them: whole units.)
                 let moved = land.height.data.iter().zip(&map.heights).filter(|&(&h, &stored)| h.round().clamp(0.0, 255.0) as u8 != stored).count();

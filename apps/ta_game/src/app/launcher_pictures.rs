@@ -60,6 +60,12 @@ fn scene(subject: Subject) -> Result<Stage> {
     Ok(stage)
 }
 
+/// Every picture's scene, by its name.
+#[cfg(test)]
+pub(crate) fn scenes() -> Vec<(String, Stage)> {
+    Subject::ALL.into_iter().map(|subject| (subject.id().to_string(), scene(subject).unwrap())).collect()
+}
+
 /// What the run is asked for: each battle once, with the sets that want a picture of it and what each is taken with.
 pub struct Sitting {
     folder: PathBuf,

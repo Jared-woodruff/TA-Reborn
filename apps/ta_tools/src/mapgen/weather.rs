@@ -61,6 +61,9 @@ const REACH: f32 = 9.0;
 const POOL: usize = 400;
 /// And one smaller than this no water at all: a hole in the shape of its cells.
 const PUDDLE: usize = 5;
+/// Nor is this little land by itself, and no higher than that over the water, an island: a grain of sand (cells, units).
+const GRAIN: usize = 4;
+const GRAIN_HIGH: f32 = 2.0;
 
 /// Where the ground may change: 1, and 0 where a battle needs it as it was laid out, a few cells between.
 pub struct Free {
@@ -182,10 +185,11 @@ pub fn cut_off(before: (&Field, &[bool]), after: (&Field, &[bool]), sea: f32, si
 
 /// The land of `land` weathered as `how` says where `free` lets it; what stands on it (`placed`) keeps its feet
 /// dry, or wet, but the trees (which of its names are) fall where the ground grows too steep for them. The
-/// distances to the water, and a winter world's ice, follow.
-pub fn weather(land: &mut Land, how: &Weather, free: &Free, placed: &mut Placed, trees: &[bool], seed: u32) {
+/// distances to the water, and a winter world's ice, follow. Returns the ground the sea took from under what stands
+/// there, each cell with the height the weather has it at ([`taken`]).
+pub fn weather(land: &mut Land, how: &Weather, free: &Free, placed: &mut Placed, trees: &[bool], seed: u32) -> Vec<(usize, f32)> {
     if *how == Weather::NONE {
-        return;
+        return Vec::new();
     }
     let (w, h) = (land.w, land.h);
     let sym = land.sym;
@@ -443,7 +447,13 @@ pub fn weather(land: &mut Land, how: &Weather, free: &Free, placed: &mut Placed,
         t.stand(&mut ground, how, &free, seed);
     }
     mirror(&mut ground);
-    // What stands on the land keeps its feet dry, and what stands in the water its own ground.
+    // What stands on the land keeps its feet dry, and what stands in the water its own ground. (Until the map is
+    // painted: then the sea has what it took, `taken`.)
+    let drowned = if land.sea > 0.0 && land.ice.is_empty() {
+        (0..w * h).filter(|&i| stood[i] && laid.data[i] >= land.sea && ground.data[i] < land.sea).map(|i| (i, whole(ground.data[i], land.sea))).collect()
+    } else {
+        Vec::new()
+    };
     ground.data.par_iter_mut().enumerate().for_each(|(i, v)| {
         if stood[i] && land.sea > 0.0 {
             *v = if laid.data[i] < land.sea { laid.data[i] } else { v.max(land.sea + 1.0) };
@@ -501,6 +511,7 @@ pub fn weather(land: &mut Land, how: &Weather, free: &Free, placed: &mut Placed,
     let (tors, crags, stacks) = (of(&|t| t.base.is_none() && t.r < 8.0), of(&|t| t.base.is_none() && t.r >= 8.0), of(&|t| t.base.is_some()));
     let twice = if sym.on { " (on both halves together about as many)" } else { "" };
     eprintln!("  weathered: {} pieces of land of {} kinds, {mounds} rounded hills, {tors} tors, {crags} craggy hills, {stacks} rocks in the shallows, {pools} pools, {} craters{twice}", land.pieces.put.len(), land.pieces.all.len(), craters.len());
+    drowned
 }
 
 /// How far each cell lies from the shores of the pools (cells; less than nothing in them), their line as uneven as
@@ -530,6 +541,58 @@ fn banks(laid: &Field, off: &Field, sea: f32, free: &Field) -> Field {
         let land = lerp(own.min(old), old, smoothstep(7.0, 12.0, d));
         sea + lerp(old, lerp(own, land, smoothstep(2.0, 5.0, d)), free.at(x, z))
     })
+}
+
+/// What the sea took of the shores and the weathering left standing in it: the ground of the trees and stones (what is `small`)
+/// whose feet it kept dry, `drowned`, where the water comes up to it; and then the land of a cell or a few hardly over the water
+/// with nothing but water round them, a grain of sand. Each cell of them, and the height it goes down to: the weather's, or the
+/// sea's bed round it. (A rock in the shallows stands higher; an islet that `laid` has as one stays.)
+pub fn taken(ground: &Field, laid: &Field, sea: f32, placed: &Placed, small: &[bool], drowned: &[(usize, f32)]) -> Vec<(usize, f32)> {
+    let (w, h) = (ground.w, ground.h);
+    let round = |i: usize| {
+        let (x, z) = ((i % w) as i64, (i / w) as i64);
+        (0..9i64).filter(|&k| k != 4).map(move |k| (x + k % 3 - 1, z + k / 3 - 1)).filter(move |&(x, z)| x >= 0 && z >= 0 && x < w as i64 && z < h as i64).map(move |(x, z)| z as usize * w + x as usize)
+    };
+    let loose = |i: usize| !placed.blocked[i] && placed.cells[i] >= 0xFFF0 || small.get(placed.cells[i] as usize) == Some(&true);
+    let mut ground = ground.clone();
+    let mut out = Vec::new();
+    // (From the water inwards: ground that dips under its level behind the shore is no sea.)
+    let mut left: Vec<(usize, f32)> = drowned.iter().copied().filter(|&(i, _)| loose(i)).collect();
+    loop {
+        let (reached, dry): (Vec<_>, Vec<_>) = left.iter().partition(|(i, _)| round(*i).any(|j| ground.data[j] < sea));
+        if reached.is_empty() {
+            break;
+        }
+        reached.iter().for_each(|&(i, floor)| ground.data[i] = floor);
+        out.extend(reached);
+        left = dry;
+    }
+    let islands = |f: &Field| label_regions(w, h, &f.data.iter().map(|&v| v > sea).collect::<Vec<_>>());
+    let ((now, sizes), (then, were)) = (islands(&ground), islands(laid));
+    let grain = |label: &[u32], sizes: &[usize], i: usize| sizes.get(label[i] as usize).is_some_and(|&s| s < GRAIN);
+    let mut grains: std::collections::BTreeMap<u32, Vec<usize>> = Default::default();
+    for i in (0..w * h).filter(|&i| grain(&now, &sizes, i)) {
+        grains.entry(now[i]).or_default().push(i);
+    }
+    for cells in grains.values() {
+        let shore: Vec<usize> = cells.iter().flat_map(|&i| round(i)).filter(|j| !cells.contains(j)).collect();
+        let alone = shore.iter().all(|&j| ground.data[j] < sea);
+        let low = cells.iter().all(|&i| ground.data[i] <= sea + GRAIN_HIGH);
+        if !alone || !low || !cells.iter().all(|&i| loose(i)) || cells.iter().any(|&i| grain(&then, &were, i)) {
+            continue;
+        }
+        let floor = whole((shore.iter().map(|&j| ground.data[j]).sum::<f32>() / shore.len().max(1) as f32).min(sea - 1.0), sea);
+        out.extend(cells.iter().map(|&i| (i, floor)));
+    }
+    out
+}
+
+/// Gives the sea what it took ([`taken`]), and the trees and stones there.
+pub fn sink(ground: &mut Field, placed: &mut Placed, small: &[bool], taken: &[(usize, f32)]) {
+    for &(i, floor) in taken {
+        fall(placed, small, i);
+        ground.data[i] = floor;
+    }
 }
 
 /// Takes the tree in cell `i` away, if one stands there.
@@ -710,6 +773,77 @@ mod tests {
         // (Beside a lake a pond more or less is nothing; and a dry land has none.)
         let lake: Vec<bool> = (0..w * h).map(|i| before[i] || ((i % w) as f32 - 96.0).hypot((i / w) as f32 - 64.0) < 14.0).collect();
         assert!(pools(w, h, &before, 7).is_some() && pools(w, h, &lake, 7).is_none() && pools(w, h, &vec![false; w * h], 7).is_none());
+    }
+
+    /// Where the sea took a coast, a tree left on a point of its own goes under with it, and so does a grain of sand; an islet
+    /// laid out as one stays, and a rock in the shallows, a bank of sand, a point the coast still reaches, and what may not go.
+    #[test]
+    fn the_sea_takes_what_it_left_of_a_shore() {
+        let (w, h, sea) = (24, 24, 50.0);
+        let mut laid = Field::new(w, h, 55.0);
+        let mut ground = Field::from_fn(w, h, |x, _| if x < 4 { 56.0 } else { 40.0 + (x % 2) as f32 });
+        let at = |x: usize, z: usize| z * w + x;
+        let mut placed = Placed::none(w, h);
+        placed.names = ["Palm", "Rock", "Ore"].map(String::from).to_vec();
+        let mut stand = |placed: &mut Placed, ground: &mut Field, i: usize, kind: u16| {
+            (placed.cells[i], placed.blocked[i]) = (kind, kind < 2);
+            placed.count += 1;
+            ground.data[i] = sea + 1.0;
+        };
+        let [palm, rock, ore, sand, islet, stack, spit] = [at(8, 3), at(12, 3), at(16, 3), at(8, 8), at(12, 8), at(16, 8), at(4, 12)];
+        for (i, kind) in [(palm, 0), (rock, 1), (ore, 2)] {
+            stand(&mut placed, &mut ground, i, kind);
+        }
+        for i in [sand, sand + 1, islet, spit] {
+            ground.data[i] = sea + 1.0;
+        }
+        ground.data[stack] = sea + 5.0;
+        // (Laid out as an islet, the sea all round it then as well.)
+        for i in (at(9, 5)..at(16, 5)).flat_map(|top| (0..7).map(move |k| top + k * w)) {
+            laid.data[i] = 40.0;
+        }
+        laid.data[islet] = sea + 2.0;
+        let bank: Vec<usize> = (0..5).map(|k| at(10 + k, 16)).collect();
+        bank.iter().for_each(|&i| ground.data[i] = sea + 1.0);
+        let before = ground.clone();
+        let (small, found) = ([true, true, false], taken(&ground, &laid, sea, &placed, &[true, true, false], &[]));
+        assert_eq!(found.iter().map(|g| g.0).collect::<Vec<_>>(), [palm, rock, sand, sand + 1]);
+        sink(&mut ground, &mut placed, &small, &found);
+        for i in [palm, rock, sand, sand + 1] {
+            assert!(ground.data[i] < sea - 5.0 && placed.cells[i] == 0xFFFF && !placed.blocked[i], "{i}: {}", ground.data[i]);
+        }
+        for i in [ore, islet, stack, spit].iter().chain(&bank) {
+            assert_eq!(ground.data[*i], before.data[*i]);
+        }
+        assert_eq!((placed.count, placed.cells[ore]), (1, 2));
+    }
+
+    /// A grove whose shore the sea took goes under tree by tree, from the water inwards, to where the weather has its ground; a
+    /// tree on ground that dips under the sea's level behind the shore keeps it, and so does what may not go.
+    #[test]
+    fn the_sea_has_the_ground_it_took_from_under_a_grove() {
+        let (w, h, sea) = (24, 12, 50.0);
+        let laid = Field::new(w, h, 55.0);
+        let at = |x: usize, z: usize| z * w + x;
+        let mut ground = Field::from_fn(w, h, |x, _| if x < 12 { 56.0 } else { 44.0 });
+        let mut placed = Placed::none(w, h);
+        placed.names = ["Palm", "Ore"].map(String::from).to_vec();
+        // (Six trees out from the shore, one a little inland, one far behind it, and a deposit in the water.)
+        let grove: Vec<usize> = (0..6).map(|k| at(12 + k, 5)).collect();
+        let (inland, behind, ore) = (at(11, 5), at(4, 5), at(15, 9));
+        for (&i, kind) in grove.iter().chain([&inland, &behind]).map(|i| (i, 0)).chain([(&ore, 1)]) {
+            (placed.cells[i], placed.blocked[i], ground.data[i]) = (kind, true, sea + 1.0);
+            placed.count += 1;
+        }
+        let drowned: Vec<(usize, f32)> = grove.iter().chain([&inland, &behind, &ore]).map(|&i| (i, 47.0)).collect();
+        let small = [true, false];
+        let found = taken(&ground, &laid, sea, &placed, &small, &drowned);
+        sink(&mut ground, &mut placed, &small, &found);
+        for &i in grove.iter().chain([&inland]) {
+            assert_eq!((ground.data[i], placed.cells[i], placed.blocked[i]), (47.0, 0xFFFF, false), "{i}");
+        }
+        assert_eq!((ground.data[behind], placed.cells[behind]), (sea + 1.0, 0));
+        assert_eq!((ground.data[ore], placed.cells[ore], placed.count), (sea + 1.0, 1, 2));
     }
 
     #[test]

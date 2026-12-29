@@ -70,7 +70,7 @@ fn picture(p: &Piece, half: bool, painter: &Painter, kind: usize, seed: u32) -> 
     let mut land = Land::level(w, h);
     land.height = Field::from_fn(w, h, |x, z| on(&p.rise, x, z));
     land.rough = (0..w * h).map(|i| on(&p.rough, i % w, i / w)).collect();
-    let laid = Laid { land, placed: Placed::none(w, h), tracks: Tracks::none(w, h), hot: Field::new(w, h, 1e6) };
+    let laid = Laid { land, placed: Placed::none(w, h), tracks: Tracks::none(w, h), hot: Field::new(w, h, 1e6), taken: Vec::new(), small: Vec::new() };
     let (land, tw, th) = (&laid.land, w / 2, h / 2);
     // The tiles that show any of it: the ground it stands on as the camera sees it, some pixels round, and its shadow.
     let mut shows = vec![false; tw * th];
