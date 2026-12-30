@@ -1,11 +1,14 @@
 //! The standing orders a factory gives the units it makes ([`Command::SetMadeOrder`]): fire orders,
-//! move orders, and whether they march in formation. A new factory has its units fire at will and
-//! maneuver, whatever their files say. A
-//! computer player's gives none: its units start with their files' (`StandingFireOrder`,
-//! `StandingMoveOrder`), as it counts on (its bombers hold their fire until it sends them).
+//! move orders, and whether they march in formation. A new factory's are those of its own file
+//! (`StandingFireOrder`, `StandingMoveOrder`: on what cannot move they are for what it makes), whatever
+//! its units' files say: fire at will and maneuver in TA, hold position in most of TA: Escalation's
+//! and Total Mayhem's. A computer player's gives none: its units start with their own files', as it
+//! counts on (its bombers hold their fire until it sends them).
 //!
 //! A unit takes them as its frame is laid down, and the frame on the pad takes a change at once; what
-//! its owner sets for that one unit after that is its own. A factory with a gun fires by its fire
+//! its owner sets for that one unit after that is its own. One that fires only when told to
+//! (`NoAutoFire`: TA: Escalation's Tick, a walking nuclear bomb) holds its fire as it is finished
+//! whatever its factory gives, as TA has it. A factory with a gun fires by its fire
 //! orders itself too. A factory that moves is no such factory: its standing orders are its own. The
 //! orders go with a factory that upgrades, and are a new one's again as it changes hands. They are in the
 //! checksum.
@@ -45,12 +48,14 @@ impl UnitTypes {
 }
 
 impl Sim {
-    /// The standing orders a new factory of type `t` gives the units it makes for `owner`.
+    /// The standing orders a new factory of type `t` gives the units it makes for `owner`: its
+    /// file's. (None has them roam from the first: in TA one factory alone would, the Arm's vehicle
+    /// plant, `StandingMoveOrder=2`, and its vehicles maneuver here like everybody else's.)
     pub(super) fn first_made_orders(&self, t: &UnitType, owner: u8) -> MadeOrders {
         if !self.types.gives_orders(t) || self.players.get(owner as usize).is_none_or(|p| p.ai) {
             return MadeOrders::default();
         }
-        MadeOrders { fire: Some(2), movement: Some(1), free: false }
+        MadeOrders { fire: Some(t.def.standing_fire_order.min(2) as u8), movement: Some(t.def.standing_move_order.min(1) as u8), free: false }
     }
 
     /// `player`'s factories among `factories` give the units they make `order` from now on.

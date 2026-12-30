@@ -1730,34 +1730,43 @@ fn an_armed_factory_fires_when_told_and_goes_on_making() {
     assert_eq!(sim.unit(silo).unwrap().stockpile, 1, "one Attack never spends the next missile");
 }
 
-/// A factory gives the units it makes its standing orders, a `NoAutoFire` unit too: fire at will and
-/// maneuver until it is set otherwise, and what it is set to from then on,
-/// the one on its pad included. What the owner sets for one unit stays. A computer player's factory
-/// leaves its units their own, and one that changes hands is as a new one.
+/// A factory gives the units it makes its standing orders: its own file's until it is set otherwise
+/// (but none roams from the first), and what it is set to from then on, the one on its pad included.
+/// What the owner sets for one unit stays, and one that fires only when told to (`NoAutoFire`) holds
+/// its fire; a transport that loads by its fire orders keeps its own. A gun of the factory's goes by
+/// them too. A computer player's factory leaves its units their own, and one that changes hands is as
+/// a new one.
 #[test]
 fn a_factory_gives_its_units_their_standing_orders() {
     use made_orders::{MadeOrder, MadeOrders};
     let data = data_of(&[
         unit("LAB", "Builder=1; WorkerTime=1000;"),
-        unit("PLANT", "Builder=1; WorkerTime=1000;"),
+        unit("PLANT", "Builder=1; WorkerTime=1000; StandingFireOrder=2; StandingMoveOrder=2;"),
+        unit("YARD", "Builder=1; WorkerTime=1000; StandingFireOrder=1; StandingMoveOrder=0;"),
         unit("KBOT", "TEDClass=KBOT; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN; StandingFireOrder=0; StandingMoveOrder=0;"),
-        unit("SNIPER", "TEDClass=KBOT; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN; NoAutoFire=1;"),
+        unit("SNIPER", "TEDClass=KBOT; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN; StandingFireOrder=0;"),
+        unit("BOMB", "TEDClass=KBOT; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN; NoAutoFire=1;"),
+        unit("FERRY", "TEDClass=KBOT; CanMove=1; MaxVelocity=1; BuildTime=1000; StandingFireOrder=0;"),
         unit("TANK", "TEDClass=TANK; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN;"),
         weapon_file("GUN", "range=200; reloadtime=1;"),
     ]);
-    let data = with_menu(with_menu(data, "LAB", &["KBOT", "SNIPER"]), "PLANT", &["TANK"]);
+    let data = with_menu(with_menu(with_menu(data, "LAB", &["KBOT", "SNIPER", "BOMB", "FERRY"]), "PLANT", &["TANK"]), "YARD", &["TANK"]);
     let mut sim = sim_of(data, 2);
     sim.players[1].ai = true;
     let id = |sim: &Sim, name| sim.types.id(name).unwrap();
     let put = |sim: &mut Sim, name, owner, x| { let t = id(sim, name); sim.spawn_unit(t, owner, FxVec3::from_ints(x, 60, 400), 0, true).unwrap() };
     let made = |sim: &Sim, f: UnitId| { let made = sim.unit(f).unwrap().made; (made.fire, made.movement, made.free) };
-    let (kbot, sniper) = (id(&sim, "KBOT"), id(&sim, "SNIPER"));
+    let (kbot, sniper, bomb, ferry) = (id(&sim, "KBOT"), id(&sim, "SNIPER"), id(&sim, "BOMB"), id(&sim, "FERRY"));
+    // (No COB in this fixture: what its script would tell.)
+    Arc::get_mut(&mut sim.types).unwrap().types[ferry].loads_by_fire_orders = true;
     let lab = put(&mut sim, "LAB", 0, 400);
     let plant = put(&mut sim, "PLANT", 0, 700);
+    let yard = put(&mut sim, "YARD", 0, 900);
     let theirs = put(&mut sim, "PLANT", 1, 1100);
     let standing = put(&mut sim, "KBOT", 0, 100);
     assert_eq!(made(&sim, lab), (Some(2), Some(1), false), "fire at will, maneuver");
-    assert_eq!(made(&sim, plant), (Some(2), Some(1), false), "a vehicle plant too");
+    assert_eq!(made(&sim, yard), (Some(1), Some(0), false), "what its own file says");
+    assert_eq!(made(&sim, plant), (Some(2), Some(1), false), "but none roams from the first");
     assert_eq!((made(&sim, theirs), made(&sim, standing)), ((None, None, false), (None, None, false)));
     let set = |order| Command::SetMadeOrder { player: 0, factories: vec![lab, standing], order };
     let orders = |sim: &Sim, u: UnitId| { let u = sim.unit(u).unwrap(); (u.fire_state, u.move_state, u.free_moving) };
@@ -1773,17 +1782,20 @@ fn a_factory_gives_its_units_their_standing_orders() {
         assert!((0..600).any(|_| { sim.step(&[]); sim.unit(made).unwrap().is_complete() }), "made");
         for _ in 0..200 { sim.step(&[]); }
     };
-    // Unset: the factory's first ones, whatever the units' files say.
-    for t in [kbot, sniper] {
+    // Unset: the factory's first ones, whatever the units' files say; but what fires only when told
+    // to holds its fire once it is finished, and a ferry's (its LOAD) are no fire orders at all.
+    for (t, first, fire) in [(kbot, 2, 2), (sniper, 2, 2), (bomb, 2, 0), (ferry, 0, 0)] {
         let one = start(&mut sim, t);
+        assert_eq!(orders(&sim, one), (first, 1, false));
         finish(&mut sim, one);
-        assert_eq!(orders(&sim, one), (2, 1, false));
+        assert_eq!(orders(&sim, one), (fire, 1, false));
     }
     assert_eq!(orders(&sim, standing), (0, 0, false), "not made by it: its own");
     // Set with one on the pad: that one takes them, and no unit that is made already.
     let one = start(&mut sim, kbot);
     sim.step(&[set(MadeOrder::Fire(1)), set(MadeOrder::Movement(0)), set(MadeOrder::Formation { free: true })]);
     assert_eq!((orders(&sim, one), orders(&sim, standing)), ((1, 0, true), (0, 0, false)));
+    assert_eq!(orders(&sim, lab), (1, 1, false), "a gun of its own would go by the fire orders too");
     // One set apart by its owner on the pad stays so.
     sim.step(&[Command::SetStates { player: 0, units: vec![one], fire: None, movement: Some(2) }]);
     finish(&mut sim, one);

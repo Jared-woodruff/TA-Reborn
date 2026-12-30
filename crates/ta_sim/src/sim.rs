@@ -258,7 +258,8 @@ pub enum Command {
     /// Metal makers switch themselves off while the metal store is full (`on`), or no longer: see
     /// `sim/auto_switch.rs`. (Last: replays keep the earlier variants' numbers.)
     SetAutoSwitch { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, on: bool },
-    /// Factories give the units they make a standing order (fire, movement, formation): see `sim/made_orders.rs`. (Last: replays keep the earlier variants' numbers.)
+    /// Factories give the units they make a standing order (fire, movement, formation): see
+    /// `sim/made_orders.rs`. (Last: replays keep the earlier variants' numbers.)
     SetMadeOrder { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] factories: Vec<UnitId>, order: made_orders::MadeOrder },
 }
 
@@ -1995,12 +1996,10 @@ impl Sim {
         // (A factory opens when it has work: `UnitType::is_plant`.)
         let activate = t.def.activate_when_built && !t.is_plant();
         // (TA's `NoAutoFire=1` units are set to hold fire as they are finished, whatever they
-        // were set to while they were built, anti-nukes excepted: see `initial_fire_state`. But not
-        // where their factory gives its units fire orders: `sim/made_orders.rs`.)
+        // were set to while they were built, anti-nukes excepted: see `initial_fire_state`.)
         let hold_fire = t.def.no_auto_fire && !t.weapons.iter().flatten().any(|&w| self.weapon_types.get(w).def.interceptor);
-        let ordered = !t.loads_by_fire_orders && self.unit(id).and_then(|u| u.factory).and_then(|f| self.unit(f)).is_some_and(|f| f.made.fire.is_some());
         self.events.push(SimEvent::UnitCompleted { id, type_id, built });
-        if hold_fire && !ordered && let Some(u) = self.unit_mut(id) {
+        if hold_fire && let Some(u) = self.unit_mut(id) {
             u.fire_state = 0;
         }
         if self.types.get(type_id).def.init_cloaked && let Some(u) = self.unit_mut(id) {

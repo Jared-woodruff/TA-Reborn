@@ -22,9 +22,9 @@
   yourself stays off.
 - Factories give the units they make their standing orders. Select a factory and set its fire orders,
   its move orders and FORMATION or FREE MOVEMENT, by the buttons, F and V or the radial menu: every
-  unit made there from then on starts so, the one on the pad too. A new factory has them fire at
-  will and maneuver. (Thunders, Shadows, Lancers, Titans and Snipers held their fire until told
-  otherwise.)
+  unit made there from then on starts so, the one on the pad too. A new factory has the orders of its
+  own file: fire at will and maneuver in TA, hold position in most of TA: Escalation's and Total
+  Mayhem's. (Thunders, Shadows, Lancers, Titans and Snipers held their fire until told otherwise.)
 - HOW UNITS MOVE (Settings, GAMEPLAY): in formation, or as in Total Annihilation. New skirmishes,
   quick battles, Conquest and the games you host go by it, and a skirmish can still have it
   otherwise on its own page.

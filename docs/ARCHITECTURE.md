@@ -771,8 +771,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   as its side's metal store is full, on again once a tenth of it is free. It undoes only what it
   did itself: one its owner switched off stays off.
 * **Factories' standing orders** (`Command::SetMadeOrder`, `sim/made_orders.rs`): the fire orders,
-  move orders and free movement a factory gives the units it makes: fire at will and maneuver at
-  first; a computer player's gives none, and its units start with their files'. The interface has
+  move orders and free movement a factory gives the units it makes: its own file's at first (FORMATS.md);
+  a computer player's gives none, and its units start with their files'. The interface has
   them where factories alone are selected (`orders::made`).
 * **Construction counts whole work**: a type's `build_work` is its `BuildTime` in
   worker-time ticks (× 30, raw 16.16) and a builder does its `work_rate` (`WorkerTime`, raw
