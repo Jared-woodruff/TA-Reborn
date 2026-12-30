@@ -23,6 +23,7 @@ pub use ta_ai_api::Feature;
 pub mod adjacency;
 mod air;
 pub(crate) use air::{BEYOND_EDGES, within_flight};
+mod auto_switch;
 pub mod aura;
 pub mod drones;
 pub mod ferry;
@@ -253,6 +254,9 @@ pub enum Command {
     /// Units move in formation with the groups they are sent with (`free` false: as they start),
     /// or free of them (`Unit::free_moving`). (Last: replays keep the earlier variants' numbers.)
     SetFormation { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, free: bool },
+    /// Metal makers switch themselves off while the metal store is full (`on`), or no longer: see
+    /// `sim/auto_switch.rs`. (Last: replays keep the earlier variants' numbers.)
+    SetAutoSwitch { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, on: bool },
 }
 
 /// The index nearest `index` (the lower first, of two as near) of those below `len` that `is`
@@ -2375,6 +2379,10 @@ impl Sim {
             Command::SetActive { player, units, on } => {
                 for &id in units {
                     if self.unit(id).is_some_and(|u| u.owner == *player && !u.dead && u.is_complete() && self.unit_type(u).def.on_offable) {
+                        // (The owner's own switch: a metal maker waiting for room no longer waits.)
+                        if let Some(u) = self.unit_mut(id) {
+                            u.auto_off = false;
+                        }
                         self.set_active(id, *on);
                     }
                 }
@@ -2540,6 +2548,7 @@ impl Sim {
                 }
             }
             Command::SetToggle { player, units, on } => self.set_toggles(*player, units, *on),
+            Command::SetAutoSwitch { player, units, on } => self.set_auto_switch(*player, units, *on),
             Command::SetFormation { player, units, free } => {
                 for &id in units {
                     let Some(u) = self.unit_mut(id).filter(|u| u.owner == *player && !u.dead) else { continue };
@@ -3350,6 +3359,9 @@ impl Sim {
             u.hover_alt = None;
             u.factory_queue.clear();
             u.rally.clear();
+            // (A metal maker that minded the store: as a new one, on if it only waited for room.)
+            u.auto_switch = false;
+            let waited = std::mem::take(&mut u.auto_off);
             u.self_destruct_at = None;
             u.self_destruct_manual = false;
             u.last_attacker = None;
@@ -3371,6 +3383,9 @@ impl Sim {
                 if let Some(p) = self.unit_mut(parent) {
                     p.drones.retain(|&d| d != id);
                 }
+            }
+            if waited {
+                self.set_active(id, true);
             }
             let Some(u) = self.unit(id) else { continue };
             let cargo = u.cargo.clone();
@@ -6546,6 +6561,8 @@ impl Sim {
         // Pass 2: upkeep payment (using the tick's energy income credited above), targeting
         // facilities, and metal production.
         let mut targeting = 0u64;
+        // (The metal makers that mind the store, found on the way: `sim/auto_switch.rs`.)
+        let mut minding = Vec::new();
         for (slot, u) in self.units.iter_mut().enumerate() {
             let Some(u) = u else { continue };
             if !u.is_complete() || u.dead || cargo.binary_search(&slot).is_ok() || self.tick < u.paralyzed_until {
@@ -6556,6 +6573,9 @@ impl Sim {
             let bonus = self.players[o].ai_bonus;
             let e = &mut self.players[o].economy;
             let active = u.activated || !t.def.on_offable && t.energy_use.is_zero();
+            if u.auto_switch {
+                minding.push(u.id);
+            }
             let mut upkeep = Fx::ZERO;
             if active && t.energy_use >= Fx::ZERO {
                 // (Less beside a building that cuts it: adjacency.)
@@ -6663,6 +6683,7 @@ impl Sim {
             e.tick_metal_wanted = Fx::ZERO;
             e.tick_energy_wanted = Fx::ZERO;
         }
+        self.mind_the_store(minding);
     }
 
     /// Every thirty seconds: income, army value and unit count per player, for the
@@ -7023,6 +7044,7 @@ impl Sim {
             target(&mut mix, u.idle_anchor.map(Target::Ground));
             mix(u.formations.len() as i64);
             mix(u.free_moving as i64);
+            mix(u.auto_switch as i64 | (u.auto_off as i64) << 1);
             target(&mut mix, u.patrol_guess.map(Target::Ground));
             for &(id, pos) in &u.formations { mix(id as i64); target(&mut mix, Some(Target::Ground(pos))); }
             mix(u.speed.0);

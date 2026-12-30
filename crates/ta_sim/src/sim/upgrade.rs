@@ -193,7 +193,9 @@ impl Sim {
         let yard = std::mem::take(&mut old.yard);
         let cargo = std::mem::take(&mut old.cargo);
         let job = old.build.take();
-        let (repeat, fire, movement, activated, kills, xp, guided) = (old.factory_repeat, old.fire_state, old.move_state, old.activated, old.kills, old.xp, old.radar_guided);
+        let (repeat, fire, movement, activated, kills, xp, guided) = (old.factory_repeat, old.fire_state, old.move_state, old.switched_on(), old.kills, old.xp, old.radar_guided);
+        // (A metal maker's minding the store; one waiting for room is on, and waits again.)
+        let auto_switch = old.auto_switch;
         // (What adjacency spared those who worked on the upgrade: the new one, taken apart by its
         // side, gives back what was paid for it, not its price.)
         let saved = old.self_work.map_or(Fx::ZERO, |w| w.metal_saved);
@@ -222,6 +224,7 @@ impl Sim {
             u.orders = orders;
             u.fire_state = fire;
             u.move_state = movement;
+            u.auto_switch = auto_switch && nt.minds_the_store();
             u.kills = kills;
             u.xp = xp;
             u.radar_guided = guided;
