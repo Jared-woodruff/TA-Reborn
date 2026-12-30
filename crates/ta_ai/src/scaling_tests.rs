@@ -319,7 +319,7 @@ fn power_comes_before_metal_when_the_power_is_out() {
     );
     let width = sim.world.width as usize;
     for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-        sim.world.metal[(20 + dz) * width + 20 + dx] = 200;
+        std::sync::Arc::make_mut(&mut sim.world.metal)[(20 + dz) * width + 20 + dx] = 200;
     }
     let (power, mine) = (id(&sim, "POWER"), id(&sim, "MINE"));
     let builder = put(&mut sim, "BUILDER", 300, 300);

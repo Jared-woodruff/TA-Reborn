@@ -261,7 +261,7 @@ fn anti_aircraft_goes_where_the_economy_is_exposed() {
 fn under_bombers_anti_aircraft_comes_before_more_extractors() {
     let mut sim = fixture();
     // (Metal everywhere: an extractor may stand anywhere.)
-    sim.world.metal.fill(200);
+    std::sync::Arc::make_mut(&mut sim.world.metal).fill(200);
     let mut ai = at_home(&mut sim);
     let builder = put(&mut sim, "BUILDER", 0, 500, 500);
     put(&mut sim, "FACTORY", 0, 600, 300);

@@ -207,6 +207,22 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   shields (`Sim::update_shields`) → projectiles → deaths → defeat check → economy end →
   removal. Parallel phases give exactly what one core gives (`parallel` off proves it:
   `tests/stress.rs`).
+* **Copies** (`copied.rs`): the game steps each tick ahead on a copy of the battle (see Client),
+  so a copy is made every tick. `Sim::clone_from` makes it in the memory of the copy before:
+  `copied_in_place!` gives a struct a `Clone` that goes field by field over the one that is there,
+  written from the struct's own definition, so that no field can be left out. The units are copied
+  on all cores from 2,048 slots on; what seldom changes is shared (the ground's metal, the movement
+  classes, the terrain as sight sees it, the paths kept); and of the cells' occupants only those
+  written since the two worlds were one are copied (`World::copy_of`, from the log of occupancy
+  changes). On the reference computer a copy of 1,200 units takes 0.2 ms, of 20,000 five.
+  `TA_STRESS_COPY=1` has the stress test play every tick on a copy and time them;
+  `ta_ai_host`'s `tests/copies.rs` plays a skirmish so, and compares every checksum.
+* **Lean units**: a battle's units are gone through many times a tick and copied once, and those of
+  a large one do not fit the processor's caches. So a unit has no room for what it seldom has: the
+  states of its weapons past the first are there once something touches them (`WeaponStates`), and
+  its script keeps the motions under way (`CobInstance::moving`) in place of six for every piece. The
+  passes over all units on one core (orders, weapons) have the units they come to next on their way
+  from memory while they work on this one (`fetch.rs`).
 * **COB VM** (`cob.rs`): cooperative threads, signals, sleeps, wait-for-turn/move, query
   functions via parameters. `host.rs` answers `get`/`set` (PIECE_XZ, BUILD_PERCENT_LEFT,
   INBUILDSTANCE, YARD_OPEN ...). A highest id (`MAX_ID`) that a script keeps in a variable for good
@@ -3082,7 +3098,31 @@ module; `TA_TEST_MAP`, `TA_TEST_PLAYERS`, `TA_TEST_MINUTES` for a longer battle)
 battle (the highlights', the benchmark's, a replay's scan) takes their orders thought ahead with
 it (`AiCopy`). What changes the battle between ticks outside the players' orders (a demo's or a
 staged scene's events, the tutorial's) reaches them on their next turn. `TA_THINK_AHEAD=0` thinks
-every turn on its tick, as `TA_AI_DEBUG` does (the frame draws their marks). The viewer's fog of war hides enemy units, effects
+every turn on its tick, as `TA_AI_DEBUG` does (the frame draws their marks).
+
+The next tick itself is stepped ahead as well (`game/next_tick.rs`), on a thread of its own while
+the frame draws. That thread copies the battle, lets go of it, and steps the copy with the orders
+known for the tick: the players' (a replay's; a multiplayer bundle's as far as it has come,
+`Session::coming`; those given so far) and the computer players' as they think them. When the tick
+comes and its orders are just those, the copy takes the battle's place, and the battle left behind
+is the memory the next copy is made in. When they are not (an order given since, the duty officer's),
+the battle is stepped then and there, as it always was; an order that comes early enough has the step
+begun again with it. Whatever changes the battle between its ticks waits until it is copied and makes
+the step unwanted (`Game::sim_mut`): a scene or a lesson does so only as something is due. So a battle
+plays the same either way, and no version changes with it (`next_tick::tests`: a battle played with
+frames of three rhythms, orders known, late or never coming and changes from outside, against the same
+one stepped on its ticks, every checksum and every event; `TA_STEP_AHEAD=check` steps each tick both
+ways as the game plays, and stops it if they differ). A frame has one tick stepped ahead for it. Where
+it owes another and ticks are dear, that one is left to the next frame, if a frame a tick keeps up
+and the battle is not two ticks behind its clock (`may_wait`; films run every tick in the picture it
+belongs to): otherwise one long frame made the next as long. Where the frames wait for the steps about
+as long as the ticks take, as in a battle of 20,000 units on two cores, the ticks are stepped in their
+frames for ten seconds, then it is tried again (`Worth`). `TA_STEP_AHEAD=0` steps every tick when it
+comes, to compare. What a tick takes is then no longer what a frame spends on it: `last_tick_ms` and
+the benchmark's `tick_ms` are the tick's own work, on whichever thread, `Game::frame_held_ms` and the
+benchmark's `held_ms` the frame's time, which the battle's clock and `Stats::pace` go by.
+
+The viewer's fog of war hides enemy units, effects
 and projectiles outside sight; radar contacts show as blips, and the enemy structures seen
 before stand where they were as ghosts (`fog.rs`). `scene.rs` interpolates poses
 and the scripts' piece states between ticks and poses only units inside the view (its

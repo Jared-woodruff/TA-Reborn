@@ -80,8 +80,9 @@ const GRID_CELL: i64 = 128;
 /// Most missiles a silo holds.
 pub const MAX_STOCKPILE: u32 = 10;
 
+copied_in_place! {
 /// A projectile in flight.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Projectile {
     pub id: u32,
     pub weapon: usize,
@@ -105,9 +106,11 @@ pub struct Projectile {
     /// its own side's units and buildings as an enemy's.
     pub by_hand: bool,
 }
+}
 
+copied_in_place! {
 /// Uniform grid of unit slots for proximity queries, rebuilt every tick.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct UnitGrid {
     width: i32,
     height: i32,
@@ -122,6 +125,7 @@ pub struct UnitGrid {
     /// Each unit slot's cell at the rebuild (`u32::MAX`: none), so that a unit changing sides
     /// in the tick is marked in its cell's owners at once (see [`UnitGrid::note_owner`]).
     slot_cells: Vec<u32>,
+}
 }
 
 impl UnitGrid {
@@ -781,13 +785,17 @@ impl Sim {
             if let Some(u) = self.unit_mut(id) {
                 #[allow(clippy::needless_range_loop)]
                 for slot in 0..MAX_WEAPONS {
-                    if !slots[slot].is_some_and(|w| weapons.get(w).def.interceptor) {
+                    let guard = slots[slot].is_some_and(|w| weapons.get(w).def.interceptor);
+                    if !guard {
                         u.retarget(slot, None);
-                        u.weapons[slot].burst_left = 0;
                     }
-                    let ws = &mut u.weapons[slot];
-                    ws.reload = ws.reload.saturating_sub(1);
-                    ws.burst_timer = ws.burst_timer.saturating_sub(1);
+                    if let Some(ws) = u.weapons.touched_mut(slot) {
+                        if !guard {
+                            ws.burst_left = 0;
+                        }
+                        ws.reload = ws.reload.saturating_sub(1);
+                        ws.burst_timer = ws.burst_timer.saturating_sub(1);
+                    }
                 }
             }
             return;
@@ -859,7 +867,9 @@ impl Sim {
                 // the weapon a toggle or an enhancement put back.)
                 if let Some(u) = self.unit_mut(id) {
                     u.retarget(slot, None);
-                    u.weapons[slot].reload = u.weapons[slot].reload.saturating_sub(1);
+                    if let Some(ws) = u.weapons.touched_mut(slot) {
+                        ws.reload = ws.reload.saturating_sub(1);
+                    }
                 }
                 continue;
             };
@@ -1210,8 +1220,8 @@ impl Sim {
         for slot in 0..MAX_WEAPONS {
             // (An empty slot's reload runs on too, for the weapon a toggle puts back.)
             let Some(weapon) = slots[slot] else {
-                if let Some(unit) = self.unit_mut(id) {
-                    unit.weapons[slot].reload = unit.weapons[slot].reload.saturating_sub(1);
+                if let Some(ws) = self.unit_mut(id).and_then(|unit| unit.weapons.touched_mut(slot)) {
+                    ws.reload = ws.reload.saturating_sub(1);
                 }
                 continue;
             };

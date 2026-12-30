@@ -314,8 +314,9 @@ pub struct Mate {
     still: u32,
 }
 
+copied_in_place! {
 /// A group sent somewhere together (`Sim::form`).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Formation {
     pub id: u32,
     pub owner: u8,
@@ -326,6 +327,7 @@ pub struct Formation {
     pub fight: bool,
     pub mates: Vec<Mate>,
     pub phase: Phase,
+}
 }
 
 impl Formation {

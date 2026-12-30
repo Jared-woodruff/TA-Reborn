@@ -34,6 +34,11 @@ def on_the_line(points, x):
     return math.exp(y0 + (y1 - y0) * (x - x0) / (x1 - x0))
 
 
+def held(stats):
+    """What of a frame's work was the simulation's, ms (`Stats::sim_ms`)."""
+    return stats["held_ms"] if "held_ms" in stats else stats["tick_ms"] * stats["ticks_per_second"] / max(stats["fps"], 1.0)
+
+
 def tick_at(war, units=10_000):
     """A tick of a battle of so many units, ms, as the scores compare them (`Report::tick_at`)."""
     points = by_size(war, "tick_ms")
@@ -68,7 +73,7 @@ def main():
             print("  rounds: " + ", ".join(f"{s['fps']:.1f} ({s['low1']:.0f})" for s in rounds))
         s = r.get("reference")
         if s and s.get("frames"):
-            prep = s["cpu_ms"] - s["tick_ms"] * s["ticks_per_second"] / max(s["fps"], 1.0)
+            prep = s["cpu_ms"] - held(s)
             print(f"  reference fps {s['fps']:6.1f}  1% {s['low1']:6.1f}  cpu {s['cpu_ms']:5.2f} (besides the simulation {prep:5.2f})  gpu {s['gpu_ms']:5.2f}  frames {s['frames']}")
         effects = r.get("effects") or []
         high = next((e["stats"]["gpu_ms"] for e in effects if e["effect"] == "high"), None)

@@ -603,8 +603,8 @@ fn set_anim_value(p: &mut PieceAnim, ch: usize, v: i32) {
     }
 }
 
-fn anim_busy(p: &PieceAnim, ch: usize) -> bool {
-    if ch < 3 { p.is_moving(ch) } else { p.is_turning(ch - 3) }
+fn anim_busy(inst: &CobInstance, piece: usize, ch: usize) -> bool {
+    if ch < 3 { inst.is_moving(piece, ch) } else { inst.is_turning(piece, ch - 3) }
 }
 
 /// The script's pieces' channels over the sandbox's run.
@@ -629,11 +629,9 @@ fn record(program: &std::sync::Arc<CobProgram>, height: i32, active: bool, aim: 
         let at = ms as f64;
         // Pieces whose turns and moves have all arrived come to rest in the script too (a
         // thread waiting for one goes on).
-        for (piece, track) in inst.pieces.iter_mut().zip(&tracks) {
-            if piece.is_animating() && track.iter().all(|tr| !tr.spun && tr.motion.is_none_or(|m| m.done(at))) {
-                let (offset, rotation, visible) = (piece.offset, piece.rotation, piece.visible);
-                *piece = PieceAnim::default();
-                (piece.offset, piece.rotation, piece.visible) = (offset, rotation, visible);
+        for (piece, track) in tracks.iter().enumerate() {
+            if inst.is_animating(piece) && track.iter().all(|tr| !tr.spun && tr.motion.is_none_or(|m| m.done(at))) {
+                inst.hold_piece(piece);
             }
         }
         if ms == 0 {
@@ -689,7 +687,7 @@ fn probe(inst: &CobInstance, tracks: &mut [[Track; 6]], at: f64) {
     let mut busy = Vec::new();
     for (p, (piece, track)) in inst.pieces.iter().zip(tracks.iter_mut()).enumerate() {
         for (ch, tr) in track.iter_mut().enumerate() {
-            if anim_busy(piece, ch) {
+            if anim_busy(inst, p, ch) {
                 if !tr.spun {
                     busy.push((p, ch));
                 }
@@ -719,7 +717,7 @@ fn probe(inst: &CobInstance, tracks: &mut [[Track; 6]], at: f64) {
             if k == 0 {
                 first[i] = v;
             }
-            if anim_busy(piece, ch) {
+            if anim_busy(&copy, p, ch) {
                 all = false;
             } else {
                 end[i] = Some((v, k == 0));

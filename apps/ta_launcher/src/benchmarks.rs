@@ -396,7 +396,7 @@ pub fn recommendation(report: &Report) -> Option<Recommendation> {
 fn valid(report: &Report) -> bool {
     let bounded = |value: f32| value.is_finite() && (0.0..=1e9).contains(&value);
     let stats = |s: &Stats| [s.fps, s.low1, s.low01, s.frame_ms, s.frame_p99, s.frame_p50, s.frame_p90,
-        s.cpu_ms, s.gpu_ms, s.tick_ms, s.ticks_per_second].into_iter().all(bounded);
+        s.cpu_ms, s.gpu_ms, s.tick_ms, s.ticks_per_second, s.sim_ms()].into_iter().all(bounded);
     // (A picture is a file in the report's own folder: nothing that leads out of it.)
     let picture = |name: &str| !name.is_empty() && name.len() <= 64 && name.ends_with(".jpg") && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) && !name.contains("..");
     report.format >= 1 && !report.parts.is_empty() && report.parts.len() <= 256

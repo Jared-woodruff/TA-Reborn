@@ -16,7 +16,8 @@ const SQUARE: i64 = 64;
 /// Features added before the squares are sorted out again.
 const LOOSE_MAX: usize = 256;
 
-#[derive(Clone, Default)]
+copied_in_place! {
+#[derive(Default)]
 pub struct FeatureGrid {
     width: i32,
     height: i32,
@@ -29,6 +30,7 @@ pub struct FeatureGrid {
     loose: Vec<(u32, u32)>,
     /// Features there are (the next one's index).
     count: u32,
+}
 }
 
 impl FeatureGrid {

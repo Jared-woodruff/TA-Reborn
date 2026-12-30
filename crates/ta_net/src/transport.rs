@@ -947,6 +947,46 @@ mod tests {
         assert_eq!(session.speed, 200);
     }
 
+    /// What the tick to come holds is told before it is taken, as far as it is known: the bundle once it
+    /// has come (a returning player's from the history too), at the host the orders collected so far.
+    #[test]
+    fn a_ticks_orders_are_told_before_it_is_taken() {
+        let of = |player| Command::Resign { player };
+        let tick = |tick, commands| Msg::Tick { tick, commands };
+        let (mut client, _peer) = client_with(vec![Msg::Start(start()), tick(1, vec![of(1)]), tick(2, vec![]), tick(3, vec![of(0)])]);
+        client.poll();
+        let mut session = Session::client(client, 1);
+        session.poll();
+        assert_eq!(session.coming(1), [of(1)]);
+        assert_eq!(session.take_tick(1), Some(vec![of(1)]), "still there to be taken");
+        assert!(session.coming(2).is_empty());
+        assert_eq!(session.coming(3), [of(0)]);
+        assert!(session.coming(4).is_empty(), "not come yet");
+
+        let (mut client, _peer) = client_with(vec![
+            Msg::History(vec![(2, vec![of(1)])]),
+            Msg::Resume { start: start(), player: 1, upto: 3, history: vec![], paused: false, speed: 100 },
+            tick(4, vec![of(0)]),
+        ]);
+        let Some(Msg::Resume { player, upto, history, paused, speed, .. }) = client.poll().into_iter().next() else { panic!("expected resume") };
+        let mut session = Session::resumed(client, player, upto, history, paused, speed);
+        session.poll();
+        for (at, orders) in [(1, vec![]), (2, vec![of(1)]), (3, vec![]), (4, vec![of(0)])] {
+            assert_eq!(session.coming(at), orders, "tick {at}");
+            assert_eq!(session.take_tick(at), Some(orders));
+        }
+
+        let mut session = Session::host(Host::bind(0, 1).unwrap(), &start());
+        assert!(session.coming(1).is_empty());
+        let order = Command::SetStates { player: 0, units: Vec::new(), fire: Some(1), movement: None };
+        session.submit(order.clone());
+        assert_eq!(session.coming(1), [order.clone()], "not sealed yet");
+        assert!(session.coming(2).is_empty());
+        session.produce_tick();
+        session.submit(of(0));
+        assert_eq!((session.coming(1), session.coming(2)), (&[order][..], &[of(0)][..]));
+    }
+
     #[test]
     fn resume_handoff_keeps_history_and_following_live_ticks() {
         let command = Command::Resign { player: 1 };

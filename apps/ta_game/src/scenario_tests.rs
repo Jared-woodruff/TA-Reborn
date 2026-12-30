@@ -72,7 +72,7 @@ fn extractors_claim_separate_productive_deposits_before_other_buildings() {
     let mut sim = sim(&assets, &map);
     for (x,z) in [(20,20), (40,20)] {
         let index = (z * sim.world.width as i32 + x) as usize;
-        sim.world.metal[index] = 100;
+        std::sync::Arc::make_mut(&mut sim.world.metal)[index] = 100;
     }
     let source = SOURCE.replace("{unit = \"TANK\", at = \"200 300\", from = \"easy\", until = \"hard\"}",
         "{unit = 'TOWER', at = '320 320', formation = 'grid'}, {unit = 'MEX', count = 2, at = '400 320', formation = 'deposits'}");

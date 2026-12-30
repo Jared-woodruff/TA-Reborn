@@ -322,7 +322,7 @@ fn letting_go_puts_the_turrets_back_to_rest() {
     ty.callins.target_cleared = true;
     let id = put(&mut sim, "DRIVER", 0, 300, 300);
     drive(&mut sim, id, STILL, 3);
-    assert!(sim.unit(id).unwrap().weapons[..2].iter().all(|w| w.target.is_some()), "both on the sight's place");
+    assert!(sim.unit(id).unwrap().weapons.iter().take(2).all(|w| w.target.is_some()), "both on the sight's place");
     assert_eq!(sim.unit(id).unwrap().cob.as_ref().unwrap().statics[0], 0);
     let_go(&mut sim, id);
     assert_eq!(sim.unit(id).unwrap().cob.as_ref().unwrap().statics[0], 1 + 2, "TargetCleared(1) and TargetCleared(2)");

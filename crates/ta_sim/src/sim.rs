@@ -10,6 +10,7 @@ use crate::cob::{CobHost, CobInstance, ThreadTag, TICKS_PER_SECOND};
 use crate::combat::{Projectile, UnitGrid};
 use crate::defs::{Locomotion, UnitType, UnitTypes, WeaponTypes};
 use crate::events::SimEvent;
+use crate::fetch::fetch;
 use crate::fixed::{FULL_TURN, Fx, FxVec3, QUARTER_TURN, atan2, cos, heading_of, heading_vector, rotate_y, sin, wrap_angle};
 use crate::host::{HostRequest, OtherUnit, Passenger, UnitHost, script_angle};
 use crate::path::{Ends, FlowField, PathQuery, Pathfinder};
@@ -389,7 +390,7 @@ pub struct SimStats {
 
 #[derive(Clone)]
 struct CachedPath {
-    path: Vec<(i32, i32)>,
+    path: Arc<[(i32, i32)]>,
     goal_pos: FxVec3,
     tick: u64,
     /// The world's `blocking_version` it was planned at; for one stopping short of its goal
@@ -474,6 +475,15 @@ impl Clone for Slots {
         use rayon::prelude::*;
         if self.0.len() >= PARALLEL_COPY { Slots(self.0.par_iter().cloned().collect()) } else { Slots(self.0.clone()) }
     }
+
+    fn clone_from(&mut self, from: &Slots) {
+        use rayon::prelude::*;
+        if from.0.len() < PARALLEL_COPY {
+            return self.0.clone_from(&from.0);
+        }
+        self.0.resize_with(from.0.len(), || None);
+        self.0.par_iter_mut().zip(from.0.par_iter()).with_min_len(PARALLEL_COPY / 8).for_each(|(over, unit)| over.clone_from(unit));
+    }
 }
 
 impl std::ops::Deref for Slots {
@@ -521,9 +531,10 @@ pub struct Lost {
     pub gone: u64,
 }
 
+copied_in_place! {
 /// The simulation. A clone plays on bit for bit as the original (the battle highlights keep
-/// copies; `ta_ai`'s `snapshot` test checks it), so its state stays plain data.
-#[derive(Clone)]
+/// copies; `ta_ai`'s `snapshot` test checks it), so its state stays plain data. A copy over an older
+/// one (`clone_from`) goes into its memory (`copied.rs`).
 pub struct Sim {
     pub tick: u64,
     pub types: Arc<UnitTypes>,
@@ -668,6 +679,7 @@ pub struct Sim {
     pub water_damage: Fx,
     /// The shields' domes up this tick (`sim/shield.rs`), listed before the projectiles fly.
     pub(crate) bubbles: Vec<shield::Bubble>,
+}
 }
 
 impl Sim {
@@ -1569,7 +1581,7 @@ impl Sim {
             u.speed = Fx::ZERO;
             u.teleport = None;
             u.remote_view = None;
-            for w in &mut u.weapons {
+            for w in u.weapons.iter_mut() {
                 w.target = None;
             }
             if let Some(t) = self.unit_mut(transport) {
@@ -2611,6 +2623,7 @@ impl Sim {
         let n = self.units.len();
         self.defer_ways = true;
         for slot in 0..n {
+            self.fetch_next(slot);
             let Some(id) = self.units[slot].as_ref().map(|u| u.id) else { continue };
             self.unit_orders(id, &types);
         }
@@ -2620,6 +2633,7 @@ impl Sim {
         self.move_ground_units();
         let n = self.units.len();
         for slot in 0..n {
+            self.fetch_next(slot);
             let Some(id) = self.units[slot].as_ref().map(|u| u.id) else { continue };
             self.unit_actions(id, &types, &weapons);
         }
@@ -2656,6 +2670,17 @@ impl Sim {
         self.stats.projectiles_us += us(t2, t3);
         self.stats.deaths_us += us(t3, t4);
         self.stats.economy_us += us(t4, t5);
+    }
+
+    /// Has the units that a pass over all of them comes to soon after `slot` brought near ([`fetch`]),
+    /// each with the order it is carrying out.
+    fn fetch_next(&self, slot: usize) {
+        if let Some(unit) = self.units.get(slot + 4) {
+            fetch(unit);
+        }
+        if let Some(order) = self.units.get(slot + 2).and_then(|u| u.as_ref()?.orders.front()) {
+            fetch(order);
+        }
     }
 
     /// Defeat: a player without units, or (commander rule) without a commander, loses and
@@ -3324,7 +3349,7 @@ impl Sim {
             // (What it was building on itself is lost with its old side's orders.)
             u.self_work = None;
             let detached_parent = u.drone_of;
-            for w in &mut u.weapons {
+            for w in u.weapons.iter_mut() {
                 w.target = None;
             }
             // If this unit is a drone changing sides on its own (its parent did not change to `to`
@@ -3875,7 +3900,7 @@ impl Sim {
             // The route is shared by anchor cell; a successful route still ends at
             // this unit's exact requested point, not its neighbour's point in that cell.
             if c.path.last().copied().unwrap_or(start) != goal { goal_pos = c.goal_pos; }
-            c.path.clone()
+            c.path.to_vec()
         } else if self.path_budget < PATH_MIN_SEARCH {
             // Out of search budget this tick: leave the request unplanned (retried).
             return;
@@ -3948,7 +3973,7 @@ impl Sim {
             }
             let short = !reached;
             let occupancy_version = if short { self.world.occupancy_version } else { version };
-            self.path_cache.insert(key, CachedPath { path: path.clone(), goal_pos, tick: self.tick, occupancy_version, short });
+            self.path_cache.insert(key, CachedPath { path: path.as_slice().into(), goal_pos, tick: self.tick, occupancy_version, short });
             path
         };
         if ends != Ends::THERE && let Some(&c) = path.last() {
@@ -7167,7 +7192,7 @@ impl Sim {
             for &id in &u.yard { target(&mut mix, Some(Target::Unit(id))); }
             mix(u.stockpile as i64);
             mix(u.stockpile_work as i64);
-            for weapon in &u.weapons {
+            for weapon in u.weapons.all() {
                 mix(weapon.reload as i64);
                 mix(weapon.burst_left as i64);
                 mix(weapon.burst_timer as i64);

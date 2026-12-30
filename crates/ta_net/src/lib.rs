@@ -1463,6 +1463,17 @@ impl Session {
         }
     }
 
+    /// What the bundle for `tick` holds, as far as it is known here: the bundle, if it has arrived; on
+    /// the host's side the orders collected for it so far; else nothing.
+    pub fn coming(&self, tick: u64) -> &[Command] {
+        let bundles = if (self.resume_next..=self.resume_upto).contains(&tick) { &self.resume_history } else { &self.ready };
+        match bundles.iter().find(|(t, _)| *t >= tick) {
+            Some((t, commands)) if *t == tick => commands,
+            None if self.is_host() && tick == self.next_tick => &self.collected,
+            _ => &[],
+        }
+    }
+
     /// Host: retained reconnect commands, in order (empty after its memory limit is reached).
     pub fn history_commands(&self) -> Vec<Command> {
         self.history.iter().flat_map(|(_, c)| c.iter().cloned()).collect()

@@ -16,6 +16,9 @@
 //! events or a demo's, reaches them on their next turn.) `TA_THINK_AHEAD=0` thinks every turn on
 //! its tick, as before, to compare.
 //!
+//! Their orders are told as soon as they are thought, before the tick asks for them, to whoever steps
+//! that tick ahead ([`Computers::ordering`]; `next_tick.rs`).
+//!
 //! The turns that fall on one tick are thought side by side, each on a thread of its own
 //! ([`orders`]): those of mods' computer players made for contract 1.2 or later, which all think
 //! on the half second's first tick (`ta_ai::Schedule::Together`), with the game's own first
@@ -30,6 +33,8 @@ use rayon::prelude::*;
 use ta_ai::SkirmishAi;
 use ta_ai_host::Computer;
 use ta_sim::{Command, Sim};
+
+use super::next_tick;
 
 /// Orders by player.
 type Orders = Vec<(u8, Vec<Command>)>;
@@ -47,6 +52,9 @@ pub(crate) struct Computers {
 struct Ahead {
     read: u64,
     back: mpsc::Receiver<std::thread::Result<(Vec<Computer>, Orders)>>,
+    /// Their orders as soon as they are thought, for the step ahead of their tick (`next_tick.rs`),
+    /// which takes this once.
+    told: Option<mpsc::Receiver<Vec<Command>>>,
 }
 
 /// The stack of a thread the computer players think on: twice the game's own main thread's on
@@ -97,7 +105,7 @@ impl Computers {
     /// Those thinking ahead back in their places, their orders kept for their tick. (A computer
     /// player that panicked as it thought panics here, as it would have on its tick.)
     pub(crate) fn wait(&mut self) {
-        let Some(Ahead { read, back }) = self.ahead.take() else { return };
+        let Some(Ahead { read, back, .. }) = self.ahead.take() else { return };
         match back.recv() {
             Ok(Ok((here, orders))) => {
                 self.here = here;
@@ -126,6 +134,7 @@ impl Computers {
         }
         let Some(pool) = pool() else { return };
         let (give, back) = mpsc::sync_channel(1);
+        let (tell, told) = mpsc::sync_channel(1);
         let mut here = std::mem::take(&mut self.here);
         let read = sim.tick;
         let sim = Arc::clone(sim);
@@ -135,11 +144,28 @@ impl Computers {
                 // (Let go before they are handed back: the battle is the game's alone again
                 // once they are, to change.)
                 drop(sim);
+                let _ = tell.send(merged(orders.clone()));
                 (here, orders)
             }));
             let _ = give.send(thought);
         });
-        self.ahead = Some(Ahead { read, back });
+        self.ahead = Some(Ahead { read, back, told: Some(told) });
+    }
+
+    /// Their orders for the tick after `sim`, for the step ahead of it (`next_tick.rs`): none, thought
+    /// already, or to come as they are thought. None where some have their turn on it and do not think
+    /// ahead: they are to be asked on the tick itself.
+    pub(crate) fn ordering(&mut self, sim: &Sim) -> Option<next_tick::Orders> {
+        if let Some(coming) = self.ahead.as_mut().and_then(|a| a.told.take()) {
+            return Some(next_tick::Orders::Coming(coming));
+        }
+        // (Told already, to a step that is over since: they have thought them, then.)
+        self.wait();
+        match &self.thought {
+            Some((read, orders)) if *read == sim.tick => Some(next_tick::Orders::Known(merged(orders.clone()))),
+            _ if self.here.iter().any(|c| c.due(sim)) => None,
+            _ => Some(next_tick::Orders::Known(Vec::new())),
+        }
     }
 
     /// Copies of the game's own computer players, with the orders they thought ahead
@@ -273,33 +299,64 @@ mod tests {
         (0..sim.players.len() as u8).map(|p| Computer::BuiltIn(SkirmishAi::new(p, sim, difficulty))).collect()
     }
 
-    /// Plays `ticks` of the battle with `computers`, each turn on its tick, or (`frames`, a seed)
-    /// thought ahead at the end of frames of 0 to 3 ticks, some drawn long enough for them to
-    /// finish first. The battle's checksum every second, and how many frames thought ahead.
-    fn play(mut sim: Arc<Sim>, mut computers: Computers, ticks: u64, frames: Option<u64>) -> (Vec<u64>, u32) {
+    /// How a test plays a battle.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Played {
+        /// Each turn and each tick when it comes.
+        Then,
+        /// By frames of 0 to 3 ticks, some drawn long enough for what is done ahead to finish first (by
+        /// a seed): the next tick's turns thought ahead at their end.
+        Thinking(u64),
+        /// The next tick stepped ahead as well, with the orders as they come (`next_tick.rs`).
+        Stepping(u64),
+    }
+
+    /// Plays `ticks` of the battle with `computers`: its checksum every second, and how many frames
+    /// thought ahead (how many ticks were taken as they had been stepped ahead).
+    fn play(mut sim: Arc<Sim>, mut computers: Computers, ticks: u64, played: Played) -> (Vec<u64>, u32) {
         let (mut sums, mut ahead) = (Vec::new(), 0);
-        let mut seed = frames.unwrap_or(0);
+        let (Played::Thinking(mut seed) | Played::Stepping(mut seed)) = played else {
+            let mut battle = Arc::unwrap_or_clone(sim);
+            for _ in 0..ticks {
+                let orders = computers.think(&battle);
+                battle.step(&orders);
+                battle.take_events();
+                if battle.tick.is_multiple_of(30) {
+                    sums.push(battle.checksum());
+                }
+            }
+            return (sums, 0);
+        };
+        let stepping = matches!(played, Played::Stepping(_));
+        let mut next = next_tick::NextTick::default();
         let end = sim.tick + ticks;
         while sim.tick < end {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let n = if frames.is_some() { (seed >> 33) % 4 } else { 1 };
-            for _ in 0..n.min(end - sim.tick) {
+            for _ in 0..((seed >> 33) % 4).min(end - sim.tick) {
                 let orders = computers.think(&sim);
-                // (Handed back with the battle let go: it is the game's alone to change.)
-                assert_eq!(Arc::strong_count(&sim), 1);
-                let battle = Arc::make_mut(&mut sim);
-                battle.step(&orders);
-                battle.take_events();
+                if stepping {
+                    let before = Arc::as_ptr(&sim);
+                    next.step(&mut sim, &orders, orders.len());
+                    ahead += (Arc::as_ptr(&sim) != before) as u32;
+                } else {
+                    // (Handed back with the battle let go: it is the game's alone to change.)
+                    assert_eq!(Arc::strong_count(&sim), 1);
+                    Arc::make_mut(&mut sim).step(&orders);
+                }
+                Arc::get_mut(&mut sim).expect("the game's alone").take_events();
                 if sim.tick.is_multiple_of(30) {
                     sums.push(sim.checksum());
                 }
             }
-            if frames.is_some() {
-                computers.think_ahead(&sim);
+            computers.think_ahead(&sim);
+            if !stepping {
                 ahead += computers.ahead.is_some() as u32;
-                if seed >> 62 == 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(2));
-                }
+            } else if !next.is_ahead(&sim, &[]) && next.is_free() {
+                let orders = computers.ordering(&sim).expect("they think ahead");
+                next.look_ahead(&sim, Vec::new(), orders);
+            }
+            if seed >> 62 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
             }
         }
         (sums, ahead)
@@ -308,6 +365,41 @@ mod tests {
     /// Runs `f` with a battle's room on the stack, as the game's main thread has.
     fn with_stack(f: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new().stack_size(STACK).spawn(f).unwrap().join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+    }
+
+    /// What the computer players order is told to whoever steps their tick ahead: as soon as it is
+    /// thought, again while it waits for its tick, and nothing where they are still to be asked. (In a
+    /// made-up battle: no installed game is needed.)
+    #[test]
+    fn their_orders_are_told_as_they_are_thought() {
+        with_stack(|| {
+            let mut sim = Arc::new(next_tick::tests::battle());
+            let mut computers = Computers::new(built_in(&sim, Difficulty::Hard));
+            let known = |orders: Option<next_tick::Orders>| match orders {
+                Some(next_tick::Orders::Known(orders)) => orders,
+                _ => panic!("not known"),
+            };
+            let mut turns = 0;
+            while turns < 3 {
+                assert!(sim.tick < 1800, "{turns} turns that gave orders");
+                let due = computers.here().iter().any(|c| c.due(&sim));
+                assert_eq!(computers.ordering(&sim).is_none(), due, "to be asked on the tick, or no one's turn");
+                computers.think_ahead(&sim);
+                assert_eq!(computers.ahead.is_some(), due);
+                let told = if due {
+                    let Some(next_tick::Orders::Coming(coming)) = computers.ordering(&sim) else { panic!("told as they think") };
+                    let told = coming.recv().expect("told once they are thought");
+                    assert_eq!(known(computers.ordering(&sim)), told, "and again to one who asks later");
+                    told
+                } else {
+                    known(computers.ordering(&sim))
+                };
+                let orders = computers.think(&sim);
+                assert_eq!(told, orders);
+                turns += !orders.is_empty() as u32;
+                Arc::make_mut(&mut sim).step(&orders);
+            }
+        });
     }
 
     /// (`TA_TEST_MAP`, `TA_TEST_PLAYERS` and `TA_TEST_MINUTES` play another battle: a minute and a
@@ -319,11 +411,15 @@ mod tests {
             let players = std::env::var("TA_TEST_PLAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
             let ticks = std::env::var("TA_TEST_MINUTES").ok().and_then(|v| v.parse::<f64>().ok()).map_or(2700, |m| (m * 1800.0) as u64);
             let Some(sim) = battle(&map, players, 11) else { return };
-            let on_ticks = play(Arc::new(sim.clone()), Computers::new(built_in(&sim, Difficulty::Hard)), ticks, None).0;
-            let (thought_ahead, ahead) = play(Arc::new(sim.clone()), Computers::new(built_in(&sim, Difficulty::Hard)), ticks, Some(7));
+            let play = |played| play(Arc::new(sim.clone()), Computers::new(built_in(&sim, Difficulty::Hard)), ticks, played);
+            let on_ticks = play(Played::Then).0;
+            let (thought_ahead, ahead) = play(Played::Thinking(7));
             assert!(ahead as u64 > ticks / 30, "frames thought ahead: {ahead}");
             assert_eq!(on_ticks.len() as u64, ticks / 30);
             assert_eq!(on_ticks, thought_ahead);
+            let (stepped_ahead, ahead) = play(Played::Stepping(9));
+            assert!(ahead as u64 > ticks / 3, "ticks stepped ahead: {ahead}");
+            assert_eq!(on_ticks, stepped_ahead);
         });
     }
 
@@ -337,10 +433,13 @@ mod tests {
                 assert!(failed.is_none(), "{failed:?}");
                 Computers::new(vec![Computer::BuiltIn(SkirmishAi::new(0, sim, Difficulty::Normal)), computer])
             };
-            let on_ticks = play(Arc::new(sim.clone()), computers(&sim), 2700, None).0;
-            let (thought_ahead, ahead) = play(Arc::new(sim.clone()), computers(&sim), 2700, Some(3));
+            let on_ticks = play(Arc::new(sim.clone()), computers(&sim), 2700, Played::Then).0;
+            let (thought_ahead, ahead) = play(Arc::new(sim.clone()), computers(&sim), 2700, Played::Thinking(3));
             assert!(ahead > 100, "frames thought ahead: {ahead}");
             assert_eq!(on_ticks, thought_ahead);
+            let (stepped_ahead, ahead) = play(Arc::new(sim.clone()), computers(&sim), 2700, Played::Stepping(4));
+            assert!(ahead > 900, "ticks stepped ahead: {ahead}");
+            assert_eq!(on_ticks, stepped_ahead);
         });
     }
 
@@ -407,10 +506,10 @@ mod tests {
             };
             assert!(copy.thought.as_ref().is_some_and(|(read, orders)| *read == sim.tick && orders.iter().any(|(_, o)| !o.is_empty())));
             let at = Sim::clone(&sim);
-            let battle = play(sim, computers, 1800, Some(5)).0;
+            let battle = play(sim, computers, 1800, Played::Thinking(5)).0;
             let mut restored = Computers::new(Vec::new());
             restored.restore(&copy);
-            assert_eq!(battle, play(Arc::new(at), restored, 1800, None).0);
+            assert_eq!(battle, play(Arc::new(at), restored, 1800, Played::Then).0);
         });
     }
 }

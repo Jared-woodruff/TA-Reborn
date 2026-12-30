@@ -250,11 +250,9 @@ impl CobProgram {
     }
 }
 
-/// Animation state of one axis.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What a piece is doing along or about one of its axes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Motion {
-    #[default]
-    Idle,
     /// Linear move towards `target` at `speed` units/second.
     Move { target: i32, speed: i32 },
     /// Rotation towards `target` (shortest way) at `speed` angle units/second.
@@ -265,8 +263,10 @@ enum Motion {
     StopSpin { speed: i32, decel: i32 },
 }
 
-/// Animated state of one COB piece.
-#[derive(Clone, Debug)]
+/// Where a script has one of its pieces, and how it shows. (What moves it is the script's:
+/// `CobInstance::moving`. Most pieces stand still, and a battle's units are walked over many times a
+/// tick, and copied whole each tick: they carry no room for motions they do not have.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PieceAnim {
     /// Translation from the rest position, 16.16 model units (x, y, z).
     pub offset: [i32; 3],
@@ -277,95 +277,75 @@ pub struct PieceAnim {
     /// `cache` holds them on their first frame, where a piece starts (see FORMATS.md). A metal
     /// maker's `Go` lets its glow play and its `Stop` holds it.
     pub textures_play: bool,
-    moves: [Motion; 3],
-    turns: [Motion; 3],
 }
 
 impl Default for PieceAnim {
     fn default() -> Self {
-        PieceAnim { offset: [0; 3], rotation: [0; 3], visible: true, textures_play: false, moves: [Motion::Idle; 3], turns: [Motion::Idle; 3] }
+        PieceAnim { offset: [0; 3], rotation: [0; 3], visible: true, textures_play: false }
     }
 }
 
-impl PieceAnim {
-    /// Whether anything on the piece is still moving or turning.
-    fn active(&self) -> bool {
-        self.moves.iter().chain(&self.turns).any(|m| !matches!(m, Motion::Idle))
-    }
+/// The axes of a piece's motions: x, y and z moved along (`MOVES`), then turned about (`TURNS`).
+const MOVES: usize = 0;
+const TURNS: usize = 3;
 
-    fn advance(&mut self) {
-        for axis in 0..3 {
-            match self.moves[axis] {
-                Motion::Move { target, speed } => {
-                    let step = (speed as i64 / TICKS_PER_SECOND).max(1);
-                    let cur = self.offset[axis] as i64;
-                    let t = target as i64;
-                    let next = if (t - cur).abs() <= step { t } else { cur + step * (t - cur).signum() };
-                    self.offset[axis] = next as i32;
-                    if next == t {
-                        self.moves[axis] = Motion::Idle;
-                    }
-                }
-                _ => self.moves[axis] = Motion::Idle,
+/// A piece's motion under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Moving {
+    piece: u32,
+    axis: u8,
+    motion: Motion,
+}
+
+impl Moving {
+    /// Takes the piece on by a tick. Whether it goes on moving.
+    fn advance(&mut self, piece: &mut PieceAnim) -> bool {
+        let axis = self.axis as usize;
+        match self.motion {
+            Motion::Move { target, speed } => {
+                let offset = &mut piece.offset[axis - MOVES];
+                let step = (speed as i64 / TICKS_PER_SECOND).max(1);
+                let cur = *offset as i64;
+                let t = target as i64;
+                let next = if (t - cur).abs() <= step { t } else { cur + step * (t - cur).signum() };
+                *offset = next as i32;
+                next != t
             }
-            match self.turns[axis] {
-                Motion::Turn { target, speed } => {
-                    let step = (speed as i64 / TICKS_PER_SECOND).max(1) as i32;
-                    let delta = wrap_angle(target.wrapping_sub(self.rotation[axis]));
-                    if delta.abs() <= step {
-                        self.rotation[axis] = wrap_angle(target);
-                        self.turns[axis] = Motion::Idle;
-                    } else {
-                        self.rotation[axis] = wrap_angle(self.rotation[axis] + step * delta.signum());
-                    }
+            Motion::Turn { target, speed } => {
+                let rotation = &mut piece.rotation[axis - TURNS];
+                let step = (speed as i64 / TICKS_PER_SECOND).max(1) as i32;
+                let delta = wrap_angle(target.wrapping_sub(*rotation));
+                if delta.abs() <= step {
+                    *rotation = wrap_angle(target);
+                    false
+                } else {
+                    *rotation = wrap_angle(*rotation + step * delta.signum());
+                    true
                 }
-                // Speeds are per second, but accelerations per frame (TA's 30 a second: an
-                // extractor's arm reaches full speed in seconds, not minutes).
-                Motion::Spin { speed, target_speed, accel } => {
-                    let speed = if accel == 0 {
-                        target_speed
-                    } else {
-                        let a = accel.saturating_abs();
-                        if speed < target_speed { speed.saturating_add(a).min(target_speed) } else { speed.saturating_sub(a).max(target_speed) }
-                    };
-                    self.rotation[axis] = wrap_angle(self.rotation[axis].wrapping_add(speed / TICKS_PER_SECOND as i32));
-                    self.turns[axis] = Motion::Spin { speed, target_speed, accel };
-                }
-                Motion::StopSpin { speed, decel } => {
-                    let d = decel.saturating_abs();
-                    let speed = if speed > 0 { (speed - d).max(0) } else { (speed + d).min(0) };
-                    self.rotation[axis] = wrap_angle(self.rotation[axis].wrapping_add(speed / TICKS_PER_SECOND as i32));
-                    self.turns[axis] = if speed == 0 { Motion::Idle } else { Motion::StopSpin { speed, decel } };
-                }
-                _ => {}
+            }
+            // Speeds are per second, but accelerations per frame (TA's 30 a second: an
+            // extractor's arm reaches full speed in seconds, not minutes).
+            Motion::Spin { speed, target_speed, accel } => {
+                let speed = if accel == 0 {
+                    target_speed
+                } else {
+                    let a = accel.saturating_abs();
+                    if speed < target_speed { speed.saturating_add(a).min(target_speed) } else { speed.saturating_sub(a).max(target_speed) }
+                };
+                let rotation = &mut piece.rotation[axis - TURNS];
+                *rotation = wrap_angle(rotation.wrapping_add(speed / TICKS_PER_SECOND as i32));
+                self.motion = Motion::Spin { speed, target_speed, accel };
+                true
+            }
+            Motion::StopSpin { speed, decel } => {
+                let d = decel.saturating_abs();
+                let speed = if speed > 0 { (speed - d).max(0) } else { (speed + d).min(0) };
+                let rotation = &mut piece.rotation[axis - TURNS];
+                *rotation = wrap_angle(rotation.wrapping_add(speed / TICKS_PER_SECOND as i32));
+                self.motion = Motion::StopSpin { speed, decel };
+                speed != 0
             }
         }
-    }
-
-    pub fn is_turning(&self, axis: usize) -> bool {
-        !matches!(self.turns[axis], Motion::Idle)
-    }
-
-    /// Whether its turn about `axis` is done once its animation next advances.
-    fn turn_ends(&self, axis: usize) -> bool {
-        let mut next = self.clone();
-        next.advance();
-        !next.is_turning(axis)
-    }
-
-    pub fn turn_speed(&self, axis: usize) -> Option<i32> {
-        match self.turns.get(axis)? {
-            Motion::Turn { speed, .. } => Some(*speed),
-            _ => None,
-        }
-    }
-
-    pub fn is_moving(&self, axis: usize) -> bool {
-        !matches!(self.moves[axis], Motion::Idle)
-    }
-
-    pub fn is_animating(&self) -> bool {
-        (0..3).any(|a| self.is_turning(a) || self.is_moving(a))
     }
 }
 
@@ -423,7 +403,8 @@ struct Frame {
     params_unclaimed: usize,
 }
 
-#[derive(Clone, Debug)]
+copied_in_place! {
+#[derive(Debug)]
 struct Thread {
     id: u32,
     pc: usize,
@@ -437,6 +418,7 @@ struct Thread {
     /// ([`ThreadTag::Transport`]).
     ordered: bool,
 }
+}
 
 /// Result of a finished engine-started thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,19 +428,21 @@ pub struct CallResult {
     pub params: Vec<i32>,
 }
 
+copied_in_place! {
 /// Per-unit script state.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CobInstance {
     pub program: Arc<CobProgram>,
     pub statics: Vec<i32>,
     /// Animation state indexed by COB piece.
     pub pieces: Vec<PieceAnim>,
+    /// The motions under way, at most one for each axis of a piece. (Their order says nothing: each
+    /// moves its own axis.)
+    moving: Vec<Moving>,
     threads: Vec<Thread>,
     finished: Vec<(ThreadTag, CallResult)>,
     next_id: u32,
-    /// Some piece may be moving or turning (set whenever a thread touches a piece; cleared
-    /// by `animate` once everything has come to rest), so idle units skip the animation walk.
-    animating: bool,
+}
 }
 
 impl CobInstance {
@@ -466,11 +450,11 @@ impl CobInstance {
         CobInstance {
             statics: vec![0; program.script.static_var_count as usize],
             pieces: vec![PieceAnim::default(); program.script.pieces.len()],
+            moving: Vec::new(),
             program,
             threads: Vec::new(),
             finished: Vec::new(),
             next_id: 1,
-            animating: false,
         }
     }
 
@@ -482,7 +466,7 @@ impl CobInstance {
     /// [`CobInstance::call`] (and a host that changes nothing: `host::TrialHost`): where the
     /// function puts the pieces, the script itself left as it is.
     pub fn trial(&self) -> CobInstance {
-        CobInstance { program: self.program.clone(), statics: self.statics.clone(), pieces: self.pieces.clone(), threads: Vec::new(), finished: Vec::new(), next_id: 1, animating: false }
+        CobInstance { program: self.program.clone(), statics: self.statics.clone(), pieces: self.pieces.clone(), moving: Vec::new(), threads: Vec::new(), finished: Vec::new(), next_id: 1 }
     }
 
     /// Starts `name(args)` as a new thread (runs on the next [`CobInstance::run`]).
@@ -575,7 +559,7 @@ impl CobInstance {
     /// weapons: `Sim::run_scripts`), the thread going on then.
     pub(crate) fn turn_wait_ends(&self, tag: ThreadTag) -> bool {
         self.threads.iter().any(|thread| {
-            !thread.dead && thread.tag == tag && matches!(thread.wait, Wait::Turn(piece, axis) if self.pieces.get(piece as usize).is_none_or(|p| p.turn_ends(axis as usize)))
+            !thread.dead && thread.tag == tag && matches!(thread.wait, Wait::Turn(piece, axis) if self.turn_ends(piece as usize, axis as usize))
         })
     }
 
@@ -604,15 +588,64 @@ impl CobInstance {
 
     /// Advances piece animations by one tick.
     pub fn animate(&mut self) {
-        if !self.animating {
-            return;
+        let pieces = &mut self.pieces;
+        self.moving.retain_mut(|m| pieces.get_mut(m.piece as usize).is_some_and(|piece| m.advance(piece)));
+    }
+
+    /// Where `piece`'s motion along or about `axis` ([`MOVES`], [`TURNS`]) stands in the list.
+    fn place(&self, piece: usize, axis: usize) -> Option<usize> {
+        self.moving.iter().position(|m| m.piece as usize == piece && m.axis as usize == axis)
+    }
+
+    fn motion(&self, piece: usize, axis: usize) -> Option<Motion> {
+        self.place(piece, axis).map(|i| self.moving[i].motion)
+    }
+
+    /// Gives a piece the script has a motion of its own along or about `axis`, or none any more.
+    fn set_motion(&mut self, piece: usize, axis: usize, motion: Option<Motion>) {
+        match (self.place(piece, axis), motion) {
+            (Some(i), Some(motion)) => self.moving[i].motion = motion,
+            (Some(i), None) => {
+                self.moving.swap_remove(i);
+            }
+            (None, Some(motion)) => self.moving.push(Moving { piece: piece as u32, axis: axis as u8, motion }),
+            (None, None) => {}
         }
-        let mut active = false;
-        for p in &mut self.pieces {
-            p.advance();
-            active |= p.active();
+    }
+
+    /// Whether `piece` is turning about `axis` (0 to 2: x, y, z).
+    pub fn is_turning(&self, piece: usize, axis: usize) -> bool {
+        self.place(piece, TURNS + axis).is_some()
+    }
+
+    /// Whether `piece` is moving along `axis` (0 to 2: x, y, z).
+    pub fn is_moving(&self, piece: usize, axis: usize) -> bool {
+        self.place(piece, MOVES + axis).is_some()
+    }
+
+    /// Whether anything of `piece` is moving or turning.
+    pub fn is_animating(&self, piece: usize) -> bool {
+        self.moving.iter().any(|m| m.piece as usize == piece)
+    }
+
+    /// Leaves `piece` where it is, whatever it was on its way to.
+    pub fn hold_piece(&mut self, piece: usize) {
+        self.moving.retain(|m| m.piece as usize != piece);
+    }
+
+    /// How fast `piece` turns to where it was told to about `axis` (0 to 2), where it does.
+    pub fn turn_speed(&self, piece: usize, axis: usize) -> Option<i32> {
+        match self.motion(piece, TURNS + axis)? {
+            Motion::Turn { speed, .. } => Some(speed),
+            _ => None,
         }
-        self.animating = active;
+    }
+
+    /// Whether `piece`'s turn about `axis` is done once its animation next advances (one the script
+    /// does not have has none to do).
+    fn turn_ends(&self, piece: usize, axis: usize) -> bool {
+        let (Some(at), Some(mut m)) = (self.pieces.get(piece).copied(), self.place(piece, TURNS + axis).map(|i| self.moving[i])) else { return true };
+        !m.advance(&mut { at })
     }
 
     /// Whether a thread would run this tick (`now` in script milliseconds): the VM host need
@@ -626,8 +659,8 @@ impl CobInstance {
             && match t.wait {
                 Wait::Ready => true,
                 Wait::SleepUntil(ms) => now >= ms,
-                Wait::Turn(p, a) => !self.pieces.get(p as usize).is_some_and(|pc| pc.is_turning(a as usize)),
-                Wait::Move(p, a) => !self.pieces.get(p as usize).is_some_and(|pc| pc.is_moving(a as usize)),
+                Wait::Turn(p, a) => !self.is_turning(p as usize, a as usize),
+                Wait::Move(p, a) => !self.is_moving(p as usize, a as usize),
             }
     }
 
@@ -653,9 +686,9 @@ impl CobInstance {
         }
     }
 
-    fn piece_mut(&mut self, piece: i32) -> Option<&mut PieceAnim> {
-        self.animating = true;
-        self.pieces.get_mut(usize::try_from(piece).ok()?)
+    /// The place among its pieces of the one a script's command names, if it has it.
+    fn piece(&self, piece: i32) -> Option<usize> {
+        usize::try_from(piece).ok().filter(|&i| i < self.pieces.len())
     }
 
     fn run_thread(&mut self, idx: usize, host: &mut dyn CobHost, run_budget: &mut u32) {
@@ -711,19 +744,19 @@ impl CobInstance {
                     let target = pop!();
                     let speed = pop!();
                     t.pc += 3;
-                    if let (Some(p), Ok(a)) = (self.piece_mut(piece), usize::try_from(axis)) && a < 3 {
+                    if let (Some(p), Ok(a)) = (self.piece(piece), usize::try_from(axis)) && a < 3 {
                         if opcode == op::MOVE {
                             if speed == 0 {
-                                p.offset[a] = target;
-                                p.moves[a] = Motion::Idle;
+                                self.pieces[p].offset[a] = target;
+                                self.set_motion(p, MOVES + a, None);
                             } else {
-                                p.moves[a] = Motion::Move { target, speed: speed.saturating_abs() };
+                                self.set_motion(p, MOVES + a, Some(Motion::Move { target, speed: speed.saturating_abs() }));
                             }
                         } else if speed == 0 {
-                            p.rotation[a] = wrap_angle(target);
-                            p.turns[a] = Motion::Idle;
+                            self.pieces[p].rotation[a] = wrap_angle(target);
+                            self.set_motion(p, TURNS + a, None);
                         } else {
-                            p.turns[a] = Motion::Turn { target: wrap_angle(target), speed: speed.saturating_abs() };
+                            self.set_motion(p, TURNS + a, Some(Motion::Turn { target: wrap_angle(target), speed: speed.saturating_abs() }));
                         }
                     }
                 }
@@ -731,13 +764,13 @@ impl CobInstance {
                     let (piece, axis) = (arg!(1), arg!(2));
                     let target = pop!();
                     t.pc += 3;
-                    if let (Some(p), Ok(a)) = (self.piece_mut(piece), usize::try_from(axis)) && a < 3 {
+                    if let (Some(p), Ok(a)) = (self.piece(piece), usize::try_from(axis)) && a < 3 {
                         if opcode == op::MOVE_NOW {
-                            p.offset[a] = target;
-                            p.moves[a] = Motion::Idle;
+                            self.pieces[p].offset[a] = target;
+                            self.set_motion(p, MOVES + a, None);
                         } else {
-                            p.rotation[a] = wrap_angle(target);
-                            p.turns[a] = Motion::Idle;
+                            self.pieces[p].rotation[a] = wrap_angle(target);
+                            self.set_motion(p, TURNS + a, None);
                         }
                     }
                 }
@@ -750,9 +783,10 @@ impl CobInstance {
                     // (A speed of nothing as written: `speed <0>`, pushed just before.)
                     let written_zero = speed == 0 && t.pc >= 2 && code[t.pc - 2] == op::PUSH_CONSTANT && code[t.pc - 1] == 0;
                     t.pc += 3;
-                    if let (Some(p), Ok(a)) = (self.piece_mut(piece), usize::try_from(axis)) && a < 3 {
-                        let cur = match p.turns[a] {
-                            Motion::Spin { speed, .. } | Motion::StopSpin { speed, .. } => speed,
+                    if let (Some(p), Ok(a)) = (self.piece(piece), usize::try_from(axis)) && a < 3 {
+                        let turning = self.motion(p, TURNS + a);
+                        let cur = match turning {
+                            Some(Motion::Spin { speed, .. } | Motion::StopSpin { speed, .. }) => speed,
                             _ => 0,
                         };
                         // `speed <0>` about an axis the piece is not turning about would change
@@ -760,16 +794,16 @@ impl CobInstance {
                         // meant to stop: TA's radar vehicles (the Seer, the Informer) stop their
                         // dish, spinning about y, with `spin dish around z-axis speed <0>` in
                         // `Deactivate` (see FORMATS.md). A speed reckoned to 0 changes nothing.
-                        let spinning = |m: &Motion| matches!(*m, Motion::Spin { speed, target_speed, .. } if speed != 0 || target_speed != 0);
-                        let still = matches!(p.turns[a], Motion::Idle | Motion::Spin { speed: 0, target_speed: 0, .. });
-                        if written_zero && still && p.turns.iter().any(spinning) {
-                            for m in &mut p.turns {
-                                if let Motion::Spin { speed, .. } = *m {
-                                    *m = Motion::Spin { speed, target_speed: 0, accel };
+                        let spinning = |m: &Moving| m.piece as usize == p && matches!(m.motion, Motion::Spin { speed, target_speed, .. } if speed != 0 || target_speed != 0);
+                        let still = matches!(turning, None | Some(Motion::Spin { speed: 0, target_speed: 0, .. }));
+                        if written_zero && still && self.moving.iter().any(spinning) {
+                            for m in self.moving.iter_mut().filter(|m| m.piece as usize == p) {
+                                if let Motion::Spin { speed, .. } = m.motion {
+                                    m.motion = Motion::Spin { speed, target_speed: 0, accel };
                                 }
                             }
                         } else {
-                            p.turns[a] = Motion::Spin { speed: cur, target_speed: speed, accel };
+                            self.set_motion(p, TURNS + a, Some(Motion::Spin { speed: cur, target_speed: speed, accel }));
                         }
                     }
                 }
@@ -777,23 +811,22 @@ impl CobInstance {
                     let (piece, axis) = (arg!(1), arg!(2));
                     let decel = pop!();
                     t.pc += 3;
-                    if let (Some(p), Ok(a)) = (self.piece_mut(piece), usize::try_from(axis)) && a < 3 && let Motion::Spin { speed, .. } = p.turns[a] {
-                        p.turns[a] = if decel == 0 { Motion::Idle } else { Motion::StopSpin { speed, decel } };
+                    if let (Some(p), Ok(a)) = (self.piece(piece), usize::try_from(axis)) && a < 3 && let Some(Motion::Spin { speed, .. }) = self.motion(p, TURNS + a) {
+                        self.set_motion(p, TURNS + a, (decel != 0).then_some(Motion::StopSpin { speed, decel }));
                     }
                 }
                 op::SHOW | op::HIDE => {
                     let piece = arg!(1);
                     t.pc += 2;
-                    if let Some(p) = self.piece_mut(piece) {
-                        p.visible = opcode == op::SHOW;
+                    if let Some(p) = self.piece(piece) {
+                        self.pieces[p].visible = opcode == op::SHOW;
                     }
                 }
                 op::CACHE | op::DONT_CACHE => {
                     let piece = arg!(1);
                     t.pc += 2;
-                    // (Nothing moves: the animation walk is not woken for it.)
-                    if let Some(p) = usize::try_from(piece).ok().and_then(|i| self.pieces.get_mut(i)) {
-                        p.textures_play = opcode == op::DONT_CACHE;
+                    if let Some(p) = self.piece(piece) {
+                        self.pieces[p].textures_play = opcode == op::DONT_CACHE;
                     }
                 }
                 // (TA drew a `dont-shade` piece unlit; Reborn's lights and glows shine by their
@@ -818,10 +851,10 @@ impl CobInstance {
                 op::WAIT_TURN | op::WAIT_MOVE => {
                     let (piece, axis) = (arg!(1), arg!(2));
                     t.pc += 3;
-                    let busy = u32::try_from(piece).ok().filter(|&p| self.pieces.get(p as usize).is_some_and(|p| {
-                        let a = axis.clamp(0, 2) as usize;
-                        if opcode == op::WAIT_TURN { p.is_turning(a) } else { p.is_moving(a) }
-                    }));
+                    let busy = u32::try_from(piece).ok().filter(|&p| {
+                        let (p, a) = (p as usize, axis.clamp(0, 2) as usize);
+                        if opcode == op::WAIT_TURN { self.is_turning(p, a) } else { self.is_moving(p, a) }
+                    });
                     if let Some(piece) = busy {
                         let axis = axis.clamp(0, 2) as u8;
                         t.wait = if opcode == op::WAIT_TURN { Wait::Turn(piece, axis) } else { Wait::Move(piece, axis) };
@@ -1287,6 +1320,54 @@ mod tests {
         assert_eq!(turned(&mut inst, &mut host), [false, true, false], "and spins again");
     }
 
+    /// The motions under way are kept, one for each axis of a piece, and no others: one told again takes
+    /// the place of the old, one done is gone, and a piece let be stays where it is.
+    #[test]
+    fn the_motions_under_way_are_kept_and_no_others() {
+        let told = |what: u32, piece: u32, axis: u32, speed: u32, target: u32| vec![op::PUSH_CONSTANT, speed, op::PUSH_CONSTANT, target, what, piece, axis];
+        let end = vec![op::PUSH_CONSTANT, 0, op::RETURN];
+        let p = program(&[
+            // The turret lifted in three ticks and turned in four, its base spinning; then a flag set.
+            ("Go", [told(op::MOVE, 1, 1, 30_000, 3000), told(op::TURN, 1, 1, 60_000, 8000), told(op::SPIN, 0, 2, 0, 3000), vec![op::WAIT_TURN, 1, 1, op::PUSH_CONSTANT, 1, op::POP_STATIC, 0], end.clone()].concat()),
+            ("Back", [told(op::TURN, 1, 1, 30_000, 0), end.clone()].concat()),
+            ("Now", [vec![op::PUSH_CONSTANT, 500, op::MOVE_NOW, 1, 1], end].concat()),
+        ]);
+        let mut inst = CobInstance::new(p);
+        let mut host = TestHost { now: 0, values: vec![] };
+        assert!(inst.start("Go", &[], ThreadTag::Aim(0)));
+        inst.run(&mut host);
+        assert_eq!(inst.moving.len(), 3);
+        assert!(inst.is_moving(1, 1) && inst.is_turning(1, 1) && inst.is_turning(0, 2));
+        assert!(!inst.is_moving(0, 2) && !inst.is_turning(1, 2) && !inst.is_moving(1, 0), "each axis its own");
+        assert_eq!((inst.turn_speed(1, 1), inst.turn_speed(0, 2)), (Some(60_000), None), "a spin goes nowhere");
+        for tick in 1..=4 {
+            assert_eq!(inst.turn_wait_ends(ThreadTag::Aim(0)), tick == 4, "tick {tick}");
+            inst.animate();
+            assert_eq!((inst.pieces[1].offset[1], inst.pieces[1].rotation[1]), (1000 * tick.min(3), 2000 * tick));
+            assert_eq!((inst.is_moving(1, 1), inst.is_turning(1, 1)), (tick < 3, tick < 4), "tick {tick}");
+        }
+        assert_eq!((inst.moving.len(), inst.is_animating(1), inst.is_animating(0)), (1, false, true), "the spin alone goes on");
+        inst.run(&mut host);
+        assert_eq!(inst.statics[0], 1, "the turn waited for is done");
+
+        // Turned back, and sent on again half way there: the new turn in place of the old.
+        inst.start("Back", &[], ThreadTag::None);
+        inst.run(&mut host);
+        inst.animate();
+        assert_eq!(inst.pieces[1].rotation[1], 7000);
+        inst.start("Go", &[], ThreadTag::None);
+        inst.run(&mut host);
+        assert_eq!((inst.moving.len(), inst.turn_speed(1, 1)), (3, Some(60_000)));
+        // A piece put somewhere at once leaves what it was on its way to; one let be, everything.
+        inst.start("Now", &[], ThreadTag::None);
+        inst.run(&mut host);
+        assert!(!inst.is_moving(1, 1) && inst.is_turning(1, 1));
+        assert_eq!(inst.pieces[1].offset[1], 500);
+        inst.hold_piece(1);
+        inst.animate();
+        assert_eq!((inst.moving.len(), inst.pieces[1].rotation[1], inst.pieces[1].offset[1]), (1, 7000, 500));
+    }
+
     #[test]
     fn dont_cache_plays_a_pieces_textures_and_cache_holds_them() {
         // A metal maker's way: `Go` lets the glow play, `Stop` holds it; neither moves a piece.
@@ -1301,7 +1382,7 @@ mod tests {
         inst.start("Go", &[], ThreadTag::None);
         inst.run(&mut host);
         assert!(inst.pieces[1].textures_play && !inst.pieces[0].textures_play);
-        assert!(inst.pieces.iter().all(|p| !p.is_animating()), "nothing moves for it");
+        assert!((0..inst.pieces.len()).all(|p| !inst.is_animating(p)), "nothing moves for it");
         inst.start("Stop", &[], ThreadTag::None);
         inst.run(&mut host);
         assert!(!inst.pieces[1].textures_play);

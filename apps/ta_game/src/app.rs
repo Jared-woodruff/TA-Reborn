@@ -725,18 +725,18 @@ struct FrameTimes {
 
 impl FrameTimes {
     /// A frame written down where `TA_FRAME_LOG` says, a line each: its milliseconds (the
-    /// frame, the game's update, the preparation, the drawing) and the ticks it ran with theirs,
-    /// to judge a change by its worst frames as well as by its average.
-    fn log(&mut self, frame: f32, update: f32, prepare: f32, render: f32, ticks: u32, tick_ms: f32) {
+    /// frame, the game's update, the preparation, the drawing) and the ticks it ran with theirs, and
+    /// what of the update they were, to judge a change by its worst frames as well as by its average.
+    fn log(&mut self, frame: f32, update: f32, prepare: f32, render: f32, ticks: u32, tick_ms: f32, held_ms: f32) {
         use std::io::Write;
         let log = self.log.get_or_insert_with(|| {
             let path = std::env::var_os("TA_FRAME_LOG")?;
             let mut file = std::fs::File::create(&path).map(std::io::BufWriter::new).map_err(|e| log::warn!("TA_FRAME_LOG: {e}")).ok()?;
-            writeln!(file, "frame_ms,update_ms,prepare_ms,render_ms,ticks,tick_ms").ok()?;
+            writeln!(file, "frame_ms,update_ms,prepare_ms,render_ms,ticks,tick_ms,held_ms").ok()?;
             Some(file)
         });
         if let Some(file) = log {
-            let _ = writeln!(file, "{frame:.3},{update:.3},{prepare:.3},{render:.3},{ticks},{tick_ms:.3}");
+            let _ = writeln!(file, "{frame:.3},{update:.3},{prepare:.3},{render:.3},{ticks},{tick_ms:.3},{held_ms:.3}");
             if self.frame.len().is_multiple_of(60) {
                 let _ = file.flush();
             }
@@ -5051,7 +5051,7 @@ impl State {
         // (Each pass's time with the frame's, when the graphics card's timing is new.)
         let passes = gpu_ms.is_some().then(|| self.renderer.gpu_timings());
         let seconds = self.stage.as_ref().filter(|_| self.screen == Screen::Playing).map(|r| r.seconds(&self.game));
-        let frame = ta_config::benchmark::Frame { t: 0.0, ms: self.frame_ms, cpu_ms, gpu_ms, ticks: self.game.frame_ticks, tick_ms: self.game.frame_tick_ms, units: self.game.sim.unit_count() as u32 };
+        let frame = ta_config::benchmark::Frame { t: 0.0, ms: self.frame_ms, cpu_ms, gpu_ms, ticks: self.game.frame_ticks, tick_ms: self.game.frame_tick_ms, held_ms: self.game.frame_held_ms, units: self.game.sim.unit_count() as u32 };
         let next = bench.frame(frame, passes, seconds);
         match next {
             Next::On => {}
@@ -6471,7 +6471,13 @@ impl State {
         self.log_held_up(now);
         self.last_frame = now;
         let frame_start = now;
-        self.game.paced = self.film.is_none() && self.capture_dt().is_none() && self.benchmark.is_none();
+        self.game.pace = if self.film.is_some() || self.capture_dt().is_some() {
+            crate::game::Pace::Filmed
+        } else if self.benchmark.is_some() {
+            crate::game::Pace::Measured
+        } else {
+            crate::game::Pace::Played
+        };
         self.dev.fps = self.dev.fps * 0.95 + (1.0 / dt.max(1e-4)) * 0.05;
         // A benchmark: Escape or the quit key stops it (with no report: the launcher says so);
         // nothing else reaches the battle, which plays the same on every computer.
@@ -8315,7 +8321,7 @@ impl State {
         self.frame_work_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         self.dev.times.push(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0);
         if self.screen == Screen::Playing || self.credits_show.is_some() {
-            self.dev.times.log(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0, self.game.frame_ticks, self.game.frame_tick_ms);
+            self.dev.times.log(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0, self.game.frame_ticks, self.game.frame_tick_ms, self.game.frame_held_ms);
         }
         self.dev.times.push_companion(companion_ms);
         if self.dev.gpu_timing_on {

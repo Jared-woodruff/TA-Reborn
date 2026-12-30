@@ -615,7 +615,7 @@ mod tests {
             // (Uneven, with a stutter now and then.)
             let own = ms * (1.0 + 0.16 * (k as f32 * 0.37).sin() + 0.1 * (k as f32 * 1.7).sin()) + if k % 311 == 200 { 24.0 } else { 0.0 };
             at += own / 1000.0;
-            b.recent.push_back((at, Frame { t: at, ms: own, cpu_ms: own * 0.62, gpu_ms: Some(own * 0.83), ticks: 1, tick_ms: 0.6, units }));
+            b.recent.push_back((at, Frame { t: at, ms: own, cpu_ms: own * 0.62, gpu_ms: Some(own * 0.83), ticks: 1, tick_ms: 0.6, held_ms: 0.1, units }));
         }
         b.reading.keep(&b.recent, at);
         let stats = |fps: f32, gpu_ms: f32| Stats { fps, low1: fps * 0.6, gpu_ms, frames: 100, ..Default::default() };

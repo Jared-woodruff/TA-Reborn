@@ -261,7 +261,7 @@ mod tests {
         for dz in 0..2 {
             for dx in 0..2 {
                 let i = ((origin.1 + dz) as usize) * sim.world.width as usize + (origin.0 + dx) as usize;
-                sim.world.metal[i] = 255;
+                std::sync::Arc::make_mut(&mut sim.world.metal)[i] = 255;
             }
         }
         let mut ids = Vec::new();

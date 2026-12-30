@@ -71,7 +71,7 @@ pub fn metal(sim: &Sim) -> Vec<u8> {
         return w.metal.iter().flat_map(|&m| metal_world_cell(m, plain, max)).collect();
     }
     // Many maps put a little metal under every cell; the deposits are what stands out.
-    let mut sorted: Vec<u32> = w.metal.clone();
+    let mut sorted: Vec<u32> = w.metal.to_vec();
     sorted.sort_unstable();
     let base = sorted.get(sorted.len() * 7 / 10).copied().unwrap_or(0).min(max.saturating_sub(1));
     w.metal

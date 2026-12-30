@@ -6,6 +6,8 @@
 //! Everything is integer maths, so targeting and the AI may depend on it without breaking
 //! lockstep determinism.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use crate::fixed::FxVec3;
@@ -45,7 +47,7 @@ struct RingCell {
     dist: i64,
 }
 
-#[derive(Clone)]
+copied_in_place! {
 pub struct Vision {
     pub width: usize,
     pub height: usize,
@@ -54,14 +56,15 @@ pub struct Vision {
     /// Bumped on every rebuild (clients re-upload fog textures when it changes).
     pub version: u64,
     /// Radius in cells → half-width of the disc for each row offset 0..=r.
-    spans: FxHashMap<i64, Vec<i64>>,
+    spans: FxHashMap<i64, Arc<Vec<i64>>>,
     /// The ground's height at each cell's centre (the water's surface over the sea) when
     /// hills hide what is behind them; None: line of sight is a plain disc.
-    terrain: Option<Vec<i32>>,
+    terrain: Option<Arc<Vec<i32>>>,
     /// Radius in cells → the disc's cells, nearest first, for tracing over hills.
-    rings: FxHashMap<i64, Vec<RingCell>>,
+    rings: FxHashMap<i64, Arc<Vec<RingCell>>>,
     /// The steepest rise met on the way out to each cell of the disc being traced.
     horizon: Vec<(i64, i64)>,
+}
 }
 
 impl Vision {
@@ -74,7 +77,7 @@ impl Vision {
     /// Hills hide what is behind them from now on (TA's "true" line of sight): `heights`
     /// is the ground at each cell's centre, row-major. None: line of sight is a disc again.
     pub fn set_terrain(&mut self, heights: Option<Vec<i32>>) {
-        self.terrain = heights.filter(|h| h.len() == self.width * self.height);
+        self.terrain = heights.filter(|h| h.len() == self.width * self.height).map(Arc::new);
     }
 
     /// Cell containing a world position (clamped to the grid).
@@ -120,7 +123,7 @@ impl Vision {
             if r <= 0 {
                 continue;
             }
-            let spans = self.spans.entry(r).or_insert_with(|| disc_spans(r));
+            let spans = self.spans.entry(r).or_insert_with(|| Arc::new(disc_spans(r)));
             let cx = s.pos.x.to_int().div_euclid(VISION_CELL);
             let cz = s.pos.z.to_int().div_euclid(VISION_CELL);
             let bits = if s.flag == LOS { LOS | EXPLORED } else { s.flag };
@@ -129,7 +132,7 @@ impl Vision {
                 && (0..w).contains(&cx)
                 && (0..h).contains(&cz)
             {
-                let rings = self.rings.entry(r).or_insert_with(|| disc_rings(r));
+                let rings = self.rings.entry(r).or_insert_with(|| Arc::new(disc_rings(r)));
                 stamp_over_hills(grid, terrain, rings, &mut self.horizon, (w, h), (cx, cz), s.eye, bits);
                 continue;
             }

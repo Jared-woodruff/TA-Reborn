@@ -483,7 +483,7 @@ fn a_land_extractor_upgrade_leaves_the_extractors_under_water_alone() {
     let setup: Vec<_> = (0..2).map(|color| PlayerSetup { side: "ARM".into(), color, start: FxVec3::ZERO, metal: fx(1000), energy: fx(1000), ai: false }).collect();
     let mut sim = Sim::new(base.types.clone(), base.data.clone(), &map, &MapInfo::default(), 0, &setup, 7);
     // (Metal everywhere: deposits all over, on land and under the sea.)
-    sim.world.metal.fill(200);
+    std::sync::Arc::make_mut(&mut sim.world.metal).fill(200);
     let builder = put(&mut sim, "BUILDER", 0, 560, 300);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     let nearest = |ai: &SkirmishAi, x: i64, z: i64| (0..ai.deposits.len()).min_by_key(|&k| dist(ai.deposits[k].pos, FxVec3::from_ints(x, 0, z))).unwrap();
@@ -517,7 +517,7 @@ fn a_land_extractor_upgrade_leaves_the_extractors_under_water_alone() {
 #[test]
 fn what_is_remembered_of_a_defeated_enemy_is_forgotten() {
     let mut sim = fixture_players(3, |_| {});
-    sim.world.metal.fill(200);
+    std::sync::Arc::make_mut(&mut sim.world.metal).fill(200);
     put(&mut sim, "BUILDER", 0, 150, 150);
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let mined = ai.deposits.iter().min_by_key(|d| dist(d.pos, FxVec3::from_ints(800, 0, 300))).unwrap().pos;
