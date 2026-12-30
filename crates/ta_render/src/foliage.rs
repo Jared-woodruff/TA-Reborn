@@ -21,10 +21,11 @@ use std::ops::Range;
 
 use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec3, Vec4Swizzles};
+use glam::Vec3;
 
 use crate::compiling::Pipelines as _;
 use crate::glb::Glb;
+use crate::kept::{IN_SHADOW, IN_VIEW, IN_WATER, KeptFeatures, Seen};
 use crate::occlusion::Footprint;
 use crate::terrain::byte_mips;
 
@@ -132,15 +133,41 @@ pub struct FoliageInstance {
 
 pub type FoliageModelId = u16;
 
-/// GPU copies of one feature share its coverage between adjacent levels of detail. Keeping
-/// the copies here leaves contact occlusion and other feature bookkeeping counted just once.
+/// A [`FoliageInstance`] as the graphics card has it (`Planted` in foliage.wgsl), but for how much
+/// of it is drawn: that alone changes from frame to frame, and is told with each of its meshes
+/// ([`Entry`]).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
+pub(crate) struct Planted {
+    pos: [f32; 3],
+    yaw: f32,
+    scale: [f32; 3],
+    snow: f32,
+    leaf: [f32; 4],
+    bark: [f32; 4],
+    extra: [f32; 4],
+    light: [f32; 4],
+}
+
+impl From<&FoliageInstance> for Planted {
+    fn from(i: &FoliageInstance) -> Planted {
+        Planted { pos: i.pos, yaw: i.yaw, scale: i.scale, snow: i.snow, leaf: i.leaf, bark: i.bark, extra: i.extra, light: i.light }
+    }
+}
+
+/// One mesh of a tree or rock in one pass.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
-struct DrawInstance {
-    feature: FoliageInstance,
-    /// Interval within the feature's sample coverage, complementary to the other level's.
+struct Entry {
+    /// Its place among the kept ones, or ([`LOOSE`]) among the frame's own.
+    slot: u32,
+    fade: f32,
+    /// Interval within its sample coverage, complementary to the other level's.
     lod_range: [f32; 2],
 }
+
+/// Marks a place among the frame's own (`LOOSE` in foliage.wgsl).
+const LOOSE: u32 = 1 << 31;
 
 fn detail_levels(detail: f32) -> [(u8, [f32; 2]); 2] {
     let level = detail.clamp(0.0, (LODS - 1) as f32);
@@ -166,7 +193,54 @@ impl DetailPass {
     }
 }
 
+/// Models of one mesh in a pass: the model, its level, the first entry and how many.
 type Batch = (FoliageModelId, u8, u32, u32);
+
+/// Adds to `entries` the meshes that a pass draws of those `seen` its `way`, mesh by mesh (of
+/// `models` models), and to `batches` where each mesh's lie.
+fn sort_by_mesh(seen: &[Seen], way: u8, pass: DetailPass, models: usize, entries: &mut Vec<Entry>, batches: &mut Vec<Batch>) {
+    // Model and detail IDs form a small, dense key space. Count into those buckets
+    // instead of sorting the entire forest again for each pass.
+    let mut ends = vec![0u32; models * LODS];
+    let mut order: Vec<(u32, Entry)> = Vec::with_capacity(seen.len());
+    for s in seen.iter().filter(|s| s.ways & way != 0) {
+        let (detail, fade) = pass.detail(s.detail, s.fade);
+        if fade <= 0.0 {
+            continue;
+        }
+        for (lod, lod_range) in detail_levels(detail) {
+            if lod_range[1] > lod_range[0] {
+                let mesh = s.model as usize * LODS + lod as usize;
+                ends[mesh] += 1;
+                order.push((mesh as u32, Entry { slot: s.slot, fade, lod_range }));
+            }
+        }
+    }
+    let mut end = entries.len() as u32;
+    for (mesh, count) in ends.iter_mut().enumerate() {
+        if *count > 0 {
+            batches.push(((mesh / LODS) as FoliageModelId, (mesh % LODS) as u8, end, *count));
+        }
+        // (Each mesh's place for its next one, from its first on.)
+        end += std::mem::replace(count, end);
+    }
+    entries.resize(end as usize, Entry::zeroed());
+    for (mesh, entry) in order {
+        let next = &mut ends[mesh as usize];
+        entries[*next as usize] = entry;
+        *next += 1;
+    }
+}
+
+/// How a binding of [`Planted`]s is laid out.
+const fn planted_layout(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+        count: None,
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 struct Lod {
@@ -517,9 +591,16 @@ pub struct FoliageRenderer {
     /// Mirrored in the water (reflection.rs): one sample a pixel, triangles turned over.
     opaque_reflection: wgpu::RenderPipeline,
     cutout_reflection: wgpu::RenderPipeline,
-    instances: Vec<FoliageInstance>,
-    draw_instances: Vec<DrawInstance>,
+    /// This frame's meshes, pass by pass (see `prepare`).
+    entries: Vec<Entry>,
     instance_buffer: wgpu::Buffer,
+    /// The trees and rocks they are of: those kept from frame to frame (by whose serial,
+    /// `KeptFeatures::serial`; 0 and one that is never drawn while there are none), and the
+    /// frame's own.
+    kept: (u64, wgpu::Buffer),
+    loose: wgpu::Buffer,
+    /// The painted ground's colours, as bound.
+    ground: wgpu::TextureView,
     /// (model, level, first instance, count), this frame.
     batches: Vec<Batch>,
     reflection_batches: Vec<Batch>,
@@ -616,6 +697,9 @@ impl FoliageRenderer {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                // The trees and rocks: those kept on the card, and the frame's own.
+                planted_layout(5),
+                planted_layout(6),
             ],
         });
         let sight = device.create_buffer(&wgpu::BufferDescriptor { label: Some("foliage sight"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -624,7 +708,8 @@ impl FoliageRenderer {
         // (Before a map: sandy ground, as the particles' stand-in.)
         let stand_in = crate::util::Target::new(device, "foliage ground stand-in", 1, 1, wgpu::TextureFormat::Rgba8UnormSrgb, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         crate::util::write_texture_level(queue, &stand_in.texture, 0, 1, 1, &[196, 178, 146, 255], 4);
-        let bind_group = Self::group(device, &layout, [&view, &stand_in.view], &sampler, [&means, &sight]);
+        let (none, loose) = (Self::make_planted(device, 1), Self::make_planted(device, 256));
+        let bind_group = Self::group(device, &layout, [&view, &stand_in.view], &sampler, [&means, &sight, &none, &loose]);
         let shader = crate::util::shader(device, "foliage", crate::wgsl!("foliage.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("foliage"), bind_group_layouts: &[Some(frame_layout), Some(&layout)], immediate_size: 0 });
         let buffers = [
@@ -634,10 +719,9 @@ impl FoliageRenderer {
                 attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint32],
             }),
             Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<DrawInstance>() as u64,
+                array_stride: std::mem::size_of::<Entry>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                // (In the order they lie: the snow after the light, then the level's range.)
-                attributes: &wgpu::vertex_attr_array![5 => Float32x3, 6 => Float32, 7 => Float32x3, 8 => Float32, 9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4, 14 => Float32, 13 => Float32x2],
+                attributes: &wgpu::vertex_attr_array![5 => Uint32, 6 => Float32, 7 => Float32x2],
             }),
         ];
         // Both scene pipelines turn alpha into coverage (multisampled): the leaves' edges; the
@@ -716,9 +800,11 @@ impl FoliageRenderer {
             shadow_cutout,
             opaque_reflection,
             cutout_reflection,
-            instances: Vec::new(),
-            draw_instances: Vec::new(),
+            entries: Vec::new(),
             instance_buffer,
+            kept: (0, none),
+            loose,
+            ground: stand_in.view,
             batches: Vec::new(),
             reflection_batches: Vec::new(),
             shadow_batches: Vec::new(),
@@ -727,8 +813,8 @@ impl FoliageRenderer {
     }
 
     /// Its bind group: the texture `layers` and the ground's colours, the layers' sampler, their
-    /// mean colours and where the leaves give way.
-    fn group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, [layers, ground]: [&wgpu::TextureView; 2], sampler: &wgpu::Sampler, [means, sight]: [&wgpu::Buffer; 2]) -> wgpu::BindGroup {
+    /// mean colours, where the leaves give way, and the trees and rocks, kept ones and loose.
+    fn group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, [layers, ground]: [&wgpu::TextureView; 2], sampler: &wgpu::Sampler, [means, sight, kept, loose]: [&wgpu::Buffer; 4]) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("foliage"),
             layout,
@@ -738,93 +824,110 @@ impl FoliageRenderer {
                 wgpu::BindGroupEntry { binding: 2, resource: means.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: sight.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(ground) },
+                wgpu::BindGroupEntry { binding: 5, resource: kept.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: loose.as_entire_binding() },
             ],
         })
+    }
+
+    /// Its bind group anew, one of what it holds having been made anew.
+    fn rebind(&mut self, device: &wgpu::Device) {
+        self.bind_group = Self::group(device, &self.layout, [&self.layers, &self.ground], &self.sampler, [&self.means, &self.sight, &self.kept.1, &self.loose]);
     }
 
     /// A new map's painted ground: its tiles' colours (see `TerrainGpu::tile_colors`), which its
     /// rocks take a little of.
     pub(crate) fn set_ground(&mut self, device: &wgpu::Device, colors: &wgpu::TextureView) {
-        self.bind_group = Self::group(device, &self.layout, [&self.layers, colors], &self.sampler, [&self.means, &self.sight]);
+        self.ground = colors.clone();
+        self.rebind(device);
+    }
+
+    /// The features kept on the card are none any more: nothing of theirs is drawn or held on to.
+    pub(crate) fn forget_kept(&mut self, device: &wgpu::Device) {
+        self.show_none();
+        if self.kept.0 != 0 {
+            self.kept = (0, Self::make_planted(device, 1));
+            self.rebind(device);
+        }
+    }
+
+    /// None of them is drawn until they are prepared again.
+    pub(crate) fn show_none(&mut self) {
+        for batches in [&mut self.batches, &mut self.reflection_batches, &mut self.shadow_batches] {
+            batches.clear();
+        }
+    }
+
+    /// Room for `count` trees and rocks (never drawn before they are written).
+    fn make_planted(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("foliage"),
+            size: (count * std::mem::size_of::<Planted>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
     }
 
     fn make_instances(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("foliage instances"),
-            size: (count * std::mem::size_of::<DrawInstance>()) as u64,
+            size: (count * std::mem::size_of::<Entry>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
     }
 
-    /// This frame's instances: each with its model and continuous level of detail; and the
-    /// point they give way to (see `Renderer::prepare_foliage`). `far_shadows` includes distant
-    /// trees in the shadow pass (soft shadows, High and Ultra).
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, list: &[(FoliageModelId, f32, FoliageInstance)], sight: Option<(Vec3, f32)>, far_shadows: bool) {
+    /// This frame's trees and rocks: its own, each with its model and continuous level of detail
+    /// (`list`), and of those kept on the card (`kept`) the ones seen; and the point they give way
+    /// to (see `Renderer::prepare_features`). `far_shadows` includes distant trees in the shadow
+    /// pass (soft shadows, High and Ultra).
+    pub(crate) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        list: &[(FoliageModelId, f32, FoliageInstance)],
+        kept: Option<(&KeptFeatures, Vec<Seen>)>,
+        sight: Option<(Vec3, f32)>,
+        far_shadows: bool,
+    ) {
         let s = sight.map_or([0.0; 4], |(p, r)| [p.x, p.y, p.z, r]);
         queue.write_buffer(&self.sight, 0, bytemuck::cast_slice(&s));
-        self.instances.clear();
-        self.draw_instances.clear();
+        self.show_none();
+        self.entries.clear();
+        let mut rebind = false;
+        let mut seen = Vec::new();
+        if let Some((kept, of_kept)) = kept {
+            seen = of_kept;
+            if self.kept.0 != kept.serial {
+                self.kept = (kept.serial, kept.models.clone());
+                rebind = true;
+            }
+        }
+        if !list.is_empty() {
+            if self.loose.size() < std::mem::size_of_val(list) as u64 {
+                self.loose = Self::make_planted(device, list.len().next_power_of_two());
+                rebind = true;
+            }
+            let planted: Vec<Planted> = list.iter().map(|(_, _, instance)| Planted::from(instance)).collect();
+            queue.write_buffer(&self.loose, 0, bytemuck::cast_slice(&planted));
+            seen.extend(list.iter().enumerate().map(|(i, (model, detail, instance))| Seen { slot: LOOSE | i as u32, model: *model, ways: IN_VIEW | IN_WATER | IN_SHADOW, detail: *detail, fade: instance.fade }));
+        }
+        if rebind {
+            self.rebind(device);
+        }
         let models = self.library.models.len();
-        let valid: Vec<_> = (0..list.len()).filter(|&i| {
-            let (model, detail, feature) = list[i];
-            (model as usize) < models && detail.is_finite() && feature.fade > 0.0
-        }).collect();
-        self.instances.extend(valid.iter().map(|&i| list[i].2));
-        let mut order = Vec::with_capacity(valid.len());
-        // Model and detail IDs form a small, dense key space. Count into those buckets
-        // instead of sorting the entire forest again for each pass.
-        let mut counts = vec![0usize; models * LODS];
-        let mut offsets = vec![0usize; models * LODS];
-        let mut prepare = |batches: &mut Vec<Batch>, pass: DetailPass| {
-            order.clear();
-            counts.fill(0);
-            batches.clear();
-            for &i in &valid {
-                let (model, detail, feature) = list[i];
-                let (detail, fade) = pass.detail(detail, feature.fade);
-                if fade <= 0.0 { continue; }
-                for (lod, lod_range) in detail_levels(detail) {
-                    if lod_range[1] > lod_range[0] {
-                        counts[model as usize * LODS + lod as usize] += 1;
-                        order.push((i, lod, lod_range, fade));
-                    }
-                }
-            }
-            let mut end = self.draw_instances.len();
-            for (key, &count) in counts.iter().enumerate() {
-                offsets[key] = end;
-                if count > 0 {
-                    batches.push(((key / LODS) as FoliageModelId, (key % LODS) as u8, end as u32, count as u32));
-                    end += count;
-                }
-            }
-            debug_assert_eq!(end, self.draw_instances.len() + order.len());
-            self.draw_instances.resize(end, DrawInstance::zeroed());
-            for &(i, lod, lod_range, fade) in &order {
-                let (model, _, mut feature) = list[i];
-                feature.fade = fade;
-                let next = &mut offsets[model as usize * LODS + lod as usize];
-                self.draw_instances[*next] = DrawInstance { feature, lod_range };
-                *next += 1;
-            }
-        };
-        prepare(&mut self.batches, DetailPass::Scene);
-        prepare(&mut self.reflection_batches, DetailPass::Reflection);
-        prepare(&mut self.shadow_batches, if far_shadows { DetailPass::Shadow } else { DetailPass::NearShadow });
-        if self.instances.is_empty() {
+        seen.retain(|s| (s.model as usize) < models && s.detail.is_finite() && s.fade > 0.0);
+        let shadows = if far_shadows { DetailPass::Shadow } else { DetailPass::NearShadow };
+        for (way, pass, batches) in [(IN_VIEW, DetailPass::Scene, &mut self.batches), (IN_WATER, DetailPass::Reflection, &mut self.reflection_batches), (IN_SHADOW, shadows, &mut self.shadow_batches)] {
+            sort_by_mesh(&seen, way, pass, models, &mut self.entries, batches);
+        }
+        if self.entries.is_empty() {
             return;
         }
-        let need = self.draw_instances.len() * std::mem::size_of::<DrawInstance>();
-        if (self.instance_buffer.size() as usize) < need {
-            self.instance_buffer = Self::make_instances(device, self.draw_instances.len().next_power_of_two());
+        if self.instance_buffer.size() < std::mem::size_of_val(self.entries.as_slice()) as u64 {
+            self.instance_buffer = Self::make_instances(device, self.entries.len().next_power_of_two());
         }
-        queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&self.draw_instances));
-    }
-
-    /// This frame's instances (as prepared).
-    pub fn instances(&self) -> &[FoliageInstance] {
-        &self.instances
+        queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&self.entries));
     }
 
     /// Draws a pass's batches, already merged where adjacent levels use the same mesh.
@@ -860,24 +963,12 @@ impl FoliageRenderer {
         self.draw_with(pass, &self.opaque_reflection, &self.cutout_reflection, &self.reflection_batches);
     }
 
-    /// Draws their shadows into the shadow map: those near enough for their finer levels of
-    /// detail (far off a tree's shadow is a few pixels, and there are many trees), each cast by
-    /// its coarsest level (seen from the sun nothing hides the leaves, so every card of every
-    /// tree is drawn: its few big cards cast much the same shadow).
-    /// Draws their prepared shadows, once each with the coarsest shape. Soft shadows include
-    /// distant trees too: their paintings' shadows are gone once they have taken over.
+    /// Draws their prepared shadows into the shadow map, each cast by its coarsest level (seen
+    /// from the sun nothing hides the leaves, so every card of every tree is drawn: its few big
+    /// cards cast much the same shadow). Soft shadows include distant trees too: their paintings'
+    /// shadows are gone once they have taken over.
     pub fn draw_shadow<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         self.draw_with(pass, &self.shadow_opaque, &self.shadow_cutout, &self.shadow_batches);
-    }
-
-    /// Where a model's crown is for an instance (world): its centre and radius.
-    pub fn crown(&self, model: FoliageModelId, inst: &FoliageInstance) -> (Vec3, f32) {
-        let m = self.library.get(model);
-        let c = glam::Vec4::from_array(m.crown);
-        let (s, cos) = inst.yaw.sin_cos();
-        let local = c.xyz() * Vec3::from_array(inst.scale);
-        let turned = Vec3::new(local.x * cos + local.z * s, local.y, -local.x * s + local.z * cos);
-        (Vec3::from_array(inst.pos) + turned, c.w * inst.scale[0])
     }
 }
 

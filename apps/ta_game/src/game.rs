@@ -1618,6 +1618,10 @@ impl Game {
     /// True when one was shown.
     fn settle(&mut self) -> bool {
         let Some(real) = self.held.take() else { return false };
+        // (What happened to a tree in that copy has not happened.)
+        if real.feature_changes().count() != self.sim.feature_changes().count() {
+            self.features.forget();
+        }
         self.sim = real;
         self.shown_version += 1;
         true
@@ -2060,6 +2064,7 @@ impl Game {
         // (The ground levelled under buildings put down since is not.)
         self.scene.forget_pads_after(&self.sim);
         renderer.forget_ground_pads_after(self.sim.tick);
+        self.features.forget();
         self.selection.clear();
         self.alerts.clear();
         self.alert_press = None;

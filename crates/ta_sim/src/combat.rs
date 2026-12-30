@@ -2812,6 +2812,7 @@ impl Sim {
         let f = &mut self.features[i];
         f.alive = false;
         f.burn_until = 0;
+        self.feature_changes.note(i);
         let (origin, fdef, fpos, heading) = (f.origin, f.def, f.pos, f.heading);
         let def = &self.data.features[fdef];
         self.world.release(Occupant::Feature(i as u32), origin, (def.footprint_x, def.footprint_z));
@@ -2839,6 +2840,7 @@ impl Sim {
         for i in std::mem::take(&mut self.fires) {
             if let Some(f) = self.features.get_mut(i) {
                 f.burn_until = 0;
+                self.feature_changes.note(i);
             }
         }
     }
@@ -2854,6 +2856,7 @@ impl Sim {
         f.burn_until = tick + secs * TICKS_PER_SECOND as u64;
         f.next_spark = tick + spark;
         let pos = f.pos;
+        self.feature_changes.note(i);
         self.fires.push(i);
         self.events.push(SimEvent::FeatureIgnited { index: i, pos });
     }

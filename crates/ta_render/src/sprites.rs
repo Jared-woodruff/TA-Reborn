@@ -1,15 +1,22 @@
 //! GAF sprite atlas and instanced sprite drawing (feature billboards, decals, effects).
 
 use bytemuck::{Pod, Zeroable};
+use rayon::prelude::*;
 use ta_formats::gaf::{GafFrame, ReducedFrame};
 use ta_formats::image::Palette;
 
 use crate::compiling::Pipelines as _;
+use crate::kept::{Draws, FoliageView, HandOver, KeptFeatures};
 use crate::util::{DEPTH_FORMAT, depth_state};
 
 /// The most cells of the ground that pictures are laid on in a frame (four megabytes of them): a
 /// battle's four hundred scorch marks come to some twenty thousand.
 const MOST_LAID: usize = 1 << 19;
+
+/// From so many on the flat pictures (scorch marks by the thousand) are laid on every core, so many at a
+/// time; and from so many translucent ones on a frame's order and the reflection's are found side by side.
+const LAID_AT_A_TIME: usize = 512;
+const MANY_TRANSLUCENT: usize = 4096;
 
 /// Side the atlas starts at; it grows as big mods fill it (see [`SpriteAtlas::grow`]).
 const ATLAS_START: u32 = 4096;
@@ -95,7 +102,7 @@ impl SpriteInstance {
         self
     }
 
-    fn is_rock(&self) -> bool {
+    pub(crate) fn is_rock(&self) -> bool {
         self.tint[3] >= 2.0
     }
 }
@@ -105,15 +112,15 @@ impl SpriteInstance {
 /// bits each.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq, Eq)]
-struct LaidCell {
-    sprite: u32,
-    cell: u32,
+pub(crate) struct LaidCell {
+    pub sprite: u32,
+    pub cell: u32,
 }
 
 /// Calls `each` with every cell (16 units a side, of a map of `cells`) that the picture `s` of the
 /// frame `f` lies on, laid flat round its anchor and turned as `vs_laid` in sprite.wgsl turns it,
 /// but for those out of the view (`min` to `max`, on the ground).
-fn cells_under(s: &SpriteInstance, f: &FrameInfo, cells: [u32; 2], (min, max): (glam::Vec2, glam::Vec2), mut each: impl FnMut(u32, u32)) {
+pub(crate) fn cells_under(s: &SpriteInstance, f: &FrameInfo, cells: [u32; 2], (min, max): (glam::Vec2, glam::Vec2), mut each: impl FnMut(u32, u32)) {
     let [w, h, origin_x, origin_y] = f.geom;
     let scale = s.params[1];
     let (sin, cos) = s.params[3].sin_cos();
@@ -135,6 +142,38 @@ fn cells_under(s: &SpriteInstance, f: &FrameInfo, cells: [u32; 2], (min, max): (
             }
         }
     }
+}
+
+/// Adds to `cells` the ground's (`ground` cells, those in the `view`) under each of the flat pictures `of` the
+/// frame's `sprites`, picture after picture: many on every core, put back together in their order. [`MOST_LAID`]
+/// in all.
+fn lay_on_ground(sprites: &[SpriteInstance], of: std::ops::Range<u32>, frames: &[FrameInfo], ground: [u32; 2], view: (glam::Vec2, glam::Vec2), cells: &mut Vec<LaidCell>) {
+    let lay = |of: std::ops::Range<u32>, cells: &mut Vec<LaidCell>| {
+        for sprite in of {
+            let s = &sprites[sprite as usize];
+            let Some(frame) = frames.get(s.frame as usize) else { continue };
+            cells_under(s, frame, ground, view, |x, z| {
+                if cells.len() < MOST_LAID {
+                    cells.push(LaidCell { sprite, cell: x | z << 16 });
+                }
+            });
+        }
+    };
+    if of.len() <= LAID_AT_A_TIME {
+        return lay(of, cells);
+    }
+    let end = of.end;
+    let parts: Vec<Vec<LaidCell>> = of
+        .into_par_iter()
+        .step_by(LAID_AT_A_TIME)
+        .map(|from| {
+            let mut cells = Vec::new();
+            lay(from..(from + LAID_AT_A_TIME as u32).min(end), &mut cells);
+            cells
+        })
+        .collect();
+    parts.iter().for_each(|part| cells.extend_from_slice(part));
+    cells.truncate(MOST_LAID);
 }
 
 /// The sprites' shader: how the ground's mesh is made comes before it (`vs_laid` lies on it).
@@ -486,6 +525,11 @@ impl SpriteAtlas {
         &self.frames[id.0 as usize]
     }
 
+    /// Every frame, by its number.
+    pub(crate) fn frames(&self) -> &[FrameInfo] {
+        &self.frames
+    }
+
     /// Width in pixels (world units at scale 1) of frame `index`, if it exists.
     pub(crate) fn frame_width(&self, index: u32) -> Option<f32> {
         self.frames.get(index as usize).map(|f| f.geom[0])
@@ -668,6 +712,23 @@ fn bleed_from(w: i32, h: i32, rgba: &mut [u8], rings: i32, from: u8) {
     }
 }
 
+/// What a kept feature's painting hands over to its model by (`Sight` in sprite.wgsl; see
+/// [`crate::kept`]): where the eye is, whatever is drawn (the reflection's frame has its mirror
+/// image), and the game's clock.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub(crate) struct Sight {
+    eye: [f32; 3],
+    scale: f32,
+    close: f32,
+    close_low: f32,
+    /// Tenths of a second.
+    tenths: u32,
+    /// Whether the pictures are kept ones at all (1), or the frame's own (0): those come with
+    /// their share worked out.
+    kept: u32,
+}
+
 pub struct SpriteRenderer {
     pub atlas: SpriteAtlas,
     /// The largest texture the device takes (how far the atlas may grow).
@@ -679,6 +740,13 @@ pub struct SpriteRenderer {
     frame_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
+    /// What the frame's own pictures and the kept features' hand over by ([`Sight`]); and the one
+    /// hand-over the frame's own have between them, none.
+    sights: [wgpu::Buffer; 2],
+    no_over: wgpu::Buffer,
+    /// The bind group of the kept features' pictures, for those of that serial
+    /// (`KeptFeatures::serial`).
+    kept_group: Option<(u64, wgpu::BindGroup)>,
     /// The classic camera's decals; and what the perspective camera lays on the ground, decals and
     /// features painted lying.
     decal: wgpu::RenderPipeline,
@@ -704,8 +772,9 @@ pub struct SpriteRenderer {
     cell_buffer: wgpu::Buffer,
     cell_batches: [(u32, u32); 2],
     draped: bool,
+    /// The effects and the smoke in the order they are drawn: in the picture, and mirrored.
+    in_order: [BackToFront; 2],
     reflection_instances: wgpu::Buffer,
-    reflection_staging: Vec<SpriteInstance>,
     reflection_batches: [(u32, u32); 2],
 }
 
@@ -743,6 +812,19 @@ impl SpriteRenderer {
                     binding: 4,
                     visibility: S::VERTEX,
                     ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                // (What the kept features' pictures hand over by, and how each does.)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: S::VERTEX,
+                    ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: S::VERTEX,
+                    ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
             ],
@@ -843,7 +925,11 @@ impl SpriteRenderer {
             view_formats: &[],
         });
         let ground = (nowhere.create_view(&Default::default()), [0; 2]);
-        let bind_group = Self::make_bind_group(device, &layout, &frame_buffer, &texture, &sampler, &instance_buffer, &ground.0);
+        // (Zeroed, as every new buffer is: not kept, and no hand-over.)
+        let zeroed = |label: &str, size: usize, usage: wgpu::BufferUsages| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let sights = ["sprites' sight", "kept features' sight"].map(|label| zeroed(label, size_of::<Sight>(), wgpu::BufferUsages::UNIFORM));
+        let no_over = zeroed("sprites' hand-over, none", size_of::<HandOver>(), wgpu::BufferUsages::STORAGE);
+        let bind_group = Self::make_bind_group(device, &layout, [&frame_buffer, &instance_buffer, &sights[0], &no_over], &texture, &sampler, &ground.0);
         SpriteRenderer {
             atlas,
             max_side,
@@ -853,6 +939,9 @@ impl SpriteRenderer {
             frame_buffer,
             bind_group,
             sampler,
+            sights,
+            no_over,
+            kept_group: None,
             decal,
             laid,
             cutout,
@@ -870,7 +959,7 @@ impl SpriteRenderer {
             cell_batches: [(0, 0); 2],
             draped: false,
             reflection_instances: Self::make_instances(device, 1024),
-            reflection_staging: Vec::new(),
+            in_order: Default::default(),
             reflection_batches: [(0, 0); 2],
         }
     }
@@ -913,13 +1002,13 @@ impl SpriteRenderer {
         })
     }
 
+    /// (The atlas's frames, the pictures, what they hand over by and how each does.)
     fn make_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        frames: &wgpu::Buffer,
+        [frames, pictures, sight, overs]: [&wgpu::Buffer; 4],
         texture: &wgpu::Texture,
         sampler: &wgpu::Sampler,
-        instances: &wgpu::Buffer,
         heights: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -932,15 +1021,69 @@ impl SpriteRenderer {
                     resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
                 },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: instances.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: pictures.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(heights) },
+                wgpu::BindGroupEntry { binding: 5, resource: sight.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: overs.as_entire_binding() },
             ],
         })
     }
 
     /// The bind group anew, one of what it holds having been made anew.
     fn rebind(&mut self, device: &wgpu::Device) {
-        self.bind_group = Self::make_bind_group(device, &self.layout, &self.frame_buffer, &self.texture, &self.sampler, &self.instance_buffer, &self.ground.0);
+        self.bind_group = Self::make_bind_group(device, &self.layout, [&self.frame_buffer, &self.instance_buffer, &self.sights[0], &self.no_over], &self.texture, &self.sampler, &self.ground.0);
+        self.kept_group = None;
+    }
+
+    /// The size in cells of the ground there is.
+    pub(crate) fn ground_cells(&self) -> [u32; 2] {
+        self.ground.1
+    }
+
+    /// The kept features' pictures as this frame draws them: seen from `view`, `time` game seconds
+    /// in.
+    pub(crate) fn sight_kept(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, kept: &KeptFeatures, view: &FoliageView, time: f32) {
+        let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths: (time * 10.0) as u32, kept: 1 };
+        queue.write_buffer(&self.sights[1], 0, bytemuck::bytes_of(&sight));
+        if self.kept_group.as_ref().is_none_or(|(serial, _)| *serial != kept.serial) {
+            let group = Self::make_bind_group(device, &self.layout, [&self.frame_buffer, &kept.pictures, &self.sights[1], &kept.overs], &self.texture, &self.sampler, &self.ground.0);
+            self.kept_group = Some((kept.serial, group));
+        }
+    }
+
+    /// The features kept are none any more: nothing of theirs is held on to.
+    pub(crate) fn forget_kept(&mut self) {
+        self.kept_group = None;
+    }
+
+    /// Draws a layer of the kept features' pictures, as much of them as `draws` says.
+    pub(crate) fn draw_kept<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, layer: SpriteLayer, kept: &'a KeptFeatures, draws: &Draws) {
+        match layer {
+            SpriteLayer::Decal if kept.draped => self.draw_stretches(pass, &self.laid[0], &kept.cells, &draws.decals),
+            SpriteLayer::Decal => self.draw_stretches(pass, &self.decal, &kept.pictures, &draws.decals),
+            SpriteLayer::Lying => self.draw_stretches(pass, &self.laid[1], &kept.cells, &draws.lying),
+            SpriteLayer::Billboard => {
+                self.draw_stretches(pass, &self.cutout, &kept.pictures, &draws.standing);
+                self.draw_stretches(pass, &self.rock, &kept.pictures, &draws.rocks);
+            }
+            SpriteLayer::Effect | SpriteLayer::Smoke => {}
+        }
+    }
+
+    /// Draws the kept features' standing pictures mirrored in the water (inside the reflection
+    /// pass).
+    pub(crate) fn draw_kept_reflection<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, kept: &'a KeptFeatures, draws: &Draws) {
+        self.draw_stretches(pass, &self.reflection[0], &kept.pictures, &draws.mirrored);
+    }
+
+    fn draw_stretches<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, instances: &'a wgpu::Buffer, stretches: &[std::ops::Range<u32>]) {
+        let Some((_, group)) = self.kept_group.as_ref().filter(|_| !stretches.is_empty()) else { return };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, group, &[]);
+        pass.set_vertex_buffer(0, instances.slice(..));
+        for stretch in stretches {
+            pass.draw(0..6, stretch.clone());
+        }
     }
 
     /// The ground there is from now on: its heights, and its size in cells.
@@ -1007,7 +1150,12 @@ impl SpriteRenderer {
             self.instance_buffer = Self::make_instances(device, self.staging.len().next_power_of_two());
             self.rebind(device);
         }
-        queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&self.staging));
+        // (The effects and the smoke between them go once they are in order: `sort_transparency`.)
+        for part in [0..batches[2].0 as usize, batches[4].0 as usize..self.staging.len()] {
+            if !part.is_empty() {
+                queue.write_buffer(&self.instance_buffer, (part.start * std::mem::size_of::<SpriteInstance>()) as u64, bytemuck::cast_slice(&self.staging[part]));
+            }
+        }
     }
 
     /// Lays this frame's flat pictures on the ground, for the camera drawing it: finds the ground's
@@ -1020,16 +1168,7 @@ impl SpriteRenderer {
             let start = self.cells.len();
             let (first, count) = self.batches[layer];
             if perspective || layer != 0 {
-                for sprite in first..first + count {
-                    let s = &self.staging[sprite as usize];
-                    let Some(frame) = self.atlas.frames.get(s.frame as usize) else { continue };
-                    let cells = &mut self.cells;
-                    cells_under(s, frame, self.ground.1, view, |x, z| {
-                        if cells.len() < MOST_LAID {
-                            cells.push(LaidCell { sprite, cell: x | z << 16 });
-                        }
-                    });
-                }
+                lay_on_ground(&self.staging, first..first + count, &self.atlas.frames, self.ground.1, view, &mut self.cells);
             }
             self.cell_batches[batch] = (start as u32, (self.cells.len() - start) as u32);
         }
@@ -1076,29 +1215,29 @@ impl SpriteRenderer {
     /// Sort translucent layers for the camera actually drawing this frame (including photos).
     /// A reflection needs its own order: mirroring the camera can reverse two plumes' depth.
     pub(crate) fn sort_transparency(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, depth: [f32; 4], reflected: Option<[f32; 4]>) {
-        self.reflection_staging.clear();
-        for (layer, batch) in [2usize, 3].into_iter().enumerate() {
-            let (first, count) = self.batches[batch];
-            let sprites = &mut self.staging[first as usize..(first + count) as usize];
-            if let Some(mirrored) = reflected {
-                let start = self.reflection_staging.len();
-                self.reflection_staging.extend_from_slice(sprites);
-                sort_back_to_front(&mut self.reflection_staging[start..], mirrored);
-                self.reflection_batches[layer] = (start as u32, count);
-            }
-            sort_back_to_front(sprites, depth);
+        let [effects, smoke] = [self.batches[2], self.batches[3]];
+        let layers = [effects, smoke].map(|(first, count)| &self.staging[first as usize..(first + count) as usize]);
+        self.reflection_batches = reflected.map_or_else(Default::default, |_| [(0, effects.1), (effects.1, smoke.1)]);
+        if effects.1 + smoke.1 == 0 {
+            return;
         }
-        let first = self.batches[2].0 as usize;
-        let end = (self.batches[3].0 + self.batches[3].1) as usize;
-        if end > first {
-            queue.write_buffer(&self.instance_buffer, (first * std::mem::size_of::<SpriteInstance>()) as u64, bytemuck::cast_slice(&self.staging[first..end]));
-        }
-        if !self.reflection_staging.is_empty() {
-            let needed = std::mem::size_of_val(self.reflection_staging.as_slice()) as u64;
-            if needed > self.reflection_instances.size() {
-                self.reflection_instances = Self::make_instances(device, self.reflection_staging.len().next_power_of_two());
+        let [seen, mirrored] = &mut self.in_order;
+        match reflected {
+            Some(reflected) if layers[0].len() + layers[1].len() >= MANY_TRANSLUCENT => {
+                rayon::join(|| seen.put(layers, depth), || mirrored.put(layers, reflected));
             }
-            queue.write_buffer(&self.reflection_instances, 0, bytemuck::cast_slice(&self.reflection_staging));
+            Some(reflected) => {
+                seen.put(layers, depth);
+                mirrored.put(layers, reflected);
+            }
+            None => seen.put(layers, depth),
+        }
+        queue.write_buffer(&self.instance_buffer, u64::from(effects.0) * std::mem::size_of::<SpriteInstance>() as u64, bytemuck::cast_slice(&seen.sprites));
+        if reflected.is_some() {
+            if std::mem::size_of_val(&mirrored.sprites[..]) as u64 > self.reflection_instances.size() {
+                self.reflection_instances = Self::make_instances(device, mirrored.sprites.len().next_power_of_two());
+            }
+            queue.write_buffer(&self.reflection_instances, 0, bytemuck::cast_slice(&mirrored.sprites));
         }
     }
 
@@ -1135,10 +1274,32 @@ impl SpriteRenderer {
     }
 }
 
-fn sort_back_to_front(sprites: &mut [SpriteInstance], depth: [f32; 4]) {
-    let distance = |s: &SpriteInstance| s.pos[0] * depth[0] + s.pos[1] * depth[1] + s.pos[2] * depth[2] + depth[3];
-    // Stable for equal depths, so coplanar puffs retain their emission order.
-    sprites.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+/// Translucent sprites as they are drawn over one another.
+#[derive(Default)]
+struct BackToFront {
+    sprites: Vec<SpriteInstance>,
+    /// How far off each is (the farthest the least), and its place among those given.
+    order: Vec<u64>,
+}
+
+impl BackToFront {
+    /// Takes the sprites of each of the `layers`, one layer after the other, each from the farthest to the
+    /// nearest along `depth`. Of two as far off the one made first is drawn first, so that puffs in one plane
+    /// keep their order.
+    fn put(&mut self, layers: [&[SpriteInstance]; 2], depth: [f32; 4]) {
+        self.sprites.clear();
+        for layer in layers {
+            self.order.clear();
+            self.order.extend(layer.iter().zip(0u32..).map(|(s, place)| {
+                let bits = (s.pos[0] * depth[0] + s.pos[1] * depth[1] + s.pos[2] * depth[2] + depth[3]).to_bits();
+                // (Whole numbers in the order `f32::total_cmp` has the distances in, turned round.)
+                let near = if bits >> 31 == 1 { !bits } else { bits | 1 << 31 };
+                u64::from(!near) << 32 | u64::from(place)
+            }));
+            self.order.sort_unstable();
+            self.sprites.extend(self.order.iter().map(|&key| layer[key as u32 as usize]));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1163,11 +1324,37 @@ mod tests {
             SpriteInstance::new([0.0, 30.0, 30.0], SpriteId(1)),
             SpriteInstance::new([0.0, 30.0, 30.0], SpriteId(2)),
         ];
-        let mut sprites = original;
-        sort_back_to_front(&mut sprites, [0.0, 0.0, 1.0, 0.0]);
-        assert_eq!(sprites.map(|s| s.frame), [1, 2, 0], "depth, not Euclidean distance; ties stay stable");
-        sort_back_to_front(&mut sprites, [0.0, -2.0, 1.0, 0.0]);
-        assert_eq!(sprites.map(|s| s.frame), [0, 1, 2], "a mirrored view can reverse two plumes");
+        let mut order = BackToFront::default();
+        let mut frames = |layers: [&[SpriteInstance]; 2], depth: [f32; 4]| {
+            order.put(layers, depth);
+            order.sprites.iter().map(|s| s.frame).collect::<Vec<_>>()
+        };
+        assert_eq!(frames([&original, &[]], [0.0, 0.0, 1.0, 0.0]), [1, 2, 0], "depth, not Euclidean distance; ties stay stable");
+        assert_eq!(frames([&original, &[]], [0.0, -2.0, 1.0, 0.0]), [0, 1, 2], "a mirrored view can reverse two plumes");
+        assert_eq!(frames([&original[..2], &original], [0.0, 0.0, 1.0, 0.0]), [1, 0, 1, 2, 0], "each layer by itself");
+    }
+
+    /// The order is the one a stable sort by the distances gives, whatever they are.
+    #[test]
+    fn sprites_go_back_to_front_as_a_stable_sort_has_them() {
+        let mut dice = crate::kept::tests::Dice(5);
+        let odd = [0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, f32::MIN_POSITIVE, -1.0, f32::MAX];
+        for count in [0u32, 1, 2, 7, 60, 5000] {
+            let sprites: Vec<SpriteInstance> = (0..count)
+                .map(|i| {
+                    let z = if i % 11 == 0 { odd[i as usize / 11 % odd.len()] } else { (dice.within(-400.0, 400.0) * 0.25).round() * 4.0 };
+                    SpriteInstance::new([dice.within(0.0, 9.0), 0.0, z], SpriteId(i))
+                })
+                .collect();
+            for depth in [[0.0, 0.0, 1.0, 0.0], [0.0, 0.0, -1.0, 50.0], [1.0, 0.0, 0.0, 0.0]] {
+                let distance = |s: &SpriteInstance| s.pos[0] * depth[0] + s.pos[1] * depth[1] + s.pos[2] * depth[2] + depth[3];
+                let mut want = sprites.clone();
+                want.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+                let mut order = BackToFront::default();
+                order.put([&[], &sprites], depth);
+                assert!(order.sprites.iter().map(|s| s.frame).eq(want.iter().map(|s| s.frame)), "{count} along {depth:?}");
+            }
+        }
     }
 
     /// Every cell of the ground a flat picture touches is told, once, however the picture is turned,
@@ -1200,6 +1387,33 @@ mod tests {
         }
         for corner in [[-300.0, 0.0, 40.0], [f32::NAN, 0.0, 40.0]] {
             assert!(under(&SpriteInstance::new(corner, SpriteId(0)), [64, 64], everywhere).is_empty(), "{corner:?}");
+        }
+    }
+
+    /// Laid by the thousand, on every core, flat pictures lie as they do one after another; and never on more cells
+    /// than there is room for.
+    #[test]
+    fn many_flat_pictures_lie_as_one_after_another() {
+        let mut dice = crate::kept::tests::Dice(9);
+        let frames = [[64.0, 40.0, 10.0, 30.0], [20.0, 20.0, 10.0, 10.0]].map(|geom| FrameInfo { uv: [0.0; 4], geom });
+        let view = (glam::Vec2::new(300.0, 0.0), glam::Vec2::new(1900.0, 1500.0));
+        let sprites: Vec<SpriteInstance> = (0..3000).map(|i| SpriteInstance::new([dice.within(0.0, 2048.0), 0.0, dice.within(0.0, 2048.0)], SpriteId(i % 3)).rotation(dice.within(0.0, 6.0))).collect();
+        let mut want = Vec::new();
+        for (i, s) in sprites.iter().enumerate().skip(100) {
+            if let Some(frame) = frames.get(s.frame as usize) {
+                cells_under(s, frame, [128, 128], view, |x, z| want.push(LaidCell { sprite: i as u32, cell: x | z << 16 }));
+            }
+        }
+        let before = LaidCell { sprite: 7, cell: 7 };
+        let mut laid = vec![before];
+        lay_on_ground(&sprites, 100..3000, &frames, [128, 128], view, &mut laid);
+        assert!(laid[0] == before && laid[1..] == want && want.len() > 5000, "{} cells", want.len());
+        // (All over the map, each on some 40,000 cells.)
+        let vast: Vec<SpriteInstance> = (0..600).map(|_| SpriteInstance::new([1600.0, 0.0, 1600.0], SpriteId(1)).scale(400.0)).collect();
+        for count in [20, 600] {
+            let mut laid = vec![before];
+            lay_on_ground(&vast[..count], 0..count as u32, &frames, [200, 200], (glam::Vec2::splat(-1e6), glam::Vec2::splat(1e6)), &mut laid);
+            assert_eq!((laid.len(), laid.last().unwrap().sprite), (MOST_LAID, 13), "{count} of them");
         }
     }
 
@@ -1244,7 +1458,7 @@ fn check() {{
 "#,
             section("struct SpriteFrame", "fn corner").replace("@group(1)", "@group(0)"),
             section("fn corner", "@vertex"),
-            section("fn billboard_vertex", "@vertex"),
+            section("fn billboard_vertex", "@vertex").to_owned() + section("fn standing_order", "// A decal"),
             section("fn hd_sprite", "// Opaque-ish")
         );
         let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
@@ -1284,6 +1498,123 @@ fn check() {{
         assert!((values[0] - 1.0).abs() < 1e-5 && values[1].abs() < 1e-5 && values[2].abs() < 1e-5, "edge colour: {:?}", &values[..3]);
         assert!((values[4] + 1.0).abs() < 1e-5, "effect moved in the wind: {}", values[4]);
         assert!((values[8] - values[4] - 1.7).abs() < 1e-5, "standing feature should still sway");
+    }
+
+    /// A kept feature's painting hands over by the very share its model is drawn with
+    /// (`HandOver::shown`), whatever the distance; of pictures shown in turn it shows the one the
+    /// game's clock is at; what is all handed over is not drawn; and the frame's own sprites are
+    /// drawn as they come.
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn gpu_kept_paintings_hand_over_as_their_models_do() {
+        use crate::gpu::CheckedBufferInit;
+        use crate::kept::tests::Dice;
+        const COUNT: usize = 4096;
+        let source = include_str!("shaders/sprite.wgsl");
+        let section = |start: &str, end: &str| {
+            let at = source.find(start).expect(start);
+            source[at..at + source[at..].find(end).expect(end)].replace("@group(1)", "@group(0)")
+        };
+        // The production vertex function, a sprite at each place of the buffer.
+        let shader = format!(
+            r#"
+{}
+{}
+{}
+{}
+struct Frame {{ view_proj: mat4x4<f32>, billboard_right: vec4<f32>, billboard_up: vec4<f32>, camera_pos: vec4<f32>, wind: vec4<f32>, }};
+var<private> frame: Frame;
+fn wind_bend(p: vec3<f32>, h: f32, rise: f32) -> vec3<f32> {{ return vec3<f32>(0.0); }}
+@group(0) @binding(7) var<storage, read_write> results: array<vec4<f32>>;
+@compute @workgroup_size(1)
+fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
+    frame.view_proj = mat4x4<f32>(vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0));
+    frame.billboard_right = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+    frame.billboard_up = vec4<f32>(0.0, 1.0, 0.0, 0.0);
+    frame.camera_pos = vec4<f32>(0.0, 10.0, 20.0, 1.0);
+    var vertex: VIn;
+    vertex.vi = 0u;
+    vertex.pos = vec3<f32>(0.0);
+    vertex.frame_index = 3u;
+    vertex.params = vec4<f32>(1.0, 1.0, 1.0, 0.0);
+    vertex.tint = vec4<f32>(1.0);
+    let out = standing_vertex(vertex, id.x);
+    results[id.x] = vec4<f32>(left_of(id.x), out.params.z, out.clip.z, out.uv.x);
+}}
+"#,
+            section("struct SpriteFrame", "fn corner"),
+            section("fn corner", "@vertex"),
+            section("struct HandOver", "fn billboard_vertex"),
+            section("fn billboard_vertex", "@vertex") + &section("fn standing_order", "// A decal"),
+        );
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let module = crate::util::shader_standalone(&device, "hand-over regression", &shader);
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("check"), compilation_options: Default::default(), cache: None });
+        let storage = |contents: &[u8]| device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: None, contents, usage: wgpu::BufferUsages::STORAGE });
+        // (Each frame's texture coordinates say which it is.)
+        let frames: Vec<FrameInfo> = (0..16).map(|i| FrameInfo { uv: [i as f32 / 16.0, 0.0, (i + 1) as f32 / 16.0, 1.0], geom: [2.0, 2.0, 1.0, 1.0] }).collect();
+        let mut dice = Dice(11);
+        let all: Vec<(HandOver, u32, u32)> = (0..COUNT)
+            .map(|i| {
+                let middle = glam::Vec3::new(dice.within(-900.0, 900.0), dice.within(0.0, 150.0), dice.within(-900.0, 900.0));
+                let over = if i % 9 == 0 { HandOver::default() } else { HandOver::new(middle, dice.within(4.0, 120.0), dice.roll().is_multiple_of(4), dice.roll() << 8) };
+                let count = [0, 0, 2, 5, 12][i % 5];
+                (over, count, if count == 0 { 0 } else { dice.roll() % count })
+            })
+            .collect();
+        let overs: Vec<HandOver> = all.iter().map(|&(over, count, first)| over.in_turn(count as u16, first as u16)).collect();
+        let (frames, overs) = (storage(bytemuck::cast_slice(&frames)), storage(bytemuck::cast_slice(&overs)));
+        let size = (COUNT * 16) as u64;
+        let results = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let (mut same, mut partly, mut gone) = (0, 0, 0);
+        for (round, (kept, close, up)) in [(1, 1.0, 60.0), (1, 0.62, 300.0), (1, 0.3, 700.0), (1, 1.0, 2500.0), (0, 1.0, 60.0)].into_iter().enumerate() {
+            let view = FoliageView { eye: glam::Vec3::new(40.0, up, 90.0), close, close_flat: close * 0.9, scale: 1500.0, ..Default::default() };
+            let tenths = 1234 + round as u32 * 7;
+            let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths, kept };
+            let sight = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&sight), usage: wgpu::BufferUsages::UNIFORM });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[(0, &frames), (5, &sight), (6, &overs), (7, &results)].map(|(binding, buffer)| wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }),
+            });
+            let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.dispatch_workgroups(COUNT as u32, 1, 1);
+            }
+            encoder.copy_buffer_to_buffer(&results, 0, &read, 0, size);
+            queue.submit([encoder.finish()]);
+            read.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+            device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+            let bytes = read.get_mapped_range(..).unwrap();
+            let values: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
+            for (&(over, count, first), &[left, drawn, depth, u]) in all.iter().zip(values) {
+                if kept == 0 {
+                    assert_eq!((left, drawn, u), (1.0, 1.0, 3.0 / 16.0), "the frame's own, as it comes");
+                    continue;
+                }
+                // (One with no model hands over to nothing, however near.)
+                let want = if over == HandOver::default() { 1.0 } else { 1.0 - over.shown(&view, over.pixels(&view)) };
+                // (A distance is a rounding apart on the two: of 256ths, one at most.)
+                assert!((left - want).abs() <= 1.0 / 256.0, "{left} left, not {want}: {over:?}");
+                assert_eq!(left * 256.0, (left * 256.0).round());
+                same += (left == want) as usize;
+                partly += (left > 0.0 && left < 1.0) as usize;
+                if left > 0.0 {
+                    let frame = 3 + if count > 1 { (tenths + first) % count } else { 0 };
+                    assert_eq!((drawn, u), (left, frame as f32 / 16.0));
+                } else {
+                    gone += 1;
+                    assert!(depth > 1.0, "nothing left: out of the view");
+                }
+            }
+        }
+        assert!(same > COUNT * 4 * 995 / 1000 && partly > 100 && gone > 1000, "{same} the same, {partly} partly, {gone} gone");
     }
 
     /// A decal's edge colours spread into the transparent texels round it (filtering at its edge

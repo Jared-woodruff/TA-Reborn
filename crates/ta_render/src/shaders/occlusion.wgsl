@@ -3,7 +3,8 @@
 // is cleared to 1 = open ground). Standalone: no frame bindings.
 
 struct OcclusionParams {
-    // xy = world xz of the map's minimum corner, z = 1 / its size (world units), w = unused
+    // xy = world xz of the map's minimum corner, z = 1 / its size (world units), w = how strong
+    // the footprints are (1: as they come)
     region: vec4<f32>,
 };
 
@@ -56,7 +57,7 @@ fn vs_occluder(in: VIn) -> VOut {
     out.clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
     out.local = local;
     out.half_size = in.half_size;
-    out.shape = in.shape;
+    out.shape = vec2<f32>(in.shape.x, in.shape.y * params.region.w);
     out.mask = in.mask;
     return out;
 }

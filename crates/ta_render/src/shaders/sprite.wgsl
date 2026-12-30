@@ -67,13 +67,95 @@ fn corner(vi: u32) -> vec2<f32> {
 }
 
 @vertex
-fn vs_billboard(in: VIn) -> VOut {
-    return billboard_vertex(in, true);
+fn vs_billboard(in: VIn, @builtin(instance_index) place: u32) -> VOut {
+    return standing_vertex(in, place);
 }
 
 @vertex
 fn vs_effect(in: VIn) -> VOut {
     return billboard_vertex(in, false);
+}
+
+// The features kept on the graphics card from frame to frame (kept.rs) hand over from their
+// paintings to the 3D models standing in for them as the camera comes close: how each does
+// (`HandOver` in kept.rs) and what it goes by (`Sight` in sprites.rs). The frame's own sprites come
+// with it worked out, and `sight.kept` is 0 for them.
+struct HandOver {
+    // The model's middle and its greater size (0: there is no model, the painting stays).
+    middle: vec3<f32>,
+    size: f32,
+    // Its own point of the camera's way down and of its size on the screen (pixels).
+    at: f32,
+    size_at: f32,
+    // 1 for a plant on the ground.
+    low: f32,
+    // Pictures shown in turn: how many (the low 16 bits) and which comes first (the high ones).
+    frames: u32,
+};
+
+struct Sight {
+    // Where the eye is (the reflection's frame has its mirror image), and how many pixels a world
+    // unit is one unit away from it.
+    eye: vec3<f32>,
+    scale: f32,
+    // How close the camera is to show the models at all, and the plants on the ground among them.
+    close: f32,
+    close_low: f32,
+    // The game's clock, in tenths of a second.
+    tenths: u32,
+    kept: u32,
+};
+
+@group(1) @binding(5) var<uniform> sight: Sight;
+@group(1) @binding(6) var<storage, read> overs: array<HandOver>;
+
+// As `HANDOVER_SPAN` in kept.rs.
+const HANDOVER_SPAN: f32 = 0.06;
+
+// How much of a feature its model has taken over (0 to 1, in 256ths): `HandOver::shown` in kept.rs,
+// by which the model is drawn.
+fn handed_over(o: HandOver) -> f32 {
+    if (o.size <= 0.0) {
+        return 0.0;
+    }
+    let pixels = o.size * sight.scale / max(distance(o.middle, sight.eye), 1.0);
+    let close = select(sight.close, sight.close_low, o.low > 0.0);
+    let t = smoothstep(o.at - HANDOVER_SPAN * 0.5, o.at + HANDOVER_SPAN * 0.5, close) * smoothstep(o.size_at - 1.0, o.size_at + 1.0, pixels);
+    return round(t * 256.0) / 256.0;
+}
+
+// What its model leaves of the picture at `place` in its buffer (all of the frame's own: what is
+// left of theirs is in their alpha).
+fn left_of(place: u32) -> f32 {
+    if (sight.kept == 0u) {
+        return 1.0;
+    }
+    return 1.0 - handed_over(overs[place]);
+}
+
+// Nothing of a picture: all its corners in one place, out of the view.
+fn nowhere() -> VOut {
+    var out: VOut;
+    out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    return out;
+}
+
+// A standing picture, at `place` in its buffer: as much of it as its model leaves (nothing is drawn
+// of one all taken over), and of a kept one's pictures the one it shows now.
+fn standing_vertex(in: VIn, place: u32) -> VOut {
+    var s = in;
+    s.params.z *= left_of(place);
+    if (s.params.z <= 0.0) {
+        return nowhere();
+    }
+    if (sight.kept != 0u) {
+        let frames = overs[place].frames;
+        let count = frames & 0xffffu;
+        if (count > 1u) {
+            s.frame_index += (sight.tenths + (frames >> 16u)) % count;
+        }
+    }
+    return billboard_vertex(s, true);
 }
 
 fn billboard_vertex(in: VIn, standing: bool) -> VOut {
@@ -128,8 +210,8 @@ fn billboard_vertex(in: VIn, standing: bool) -> VOut {
 // whole of it was drawn over a unit beside it or in front of it, there on the painted plate. So each
 // pixel takes a depth of its own (`fs_rock`).
 @vertex
-fn vs_rock(in: VIn) -> VOut {
-    return billboard_vertex(in, true);
+fn vs_rock(in: VIn, @builtin(instance_index) place: u32) -> VOut {
+    return standing_vertex(in, place);
 }
 
 struct RockOut {
@@ -181,7 +263,11 @@ const STANDING_ORDER_STEP: f32 = 0.25;
 // A decal in the classic camera: TA's, flat at its anchor's height. (Under the perspective camera
 // it is laid on the ground: `vs_laid`.)
 @vertex
-fn vs_decal(in: VIn) -> VOut {
+fn vs_decal(in: VIn, @builtin(instance_index) place: u32) -> VOut {
+    let alpha = in.params.x * left_of(place);
+    if (alpha <= 0.0) {
+        return nowhere();
+    }
     let f = frames[in.frame_index];
     let c = corner(in.vi);
     let px = (c * f.geom.xy - f.geom.zw) * in.params.y;
@@ -200,7 +286,7 @@ fn vs_decal(in: VIn) -> VOut {
     out.clip.z = near.z / near.w * out.clip.w;
     out.uv = mix(f.uv.xy, f.uv.zw, c);
     out.world = world;
-    out.params = in.params;
+    out.params = vec4<f32>(alpha, in.params.yzw);
     out.tint = in.tint;
     out.anchor_y = in.pos.y;
     out.extent = max(f.geom.x, f.geom.y) * in.params.y;
@@ -222,6 +308,10 @@ const CLASSIC_DECAL_LIFT: f32 = 24.0;
 @vertex
 fn vs_laid(@builtin(vertex_index) vi: u32, @location(0) sprite: u32, @location(1) packed_cell: u32) -> VOut {
     let s = sprites[sprite];
+    let alpha = s.params.x * left_of(sprite);
+    if (alpha <= 0.0) {
+        return nowhere();
+    }
     let f = frames[s.frame_index];
     let at = mesh_corner(vec2<i32>(vec2<u32>(packed_cell & 0xffffu, packed_cell >> 16u)), vi);
     var world = vec3<f32>(f32(at.x) * 16.0, height_at(at), f32(at.y) * 16.0);
@@ -241,7 +331,7 @@ fn vs_laid(@builtin(vertex_index) vi: u32, @location(0) sprite: u32, @location(1
     out.clip = frame.view_proj * vec4<f32>(world, 1.0);
     out.uv = mix(f.uv.xy, f.uv.zw, px / f.geom.xy);
     out.world = world;
-    out.params = s.params;
+    out.params = vec4<f32>(alpha, s.params.yzw);
     out.tint = s.tint;
     out.anchor_y = s.pos.y;
     out.extent = max(f.geom.x, f.geom.y) * s.params.y;

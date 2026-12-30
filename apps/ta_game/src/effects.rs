@@ -6,7 +6,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
+use rayon::prelude::*;
 use ta_data::RenderType;
 use ta_render::{BeamInstance, DrawInstance, LandBeyond, ModelId, ParticleBurst, Renderer, SpriteId, SpriteInstance};
 use ta_sim::{Sim, SimEvent, UnitId};
@@ -339,6 +340,7 @@ const SMOKE: i32 = 8;
 const FIRE: i32 = 16;
 const BITMAPONLY: i32 = 32;
 
+#[derive(Clone)]
 struct Particle {
     sprite: SpriteId,
     pos: Vec3,
@@ -358,6 +360,77 @@ struct Particle {
 
 /// Sparks falling (see `Particle::gravity`).
 const SPARK_FALL: f32 = 180.0;
+
+/// So many particles to a core, where there are more than that.
+const PARTICLES_AT_A_TIME: usize = 1024;
+
+/// How the particles go on in a frame of `dt` seconds: all move, smoke drifting on the `wind` (units a second),
+/// and those in `view` are drawn.
+struct Drift {
+    now: f32,
+    dt: f32,
+    wind: Vec2,
+    view: Option<(Vec2, Vec2)>,
+}
+
+impl Drift {
+    /// Moves the `particles` and adds the pictures of those in view, in their order, to the additive ones and to the
+    /// smoke. (Each particle by itself: many on every core, put back together in their order.)
+    fn carry(&self, particles: &mut [Particle], additive: &mut Vec<SpriteInstance>, smoke: &mut Vec<SpriteInstance>) {
+        if particles.len() <= PARTICLES_AT_A_TIME {
+            return self.carry_some(particles, additive, smoke);
+        }
+        let parts: Vec<_> = particles
+            .par_chunks_mut(PARTICLES_AT_A_TIME)
+            .map(|some| {
+                let (mut additive, mut smoke) = (Vec::with_capacity(some.len()), Vec::with_capacity(some.len()));
+                self.carry_some(some, &mut additive, &mut smoke);
+                (additive, smoke)
+            })
+            .collect();
+        for (some_additive, some_smoke) in parts {
+            additive.extend_from_slice(&some_additive);
+            smoke.extend_from_slice(&some_smoke);
+        }
+    }
+
+    fn carry_some(&self, particles: &mut [Particle], additive: &mut Vec<SpriteInstance>, smoke: &mut Vec<SpriteInstance>) {
+        let &Drift { now, dt, wind, view } = self;
+        for p in particles {
+            let age = now - p.start;
+            if age < 0.0 {
+                continue;
+            }
+            p.pos += p.vel * dt;
+            if !p.additive {
+                p.pos.x += wind.x * dt;
+                p.pos.z += wind.y * dt;
+                p.vel *= 1.0 - (0.6 * dt).min(0.5);
+            }
+            p.vel.y -= p.gravity * dt;
+            if let Some((lo, hi)) = view {
+                let m = p.size1 + p.pos.y.max(0.0);
+                if p.pos.x < lo.x - m || p.pos.x > hi.x + m || p.pos.z < lo.y - m || p.pos.z > hi.y + m {
+                    continue;
+                }
+            }
+            let t = (age / p.life).clamp(0.0, 1.0);
+            let size = p.size0 + (p.size1 - p.size0) * t;
+            let fade = if p.additive { 1.0 - t } else { (t * 6.0).min(1.0) * (1.0 - t).powf(1.4) };
+            let inst = SpriteInstance::new(p.pos.to_array(), p.sprite)
+                .scale(size / 64.0)
+                .alpha(p.alpha * fade)
+                .tint(p.tint)
+                .brightness(p.brightness)
+                .rotation(p.rotation + age * 0.3);
+            if p.additive {
+                additive.push(inst);
+            } else {
+                smoke.push(inst);
+            }
+        }
+    }
+}
 
 #[path = "effects_ambient.rs"]
 mod ambient;
@@ -2127,45 +2200,9 @@ impl Effects {
         self.flight_dirs.retain(|id, _| flying.contains(id));
         self.dgun_trails.retain(|id, _| flying.contains(id));
 
-        // Particles: all move (smoke drifting on the wind), those in view are drawn.
         self.particles.retain(|p| now - p.start < p.life);
-        let view = self.view;
-        let wind = self.wind(0.2) * SMOKE_WIND;
-        for p in &mut self.particles {
-            let age = now - p.start;
-            if age < 0.0 {
-                continue;
-            }
-            p.pos += p.vel * dt;
-            if !p.additive {
-                p.pos.x += wind.x * dt;
-                p.pos.z += wind.y * dt;
-            }
-            if !p.additive {
-                p.vel *= 1.0 - (0.6 * dt).min(0.5);
-            }
-            p.vel.y -= p.gravity * dt;
-            if let Some((lo, hi)) = view {
-                let m = p.size1 + p.pos.y.max(0.0);
-                if p.pos.x < lo.x - m || p.pos.x > hi.x + m || p.pos.z < lo.y - m || p.pos.z > hi.y + m {
-                    continue;
-                }
-            }
-            let t = (age / p.life).clamp(0.0, 1.0);
-            let size = p.size0 + (p.size1 - p.size0) * t;
-            let fade = if p.additive { 1.0 - t } else { (t * 6.0).min(1.0) * (1.0 - t).powf(1.4) };
-            let inst = SpriteInstance::new(p.pos.to_array(), p.sprite)
-                .scale(size / 64.0)
-                .alpha(p.alpha * fade)
-                .tint(p.tint)
-                .brightness(p.brightness)
-                .rotation(p.rotation + age * 0.3);
-            if p.additive {
-                self.additive.push(inst);
-            } else {
-                self.smoke_sprites.push(inst);
-            }
-        }
+        let drift = Drift { now, dt, wind: self.wind(0.2) * SMOKE_WIND, view: self.view };
+        drift.carry(&mut self.particles, &mut self.additive, &mut self.smoke_sprites);
         if self.reduced_flashes {
             soften_flashes(&mut self.additive, &mut self.beams, &mut self.lights);
         }
@@ -2210,6 +2247,50 @@ fn soften_flashes(sprites: &mut [SpriteInstance], beams: &mut [BeamInstance], li
     for s in sprites { s.params[2] *= 0.2; }
     for b in beams { for c in &mut b.color[..3] { *c *= 0.25; } }
     for l in lights { l.color = l.color.map(|c| c * 0.15); }
+}
+
+#[cfg(test)]
+mod drift_tests {
+    use super::*;
+
+    /// Smoke and sparks by the thousand go on, on every core, as they do one after another: each where it would be,
+    /// and drawn in the order they were made.
+    #[test]
+    fn many_particles_go_on_as_one_after_another() {
+        let made: Vec<Particle> = (0..5000u32)
+            .map(|i| {
+                let at = |k: u32| (i.wrapping_mul(2654435761).rotate_left(k) & 1023) as f32;
+                Particle {
+                    sprite: SpriteId(i),
+                    pos: Vec3::new(at(3), at(9) * 0.1, at(17)),
+                    vel: Vec3::new(at(5) - 500.0, 30.0, 500.0 - at(11)),
+                    // (Some yet to come.)
+                    start: at(13) * 0.002,
+                    life: 2.5,
+                    size0: 4.0,
+                    size1: 20.0,
+                    alpha: 0.5,
+                    additive: i % 3 == 0,
+                    gravity: if i % 5 == 0 { SPARK_FALL } else { 0.0 },
+                    tint: [1.0, 0.5, 0.2],
+                    brightness: 1.5,
+                    rotation: 0.1,
+                }
+            })
+            .collect();
+        let drift = Drift { now: 1.5, dt: 0.03, wind: Vec2::new(9.0, -4.0), view: Some((Vec2::new(200.0, 0.0), Vec2::new(800.0, 700.0))) };
+        let state = |particles: &[Particle]| particles.iter().map(|p| (p.pos, p.vel)).collect::<Vec<_>>();
+        let drawn = |sprites: &[SpriteInstance]| sprites.iter().map(|s| (s.frame, s.pos, s.params, s.tint)).collect::<Vec<_>>();
+        let (mut together, mut additive, mut smoke) = (made.clone(), vec![SpriteInstance::new([0.0; 3], SpriteId(9999))], Vec::new());
+        drift.carry(&mut together, &mut additive, &mut smoke);
+        let (mut one_by_one, mut want_additive, mut want_smoke) = (made.clone(), Vec::new(), Vec::new());
+        for p in one_by_one.chunks_mut(1) {
+            drift.carry_some(p, &mut want_additive, &mut want_smoke);
+        }
+        assert_eq!(state(&together), state(&one_by_one));
+        assert!(state(&together) != state(&made) && want_additive.len() > 400 && want_smoke.len() > 800, "{} {}", want_additive.len(), want_smoke.len());
+        assert_eq!((drawn(&additive[1..]), drawn(&smoke)), (drawn(&want_additive), drawn(&want_smoke)), "after what was there");
+    }
 }
 
 #[cfg(test)]

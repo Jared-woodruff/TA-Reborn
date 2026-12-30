@@ -229,6 +229,11 @@
   our reference computer a war of 20,000 units runs at some 30 frames a second, where it ran at 15, and
   one of 10,000 at 80 instead of 60. In smaller battles the slowest pictures come about half again as
   fast, which is what the eye notices. What happens in a battle is the same either way.
+- Maps with many trees and rocks run far smoother. They stay on the graphics card, and each picture only
+  says which of them to draw; it used to work out every one in view anew, tens of thousands of them, and
+  send them all to the card. On our reference computer a flight over Highland Rift runs at 180 to 230
+  frames a second, where it ran at 120 to 170, and a drive through Greenmantle's woods, seen from the
+  cockpit, at 170 to 180 instead of 90 to 110. They look as they did.
 - The launcher starts a battle while it is still reading your maps, and while it downloads and
   installs mods. PLAY waited for the last of them. An update that is ready while the game runs goes
   in once it has closed, and is not downloaded again.

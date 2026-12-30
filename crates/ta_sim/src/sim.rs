@@ -556,6 +556,8 @@ pub struct Sim {
     pub features: Vec<Feature>,
     /// The features by square (`Sim::features_near`).
     pub(crate) feature_grid: crate::features::FeatureGrid,
+    /// Which of them changed in how they look (`Sim::feature_changes`).
+    pub(crate) feature_changes: crate::features::FeatureChanges,
     /// Those of them that stop shots.
     pub(crate) spires: crate::spires::Spires,
     pub projectiles: Vec<Projectile>,
@@ -822,6 +824,7 @@ impl Sim {
             map_keys,
             features,
             feature_grid,
+            feature_changes: Default::default(),
             spires,
             projectiles: Vec::new(),
             spent: Vec::new(),
@@ -922,6 +925,11 @@ impl Sim {
     /// feature that does is among them. (A big map has tens of thousands.)
     pub fn features_near(&self, pos: FxVec3, r: Fx, out: &mut Vec<u32>) {
         self.feature_grid.near(pos, r, out);
+    }
+
+    /// Which features caught fire, were put out or are gone since the battle began.
+    pub fn feature_changes(&self) -> &crate::features::FeatureChanges {
+        &self.feature_changes
     }
 
     /// Adds a feature to the map, returning its index (indices only grow).
@@ -5255,6 +5263,7 @@ impl Sim {
         // The wreck goes (no remnant) and the unit rises where it lay.
         let (pos, heading, origin) = (f.pos, f.heading, f.origin);
         f.alive = false;
+        self.feature_changes.note(index);
         self.world.release(Occupant::Feature(index as u32), origin, fp);
         self.events.push(SimEvent::FeatureDestroyed { index, pos });
         self.spawn_unit(type_id, owner, pos, heading, true);
@@ -5288,6 +5297,7 @@ impl Sim {
     fn take_off_map(&mut self, index: usize) {
         let f = &mut self.features[index];
         f.alive = false;
+        self.feature_changes.note(index);
         let (origin, pos, def) = (f.origin, f.pos, f.def);
         let fp = (self.data.features[def].footprint_x, self.data.features[def].footprint_z);
         self.world.release(Occupant::Feature(index as u32), origin, fp);
@@ -5325,6 +5335,7 @@ impl Sim {
             return;
         }
         f.alive = false;
+        self.feature_changes.note(index);
         let (origin, def_id, pos, heading) = (f.origin, f.def, f.pos, f.heading);
         let def = self.data.features[def_id].clone();
         self.world.release(Occupant::Feature(index as u32), origin, (def.footprint_x, def.footprint_z));

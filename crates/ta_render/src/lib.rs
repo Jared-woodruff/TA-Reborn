@@ -57,6 +57,7 @@ pub mod gpu;
 pub mod gpu_particles;
 pub mod heat;
 pub mod icons;
+pub mod kept;
 mod land_beyond;
 pub mod letters;
 pub mod ore;
@@ -249,6 +250,7 @@ use clouds::CloudShadows;
 use gpu_particles::{GpuParticles, ParticleLayer};
 use heat::HeatRenderer;
 use lights::{GpuLight, LightGrid};
+use kept::{Draws, Features, FoliageView, KeptFeatures};
 use occlusion::{Occluder, OcclusionMap, Region};
 use post::Post;
 use reflection::Reflections;
@@ -698,6 +700,17 @@ const SPRITE_OCCLUSION: f32 = 0.6;
 /// How strongly the ground darkens round a 3D rock's foot (see `occlusion::rock_occluder`).
 const ROCK_OCCLUSION: f32 = 1.0;
 
+/// The shade of a standing painting where it meets the ground.
+fn painting_occluder(atlas: &sprites::SpriteAtlas, s: &SpriteInstance) -> Option<Occluder> {
+    occlusion::sprite_occluder(s.pos, atlas.frame_width(s.frame)? * s.params[1], SPRITE_OCCLUSION * s.params[0].clamp(0.0, 1.0))
+}
+
+/// The shade under a 3D rock or vehicle, `fade` of it drawn (none under a tree).
+fn rock_shade(library: &foliage::FoliageLibrary, occlusion: &OcclusionMap, model: foliage::FoliageModelId, instance: &foliage::FoliageInstance, fade: f32) -> Option<Occluder> {
+    let footprint = library.models.get(model as usize).filter(|_| fade > 0.0)?.footprint.as_ref()?;
+    occlusion::rock_occluder(footprint, instance.pos, instance.scale, instance.yaw, ROCK_OCCLUSION * fade, occlusion.rock_mask_uv(model))
+}
+
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -708,6 +721,8 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 struct FrameEffects {
     /// The contact occlusion map holds occluders.
     contact: bool,
+    /// It is made for this frame's region, and takes the features' that are kept on the card.
+    contact_region: bool,
     /// The cloud shadow map is drawn.
     clouds: bool,
     /// Heat haze sources and lava heat are drawn, and the composite distorts.
@@ -843,8 +858,13 @@ pub struct Renderer {
     occluders: Vec<Occluder>,
     /// Occluders of the upright sprites (trees, rocks) last prepared, at full strength.
     sprite_occluders: Vec<Occluder>,
-    /// And of the 3D rocks where they meet the ground (see `prepare_foliage`).
+    /// And of the 3D rocks where they meet the ground (see `prepare_features`).
     foliage_occluders: Vec<Occluder>,
+    /// The features that stay as they are, kept on the card (see [`kept`]); how the coming frame
+    /// sees them (`None`: it draws none of them); and what the frame being drawn draws of them.
+    kept: Option<KeptFeatures>,
+    kept_view: Option<FoliageView>,
+    kept_draws: Draws,
     /// Cloud shadow map (perspective camera with the sky).
     cloud_shadows: CloudShadows,
     /// The shadows the relief casts (see [`terrain_shadow`]).
@@ -1214,6 +1234,9 @@ impl Renderer {
             occluders: Vec::new(),
             sprite_occluders: Vec::new(),
             foliage_occluders: Vec::new(),
+            kept: None,
+            kept_view: None,
+            kept_draws: Draws::default(),
             cloud_shadows,
             terrain_shadow,
             ray_tracing,
@@ -1467,15 +1490,15 @@ impl Renderer {
     /// Levels the drawn ground under buildings as they are placed (see `terrain_pads.rs`): each
     /// pad's footprint drawn at its building's base, the ground round it banked away to its own,
     /// for good (a pad stays after its building is gone). Only the ground the new pads reach
-    /// changes, everywhere it is drawn and read.
-    pub fn add_ground_pads(&mut self, pads: &[GroundPad]) {
+    /// changes, everywhere it is drawn and read; returns where that is (world x and z, from and
+    /// to), if anywhere.
+    pub fn add_ground_pads(&mut self, pads: &[GroundPad]) -> Option<[f32; 4]> {
         if pads.is_empty() {
-            return;
+            return None;
         }
-        let Some(t) = self.terrain.as_mut() else { return };
-        if let Some(change) = t.add_pads(&self.gpu.queue, pads) {
-            self.terrain_shadow.heights_changed_in(change.area, change.top);
-        }
+        let change = self.terrain.as_mut()?.add_pads(&self.gpu.queue, pads)?;
+        self.terrain_shadow.heights_changed_in(change.area, change.top);
+        Some(change.area)
     }
 
     /// The game went back to `tick` (the battle's highlights): the pads laid since are taken up.
@@ -1491,6 +1514,7 @@ impl Renderer {
         if let Err(e) = self.map_fits(map) {
             log::error!("{e}");
         }
+        self.forget_features();
         let terrain = TerrainGpu::new(&self.gpu.device, &self.gpu.queue, &self.terrain_pipeline, map, palette);
         self.water = WaterSurface::new(&self.gpu.device, &terrain.field, map, palette);
         self.plated_land = None;
@@ -1805,32 +1829,108 @@ impl Renderer {
         }
     }
 
-    /// Submits this frame's 3D trees, bushes and rocks (see [`foliage`]): model, level of detail
-    /// and instance; and with `sight` (a point and a radius), they give way round the line from
-    /// the eye to that point, keeping a unit followed from behind in sight.
-    pub fn prepare_foliage(&mut self, list: &[(foliage::FoliageModelId, f32, foliage::FoliageInstance)], sight: Option<(Vec3, f32)>) {
-        self.foliage_occluders.clear();
-        if let Some(f) = &mut self.foliage {
-            f.prepare(&self.gpu.device, &self.gpu.queue, list, sight, self.lighting.soft_shadows > 0.0);
-            // The ground darkens where a rock meets it (a boulder filling its painting's width
-            // hides the sprite's contact blob under itself; it looked set down on the sand).
-            self.occlusion.upload_rock_masks(&self.gpu.queue, f.library.models.iter().map(|m| m.footprint.as_ref()));
-            for (model, _, inst) in list {
-                let Some(footprint) = f.library.models.get(*model as usize).filter(|_| inst.fade > 0.0).and_then(|m| m.footprint.as_ref()) else { continue };
-                self.foliage_occluders.extend(occlusion::rock_occluder(footprint, inst.pos, inst.scale, inst.yaw, ROCK_OCCLUSION * inst.fade, self.occlusion.rock_mask_uv(*model)));
+    /// Keeps `features` on the graphics card (see [`kept`]), in place of those kept before: from now
+    /// on [`Renderer::prepare_features`] is all it takes to draw them. `owner` tells whose they are
+    /// ([`Renderer::kept_features`]); `draped`: they are laid out for the perspective camera (what
+    /// is painted lying on the ground lies on it), not for TA's.
+    pub fn keep_features(&mut self, owner: u64, features: &Features, draped: bool) {
+        self.forget_features();
+        let atlas = &self.sprites.atlas;
+        let library = self.foliage.as_ref().map(|f| &f.library);
+        if let Some(library) = library {
+            self.occlusion.upload_rock_masks(&self.gpu.queue, library.models.iter().map(|m| m.footprint.as_ref()));
+        }
+        let occlusion = &self.occlusion;
+        let shades = kept::Shades {
+            painting: |s: &SpriteInstance| painting_occluder(atlas, s),
+            model: |model: foliage::FoliageModelId, instance: &foliage::FoliageInstance| rock_shade(library?, occlusion, model, instance, 1.0),
+        };
+        // (Wherever the ground is levelled, it is at a height it has somewhere.)
+        let ground = kept::Ground { frames: atlas.frames(), cells: self.sprites.ground_cells(), heights: [0.0, self.terrain.as_ref().map_or(255.0, |t| t.field.highest())], draped };
+        let kept = KeptFeatures::new(&self.gpu.device, owner, features, ground, &shades);
+        let [count, pictures, cells, models] = kept.counts();
+        log::debug!("features: {count} kept on the card, {pictures} pictures on {cells} cells of the ground, {models} models");
+        self.kept = Some(kept);
+    }
+
+    /// Whose features are kept on the card, and whether they are laid out for the perspective
+    /// camera (see [`Renderer::keep_features`]).
+    pub fn kept_features(&self) -> Option<(u64, bool)> {
+        self.kept.as_ref().map(|k| (k.owner, k.draped))
+    }
+
+    /// Something happened to a kept feature (its number in the battle): it is drawn no more. False
+    /// if it was not kept.
+    pub fn strike_feature(&mut self, index: u32) -> bool {
+        self.kept.as_mut().is_some_and(|k| k.strike(&self.gpu.queue, index))
+    }
+
+    /// The ground under some kept features is another height: they are placed again, each as
+    /// `features` has it now (the same but for its height).
+    pub fn place_features(&mut self, features: &Features) {
+        if let Some(kept) = &mut self.kept {
+            for feature in &features.list {
+                kept.place(&self.gpu.queue, feature, &features.models);
             }
         }
+    }
+
+    /// No features are kept on the card any more.
+    pub fn forget_features(&mut self) {
+        (self.kept, self.kept_view) = (None, None);
+        self.sprites.forget_kept();
+        if let Some(f) = &mut self.foliage {
+            f.forget_kept(&self.gpu.device);
+        }
+    }
+
+    /// Shows the kept features in the coming frame, as `view` sees them `time` game seconds into the
+    /// battle, and with them this frame's own 3D trees, bushes and rocks (`loose`; see
+    /// [`foliage`]): model, level of detail and instance; and with `sight` (a point and a radius),
+    /// they give way round the line from the eye to that point, keeping a unit followed from behind
+    /// in sight. To be called after [`Renderer::prepare_sprites`].
+    pub fn prepare_features(&mut self, view: &FoliageView, time: f32, loose: &[(foliage::FoliageModelId, f32, foliage::FoliageInstance)], sight: Option<(Vec3, f32)>) {
+        if let Some(kept) = &self.kept {
+            self.sprites.sight_kept(&self.gpu.device, &self.gpu.queue, kept, view, time);
+            self.kept_view = Some(*view);
+        }
+        self.foliage_occluders.clear();
+        let Some(f) = &mut self.foliage else { return };
+        // The ground darkens where a rock meets it (a boulder filling its painting's width
+        // hides the sprite's contact blob under itself; it looked set down on the sand).
+        self.occlusion.upload_rock_masks(&self.gpu.queue, f.library.models.iter().map(|m| m.footprint.as_ref()));
+        self.foliage_occluders.extend(loose.iter().filter_map(|(model, _, instance)| rock_shade(&f.library, &self.occlusion, *model, instance, instance.fade)));
+        let kept = self.kept.as_ref().map(|k| (k, k.see(view, &mut self.foliage_occluders)));
+        f.prepare(&self.gpu.device, &self.gpu.queue, loose, kept, sight, self.lighting.soft_shadows > 0.0);
+    }
+
+    /// Works out what the frame `camera` sees draws of the kept features (see [`kept`]).
+    fn see_kept(&mut self, camera: &Camera, fx: &mut FrameEffects) {
+        self.kept_draws = Draws::default();
+        let (Some(kept), Some(view)) = (&self.kept, &self.kept_view) else { return };
+        let view_proj = camera.view_proj();
+        let sea = self.terrain.as_ref().map_or(0.0, |t| t.field.sea_level);
+        let mirrored = fx.reflections.then(|| kept::clip_planes(view_proj * reflection::mirror(sea)));
+        let region = fx.contact_region.then_some(&self.occlusion.region);
+        self.kept_draws = kept.draws(view, &kept::clip_planes(view_proj), mirrored.as_ref(), region);
+        fx.contact |= !self.kept_draws.occluders.is_empty();
     }
 
     /// Submits this frame's sprites: `lying`, the features painted lying (see
     /// [`sprites::painted_lying`]) laid on the ground under the perspective camera. Billboards
     /// (trees, rocks) also occlude the ground around their base a little (perspective camera).
+    /// None of the features kept on the card and of the 3D trees and rocks are drawn with them until
+    /// [`Renderer::prepare_features`] is called.
     pub fn prepare_sprites(&mut self, decals: &[SpriteInstance], billboards: &[SpriteInstance], effects: &[SpriteInstance], smoke: &[SpriteInstance], lying: &[SpriteInstance]) {
         self.sprites.prepare(&self.gpu.device, &self.gpu.queue, decals, billboards, effects, smoke, lying);
+        self.kept_view = None;
+        self.foliage_occluders.clear();
+        if let Some(f) = &mut self.foliage {
+            f.show_none();
+        }
         self.sprite_occluders.clear();
         for b in billboards {
-            let Some(width) = self.sprites.atlas.frame_width(b.frame) else { continue };
-            self.sprite_occluders.extend(occlusion::sprite_occluder(b.pos, width * b.params[1], SPRITE_OCCLUSION * b.params[0].clamp(0.0, 1.0)));
+            self.sprite_occluders.extend(painting_occluder(&self.sprites.atlas, b));
         }
     }
 
@@ -2112,11 +2212,12 @@ impl Renderer {
                     }
                 }
             }
+            fx.contact_region = perspective;
             if perspective {
                 self.occluders.extend(self.sprite_occluders.iter().chain(&self.foliage_occluders).map(|o| Occluder { shape: [o.shape[0], o.shape[1] * strength], ..*o }));
             }
             let region = Region::fit(focus, camera.ground_bounds_with(200.0, false));
-            fx.contact = self.occlusion.prepare(&self.gpu.device, &self.gpu.queue, region, &mut self.occluders) > 0;
+            fx.contact = self.occlusion.prepare(&self.gpu.device, &self.gpu.queue, region, &mut self.occluders, strength) > 0;
         }
         if !perspective {
             return fx;
@@ -2472,6 +2573,9 @@ impl Renderer {
         }
         if let Some(l) = &self.letters {
             l.draw_reflection(&mut pass);
+        }
+        if let Some(kept) = &self.kept {
+            self.sprites.draw_kept_reflection(&mut pass, kept, &self.kept_draws);
         }
         self.sprites.draw_reflection(&mut pass, SpriteLayer::Billboard);
         if let Some(t) = &self.terrain {
@@ -2955,6 +3059,7 @@ impl Renderer {
         let mut fx = self.prepare_effects(camera);
         fx.shores = shores;
         fx.reflections = self.prepare_reflections(camera, min, max);
+        self.see_kept(camera, &mut fx);
         fx.ray_traced = self.prepare_ray_tracing(camera);
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         // Only advertise traced lighting after every caster made it into this frame's scene.
@@ -3108,7 +3213,7 @@ impl Renderer {
             self.cloud_shadows.draw(&mut encoder);
         }
         if fx.contact {
-            self.occlusion.draw(&mut encoder);
+            self.occlusion.draw(&mut encoder, self.kept.as_ref().map(|k| (&k.occluders, self.kept_draws.occluders.as_slice())));
         }
         self.particles.encode(&mut encoder, particles_ts.as_ref());
         if fx.reflections {
@@ -3196,8 +3301,10 @@ impl Renderer {
             // (the blasts' scorch marks) and everything that stands on it.
             self.ore.draw_beds(&mut pass, &self.terrain_pipeline.detail);
             self.world_text.draw(&mut pass);
-            self.sprites.draw(&mut pass, SpriteLayer::Decal);
-            self.sprites.draw(&mut pass, SpriteLayer::Lying);
+            for layer in [SpriteLayer::Decal, SpriteLayer::Lying] {
+                self.draw_kept(&mut pass, layer);
+                self.sprites.draw(&mut pass, layer);
+            }
             // Big blasts' shock fronts running out over the ground, and the selected units' rings
             // over them (and on the water), under what stands on them.
             self.shocks.draw(&mut pass);
@@ -3291,9 +3398,6 @@ impl Renderer {
         pending.and_then(|(buffer, width, height, padded)| self.finish_readback(buffer, width, height, padded))
     }
 
-    /// What is drawn over the opaque scene: the water (given `water_scene`, the group it reads
-    /// the opaque scene through, see [`WaterScene`]), then smoke, particles, effects, beams and
-    /// hot air.
     /// What stands on the ground, in the scene pass: the units' models, the 3D trees and rocks,
     /// and the standing paintings (TA's trees).
     fn draw_standing<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
@@ -3307,9 +3411,20 @@ impl Renderer {
             l.draw(pass);
         }
         self.ore.draw_mass(pass, &self.terrain_pipeline.detail);
+        self.draw_kept(pass, SpriteLayer::Billboard);
         self.sprites.draw(pass, SpriteLayer::Billboard);
     }
 
+    /// Draws what this frame sees of a layer of the kept features' pictures.
+    fn draw_kept<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, layer: SpriteLayer) {
+        if let Some(kept) = &self.kept {
+            self.sprites.draw_kept(pass, layer, kept, &self.kept_draws);
+        }
+    }
+
+    /// What is drawn over the opaque scene: the water (given `water_scene`, the group it reads
+    /// the opaque scene through, see [`WaterScene`]), then smoke, particles, effects, beams and
+    /// hot air.
     fn draw_translucent<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, fx: &FrameEffects, sky_on: bool, water_scene: Option<&'a wgpu::BindGroup>) {
         // Translucent water over the finished opaque scene, below smoke and effects. Its
         // pipelines read the reflection as group 2 (stand-ins when none was drawn) and the scene
@@ -3943,7 +4058,11 @@ mod tests {
         assert_eq!(type_size(&terrain, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
         let water = validated("water", &water::shader_source_for(true, true));
         assert_eq!(type_size(&water, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
-        assert_eq!(type_size(&validated("sprites", &sprites::shader_source()), "Sprite"), std::mem::size_of::<SpriteInstance>());
+        let sprites = validated("sprites", &sprites::shader_source());
+        assert_eq!(type_size(&sprites, "Sprite"), std::mem::size_of::<SpriteInstance>());
+        assert_eq!(type_size(&sprites, "HandOver"), std::mem::size_of::<kept::HandOver>());
+        assert_eq!(type_size(&sprites, "Sight"), std::mem::size_of::<sprites::Sight>());
+        assert_eq!(type_size(&validated("foliage", crate::wgsl!("foliage.wgsl")), "Planted"), std::mem::size_of::<foliage::Planted>());
         assert_eq!(type_size(&terrain, "DetailWorld"), std::mem::size_of::<terrain_detail::WorldUniform>());
     }
 

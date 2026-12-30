@@ -11,6 +11,31 @@
 // The painted ground's colours, a texel to each of its 32 px tiles.
 @group(1) @binding(4) var ground_colors: texture_2d<f32>;
 
+// One tree, bush or rock (`Planted` in foliage.rs, which says what each is).
+struct Planted {
+    pos: vec3<f32>,
+    yaw: f32,
+    scale: vec3<f32>,
+    snow: f32,
+    leaf: vec4<f32>,
+    bark: vec4<f32>,
+    extra: vec4<f32>,
+    light: vec4<f32>,
+};
+
+// Those that stay as they are, kept on the graphics card from frame to frame (kept.rs), and this
+// frame's own: which of them a vertex belongs to, its instance says (`i_slot`).
+@group(1) @binding(5) var<storage, read> kept: array<Planted>;
+@group(1) @binding(6) var<storage, read> loose: array<Planted>;
+const LOOSE: u32 = 0x80000000u;
+
+fn planted(slot: u32) -> Planted {
+    if ((slot & LOOSE) != 0u) {
+        return loose[slot & 0x7fffffffu];
+    }
+    return kept[slot];
+}
+
 // The leaves' layers come before this one; then bark and rock.
 const FIRST_OPAQUE: u32 = 7u;
 // TA's paintings carry the light they were painted in. The leaves' colour is taken from a
@@ -66,16 +91,10 @@ struct VIn {
     // r: how open to the sky, g: how far the wind bends it, b: how much it flutters, a: its phase.
     @location(3) color: vec4<f32>,
     @location(4) layer: u32,
-    @location(5) i_pos: vec3<f32>,
-    @location(6) i_yaw: f32,
-    @location(7) i_scale: vec3<f32>,
-    @location(8) i_fade: f32,
-    @location(9) i_leaf: vec4<f32>,
-    @location(10) i_bark: vec4<f32>,
-    @location(11) i_extra: vec4<f32>,
-    @location(12) i_light: vec4<f32>,
-    @location(13) i_lod_range: vec2<f32>,
-    @location(14) i_snow: f32,
+    // Which one it is of (`planted`), how much of that is drawn, and this mesh's share of it.
+    @location(5) i_slot: u32,
+    @location(6) i_fade: f32,
+    @location(7) i_lod_range: vec2<f32>,
 };
 
 struct VOut {
@@ -111,33 +130,33 @@ struct Placed {
 
 // A vertex in the world: stretched, turned about the vertical, set on its foot, bent by the wind
 // and, for leaves, fluttering.
-fn place(in: VIn) -> Placed {
-    let c = cos(in.i_yaw);
-    let s = sin(in.i_yaw);
-    let local = in.pos * in.i_scale;
-    var world = in.i_pos + vec3<f32>(local.x * c + local.z * s, local.y, -local.x * s + local.z * c);
+fn place(in: VIn, it: Planted) -> Placed {
+    let c = cos(it.yaw);
+    let s = sin(it.yaw);
+    let local = in.pos * it.scale;
+    var world = it.pos + vec3<f32>(local.x * c + local.z * s, local.y, -local.x * s + local.z * c);
     // Lying on the ground (`extra.y`, a Mars plant's tendrils): following its slope.
-    if (in.i_extra.y > 0.0) {
-        world.y += (ground_height(world.xz) - ground_height(in.i_pos.xz)) * in.i_extra.y;
+    if (it.extra.y > 0.0) {
+        world.y += (ground_height(world.xz) - ground_height(it.pos.xz)) * it.extra.y;
     }
     // (Normals under the stretch: divided by it.)
-    let m = in.normal.xyz / in.i_scale;
+    let m = in.normal.xyz / it.scale;
     var n = normalize(vec3<f32>(m.x * c + m.z * s, m.y, -m.x * s + m.z * c));
     // A rock on a slope (`extra.zw`, the slope): sheared so its foot lies along it, upright
     // still. (Normals by the shear's inverse transpose.)
-    let slope = in.i_extra.zw;
+    let slope = it.extra.zw;
     if (any(slope != vec2<f32>(0.0))) {
-        world.y += dot(world.xz - in.i_pos.xz, slope);
+        world.y += dot(world.xz - it.pos.xz, slope);
         n = normalize(vec3<f32>(n.x - slope.x * n.y, n.y, n.z - slope.y * n.y));
     }
     let sway = frame.wind.z;
     if (sway > 0.0 && in.color.g > 0.0) {
         // The vertex's bend is its share of the top's (the crown moves, the foot does not).
-        let top = max(in.i_extra.x, 1.0);
-        world += wind_bend(in.i_pos, top, top * sqrt(in.color.g)) * sway;
+        let top = max(it.extra.x, 1.0);
+        world += wind_bend(it.pos, top, top * sqrt(in.color.g)) * sway;
         let strength = length(frame.wind.xy);
         let t = frame.world.x;
-        let phase = in.color.a * 6.2831853 + dot(in.i_pos.xz, vec2<f32>(0.071, 0.053));
+        let phase = in.color.a * 6.2831853 + dot(it.pos.xz, vec2<f32>(0.071, 0.053));
         // (Not a festive decoration's: its blue is its shine, or a light's phase.)
         let flutter = select(in.color.b, 0.0, in.layer == FESTIVE_LAYER);
         world += n * sin(t * (3.5 + in.color.a * 2.5) + phase) * flutter * (0.25 + 0.7 * strength) * sway;
@@ -154,7 +173,8 @@ fn painted_ground(foot: vec3<f32>) -> vec3<f32> {
 
 @vertex
 fn vs_main(in: VIn) -> VOut {
-    let p = place(in);
+    let it = planted(in.i_slot);
+    let p = place(in, it);
     var out: VOut;
     out.clip = frame.view_proj * vec4<f32>(p.world, 1.0);
     out.world = p.world;
@@ -163,13 +183,13 @@ fn vs_main(in: VIn) -> VOut {
     out.layer = in.layer;
     out.ao = in.color.r;
     let leaf = in.layer < FIRST_OPAQUE;
-    var colour = select(in.i_bark.rgb * BARK_LIGHT, in.i_leaf.rgb * LEAF_LIGHT, leaf);
+    var colour = select(it.bark.rgb * BARK_LIGHT, it.leaf.rgb * LEAF_LIGHT, leaf);
     // (A crystal's own colour comes as its leaves' would: its bark's is the rock it stands on.
     // A second paint's is the leaves' too, lit as the bark is.)
     if (in.layer == CRYSTAL_LAYER) {
-        colour = in.i_leaf.rgb;
+        colour = it.leaf.rgb;
     } else if (in.layer == TRIM_LAYER) {
-        colour = in.i_leaf.rgb * BARK_LIGHT;
+        colour = it.leaf.rgb * BARK_LIGHT;
     } else if (in.layer == SNOW_LAYER || in.layer == FESTIVE_LAYER) {
         // (Their own colours: their textures' as they are.)
         colour = layer_means[in.layer].rgb;
@@ -183,24 +203,24 @@ fn vs_main(in: VIn) -> VOut {
     // camera): its shadow side shows its form instead of a black cut-out. (Charred, it stays
     // charcoal; rock TA painted dark itself, `light.a`, an energy node's mound, stays as dark as
     // painted.)
-    var light = select(in.i_light.rgb, vec3<f32>(0.0), in.layer == ROCK_LAYER);
+    var light = select(it.light.rgb, vec3<f32>(0.0), in.layer == ROCK_LAYER);
     if (in.layer == ROCK_LAYER && frame.ground_bounce.a > 0.0) {
         let average = world_graded(frame.ground_bounce.rgb / max(frame.sun_color.rgb * frame.sun_dir.w * max(frame.sun_dir.y, 0.0) + frame.ambient.rgb, vec3<f32>(1e-3)));
         let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
-        let want = 0.5 * dot(average, lum) * frame.ground_bounce.a * (1.0 - in.i_leaf.a) * (1.0 - in.i_light.a);
+        let want = 0.5 * dot(average, lum) * frame.ground_bounce.a * (1.0 - it.leaf.a) * (1.0 - it.light.a);
         colour *= clamp(want / max(dot(colour, lum), 1e-4), 1.0, 3.0);
-        light = world_graded(painted_ground(in.i_pos)) * frame.ground_bounce.a;
+        light = world_graded(painted_ground(it.pos)) * frame.ground_bounce.a;
     }
-    out.tint = vec4<f32>(colour / max(layer_means[in.layer].rgb, vec3<f32>(0.002)), in.i_leaf.a);
+    out.tint = vec4<f32>(colour / max(layer_means[in.layer].rgb, vec3<f32>(0.002)), it.leaf.a);
     out.light = light;
-    out.glow = in.i_bark.a;
+    out.glow = it.bark.a;
     out.fade = in.i_fade;
     out.lod_range = in.i_lod_range;
-    out.foot = in.i_pos.y;
+    out.foot = it.pos.y;
     let festive_light = in.layer == FESTIVE_LAYER && in.color.a > 0.0;
     out.gloss = select(in.color.b, 0.0, leaf || festive_light);
     out.emit = select(in.color.a, 0.0, leaf);
-    out.aux = select(select(0.0, in.color.b, festive_light), in.i_snow, leaf);
+    out.aux = select(select(0.0, in.color.b, festive_light), it.snow, leaf);
     return out;
 }
 
@@ -212,7 +232,7 @@ fn vs_shadow(in: VIn) -> VOut {
         out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
         return out;
     }
-    let p = place(in);
+    let p = place(in, planted(in.i_slot));
     out.clip = frame.shadow_view_proj * vec4<f32>(p.world, 1.0);
     out.uv = in.uv;
     out.layer = in.layer;
