@@ -3559,7 +3559,8 @@ TOOLTIPS), its words made for the picture pointed at alone.
   strikes the medals and insignia from their dies at the size they are shown at, and in `mint::armour` cuts
   great words out of armour plate, whole or scorched, from the letters' own outlines (the system's for the
   scripts Sofia Sans lacks): one word's plates are the same in every size of it asked for at once; `progress`
-  is the row of lights. `specimen` draws them all on sheets, for looking at.
+  is the row of lights. `specimen` draws them all on sheets, for looking at (`TA_LOOK_SEASON=<season>`: the
+  loading screen in that season).
   `widgets` has the buttons (`ActionButton`), cards, switches, segmented selectors, drop-downs and the
   navigation (three lamps alight on the page shown); `panel` the chrome: `Panel` (a screen in its
   frame; a header with the title, a subtitle, lamps where something is wrong or wants seeing to, back
@@ -3574,6 +3575,32 @@ TOOLTIPS), its words made for the picture pointed at alone.
   (records, multiplayer, options, `options-<category>`, `options-search` with
   `TA_SETTINGS_SEARCH`; in a battle pause, stats, controls, victory, defeat) opens one for
   captures.
+* **The seasons** (`ta_ui::seasonal`, shared by the launcher, the loading screens and the game's menus): Christmas,
+  New Year and Halloween, by the player's calendar or as SEASONAL THEME has it; none with SEASONAL EFFECTS off. The
+  crew has dressed the hall with what it found: real things, modelled and lit in Blender in the steelwork's own scene
+  (`tools/look/seasons.py`), packed by `tools/look/pack.py --season` into `crates/ta_ui/seasons/`: a sheet of parts for
+  each season with their table, and both cuts of the game's logo in its dress; of each its colours, what it hides of
+  what is behind it, and what its lamps add.
+  `parts` makes them as `steel` makes its own, at the display's pixels and the size they hang at, on a thread and for
+  the season that is on alone. A lamp's light on the wall and on what hangs beside it is light added to what is there,
+  as brightly as that lamp burns. The loading screens lend the menus the logo's dress with the logo (`lend`, `borrow`):
+  one name from the first frame to the title.
+  `hang` puts them up, by the place alone: the same every time, and a larger window shows more of it. Things lie on the
+  conduits' upper sides and the buttons' rails, hang from the window's upper edge and stand where the wall is bare: the
+  launcher's hall (`hall`, `navigation`, `ledge`, `sign`), the title and the wall's loading screen (`sides`, `signs`,
+  `conduits`, `plate`), a loading screen's bar (`rail`), the great screens and the pages' panels (`frame_on`, which
+  `Screen::steel` calls; `Screen::steel_under` where words stand over one, `Screen::bolted` where they stand all along
+  it) and the button a page is for (`way_on`). What a page holds, dialogs and the battle's own screens stay as they are,
+  and so does a menu theme's steelwork (`steel::is_themed`).
+  `air` is what falls or drifts before the wall and behind every page: snow, foil, fog and bats; and New Year's shells
+  over the land of a battle that loads, beside its words. `board` counts down to midnight on the year's last day, a
+  frame a second even in a window at rest, and shows the new year from then on.
+  None of it lies over a word, on a control's lower part or behind one, takes a click or follows the pointer. It moves
+  thirty times a second at the most and stands still with the window at rest; reduced motion stills it, and with
+  reduced flashes the lamps burn steadily and there are no shells. `seasonal::hangs` tells what hangs in a frame that
+  was painted and `seasonal::over` which words it is over or behind, and tests hold every page of the launcher, the
+  title, the loading screens, the skirmish's page, the lobby and the result to all this, in windows of many sizes.
+  `TA_DATE=2026-12-31` (or `2026-12-31T23:59:50`) takes that for now, going on from there, for captures and tests.
 * **Moving between pages** (`ta_ui::panel`): a page slides in from the side the player
   went (`set_direction`: the menu compares the pages' depths, deeper from the right, back
   from the left) as it fades in, over 0.24 s; a dialog rises into place growing from 96%
@@ -6387,12 +6414,10 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
     `compiling::replacing` says no: the window's thread does not wait, it skips its frame and asks again at the
     next (`Gpu::acquire`), and a pipeline still to be begun waits for it.
   Benchmark scene changes and settings-pass rewinds use the same interstitial; loading
-  contributes no simulation ticks or frame-time samples. Launcher and loading decorations
-  share `ta_ui::seasonal`, including the calendar, enabled/theme preferences and bounded
-  animation clocks; reduced motion, reduced flashes and focus rules apply to both. In season
-  `seasonal::notes` gives the season's own field notes, their heading and its colour, which
-  `LoadingScreen::note` alternates with the usual tips (the season's first), and
-  `seasonal::plate` dresses the notes' plate.
+  contributes no simulation ticks or frame-time samples. In season they are dressed as the
+  launcher is ("The seasons", below), and `seasonal::notes` gives the season's own field notes,
+  their heading and its colour, which `LoadingScreen::note` alternates with the usual tips (the
+  season's first).
   Benchmark pointer, touch and
   gamepad input are suppressed before UI picking, and the native cursor stays hidden.
   **Out of graphics memory.** A full card refuses allocations: the buffer or texture comes back

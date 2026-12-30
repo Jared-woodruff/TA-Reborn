@@ -388,6 +388,7 @@ impl LauncherApp {
         let mut works = Works::new(&ctx, weight);
         works.frame(rect.expand(steel::reach(weight)));
         ui.painter().add(works.done());
+        ta_ui::seasonal::frame_on(ui.painter(), rect, weight, Default::default());
         if install.is_some() { self.tell_on(ui, goes, there, rect); }
     }
 

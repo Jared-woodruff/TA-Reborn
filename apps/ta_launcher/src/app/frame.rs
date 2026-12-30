@@ -128,6 +128,21 @@ impl Plan {
         }
     }
 
+    /// The bare wall under the pages' buttons: down to what PLAY has to say, or (`alone`: it does not stand there) to the
+    /// window's foot.
+    fn wall(&self, alone: bool) -> Rect {
+        let foot = if alone { self.window.max.y } else { self.play.min.y - PLAY_SAYS - 4.0 };
+        let top = (self.button(PAGES.len() - 1).max.y + 8.0).min(foot);
+        Rect::from_min_max(pos2(self.window.min.x + 4.0, top), pos2(self.rail.max.x - 10.0, foot))
+    }
+
+    /// How high something may lie along the window's foot: clear of its words and its bar, and of PLAY.
+    fn floor(&self) -> f32 {
+        let under = |rect: Rect, high: f32| (rect.height() - high) / 2.0 - 1.0;
+        let words = under(self.foot, if self.foot.height() >= 58.0 { 32.0 } else { 24.0 });
+        if self.compact { words } else { words.min(self.window.max.y - self.play.max.y - 3.0) }
+    }
+
     /// Where the Arm's sign hangs on the wall: under the pages' buttons, clear of PLAY (`alone`: it does not stand
     /// there), on a plate of its own; the Core's, fainter, behind the controls over the page and its title. (Where there
     /// is the room to make them out.)
@@ -149,6 +164,9 @@ impl Plan {
     }
 }
 
+/// Where the controls over the page stand, and where the conduit they hang on comes down ([`LauncherApp::controls`]).
+struct Controls { finder: Rect, music: Rect, profile: Rect, down: f32 }
+
 /// How much room there is over PLAY for what it has to say.
 const PLAY_SAYS: f32 = 20.0;
 
@@ -157,10 +175,19 @@ impl LauncherApp {
     pub(super) fn frame_behind(&self, ui: &Ui, plan: &Plan) {
         let (ctx, painter) = (ui.ctx(), ui.painter());
         // (Where PLAY does not stand under the pages' buttons, the Arm's sign has its room as well.)
-        let signs = plan.signs(self.page == Page::Play || self.detection.install().is_none());
+        let alone = self.page == Page::Play || self.detection.install().is_none();
+        let (mut signs, wall) = (plan.signs(alone), (!plan.compact).then(|| plan.wall(alone)));
+        // (In season something else hangs there, with the sign in it or without.)
+        if let Some(season) = wall.and_then(|wall| ta_ui::seasonal::sign(ctx, wall, alone)) {
+            signs[0] = season.map(|rect| Sign { rect: rect.round_ui(), arm: true, strength: 1.0, plate: None });
+        }
         ta_ui::hall::paint(painter, plan.window, &plan.stands(), &signs.into_iter().flatten().collect::<Vec<_>>());
-        ta_ui::seasonal::background(painter, plan.page);
-        if plan.compact { return; }
+        let season = |stands: &[Rect]| {
+            let (top, room) = if plan.compact { (Rangef::point(0.0), 0.0) } else { (Rangef::new(plan.rail.max.x, plan.window.max.x), plan.head.height() - 6.0) };
+            ta_ui::seasonal::hall(painter, &ta_ui::seasonal::Hall { window: plan.window, top, room, stands, wall, floor: alone, foot: plan.floor() });
+            ta_ui::seasonal::background(painter, plan.window);
+        };
+        if plan.compact { return season(&[]); }
         let mut works = Works::new(ctx, plan.weight);
         if let Some(plate) = signs[0].and_then(|sign| sign.plate) {
             // (Four bolts hold it.)
@@ -179,11 +206,13 @@ impl LauncherApp {
             if plan.rail.max.x + 24.0 - button.max.x >= 42.0 { works.ring(pos2(button.max.x, y), Way::Right); }
         }
         painter.add(works.done());
+        let Controls { finder, music, profile, down } = self.controls(ui, plan);
+        season(&[finder, music, profile, Rect::from_min_max(pos2(down - 7.0, plan.window.min.y), pos2(down + 7.0, finder.center().y))]);
     }
 
-    /// The logo and the controls over the page, from left to right: the box for everything, the music, the profile.
-    pub(super) fn header(&mut self, ui: &mut Ui, plan: &Plan) {
-        self.logo(ui, plan);
+    /// Where the controls over the page stand, from left to right: the box for everything, the music, the profile; and
+    /// where the conduit they hang on comes down.
+    fn controls(&self, ui: &Ui, plan: &Plan) -> Controls {
         let (cy, tall) = (plan.head.max.y - 33.0, plan.head.height() >= 76.0);
         let gap = if plan.head.width() >= 900.0 { 20.0 } else { 12.0 };
         let right = plan.head.max.x - page_margin(false);
@@ -196,10 +225,16 @@ impl LauncherApp {
         let music = row(profile.min.x - gap, music, 38.0);
         let room = music.min.x - gap - (plan.head.min.x + 44.0);
         let finder = row(music.min.x - gap, Self::finder_plate_width(room, 38.0), 38.0);
+        Controls { finder, music, profile, down: finder.min.x - if plan.head.width() >= 900.0 { 40.0 } else { 26.0 } }
+    }
 
+    /// The logo and the controls over the page.
+    pub(super) fn header(&mut self, ui: &mut Ui, plan: &Plan) {
+        self.logo(ui, plan);
         // The conduit they hang on: down from over the window, through them, and out at its side.
+        let Controls { finder, music, profile, down } = self.controls(ui, plan);
+        let cy = finder.center().y;
         let mut works = Works::new(ui.ctx(), 0.86);
-        let down = finder.min.x - if plan.head.width() >= 900.0 { 40.0 } else { 26.0 };
         works.conduit(pos2(down, plan.window.min.y - 20.0), pos2(down, cy));
         for (from, to) in [(down, finder.min.x), (finder.max.x, music.min.x), (music.max.x, profile.min.x), (profile.max.x, plan.window.max.x + 20.0)] {
             works.conduit(pos2(from - 2.0, cy), pos2(to + 2.0, cy));
@@ -269,6 +304,7 @@ impl LauncherApp {
             metal::outlined(foot.painter(), at, words, light);
         }
         let button = widgets::play_button(foot, state, plan.play.size());
+        if state == widgets::PlayState::Ready { ta_ui::seasonal::ledge(foot.painter(), plan.play); }
         // (While the game runs, it says so, as the small window's does.)
         let tip = if running { "The game is running" } else if broken { "The mods that are on cannot be loaded together: LOAD ORDER shows why" } else { "Start the game" };
         if button.hover_tip(ta_ui::i18n::t(tip)).clicked() { self.actions.push(Action::Play); }

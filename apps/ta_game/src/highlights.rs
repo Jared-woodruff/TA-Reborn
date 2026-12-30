@@ -126,6 +126,10 @@ impl Tally {
         }
         self.chronicle.note(e, sim);
         let (pos, worth, kind) = match e {
+            // (Given up by its own side, no loss: taken off the queue, reclaimed, left to come apart,
+            // made way for its upgrade; or a frame its owner blew up, its own killer then.)
+            SimEvent::UnitDestroyed { removed: true, .. } => return,
+            SimEvent::UnitDestroyed { id, killer: Some(by), complete: false, .. } if id == by => return,
             SimEvent::UnitDestroyed { type_id, pos, .. } => {
                 let t = sim.types.get(*type_id);
                 if t.def.is_feature {
@@ -667,6 +671,28 @@ mod tests {
         assert!((moments[1].focus.x - 4013.0).abs() < 30.0, "the battle's heart: {}", moments[1].focus.x);
         let nuke = &moments[2];
         assert!(nuke.start < 9000 && nuke.end > 9000 && nuke.slow.is_some_and(|(a, b)| a < 9000 && b > 9000));
+    }
+
+    /// What a side gives up of its own is no loss to show: a unit cancelled as it is built, a
+    /// building reclaimed, a frame blown up by its owner. What is shot is, finished or not, and so
+    /// is a finished unit that blows itself up.
+    #[test]
+    fn what_is_given_up_makes_no_highlight() {
+        use ta_sim::{FxVec3, UnitId};
+        let sim = crate::game::next_tick::tests::battle();
+        let type_id = sim.types.id("TANK").unwrap();
+        let (id, enemy) = (UnitId { slot: 900, generation: 1 }, UnitId { slot: 901, generation: 1 });
+        let losses = |killer, removed, complete| {
+            let mut tally = Tally::default();
+            tally.note(&SimEvent::UnitDestroyed { id, type_id, owner: 0, pos: FxVec3::ZERO, killer, removed, complete }, &sim);
+            tally.losses.len()
+        };
+        assert_eq!(losses(None, true, false), 0, "cancelled as it was built");
+        assert_eq!(losses(None, true, true), 0, "reclaimed, or upgraded");
+        assert_eq!(losses(Some(id), false, false), 0, "a frame blown up by its owner");
+        assert_eq!(losses(Some(enemy), false, false), 1, "a frame shot by an enemy");
+        assert_eq!(losses(Some(enemy), false, true), 1);
+        assert_eq!(losses(Some(id), false, true), 1, "a finished unit that blows itself up");
     }
 
     /// The fights found by box are those a look at every loss round every loss finds, and a

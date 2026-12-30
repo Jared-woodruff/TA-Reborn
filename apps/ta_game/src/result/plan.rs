@@ -248,6 +248,50 @@ mod tests {
         }
     }
 
+    /// In season its two screens are dressed, in every window; what lies on them is clear of the word and the line over them,
+    /// of the ways on and of what the screens say.
+    #[test]
+    fn what_lies_on_its_steel_is_clear_of_its_words() {
+        let ctx = egui::Context::default();
+        ta_ui::theme::install(&ctx);
+        for seasonal_theme in [ta_config::SeasonalTheme::Christmas, ta_config::SeasonalTheme::NewYear, ta_config::SeasonalTheme::Halloween] {
+            let settings = ta_config::Launcher { seasonal_theme, ..Default::default() };
+            for (w, h) in WINDOWS {
+                let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+                for (rows, others) in [(2, 1), (4, 3), (12, 4)] {
+                    let plan = Plan::of(window, rows, others);
+                    let shown = |time: f64| {
+                        let input = egui::RawInput { screen_rect: Some(window), time: Some(time), max_texture_side: Some(8192), ..Default::default() };
+                        let mut output = ctx.run_ui(input, |ui| {
+                            ta_ui::seasonal::begin(ui.ctx(), &settings, false);
+                            plan.told.steel(ui, |_| {});
+                            plan.career.steel(ui, |_| {});
+                            ta_ui::seasonal::way_on(ui.painter(), plan.great);
+                        });
+                        output.textures_delta.clear();
+                        ta_ui::seasonal::hangs(&ctx, &output.shapes)
+                    };
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    while { shown(1.0); !ta_ui::seasonal::idle(&ctx) } {
+                        assert!(std::time::Instant::now() < until, "the season never comes");
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    let hung = shown(2.0);
+                    let of = format!("{seasonal_theme:?} in {window:?} with {rows} rows and {others} other ways");
+                    // The line under the word, down to where a letter goes under it.
+                    let line = Rect::from_min_max(pos2(plan.line.min.x, plan.line.min.y), pos2(plan.line.max.x, plan.line.max.y - by(plan.weight, 5.0, 9.0) + 0.24 * by(plan.weight, 13.5, 17.0)));
+                    let great = plan.great.with_min_y(plan.great.min.y + 0.3 * plan.great.height());
+                    let mut clear = vec![("the word", plan.word), ("the line", line), ("the headings", plan.headings), ("the rank", plan.rank), ("the page", plan.page), ("what was earned", plan.earned), ("the way on", great)];
+                    clear.extend(plan.ways.iter().map(|way| ("a way on", *way)));
+                    assert!(hung.len() >= 4, "{of}: {hung:?}");
+                    for (part, at) in &hung {
+                        for (name, rect) in &clear { assert!(!at.shrink(0.6).intersects(*rect), "{of}: {part} at {at:?} over {name} at {rect:?}"); }
+                    }
+                }
+            }
+        }
+    }
+
     /// The last way on, where there is an odd number of them, has a row to itself (a page's name fits there); two share
     /// theirs.
     #[test]

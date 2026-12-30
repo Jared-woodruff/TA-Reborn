@@ -12,6 +12,8 @@ struct Shown {
     assets: Assets,
     window: Rect,
     time: f64,
+    /// (No season, whatever day it is.)
+    launcher: ta_config::Launcher,
 }
 
 /// What a frame wrote (its words, and where they are whole and in sight), what it said of itself to a screen reader (where
@@ -24,6 +26,9 @@ struct Written {
     letters: Vec<(String, egui::FontId)>,
     said: Option<egui::accesskit::TreeUpdate>,
     action: MenuAction,
+    /// How many things hang there for the season, and the words one of them lies over.
+    hung: usize,
+    hidden: Vec<String>,
 }
 
 impl Shown {
@@ -34,7 +39,7 @@ impl Shown {
         let ctx = egui::Context::default();
         ta_ui::theme::install(&ctx);
         ta_ui::motion::set_reduced(&ctx, true);
-        Shown { ctx, menu, assets, window: Rect::from_min_size(Pos2::ZERO, window), time: 0.0 }
+        Shown { ctx, menu, assets, window: Rect::from_min_size(Pos2::ZERO, window), time: 0.0, launcher: ta_config::Launcher { seasonal_effects: false, ..Default::default() } }
     }
 
     /// The battlefield with room for `starts` players.
@@ -47,8 +52,12 @@ impl Shown {
         self.time += 0.1;
         let input = egui::RawInput { screen_rect: Some(self.window), max_texture_side: Some(8192), time: Some(self.time), events, ..Default::default() };
         let mut action = MenuAction::None;
-        let mut output = self.ctx.run_ui(input, |ui| action = self.menu.skirmish(ui, &self.assets));
+        let mut output = self.ctx.run_ui(input, |ui| {
+            ta_ui::seasonal::begin(ui.ctx(), &self.launcher, false);
+            action = self.menu.skirmish(ui, &self.assets);
+        });
         output.textures_delta.clear();
+        let (hung, hidden) = (ta_ui::seasonal::hangs(&self.ctx, &output.shapes).len(), ta_ui::seasonal::over(&self.ctx, &output.shapes));
         let said = output.platform_output.accesskit_update.take();
         let (mut words, mut cut, mut letters) = (Vec::new(), Vec::new(), Vec::new());
         for clipped in output.shapes {
@@ -65,7 +74,7 @@ impl Shown {
                 }
             }
         }
-        Written { words, cut, letters, said, action }
+        Written { words, cut, letters, said, action, hung, hidden }
     }
 
     /// The page at rest.
@@ -332,4 +341,33 @@ fn no_words_lie_over_others() {
             }
         }
     });
+}
+
+/// In season START and its frames are dressed, all but the table's, whose columns have their names right over it: nothing
+/// lies over a word, with as few players as there are and as many.
+#[test]
+fn in_season_the_words_are_clear() {
+    let mut wrong = Vec::new();
+    for seasonal_theme in [ta_config::SeasonalTheme::Christmas, ta_config::SeasonalTheme::NewYear, ta_config::SeasonalTheme::Halloween] {
+        for window in [vec2(1000.0, 580.0), vec2(1067.0, 600.0), vec2(1280.0, 720.0), vec2(1707.0, 960.0), vec2(2560.0, 1440.0)] {
+            for starts in [2, 10] {
+                let kinds = [SlotKind::Human, SlotKind::AiHard, SlotKind::AiEasy, SlotKind::AiNormal];
+                let mut page = Shown::new(window, (0..starts.min(8)).map(|k| seat(kinds[k % 4], k as u8)).collect()).with_starts(starts);
+                let bare = page.settled();
+                assert_eq!((bare.hung, bare.hidden.len()), (0, 0), "out of season");
+                page.launcher = ta_config::Launcher { seasonal_theme, ..Default::default() };
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                while { page.frame(Vec::new()); !ta_ui::seasonal::idle(&page.ctx) } {
+                    assert!(std::time::Instant::now() < until, "the season never comes");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let there = page.settled();
+                let what = format!("{seasonal_theme:?}, {window:?}, {starts} starts");
+                wrong.extend(there.hidden.iter().map(|over| format!("{what}: {over}")));
+                if there.hung < 3 { wrong.push(format!("{what}: only {} hung", there.hung)); }
+                assert_eq!(there.words, bare.words, "{what}: a season moves nothing");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

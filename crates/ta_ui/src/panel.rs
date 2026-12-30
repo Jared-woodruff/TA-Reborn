@@ -128,6 +128,8 @@ pub struct Panel<'a> {
     lamps: Option<Lamp>,
     max_height: Option<f32>,
     low: bool,
+    /// A page's own: in season something lies on its frame ([`crate::seasonal`]).
+    page: bool,
 }
 
 pub struct PanelResponse<R> {
@@ -142,7 +144,7 @@ pub struct PanelResponse<R> {
 
 impl<'a> Panel<'a> {
     pub fn new(title: &'a str) -> Self {
-        Panel { title, subtitle: None, width: 480.0, exit: Exit::None, lamps: None, max_height: None, low: false }
+        Panel { title, subtitle: None, width: 480.0, exit: Exit::None, lamps: None, max_height: None, low: false, page: false }
     }
 
     /// A line under the title (letter-spaced caps look best).
@@ -321,6 +323,9 @@ impl<'a> Panel<'a> {
         });
         let rect = inner.response.rect;
         ui.painter().set(background, panel_shapes(ui.ctx(), rect, bar));
+        if self.page && art().is_none() {
+            crate::seasonal::frame_on(ui.painter(), metal::pipe_frame_path(rect, PANEL_PIPE), crate::steel::weight_of(PANEL_PIPE), crate::seasonal::Room::default());
+        }
         // (Whether a text field is being typed in, for the next frame's Escape. Not a button with the
         // keyboard's focus: a gamepad's B went back only at its second press once the d-pad had moved.)
         let typing = ui.ctx().text_edit_focused();
@@ -743,7 +748,8 @@ pub fn page<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, panel: Pane
     crate::theme::reborn_on(ctx, || page_shown(ctx, Id::new(id), panel, add_contents))
 }
 
-fn page_shown<R>(ctx: &egui::Context, id: Id, panel: Panel<'_>, add_contents: impl FnOnce(&mut Ui) -> R) -> PanelResponse<R> {
+fn page_shown<R>(ctx: &egui::Context, id: Id, mut panel: Panel<'_>, add_contents: impl FnOnce(&mut Ui) -> R) -> PanelResponse<R> {
+    panel.page = true;
     let (t, direction) = entrance_held(ctx, id, PAGE_TIME, exits_run(ctx) && !settled(ctx, id));
     let slide = if direction == Direction::Back { -PAGE_SLIDE } else { PAGE_SLIDE };
     let shown = Area::new(id)
@@ -1581,6 +1587,46 @@ mod tests {
         assert!(frame(there - 0.06, vec![egui::Event::PointerMoved(pos), button(true)]).is_pointer_button_down_on());
         let arrived = frame(there + 0.06, vec![button(false)]);
         assert!(arrived.clicked() && arrived.id == coming.id && arrived.rect == coming.rect);
+    }
+
+    /// In season a page has something of it on its frame, over no word of its own; a dialog stays as it is, and so does all
+    /// that is no page.
+    #[test]
+    fn a_page_is_dressed_and_a_dialog_is_not() {
+        for seasonal_theme in crate::seasonal::tests::THEMES {
+            let ctx = Context::default();
+            crate::theme::install(&ctx);
+            crate::motion::set_reduced(&ctx, true);
+            let settings = ta_config::Launcher { seasonal_theme, ..Default::default() };
+            for size in [vec2(800.0, 600.0), vec2(1280.0, 720.0), vec2(1920.0, 1080.0)] {
+                for page in [true, false] {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    let mut time = 0.0;
+                    let mut shown = || {
+                        time += 0.4;
+                        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), max_texture_side: Some(8192), ..Default::default() };
+                        let mut output = ctx.run_ui(input, |ui| {
+                            crate::seasonal::begin(ui.ctx(), &settings, false);
+                            let panel = Panel::new("CAMPAIGNS").width(0.7 * size.x).exit(if page { Exit::Back } else { Exit::Close });
+                            let holds = |ui: &mut Ui| { ui.label("Its first line, right under the frame"); ui.allocate_space(vec2(100.0, 200.0)); };
+                            if page { super::page(ui.ctx(), "campaigns", panel, holds); } else { modal(ui.ctx(), "a question", panel, true, holds); }
+                        });
+                        output.textures_delta.clear();
+                        output.shapes
+                    };
+                    while { shown(); !crate::seasonal::idle(&ctx) } {
+                        assert!(std::time::Instant::now() < until, "the season never comes");
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    shown();
+                    let there = shown();
+                    let what = format!("{seasonal_theme:?} at {size:?}, a page {page}");
+                    assert!(there.iter().any(|shape| matches!(&shape.shape, Shape::Text(text) if text.galley.text() == "CAMPAIGNS")), "{what}: no title");
+                    assert_eq!(!crate::seasonal::hangs(&ctx, &there).is_empty(), page, "{what}");
+                    assert_eq!(crate::seasonal::over(&ctx, &there), Vec::<String>::new(), "{what}");
+                }
+            }
+        }
     }
 
     /// A title too long for its panel even at its smallest goes on over more lines, all of it inside the
