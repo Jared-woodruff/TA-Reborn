@@ -313,6 +313,7 @@ impl CampaignPage {
         // (Captures' `--open briefing` opens any mission's.)
         let startable = open && why_not.is_none();
         let start = panel::hero_button(ui, "START MISSION", vec2(ui.available_width(), 58.0), startable);
+        ta_ui::seasonal::way_on(ui.painter(), start.rect);
         let start = match why_not {
             Some(why) => start.on_hover_text(why),
             None if startable => start.on_hover_text(ta_ui::i18n::t("The briefing, then the mission")),

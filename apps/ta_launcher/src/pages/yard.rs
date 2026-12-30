@@ -375,6 +375,7 @@ impl Yard {
         works.divider_across(foot.min.y, rect.min.x, rect.max.x);
         works.frame(frame);
         painter.add(works.done());
+        ta_ui::seasonal::frame_on(&painter, rect, weight, Default::default());
         places
     }
 

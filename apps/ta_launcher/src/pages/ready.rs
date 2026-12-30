@@ -300,6 +300,7 @@ impl LauncherApp {
         }
         works.frame(path.expand(plan.reach));
         painter.add(works.done());
+        ta_ui::seasonal::frame_on(&painter, path, plan.weight, ta_ui::seasonal::Room { below: foot - path.min.y, ..Default::default() });
         if plan.told.is_some() { self.tell(ui, bay, plan.weight, told); }
         // (The battle just fought is named under its land; and a battle beside it may be on the day's map.)
         let named = self.land.ways.iter().any(|way| matches!(way, BattleWay::Day(_) | BattleWay::First(_)));
@@ -469,6 +470,7 @@ impl LauncherApp {
         for bay in &bays[1..] { works.divider_across(bay.min.y, path.min.x, path.max.x); }
         works.frame(path.expand(plan.reach));
         ui.painter().add(works.done());
+        ta_ui::seasonal::frame_on(ui.painter(), path, plan.weight, Default::default());
         for (response, bay) in rings { widgets::focus_ring(ui, &response, bay.shrink(steel::half(plan.weight))); }
     }
 
@@ -655,6 +657,7 @@ impl LauncherApp {
         };
         let mut place = ui.new_child(UiBuilder::new().id(Id::new("launcher_play_place")).max_rect(rect).layout(Layout::top_down(Align::Min)));
         let response = widgets::play_button(&mut place, state, rect.size());
+        if state == PlayState::Ready { ta_ui::seasonal::way_on(place.painter(), rect); }
         // (Where the gamepad's first move or A puts the focus: PLAY, not a link out.)
         if standing != Standing::Running { crate::pad::main_action(ui.ctx(), response.id); }
         if response.clicked() { self.push(Action::Play); }
@@ -763,6 +766,7 @@ impl LauncherApp {
         for &y in &down { for &x in &across { works.put(Piece::Node, pos2(x, y)); } }
         works.frame(path.expand(plan.reach));
         ui.painter().add(works.done());
+        ta_ui::seasonal::frame_on(ui.painter(), path, k, Default::default());
         for (response, bay) in rings { widgets::focus_ring(ui, &response, bay.shrink(steel::half(k))); }
     }
 }

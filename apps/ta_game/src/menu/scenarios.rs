@@ -294,7 +294,9 @@ impl Menu {
             ui.add(egui::Label::new(RichText::new(problem).color(RED)).wrap());
             ui.add_space(4.0);
         }
-        let start = panel::hero_button(ui, "START SCENARIO", START, entry.problem.is_none()).clicked();
+        let start = panel::hero_button(ui, "START SCENARIO", START, entry.problem.is_none());
+        ta_ui::seasonal::way_on(ui.painter(), start.rect);
+        let start = start.clicked();
         fit.measured(ui.ctx(), "the card's foot", 196.0, ui.min_rect().bottom() - from);
         start
     }

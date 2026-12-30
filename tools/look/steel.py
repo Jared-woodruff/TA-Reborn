@@ -392,15 +392,8 @@ def lights(width, height):
     wall.is_shadow_catcher = True
 
 
-def main():
-    ask = argparse.ArgumentParser()
-    ask.add_argument("--out", required=True)
-    ask.add_argument("--samples", type=int, default=384)
-    ask.add_argument("--only", default="")
-    a = ask.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
-    # (Blender takes a relative path from the drive's root.)
-    a.out = os.path.abspath(a.out)
-
+def scene(samples):
+    """An empty scene with the steelwork's own metals, rendered on the graphics card where there is one."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
     s.world = bpy.data.worlds.new("World")
@@ -417,7 +410,7 @@ def main():
                 d.use = d.type == kind
             s.cycles.device = "GPU"
             break
-    s.cycles.samples = a.samples
+    s.cycles.samples = samples
     s.cycles.use_denoising = True
     s.cycles.denoiser = "OPENIMAGEDENOISE"
 
@@ -427,22 +420,27 @@ def main():
     BAR = steel("bar", "#8b949a", "#3b4147", .38)
     ORDER = painted("order")
     SOCKET = flat("socket", "#050505")
+    return s
 
-    # The sheet: tallest first, in rows.
-    names = [n for n in PARTS if not a.only or n in a.only.split(",")]
-    names.sort(key=lambda n: (-PARTS[n][1], -PARTS[n][0], n))
+
+def sheet(s, parts, names, out, name, cut=True):
+    """Those parts in their cells, tallest first, in rows: `<name>.png` and `<name>.txt` in the folder `out`. (`cut`: what
+    a part draws past its cell is cut away, only a conduit goes on there.)"""
+    names = sorted(names, key=lambda n: (-parts[n][1], -parts[n][0], n))
+    wide = max([SHEET] + [parts[n][0] + 2 * GAP for n in names])
     x, y, row, table = GAP, GAP, 0, []
     for n in names:
-        w, h, ax, ay, _ = PARTS[n]
-        if x + w + GAP > SHEET:
+        w, h, ax, ay, _ = parts[n]
+        if x + w + GAP > wide:
             x, y, row = GAP, y + row + GAP, 0
         table.append((n, x, y, w, h, ax, ay))
         x, row = x + w + GAP, max(row, h)
     height = y + row + GAP
     for n, px, py, w, h, _, _ in table:
-        # (What it draws past its cell is cut away: only a conduit goes on there.)
         before = set(bpy.data.objects)
-        PARTS[n][4](px, py)
+        parts[n][4](px, py)
+        if not cut:
+            continue
         for ob in set(bpy.data.objects) - before:
             bpy.context.view_layer.objects.active = ob
             bm = bmesh.new()
@@ -451,29 +449,41 @@ def main():
                 bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no, clear_outer=True)
             bm.to_mesh(ob.data)
             bm.free()
-    lights(SHEET, height)
+    lights(wide, height)
 
     cam = bpy.data.cameras.new("Eye")
     eye = bpy.data.objects.new("Eye", cam)
     s.collection.objects.link(eye)
     cam.type, cam.clip_end = "ORTHO", 60
-    cam.ortho_scale = max(SHEET, height) / 100
-    eye.location = V(SHEET / 2, height / 2, 2000)
+    cam.ortho_scale = max(wide, height) / 100
+    eye.location = V(wide / 2, height / 2, 2000)
     s.camera = eye
-    s.render.resolution_x, s.render.resolution_y = SHEET * SCALE, int(height * SCALE)
+    s.render.resolution_x, s.render.resolution_y = wide * SCALE, int(height * SCALE)
     s.render.film_transparent = True
     s.view_settings.view_transform = "Standard"
     s.view_settings.exposure = .45
     s.render.image_settings.file_format = "PNG"
     s.render.image_settings.color_mode = "RGBA"
-    os.makedirs(a.out, exist_ok=True)
-    s.render.filepath = os.path.join(a.out, "steel.png")
+    os.makedirs(out, exist_ok=True)
+    s.render.filepath = os.path.join(out, name + ".png")
     bpy.ops.render.render(write_still=True)
-    with open(os.path.join(a.out, "steel.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(f"# Written by tools/look/steel.py: a part, its cell (x y width height) and its anchor in it, in points.\nscale {SCALE}\n")
+    with open(os.path.join(out, name + ".txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"# Written by tools/look/{'steel' if name == 'steel' else 'seasons'}.py: a part, its cell (x y width height) and its anchor in it, in points.\nscale {SCALE}\n")
         for row_ in sorted(table):
             f.write(" ".join(str(v) for v in row_) + "\n")
-    print("STEEL", len(table), "parts,", SHEET, "x", height, "points", flush=True)
+    print(name.upper(), len(table), "parts,", wide, "x", height, "points", flush=True)
 
 
-main()
+def main():
+    ask = argparse.ArgumentParser()
+    ask.add_argument("--out", required=True)
+    ask.add_argument("--samples", type=int, default=384)
+    ask.add_argument("--only", default="")
+    a = ask.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    s = scene(a.samples)
+    # (Blender takes a relative path from the drive's root.)
+    sheet(s, PARTS, [n for n in PARTS if not a.only or n in a.only.split(",")], os.path.abspath(a.out), "steel")
+
+
+if __name__ == "__main__":
+    main()

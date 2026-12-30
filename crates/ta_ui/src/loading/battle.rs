@@ -161,13 +161,13 @@ impl LoadingScreen {
         let s = page.s;
         let parts = Parts::new(ctx, &page, elapsed, telling.leaving);
         let part = |delay: f64| parts.part(delay);
-        self.season(ctx, &parts.painter, screen);
-        let (shade, _) = part(0.0);
-        shades(&shade, screen);
-        // (Who fights, from the upper left: the names over the map keep clear of it.)
+        // (Who fights, from the upper left: the names over the map keep clear of it, and what goes off over that.)
         let from = screen.min + page.margin;
         let width = (screen.width() * 0.34).max(1.0);
         let list = list_of(&parts.painter, &card.teams, &page, from, width);
+        self.season(ctx, &parts.painter, Some((screen, list)));
+        let (shade, _) = part(0.0);
+        shades(&shade, screen);
         self::tags(&parts.painter, telling.tags, &page, page.screen.shrink(8.0 * page.s), list);
 
         // Along the foot, from the rail up: the stage; the field note at the right; the land, its name
@@ -208,11 +208,12 @@ impl LoadingScreen {
         crate::motion::next_frame(ctx, Duration::from_millis(16));
     }
 
-    /// In season its weather falls over the picture.
-    pub(super) fn season(&self, ctx: &Context, painter: &Painter, screen: Rect) {
+    /// In season its weather falls over the picture, where that has any (`sky`: how much of the page, and the words that
+    /// stand down its left side).
+    pub(super) fn season(&self, ctx: &Context, painter: &Painter, sky: Option<(Rect, Rect)>) {
         if let Some((settings, reduced_flashes)) = &self.seasonal {
             crate::seasonal::begin(ctx, settings, *reduced_flashes);
-            crate::seasonal::background(painter, screen);
+            if let Some((sky, words)) = sky { crate::seasonal::sky(painter, sky, words); }
         }
     }
 
@@ -230,6 +231,10 @@ impl LoadingScreen {
         let stage = line(&foot, status, stage_font.clone(), TEXT, 0.0, right - left);
         let stage_top = rail.min.y - 13.0 * s - stage.size().y;
         self::rail(&foot, rail, telling.come, time, still);
+        if self.seasonal.is_some() {
+            let ends = [Rect::from_x_y_ranges(screen.min.x..=rail.min.x, rail.y_range()), Rect::from_x_y_ranges(rail.max.x..=screen.max.x, rail.y_range())];
+            crate::seasonal::rail(&foot, rail, Some(ends), 12.0 * s, screen.max.y - rail.max.y);
+        }
         let lamp = (4.2 * s).max(3.0);
         foot.add(metal::faded_lamp(pos2(left + lamp + 1.0, stage_top + stage.size().y * 0.5), lamp, GREEN, 1.0, 1.0));
         let words = left + lamp * 2.0 + 11.0 * s.max(0.7);
@@ -597,6 +602,77 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// In season something of it falls before the land and lies on the bar, in every window; nothing hangs over a word, however
+    /// many fight.
+    #[test]
+    fn in_season_the_words_are_clear() {
+        use crate::seasonal::{hangs, idle, of_a_season, over};
+        for seasonal_theme in crate::seasonal::tests::THEMES {
+            let ctx = context();
+            let screen = LoadingScreen::new(LoadingKind::Game).with_seasonal(&ta_config::Launcher { seasonal_theme, ..Default::default() }, false);
+            for size in [vec2(480.0, 270.0), vec2(940.0, 600.0), vec2(1280.0, 720.0), vec2(1600.0, 900.0), vec2(1080.0, 1920.0), vec2(3440.0, 1440.0)] {
+                for teams in [&[1, 1][..], &[4, 4], &[1; 10]] {
+                    let card = card("Coast To Coast", teams);
+                    let shown = |time: f64| {
+                        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), ..Default::default() };
+                        let telling = Telling { status: "Preparing battlefield", detail: "Coast To Coast", come: 0.5, elapsed: time, leaving: 0.0, tags: &[], hint: None, driver: 0.0, brief: false };
+                        let mut out = ctx.run_ui(input, |ui| screen.show_battle(ui.ctx(), &card, &telling));
+                        out.textures_delta.clear();
+                        out.shapes
+                    };
+                    let until = std::time::Instant::now() + Duration::from_secs(60);
+                    while { shown(2.0); !idle(&ctx) } {
+                        assert!(std::time::Instant::now() < until, "the season never comes");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    shown(2.0);
+                    let there = shown(3.0);
+                    let what = format!("{seasonal_theme:?} at {size:?}, {teams:?}");
+                    assert_eq!(over(&ctx, &there), Vec::<String>::new(), "{what}");
+                    assert!(hangs(&ctx, &there).iter().all(|(_, at)| at.min.y > 0.8 * size.y), "{what}");
+                    // (What falls is behind everything that is written.)
+                    let first = there.iter().position(|clipped| matches!(clipped.shape, Shape::Text(_))).expect("words");
+                    assert!(there[..first].iter().any(|clipped| of_a_season(&ctx, &clipped.shape)), "{what}: nothing in the air");
+                }
+            }
+        }
+    }
+
+    /// New Year's shells go off over the land, beside who fights and never behind them.
+    #[test]
+    fn new_years_shells_open_beside_who_fights() {
+        use crate::seasonal::{idle, of_a_season};
+        let (ctx, size) = (context(), vec2(1600.0, 900.0));
+        let screen = LoadingScreen::new(LoadingKind::Game).with_seasonal(&ta_config::Launcher { seasonal_theme: ta_config::SeasonalTheme::NewYear, ..Default::default() }, false);
+        let card = card("Coast To Coast", &[4, 4]);
+        let mut list = Rect::NOTHING;
+        let mut lights = |time: f64| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), ..Default::default() };
+            let telling = Telling { status: "Preparing battlefield", detail: "Coast To Coast", come: 0.5, elapsed: time, leaving: 0.0, tags: &[], hint: None, driver: 0.0, brief: false };
+            let mut out = ctx.run_ui(input, |ui| {
+                screen.show_battle(ui.ctx(), &card, &telling);
+                let page = Page::new(ui.ctx().viewport_rect());
+                list = list_of(ui.painter(), &card.teams, &page, page.screen.min + page.margin, page.screen.width() * 0.34);
+            });
+            out.textures_delta.clear();
+            // (Before anything is written; light covers nothing: the foil in the air does.)
+            let first = out.shapes.iter().position(|clipped| matches!(clipped.shape, Shape::Text(_))).expect("words");
+            let air = out.shapes.drain(..first).filter(|clipped| of_a_season(&ctx, &clipped.shape));
+            air.flat_map(|clipped| if let Shape::Mesh(mesh) = clipped.shape { std::sync::Arc::unwrap_or_clone(mesh).vertices } else { Vec::new() })
+                .filter(|v| v.color.a() == 0 && v.color != Color32::TRANSPARENT)
+                .map(|v| v.pos)
+                .collect::<Vec<_>>()
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while { lights(1.0); !idle(&ctx) } {
+            assert!(std::time::Instant::now() < until, "the season never comes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen: Vec<Pos2> = (0..60).flat_map(|step| lights(2.0 + step as f64 * 0.37)).collect();
+        assert!(!seen.is_empty() && list.width() > 100.0 && list.height() > 200.0, "{} lights, who fights at {list:?}", seen.len());
+        assert!(seen.iter().all(|at| !list.contains(*at)), "light behind who fights, at {list:?}");
     }
 
     /// Those there is no room for are counted; with room, everyone is named, and two teams have VS

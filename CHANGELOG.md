@@ -203,7 +203,14 @@
   menu. The menu takes clicks and keys from its first frame. Escape while the game
   starts leaves out the intro. When the graphics driver holds the first start up, the screen says
   so.
-- With REDUCED MOTION the loading screens stand still; in the festive season they wear their hats.
+- With REDUCED MOTION the loading screens stand still.
+- At Christmas, New Year and Halloween the launcher, the loading screens and the menus are dressed anew,
+  with things that could hang there. At Christmas snow lies on the steel and ice hangs under it, lamps of
+  every colour are strung along the wall, and the Arm's sign hangs in a wreath of fir and cogwheels. New
+  Year brings tinsel, foil and pennants, fireworks over the battlefield as it loads, and a board that
+  counts down to midnight on the year's last day. Halloween has carved pumpkins and candles, webs and
+  their spider, leaves, fog and bats. The game's name wears something of each. SEASONAL EFFECTS and
+  SEASONAL THEME in the settings switch it off or choose a season, as before.
 - While a battle loads, the companion screen tells what the loading screen does: the map with who
   starts where, what kind of battle it is, who fights, and how far the loading is.
 - A map rises on the menus' table about three times as soon after you choose it.
@@ -306,6 +313,8 @@
 - A unit you capture, and what it carries, takes the fire order of the unit that captured it.
 
 ### Fixed
+- On Linux and macOS a line of chat in the lobby shows your own time, and a season begins and ends at your
+  midnight. Both went by universal time.
 - An explosion leaves a burnt patch with ragged edges on the ground. It was made of small square
   blocks, plain to see from low over the battlefield.
 - Burnt patches, tank tracks and all that is painted flat on the ground lie on a hillside whole. They
