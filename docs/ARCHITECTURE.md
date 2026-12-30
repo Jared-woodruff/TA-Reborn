@@ -467,19 +467,21 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   behind a hill or ships under a bank take on what they can hit. A target named by an
   attack order is fired at regardless, as in TA. Guided missiles and bombs are not
   checked.
-  Friends in the way (`Sim::friend_in_the_way`): nor does a unit fire with one of its side
-  in the way: on the line of a straight shot or missile, under the low part of a shell's
-  arc (higher than 120 px over the ground it passes over everything), or within half the
-  width of a blast of 48 px or more where it comes down (bombs only by their blast).
-  Planes in flight, the shooter and the target don't count, nor, for a weapon whose shots pass
-  through friends (`collidefriendly=0`), the line of its shot: only its blast. An automatic target
-  is passed over for two seconds, as one the ground hides; an attack order on an enemy waits for a
-  clear shot. Deliberate fire goes as ordered: manual-fire weapons (the D-gun, missiles),
+  Friends in the way (`Sim::friend_in_the_way`): nor does a unit fire with one of its side in
+  the way of a shot that would hurt it: on the line of a missile (launched upright, from the top
+  of its climb, `WeaponType::climb`: it goes over what stands round its launcher) or of a piercing
+  shot, under the low part of a shell's arc (higher than 120 px over the ground it passes over
+  everything), or within half the width of a blast of 48 px or more where it comes down (bombs
+  only by their blast). Planes in flight, the shooter and the target don't count, nor does the line
+  of a shot that passes through friends (`WeaponType::passes_friends`: lasers, other straight shots
+  and flames, which never harm their own side, and what says `collidefriendly=0`): only its blast. An
+  automatic target is passed over for two seconds, as one the ground hides; an attack order on an
+  enemy waits for a clear shot. Deliberate fire goes as ordered: manual-fire weapons (the D-gun, missiles),
   shots at the ground, at one's own units or at missiles. Only the unit grid's cells with a
   friend in them are searched, and an answer holds for six ticks
   (`WeaponState::friend_check`); at 20,000 units the weapons take about 0.4 ms a tick more.
   In a siege of 600 Peewees against a Core line the line hit its own towers 39 times in 40
-  s without it, never with it (`tests/friendly_fire.rs`).
+  s without it, once with it (`tests/friendly_fire.rs`).
 * **Firing arcs** (`FiringArc<n>`, `UnitType::weapon_arcs`, `defs::WeaponArc`): a weapon with an
   arc takes on, aims at and fires at only what lies within it, its heading counted from the unit's
   front and seen from where the weapon aims from (`Sim::arc_allows`; `Sim::find_target` passes
