@@ -1623,6 +1623,79 @@ fn an_armed_factory_fires_when_told_and_goes_on_making() {
     assert_eq!(sim.unit(silo).unwrap().stockpile, 1, "one Attack never spends the next missile");
 }
 
+/// A factory gives the units it makes its standing orders, a `NoAutoFire` unit too: fire at will and
+/// maneuver until it is set otherwise, and what it is set to from then on,
+/// the one on its pad included. What the owner sets for one unit stays. A computer player's factory
+/// leaves its units their own, and one that changes hands is as a new one.
+#[test]
+fn a_factory_gives_its_units_their_standing_orders() {
+    use made_orders::{MadeOrder, MadeOrders};
+    let data = data_of(&[
+        unit("LAB", "Builder=1; WorkerTime=1000;"),
+        unit("PLANT", "Builder=1; WorkerTime=1000;"),
+        unit("KBOT", "TEDClass=KBOT; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN; StandingFireOrder=0; StandingMoveOrder=0;"),
+        unit("SNIPER", "TEDClass=KBOT; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN; NoAutoFire=1;"),
+        unit("TANK", "TEDClass=TANK; CanMove=1; MaxVelocity=1; BuildTime=1000; Weapon1=GUN;"),
+        weapon_file("GUN", "range=200; reloadtime=1;"),
+    ]);
+    let data = with_menu(with_menu(data, "LAB", &["KBOT", "SNIPER"]), "PLANT", &["TANK"]);
+    let mut sim = sim_of(data, 2);
+    sim.players[1].ai = true;
+    let id = |sim: &Sim, name| sim.types.id(name).unwrap();
+    let put = |sim: &mut Sim, name, owner, x| { let t = id(sim, name); sim.spawn_unit(t, owner, FxVec3::from_ints(x, 60, 400), 0, true).unwrap() };
+    let made = |sim: &Sim, f: UnitId| { let made = sim.unit(f).unwrap().made; (made.fire, made.movement, made.free) };
+    let (kbot, sniper) = (id(&sim, "KBOT"), id(&sim, "SNIPER"));
+    let lab = put(&mut sim, "LAB", 0, 400);
+    let plant = put(&mut sim, "PLANT", 0, 700);
+    let theirs = put(&mut sim, "PLANT", 1, 1100);
+    let standing = put(&mut sim, "KBOT", 0, 100);
+    assert_eq!(made(&sim, lab), (Some(2), Some(1), false), "fire at will, maneuver");
+    assert_eq!(made(&sim, plant), (Some(2), Some(1), false), "a vehicle plant too");
+    assert_eq!((made(&sim, theirs), made(&sim, standing)), ((None, None, false), (None, None, false)));
+    let set = |order| Command::SetMadeOrder { player: 0, factories: vec![lab, standing], order };
+    let orders = |sim: &Sim, u: UnitId| { let u = sim.unit(u).unwrap(); (u.fire_state, u.move_state, u.free_moving) };
+    let start = |sim: &mut Sim, type_id| {
+        // (No COB in this fixture: the stance its script would set.)
+        sim.unit_mut(lab).unwrap().in_build_stance = true;
+        sim.players[0].economy.metal = Fx::from_int(1000);
+        sim.players[0].economy.energy = Fx::from_int(1000);
+        sim.step(&[Command::Produce { player: 0, factory: lab, type_id, count: 1 }]);
+        (0..600).find_map(|_| { sim.step(&[]); sim.unit(lab).unwrap().build.map(|b| b.target) }).expect("a frame on the pad")
+    };
+    let finish = |sim: &mut Sim, made| {
+        assert!((0..600).any(|_| { sim.step(&[]); sim.unit(made).unwrap().is_complete() }), "made");
+        for _ in 0..200 { sim.step(&[]); }
+    };
+    // Unset: the factory's first ones, whatever the units' files say.
+    for t in [kbot, sniper] {
+        let one = start(&mut sim, t);
+        finish(&mut sim, one);
+        assert_eq!(orders(&sim, one), (2, 1, false));
+    }
+    assert_eq!(orders(&sim, standing), (0, 0, false), "not made by it: its own");
+    // Set with one on the pad: that one takes them, and no unit that is made already.
+    let one = start(&mut sim, kbot);
+    sim.step(&[set(MadeOrder::Fire(1)), set(MadeOrder::Movement(0)), set(MadeOrder::Formation { free: true })]);
+    assert_eq!((orders(&sim, one), orders(&sim, standing)), ((1, 0, true), (0, 0, false)));
+    // One set apart by its owner on the pad stays so.
+    sim.step(&[Command::SetStates { player: 0, units: vec![one], fire: None, movement: Some(2) }]);
+    finish(&mut sim, one);
+    assert_eq!(orders(&sim, one), (1, 2, true));
+    let one = start(&mut sim, sniper);
+    finish(&mut sim, one);
+    assert_eq!(orders(&sim, one), (1, 0, true), "the next, from the first");
+    // Nobody else's to set; more than there is, as a peer could send: the last.
+    sim.step(&[Command::SetMadeOrder { player: 1, factories: vec![lab], order: MadeOrder::Fire(0) }]);
+    assert_eq!(sim.unit(lab).unwrap().made.fire, Some(1));
+    sim.step(&[set(MadeOrder::Fire(9))]);
+    assert_eq!(sim.unit(lab).unwrap().made.fire, Some(2));
+    // Another's: as a new one of theirs.
+    sim.transfer_unit(theirs, 0);
+    sim.transfer_unit(lab, 1);
+    assert_eq!(made(&sim, theirs), (Some(2), Some(1), false));
+    assert_eq!(sim.unit(lab).unwrap().made, MadeOrders::default());
+}
+
 /// Escalation's Big Bertha, Guardian and Sentinel are builders that do not move, factories to
 /// the game: told to attack, they fire, as a tower does.
 #[test]

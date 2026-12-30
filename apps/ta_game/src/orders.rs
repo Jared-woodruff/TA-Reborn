@@ -2,7 +2,7 @@
 //! action its key is bound to and the group it belongs to. One list for every place that offers
 //! orders (the plate, the radial menu), so that they never differ.
 
-use ta_sim::{Sim, Unit, UnitId};
+use ta_sim::{Locomotion, Sim, Unit, UnitId};
 use ta_ui::i18n::{n, t, tf};
 
 use crate::game::{CommandMode, Game};
@@ -124,6 +124,54 @@ pub const FORMATION: [Setting; 2] = [
 ];
 pub const CLOAK: [Setting; 2] = [(Glyph::Visible, n("VISIBLE"), ""), (Glyph::Cloaked, n("CLOAKED"), "")];
 pub const SWITCH: [Setting; 2] = [(Glyph::SwitchOff, n("OFF"), ""), (Glyph::SwitchOn, n("ON"), "")];
+
+/// The standing orders the factories selected give the units they make (`ta_sim::made_orders`).
+pub struct Made<'a> {
+    /// The factories (one at least): the first's are the settings a click goes on from.
+    pub factories: Vec<&'a Unit>,
+    /// They make armed units that move, which fire and move orders are for.
+    pub armed: bool,
+    /// They make units that march in formations.
+    pub marching: bool,
+}
+
+impl Made<'_> {
+    /// The fire and the move orders the first gives (a computer player's gives none: `made`).
+    pub fn fire(&self) -> u8 {
+        self.factories[0].made.fire.unwrap_or(2)
+    }
+    pub fn movement(&self) -> u8 {
+        self.factories[0].made.movement.unwrap_or(1)
+    }
+
+    /// The setting shown of `settings` with those of `lit` on (a bit each): where the factories
+    /// differ, `mixed`. And its words: what the units made do, and what a click does (`next`).
+    pub fn shown(&self, settings: &[Setting; 3], lit: u8, mixed: Setting, next: &str) -> (Setting, String) {
+        if lit.count_ones() > 1 {
+            return (mixed, format!("{}\n{next}", t(mixed.2)));
+        }
+        let now = settings[lit.trailing_zeros().min(2) as usize];
+        (now, format!("{}\n{}\n{next}", t("For every unit made here from now on:"), t(now.2)))
+    }
+
+    /// The settings the factories are at, a bit each.
+    pub fn lit(&self, order: impl Fn(&Unit) -> Option<u8>) -> u8 {
+        self.factories.iter().filter_map(|f| order(f)).fold(0, |lit, v| lit | 1 << v.min(2))
+    }
+}
+
+/// The factories selected, for the standing orders of what they make: a selection of nothing else
+/// (of an army with a factory in it, they are the army's), nor of a computer player's (which gives none).
+pub fn made<'a>(sim: &'a Sim, selection: &[UnitId]) -> Option<Made<'a>> {
+    let factories: Vec<&Unit> = selection.iter().filter_map(|&id| sim.unit(id)).collect();
+    if factories.is_empty() || !factories.iter().all(|u| u.made.fire.is_some() && u.made.movement.is_some()) {
+        return None;
+    }
+    let makes = |is: &dyn Fn(&ta_sim::UnitType) -> bool| factories.iter().any(|u| u.build_options(sim.unit_type(u)).iter().any(|&o| is(sim.types.get(o))));
+    let armed = makes(&|t| t.locomotion != Locomotion::Static && t.weapons.iter().any(|w| w.is_some()));
+    let marching = makes(&|t| matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval));
+    Some(Made { factories, armed, marching })
+}
 
 /// A selection's fire orders: whom they are for, and what they are to them.
 pub struct FireOrders<'a> {
@@ -308,6 +356,47 @@ pub fn places(defs: &[Def]) -> (usize, Vec<Option<Def>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A factory's standing orders are for the units it makes, where factories alone are selected;
+    /// none to give for one that makes no armed unit, and a tower that makes only its own upgrade is
+    /// no factory.
+    #[test]
+    fn factories_alone_give_the_units_they_make_orders() {
+        let dir = std::env::temp_dir().join(format!("ta-made-orders-{}", std::process::id()));
+        let write = |path: &str, text: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let unit = |name: &str, keys: &str| write(&format!("units/{name}.fbi"), &format!("[UNITINFO] {{ UnitName={name}; Name={name}; Objectname={name}; Side=ARM; FootprintX=2; FootprintZ=2; BuildTime=100; MaxDamage=100; {keys} }}"));
+        unit("LAB", "Builder=1; WorkerTime=10;");
+        unit("YARD", "Builder=1; WorkerTime=10;");
+        unit("TOWER", "Builder=1; WorkerTime=10; Weapon1=GUN;");
+        unit("TANK", "CanMove=1; MaxVelocity=1; Weapon1=GUN;");
+        unit("TRUCK", "CanMove=1; MaxVelocity=1;");
+        unit("PART", "");
+        write("weapons/w.tdf", "[GUN] { range=200; reloadtime=1; }");
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_mod_dir(&dir, "made-orders-tests").unwrap();
+        let mut data = ta_data::GameData::load(&vfs);
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (maker, makes) in [("LAB", "TANK"), ("YARD", "TRUCK"), ("TOWER", "PART")] {
+            let maker = data.unit_id(maker).unwrap();
+            data.units[maker].build_options = vec![makes.into()];
+        }
+        let data = std::sync::Arc::new(data);
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; 64 * 64], features: vec![ta_formats::tnt::FEATURE_NONE; 64 * 64], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: ta_sim::FxVec3::ZERO, metal: ta_sim::Fx::ZERO, energy: ta_sim::Fx::ZERO, ai: false };
+        let mut sim = Sim::new(types, data, &map, &Default::default(), 0, &[player], 7);
+        let mut put = |name: &str, x: i64| sim.spawn_unit(sim.types.id(name).unwrap(), 0, ta_sim::FxVec3::from_ints(x, 60, 300), 0, true).unwrap();
+        let (lab, yard, tower, tank) = (put("LAB", 100), put("YARD", 250), put("TOWER", 400), put("TANK", 550));
+        let of = |selection: &[UnitId]| made(&sim, selection).map(|m| (m.factories.len(), m.armed, m.marching));
+        assert_eq!(of(&[lab]), Some((1, true, true)));
+        assert_eq!(of(&[lab, yard]), Some((2, true, true)));
+        assert_eq!(of(&[yard]), Some((1, false, true)), "trucks march, and have no gun");
+        assert_eq!((of(&[tower]), of(&[lab, tank]), of(&[])), (None, None, None));
+    }
 
     fn def(action: &'static str) -> Def {
         Def { kind: Kind::Stop, glyph: Glyph::Stop, action, group: Group::Command }

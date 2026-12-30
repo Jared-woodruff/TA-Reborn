@@ -190,6 +190,7 @@ impl Sim {
         }
         let queue = std::mem::take(&mut old.factory_queue);
         let rally = std::mem::take(&mut old.rally);
+        let made = old.made;
         let yard = std::mem::take(&mut old.yard);
         let cargo = std::mem::take(&mut old.cargo);
         let job = old.build.take();
@@ -229,6 +230,7 @@ impl Sim {
             if nt.is_factory {
                 u.factory_queue = queue;
                 u.rally = rally;
+                u.made = made;
                 u.factory_repeat = repeat;
                 u.yard = yard;
                 // (The unit on the old one's pad, waiting through the upgrade: the new one's to

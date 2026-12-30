@@ -211,6 +211,8 @@ struct Env<'a> {
 /// What the selected units can do, and their standing orders: the first capable unit's,
 /// and whether the others agree.
 struct Selection {
+    /// Factories alone: the fire and move orders are those they give the units they make.
+    made: bool,
     fire: Option<(u8, bool)>,
     /// The fire orders tell transports to load and unload (`orders::fire_orders`): the page of the
     /// first one's own, whose pictures of the button say so (TA: Escalation's `armatlas1`).
@@ -236,11 +238,14 @@ impl Selection {
         let units: Vec<(&ta_sim::Unit, &ta_sim::UnitType)> = game.selection.iter().filter_map(|&id| sim.unit(id)).map(|u| (u, sim.unit_type(u))).collect();
         let armed = |t: &ta_sim::UnitType| t.weapons.iter().any(|w| w.is_some());
         let first = units.first();
-        let fire = crate::orders::fire_orders(sim, &game.selection);
+        let made = crate::orders::made(sim, &game.selection).filter(|made| made.armed);
+        let fire = if made.is_some() { None } else { crate::orders::fire_orders(sim, &game.selection) };
+        let given = |order: fn(&ta_sim::Unit) -> Option<u8>| made.as_ref().and_then(|made| agree(made.factories.iter().filter_map(|f| order(f))));
         Selection {
-            fire: fire.as_ref().and_then(|f| agree(f.units.iter().map(|u| u.fire_state))),
+            made: made.is_some(),
+            fire: given(|f| f.made.fire).or_else(|| fire.as_ref().and_then(|f| agree(f.units.iter().map(|u| u.fire_state)))),
             loading: fire.filter(|f| f.loading).map(|f| format!("{}1", sim.unit_type(f.units[0]).name.to_ascii_lowercase())),
-            movement: agree(units.iter().filter(|(_, t)| armed(t) && t.locomotion != ta_sim::Locomotion::Static).map(|(u, _)| u.move_state)),
+            movement: given(|f| f.made.movement).or_else(|| agree(units.iter().filter(|(_, t)| armed(t) && t.locomotion != ta_sim::Locomotion::Static).map(|(u, _)| u.move_state))),
             // (As the modern interface's button has it: frames not counted beside finished units.)
             active: game.selection_power().map(|p| (p.first_on(), !matches!(p, crate::game::Power::Mixed { .. }))),
             cloak: agree(units.iter().filter(|(_, t)| t.def.cloak_cost > 0.0).map(|(u, _)| u.cloak_on)),
@@ -952,6 +957,12 @@ impl ClassicHud {
                 game.command_mode = None;
             }
             Action::Mode(m) => game.set_command_mode(if game.command_mode == Some(m) { None } else { Some(m) }),
+            Action::Fire if sel.made => {
+                game.step_made_fire(back);
+            }
+            Action::Movement if sel.made => {
+                game.step_made_movement(back);
+            }
             Action::Fire => {
                 if let Some((v, _)) = sel.fire {
                     game.set_states(Some(cycle(v, 3, back)), None);
@@ -1658,6 +1669,10 @@ fn action_tip(action: Action, game: &Game, menu: Option<MenuAt>) -> Tip {
                 CommandMode::Teleport => (n("Click the place to teleport to"), "teleport"),
             };
             (ta_ui::i18n::upper(t(m.label_for(game))), game.keys.with_key(t(what), action))
+        }
+        Action::Fire | Action::Movement if let Some(made) = crate::orders::made(&game.sim, &game.selection).filter(|made| made.armed) => {
+            let (name, set) = if action == Action::Fire { (n("FIRE ORDERS"), crate::orders::FIRE[usize::from(made.fire())]) } else { (n("MOVE ORDERS"), crate::orders::MOVEMENT[usize::from(made.movement())]) };
+            (name.into(), ta_ui::i18n::tf("For the units made here: {setting} (right-click steps back)", &[("setting", &t(set.1))]))
         }
         Action::Fire if crate::orders::fire_orders(&game.sim, &game.selection).is_some_and(|fire| fire.loading) => {
             (n("LOADING ORDERS").into(), n("Load units, unload them, carry them (right-click steps back)").into())

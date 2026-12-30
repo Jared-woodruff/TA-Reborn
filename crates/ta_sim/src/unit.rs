@@ -743,6 +743,9 @@ pub struct Unit {
     /// under the rule "modern movement", it still goes to its own place in the group's shape, but
     /// at its own speed, not held to the group's pace nor waited for.
     pub free_moving: bool,
+    /// The standing orders a factory gives the units it makes (`Command::SetMadeOrder`,
+    /// `sim/made_orders.rs`).
+    pub made: crate::sim::made_orders::MadeOrders,
     /// The closing point of a patrol queued behind orders that don't say where they end, as
     /// guessed when it was given: made where the unit is as it sets out on the patrol
     /// (`Sim::update_patrol_order`).
@@ -908,6 +911,7 @@ impl Unit {
             rng: unit_rng(0, id),
             formations: Vec::new(),
             free_moving: false,
+            made: Default::default(),
             patrol_guess: None,
             face: None,
             toggled: false,

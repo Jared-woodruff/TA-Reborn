@@ -767,6 +767,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   down to come round in a tight turn (`UnitType::turning_speed`, `flight_turn_rate`: TA's 90 a tick
   would take them twelve seconds to turn about),
   and glide to a stop within their reach over 40 ticks (`Sim::move_to_work`, `air::GLIDE_TICKS`).
+* **Factories' standing orders** (`Command::SetMadeOrder`, `sim/made_orders.rs`): the fire orders,
+  move orders and free movement a factory gives the units it makes: fire at will and maneuver at
+  first; a computer player's gives none, and its units start with their files'. The interface has
+  them where factories alone are selected (`orders::made`).
 * **Construction counts whole work**: a type's `build_work` is its `BuildTime` in
   worker-time ticks (× 30, raw 16.16) and a builder does its `work_rate` (`WorkerTime`, raw
   16.16) a tick, so any build takes exactly `BuildTime / WorkerTime` seconds (up to 2^40 and

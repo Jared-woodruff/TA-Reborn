@@ -26,6 +26,7 @@ pub(crate) use air::{BEYOND_EDGES, within_flight};
 pub mod aura;
 pub mod drones;
 pub mod ferry;
+pub mod made_orders;
 mod mobile_factory;
 mod possession;
 mod blockers;
@@ -253,6 +254,8 @@ pub enum Command {
     /// Units move in formation with the groups they are sent with (`free` false: as they start),
     /// or free of them (`Unit::free_moving`). (Last: replays keep the earlier variants' numbers.)
     SetFormation { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, free: bool },
+    /// Factories give the units they make a standing order (fire, movement, formation): see `sim/made_orders.rs`. (Last: replays keep the earlier variants' numbers.)
+    SetMadeOrder { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] factories: Vec<UnitId>, order: made_orders::MadeOrder },
 }
 
 /// The index nearest `index` (the lower first, of two as near) of those below `len` that `is`
@@ -1281,6 +1284,7 @@ impl Sim {
         unit.health = if complete { t.max_health } else { (t.max_health / 100).max(Fx::ONE) };
         unit.set_build_work(if complete { t.build_work } else { 0 }, t.build_work);
         unit.fire_state = initial_fire_state(&t.def, t.weapons.iter().flatten().any(|&w| self.weapon_types.get(w).def.interceptor));
+        unit.made = self.first_made_orders(t, owner);
         unit.move_state = t.def.standing_move_order as u8;
         unit.occupied_origin = occupied_origin;
         unit.cob = t.script.clone().map(CobInstance::new);
@@ -1987,10 +1991,12 @@ impl Sim {
         // (A factory opens when it has work: `UnitType::is_plant`.)
         let activate = t.def.activate_when_built && !t.is_plant();
         // (TA's `NoAutoFire=1` units are set to hold fire as they are finished, whatever they
-        // were set to while they were built, anti-nukes excepted: see `initial_fire_state`.)
+        // were set to while they were built, anti-nukes excepted: see `initial_fire_state`. But not
+        // where their factory gives its units fire orders: `sim/made_orders.rs`.)
         let hold_fire = t.def.no_auto_fire && !t.weapons.iter().flatten().any(|&w| self.weapon_types.get(w).def.interceptor);
+        let ordered = !t.loads_by_fire_orders && self.unit(id).and_then(|u| u.factory).and_then(|f| self.unit(f)).is_some_and(|f| f.made.fire.is_some());
         self.events.push(SimEvent::UnitCompleted { id, type_id, built });
-        if hold_fire && let Some(u) = self.unit_mut(id) {
+        if hold_fire && !ordered && let Some(u) = self.unit_mut(id) {
             u.fire_state = 0;
         }
         if self.types.get(type_id).def.init_cloaked && let Some(u) = self.unit_mut(id) {
@@ -2540,6 +2546,7 @@ impl Sim {
                 }
             }
             Command::SetToggle { player, units, on } => self.set_toggles(*player, units, *on),
+            Command::SetMadeOrder { player, factories, order } => self.set_made_order(*player, factories, *order),
             Command::SetFormation { player, units, free } => {
                 for &id in units {
                     let Some(u) = self.unit_mut(id).filter(|u| u.owner == *player && !u.dead) else { continue };
@@ -3323,6 +3330,8 @@ impl Sim {
         let types = self.types.clone();
         let mut pending = vec![id];
         while let Some(id) = pending.pop() {
+            let Some(type_id) = self.unit(id).map(|u| u.type_id) else { continue };
+            let made = self.first_made_orders(types.get(type_id), to);
             let Some(u) = self.unit_mut(id).filter(|u| !u.dead) else { continue };
             let from = u.owner;
             if from == to {
@@ -3350,6 +3359,7 @@ impl Sim {
             u.hover_alt = None;
             u.factory_queue.clear();
             u.rally.clear();
+            u.made = made;
             u.self_destruct_at = None;
             u.self_destruct_manual = false;
             u.last_attacker = None;
@@ -5801,6 +5811,7 @@ impl Sim {
                 nu.factory = Some(id);
                 nu.roll_off = exit.map(|k| RollOff { exit: k as u8, way: None });
             }
+            self.give_made_orders(new, id);
             // (On its pad from the first: `spawn_unit` stood it on the ground under the pad.)
             if exit.is_some() {
                 self.follow_build_pad(new, id);
@@ -7023,6 +7034,8 @@ impl Sim {
             target(&mut mix, u.idle_anchor.map(Target::Ground));
             mix(u.formations.len() as i64);
             mix(u.free_moving as i64);
+            for order in [u.made.fire, u.made.movement] { mix(order.map_or(-1, |v| v as i64)); }
+            mix(u.made.free as i64);
             target(&mut mix, u.patrol_guess.map(Target::Ground));
             for &(id, pos) in &u.formations { mix(id as i64); target(&mut mix, Some(Target::Ground(pos))); }
             mix(u.speed.0);

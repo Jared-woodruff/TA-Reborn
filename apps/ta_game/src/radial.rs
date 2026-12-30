@@ -521,6 +521,8 @@ impl<'a> Choices<'a> {
             self.mode(CommandMode::Guard),
             self.mode(CommandMode::Attack),
             self.mode(CommandMode::DGun),
+            self.fire(),
+            self.movement(),
             self.power(),
             self.destruct(),
             self.info(),
@@ -630,7 +632,7 @@ impl<'a> Choices<'a> {
 
     /// The move order, when the selection has weapons and moves: it opens the ring of them.
     fn movement(&self) -> Option<Entry> {
-        (self.facts.armed && self.facts.mobile).then(|| movement_entry(self.game))
+        (self.facts.armed && self.facts.mobile || made(self.game).is_some()).then(|| movement_entry(self.game))
     }
 
     fn cloak(&self) -> Option<Entry> {
@@ -698,8 +700,22 @@ fn movement_set(game: &Game) -> u8 {
     game.selection.iter().filter_map(|&id| game.sim.unit(id)).find(mobile).map_or(0, |u| u.move_state.min(2))
 }
 
+/// Factories alone that make armed units: the fire and move orders they give them.
+fn made(game: &Game) -> Option<orders::Made<'_>> {
+    orders::made(&game.sim, &game.selection).filter(|made| made.armed)
+}
+
+/// The ring of those: the place set (`step`) lit.
+fn made_ring(settings: &[orders::Setting; 3], step: u8, id: fn(u8) -> Id) -> Vec<Entry> {
+    settings.iter().zip(0u8..).map(|(&(glyph, label, what), k)| Entry::new(id(k), glyph, t(label), t(what)).lit(step == k)).collect()
+}
+
 /// The fire order as it stands, opening the ring of them.
 fn fire_entry(game: &Game) -> Option<Entry> {
+    if let Some(made) = made(game) {
+        let (glyph, label, what) = orders::FIRE[usize::from(made.fire())];
+        return Some(Entry::new(Id::Open(Menu::Fire), glyph, t(label), t(what)).keyed(game, "fire_orders").opening());
+    }
     let fire = orders::fire_orders(&game.sim, &game.selection)?;
     let (glyph, label, what) = fire.settings()[usize::from(fire.first())];
     Some(Entry::new(Id::Open(Menu::Fire), glyph, t(label), t(what)).keyed(game, "fire_orders").opening())
@@ -707,16 +723,22 @@ fn fire_entry(game: &Game) -> Option<Entry> {
 
 /// The move order as it stands, opening the ring of them.
 fn movement_entry(game: &Game) -> Entry {
-    let (glyph, label, what) = MOVEMENT[usize::from(movement_set(game))];
+    let (glyph, label, what) = made(game).map_or_else(|| MOVEMENT[usize::from(movement_set(game))], |made| MOVEMENT[usize::from(made.movement())]);
     Entry::new(Id::Open(Menu::Movement), glyph, t(label), t(what)).keyed(game, "move_orders").opening()
 }
 
 fn fire_ring(game: &Game) -> Vec<Entry> {
+    if let Some(made) = made(game) {
+        return made_ring(&orders::FIRE, made.fire(), Id::Fire);
+    }
     let Some(fire) = orders::fire_orders(&game.sim, &game.selection) else { return Vec::new() };
     fire.settings().iter().enumerate().map(|(k, &(glyph, label, what))| Entry::new(Id::Fire(k as u8), glyph, t(label), t(what)).lit(usize::from(fire.first()) == k)).collect()
 }
 
 fn movement_ring(game: &Game) -> Vec<Entry> {
+    if let Some(made) = made(game) {
+        return made_ring(&MOVEMENT, made.movement(), Id::Movement);
+    }
     let movement = movement_set(game);
     MOVEMENT.iter().enumerate().map(|(k, &(glyph, label, what))| Entry::new(Id::Movement(k as u8), glyph, t(label), t(what)).lit(usize::from(movement) == k)).collect()
 }
@@ -1134,6 +1156,9 @@ impl Game {
             }
             Id::Order(Kind::Perspective(id)) => self.perspective_request = Some(id),
             Id::Order(Kind::Upgrade) => self.upgrade_selection(false),
+            // (Of factories, for the units they make.)
+            Id::Fire(k) if made(self).is_some() => self.set_made_order(ta_sim::made_orders::MadeOrder::Fire(k)),
+            Id::Movement(k) if made(self).is_some() => self.set_made_order(ta_sim::made_orders::MadeOrder::Movement(k)),
             Id::Fire(k) => self.set_states(Some(k), None),
             Id::Movement(k) => self.set_states(None, Some(k)),
             Id::Cloak => self.toggle_cloak(),

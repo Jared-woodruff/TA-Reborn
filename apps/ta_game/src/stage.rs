@@ -1602,7 +1602,8 @@ impl Stage {
     }
 
     /// The battle the scene is played in: on its map (`--map` wins), a player for each side it
-    /// uses (computer players for all, retired by [`StageRun::begin`] unless `ai` wants them),
+    /// uses (computer players for all, retired by [`StageRun::begin`] unless `ai` wants them; with
+    /// the interface shown, player 0 is the person at it, whose factories are set as in a battle),
     /// seen as player 0, with no Commander ending the game.
     pub fn setup(&self, map: Option<&str>, assets: &Assets) -> Result<GameSetup> {
         let mut pruned = self.clone();
@@ -1619,7 +1620,7 @@ impl Stage {
                 SlotSetup {
                     side: faction.to_ascii_uppercase(),
                     color: spec.and_then(|p| p.color).unwrap_or(i as u8),
-                    controller: Controller::ai(ta_ai::Difficulty::Hard),
+                    controller: if i == 0 && self.hud && !self.ai.includes(0) { Controller::Human } else { Controller::ai(ta_ai::Difficulty::Hard) },
                     start: i,
                     team: spec.and_then(|p| p.team).unwrap_or(i as u8),
                     name: String::new(),

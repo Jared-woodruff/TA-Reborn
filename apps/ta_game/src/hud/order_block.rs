@@ -370,8 +370,19 @@ fn standing_orders(game: &Game) -> Vec<Stance> {
     let settings = |f: &dyn Fn(&UnitType) -> bool, of: &dyn Fn(&Unit) -> u8| settings_lit(units.iter().copied().filter(|x| f(game.sim.unit_type(x))).map(of));
     let mut states: Vec<Stance> = Vec::new();
     let button = |what: Standing, (glyph, label, _): Setting, tip: String, settings: &'static [Setting], lit: u8| Stance { what, glyph, label: t(label).to_string(), tip, lamp: Lamp::Out, warn: false, settings, lit };
+    // Factories alone: the fire and move orders they give the units they make.
+    let made = orders::made(&game.sim, &game.selection);
+    if let Some(made) = made.as_ref().filter(|made| made.armed) {
+        let lit = made.lit(|f| f.made.fire);
+        let (now, tip) = made.shown(&orders::FIRE, lit, (Glyph::MixedFire, n("MIXED FIRE"), n("Mixed: the factories give different fire orders")), &game.keys.tip(n("Click for the next fire order ({key})"), "fire_orders"));
+        states.push(button(Standing::Fire, now, tip, &orders::FIRE, lit));
+        let lit = made.lit(|f| f.made.movement);
+        let (now, tip) = made.shown(&orders::MOVEMENT, lit, (Glyph::MixedMove, n("MIXED MOVE"), n("Mixed: the factories give different move orders")), &game.keys.tip(n("Click for the next move order ({key})"), "move_orders"));
+        states.push(button(Standing::Move, now, tip, &orders::MOVEMENT, lit));
+    }
+    let made = made.is_some_and(|made| made.armed);
     // (A transport's that loads as its fire orders say: load, unload, carry.)
-    if let Some(fire) = orders::fire_orders(&game.sim, &game.selection) {
+    if !made && let Some(fire) = orders::fire_orders(&game.sim, &game.selection) {
         let now = fire.shown();
         let mut tip = format!("{}\n{}", t(now.2), game.keys.tip(fire.next(), "fire_orders"));
         if fire.loading && fire.units.iter().all(|&u| !ta_sim::ferry::by_script(u, game.sim.unit_type(u))) {
@@ -393,7 +404,9 @@ fn standing_orders(game: &Game) -> Vec<Stance> {
         let free = usize::from(f.pressed());
         let mixed = matches!(f, crate::game::Power::Mixed { .. });
         let now = if mixed { (Glyph::MixedFormation, n("MIXED FORMATION"), n("Mixed: some of the selection keep formation, some move freely")) } else { orders::FORMATION[free] };
-        states.push(button(Standing::Formation, now, t(now.2).to_string(), &orders::FORMATION, if mixed { 0b11 } else { 1 << free }));
+        let factories = orders::made(&game.sim, &game.selection).is_some();
+        let tip = if factories { format!("{}\n{}", t("For every unit made here from now on:"), t(now.2)) } else { t(now.2).to_string() };
+        states.push(button(Standing::Formation, now, tip, &orders::FORMATION, if mixed { 0b11 } else { 1 << free }));
     }
     let cloaks = |t: &UnitType| t.def.cloak_cost > 0.0;
     if let Some(x) = first(&cloaks) {
@@ -609,15 +622,21 @@ impl Hud {
 
 /// Sets the selection's standing order `what` to its next setting, as its key does.
 fn set(game: &mut Game, what: Standing) {
-    let first = |f: &dyn Fn(&UnitType) -> bool| game.selection.iter().filter_map(|&id| game.sim.unit(id)).find(|u| f(game.sim.unit_type(u)));
     let armed = |t: &UnitType| t.weapons.iter().any(|w| w.is_some());
     match what {
         Standing::Fire => {
+            if game.step_made_fire(false).is_some() {
+                return;
+            }
             let next = orders::fire_orders(&game.sim, &game.selection).map_or(0, |fire| (fire.first() + 1) % 3);
             game.set_states(Some(next), None);
         }
         Standing::Move => {
-            let next = first(&|t| armed(t) && t.locomotion != Locomotion::Static).map_or(0, |u| (u.move_state + 1) % 3);
+            if game.step_made_movement(false).is_some() {
+                return;
+            }
+            let mobile = |u: &&Unit| armed(game.sim.unit_type(u)) && game.sim.unit_type(u).locomotion != Locomotion::Static;
+            let next = game.selection.iter().filter_map(|&id| game.sim.unit(id)).find(mobile).map_or(0, |u| (u.move_state + 1) % 3);
             game.set_states(None, Some(next));
         }
         Standing::Formation => game.toggle_formation(),

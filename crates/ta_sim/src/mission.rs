@@ -890,6 +890,7 @@ impl Sim {
             Command::SetStates { player, units, fire, movement } => many(units, &|units| Command::SetStates { player: *player, units, fire: *fire, movement: *movement }),
             Command::SelfDestruct { player, units } => many(units, &|units| Command::SelfDestruct { player: *player, units }),
             Command::SetRepeat { player, factories, on } => many(factories, &|factories| Command::SetRepeat { player: *player, factories, on: *on }),
+            Command::SetMadeOrder { player, factories, order } => many(factories, &|factories| Command::SetMadeOrder { player: *player, factories, order: *order }),
             Command::GiveUnits { player, units, to } => many(units, &|units| Command::GiveUnits { player: *player, units, to: *to }),
             Command::Produce { factory, .. } | Command::SetRally { factory, .. } | Command::QueueFront { factory, .. } => one(factory),
             Command::EditQueue { unit, .. } | Command::DropOrder { unit, .. } | Command::DirectControl { unit, .. } => one(unit),
