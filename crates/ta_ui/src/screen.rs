@@ -125,6 +125,17 @@ impl Screen {
 
     /// Its frame, over what it holds; and `more` before it, whose ends go under it (its dividers).
     pub fn steel(&self, ui: &Ui, more: impl FnOnce(&mut Works)) {
+        self.steel_under(ui, Rect::NOTHING, more);
+    }
+
+    /// [`Self::steel`], of a screen with `words` over it: in season nothing lies on it where they are.
+    pub fn steel_under(&self, ui: &Ui, words: Rect, more: impl FnOnce(&mut Works)) {
+        self.bolted(ui, more);
+        crate::seasonal::frame_on(ui.painter(), self.path, self.weight, crate::seasonal::Room { words, below: 0.0 });
+    }
+
+    /// [`Self::steel`], of a screen that has words right over it: nothing lies on it in season.
+    pub fn bolted(&self, ui: &Ui, more: impl FnOnce(&mut Works)) {
         let mut works = Works::new(ui.ctx(), self.weight);
         let frame = self.path.expand(steel::reach(self.weight));
         works.of(frame);

@@ -1,0 +1,27 @@
+# Written by tools/look/pack.py: a part, its cell (x y width height) and its anchor in it, in points.
+scale 4
+bat_0 268 457 50 40 24 21
+bat_1 268 499 50 40 24 21
+bat_2 180 501 50 40 24 21
+bat_3 0 516 50 40 24 21
+bat_4 52 516 50 40 24 21
+candle_a 0 292 82 66 38 40
+candle_b 84 292 82 66 38 40
+candle_c 168 301 82 66 38 40
+hat 216 233 84 66 32 48
+lamp_amber 226 81 72 76 34 30
+leaves_a 108 501 70 42 10 20
+leaves_b 0 472 106 42 10 20
+leaves_c 0 428 154 42 10 20
+pumpkin_a 226 159 85 72 37 44
+pumpkin_b 0 360 79 66 34 38
+pumpkin_c 226 0 92 79 41 51
+pumpkin_d 81 360 74 60 32 32
+rags_a 232 541 68 35 6 8
+rags_b 156 457 110 42 6 8
+rags_c 157 407 162 48 6 8
+spider 252 355 52 50 21 20
+web_great 0 0 224 196 6 6
+web_small 252 301 58 52 4 4
+web_tl 0 198 106 92 4 4
+web_tr 108 198 106 92 96 4

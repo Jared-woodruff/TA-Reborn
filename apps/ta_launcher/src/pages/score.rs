@@ -389,6 +389,7 @@ impl Scoreboard {
 
         // The steel, and on it which of the scenes is looked at, and which has the keys.
         painter.add(plan.steel(&ctx, rect.min));
+        ta_ui::seasonal::frame_on(&painter, Rect::from_min_size(rect.min, plan.size), plan.weight, Default::default());
         for (k, mark) in marks.into_iter().enumerate() {
             let Some((id, on)) = mark else { continue };
             let bay = place(plan.scenes[k]).shrink(steel::rib_half(weight));

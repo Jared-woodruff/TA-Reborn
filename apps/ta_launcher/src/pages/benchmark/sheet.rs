@@ -103,6 +103,7 @@ impl Sheet {
         }
         works.frame(frame);
         ui.painter().add(works.done());
+        ta_ui::seasonal::frame_on(ui.painter(), self.path, self.weight, Default::default());
         let out = steel::reach(self.weight).ceil();
         ui.allocate_rect(self.path.expand2(vec2(0.0, out)), Sense::hover());
     }

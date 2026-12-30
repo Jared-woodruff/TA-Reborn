@@ -1,0 +1,19 @@
+# Written by tools/look/pack.py: a part, its cell (x y width height) and its anchor in it, in points.
+scale 4
+board 0 0 236 116 20 30
+foil_a 218 238 66 34 8 14
+foil_b 218 202 102 34 8 14
+foil_c 0 248 150 34 8 14
+foil_d 0 212 216 34 8 14
+lamp_blue 238 0 72 76 34 30
+lamp_green 238 78 72 76 34 30
+lamp_red 0 118 72 76 34 30
+lamp_warm 74 118 72 76 34 30
+pennant_blue 312 0 40 52 13 6
+pennant_green 312 54 40 52 13 6
+pennant_red 312 108 40 52 13 6
+pennant_white 148 118 40 52 13 6
+pennant_yellow 190 118 40 52 13 6
+tinsel_a 232 156 52 38 22 14
+tinsel_b 286 162 52 38 22 14
+tinsel_c 148 172 52 38 22 14

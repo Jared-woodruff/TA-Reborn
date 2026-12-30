@@ -58,7 +58,7 @@ fn the_loading_screen() {
         "halloween" => ta_config::SeasonalTheme::Halloween,
         _ => ta_config::SeasonalTheme::Christmas,
     });
-    let sizes = [[1600.0, 900.0], [1280.0, 720.0], [1024.0, 768.0], [640.0, 480.0], [320.0, 240.0], [900.0, 1600.0], [2580.0, 1080.0]];
+    let sizes = [[1600.0, 900.0], [1280.0, 720.0], [1024.0, 768.0], [640.0, 480.0], [320.0, 240.0], [900.0, 1600.0], [2580.0, 1080.0], [1280.0, 800.0]];
     for scale in scales() {
         for (k, size) in sizes.into_iter().enumerate() {
             let mut screen = LoadingScreen::new(if k % 2 == 0 { LoadingKind::Game } else { LoadingKind::Benchmark });

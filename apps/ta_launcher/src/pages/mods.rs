@@ -3173,8 +3173,13 @@ preview = \"media/moving.gif\"
         let shown = settle(&ctx, &mut app);
         let before = buttons(&shown, "OPEN");
         assert!(at(&shown, "CANNOT BE REACHED").is_none());
-        // (Its names are known from when it was there.)
-        std::fs::rename(&extra, dir.join("unplugged")).unwrap();
+        // (Its names are known from when it was there. Windows moves no folder while a file in it is being read, as these
+        // mods may still be.)
+        let since = std::time::Instant::now();
+        while let Err(error) = std::fs::rename(&extra, dir.join("unplugged")) {
+            assert!(since.elapsed() < std::time::Duration::from_secs(20), "{error}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         app.refresh_mods();
         let shown = settle(&ctx, &mut app);
         assert!(at(&shown, "CANNOT BE REACHED").is_some(), "{shown:?}");

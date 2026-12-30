@@ -94,6 +94,7 @@ impl Arrival {
     pub fn lend_logo(&self, to: &egui::Context) {
         if self.under() {
             ta_ui::logo::borrow(&self.host.interface(), to);
+            ta_ui::seasonal::borrow(&self.host.interface(), to);
         }
     }
 

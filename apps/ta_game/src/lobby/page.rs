@@ -532,6 +532,7 @@ impl NetLobby {
                 ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
             }
         }
+        ta_ui::seasonal::way_on(ui.painter(), at);
     }
 
     /// The chat, in `at`: what has been said and done, and the line being typed.
@@ -653,6 +654,44 @@ mod tests {
                             assert!(over.width() < 1.0 || over.height() < 1.0, "{case}: {a:?} and {b:?} over each other");
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// In season its frame and START BATTLE (a guest's READY) are dressed; nothing lies over a word, few in it or many.
+    #[test]
+    fn in_season_the_lobbys_words_are_clear() {
+        for seasonal_theme in [ta_config::SeasonalTheme::Christmas, ta_config::SeasonalTheme::NewYear, ta_config::SeasonalTheme::Halloween] {
+            let settings = ta_config::Launcher { seasonal_theme, ..Default::default() };
+            let ctx = egui::Context::default();
+            ta_ui::theme::install_compact(&ctx);
+            ta_ui::motion::set_reduced(&ctx, true);
+            for size in [vec2(853.0, 480.0), vec2(1053.0, 592.0), vec2(1280.0, 720.0), vec2(1920.0, 1080.0)] {
+                for (people, computers, host) in [(1, 0, true), (5, 3, true), (5, 3, false)] {
+                    let assets = assets(8);
+                    let (mut lobby, _kept) = lobby(&assets, host, state(people, computers, 2));
+                    let mut portraits = crate::encyclopaedia::Portraits::default();
+                    let mut shown = || {
+                        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), max_texture_side: Some(8192), ..Default::default() };
+                        let mut output = ctx.run_ui(input, |ui| {
+                            ta_ui::seasonal::begin(ui.ctx(), &settings, false);
+                            assert!(matches!(lobby.draw(ui, &assets, &mut portraits), LobbyAction::None));
+                        });
+                        output.textures_delta.clear();
+                        output.shapes
+                    };
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    while { shown(); !ta_ui::seasonal::idle(&ctx) } {
+                        assert!(std::time::Instant::now() < until, "the season never comes");
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    for _ in 0..3 { shown(); }
+                    let there = shown();
+                    let what = format!("{seasonal_theme:?} at {size:?}, {people} people, {computers} computers, {}", if host { "host" } else { "guest" });
+                    assert_eq!(ta_ui::seasonal::over(&ctx, &there), Vec::<String>::new(), "{what}");
+                    let hung = ta_ui::seasonal::hangs(&ctx, &there);
+                    assert!(hung.len() >= 4, "{what}: {hung:?}");
                 }
             }
         }

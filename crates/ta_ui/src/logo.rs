@@ -186,6 +186,18 @@ pub fn front(share: f32) -> f32 {
     (across - PLATE.min.x) / PLATE.width()
 }
 
+/// Where a season's hat stands out over it, its plate at `plate`.
+pub(crate) fn hat(plate: Rect) -> Rect {
+    let k = plate.width() / PLATE.width();
+    Rect::from_min_max(plate.min + (pos2(236.0, 62.0) - PLATE.min) * k, plate.min + (pos2(356.0, 160.0) - PLATE.min) * k)
+}
+
+/// Where `of` the page it was rendered on is with its plate at `plate`, to lie on its pictures.
+pub(crate) fn on_the_page(painter: &Painter, plate: Rect, of: Rect) -> Rect {
+    let page = Page::of(painter, plate);
+    Rect::from_min_max(page.place(of.min), page.place(of.max))
+}
+
 /// Makes the great logo's pictures ahead of the first frame that draws it, its plate `width` across: true once there are
 /// some to draw it with.
 pub fn great_ready(ctx: &Context, width: f32) -> bool { pictures(ctx, pixels(width * ctx.pixels_per_point())).is_some() }
@@ -212,6 +224,16 @@ pub(crate) fn drawn(ctx: &Context, shapes: &[egui::epaint::ClippedShape]) -> [bo
     let kept = kept(ctx);
     let Some(ids) = held(&kept).made.as_ref().map(|(_, [rebuilt, begun])| [rebuilt.id(), begun.id()]) else { return [false; 2] };
     ids.map(|id| shapes.iter().any(|clipped| matches!(&clipped.shape, Shape::Mesh(mesh) if mesh.texture_id == id && mesh.vertices.iter().any(|v| v.color.a() > 0))))
+}
+
+/// Where the great logo's plate is among `shapes`, by where its pictures are.
+#[cfg(test)]
+pub(crate) fn plate_among(ctx: &Context, shapes: &[egui::epaint::ClippedShape]) -> Option<Rect> {
+    let kept = kept(ctx);
+    let ids = held(&kept).made.as_ref().map(|(_, [rebuilt, begun])| [rebuilt.id(), begun.id()])?;
+    let seen = shapes.iter().filter_map(|clipped| if let Shape::Mesh(mesh) = &clipped.shape && ids.contains(&mesh.texture_id) { Some(mesh.calc_bounds()) } else { None }).reduce(Rect::union)?;
+    let k = seen.width() / SHOWN.width();
+    Some(Rect::from_min_size(seen.min + (PLATE.min - SHOWN.min) * k, PLATE.size() * k))
 }
 
 /// Where the page it was rendered on is on the window: its pictures at `at`, `k` points of the window for one of its own.

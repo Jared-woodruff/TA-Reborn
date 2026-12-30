@@ -32,6 +32,8 @@ pub(crate) mod driven;
 #[cfg(test)]
 mod rest;
 #[cfg(test)]
+mod seasons;
+#[cfg(test)]
 pub(crate) mod stands;
 mod events;
 pub(crate) use events::UpdateWait;

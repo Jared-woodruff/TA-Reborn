@@ -140,7 +140,7 @@ impl LoadingScreen {
             crate::seasonal::begin(ctx, settings, *reduced_flashes);
         }
         let bay = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("ta_ui::loading"))).with_clip_rect(screen);
-        backdrop(&bay, ctx, screen, self.picture.as_ref());
+        backdrop(&bay, ctx, screen, self.picture.as_ref(), self.seasonal.is_some());
         // Everything on it, fading as the screen goes.
         let mut painter = bay.clone();
         painter.multiply_opacity(1.0 - smooth(leaving));
@@ -169,7 +169,7 @@ impl LoadingScreen {
         let under = gap(20.0) + note_label.size().y + gap(5.0) + note.size().y;
         let below = words + gap(17.0) + bar.y + under;
         let room = screen.height() - below - 2.0 * size(24.0, 8.0);
-        let great = (room * 0.915 / logo::plate_height(1.0)).min(screen.width() * 0.72);
+        let great = (room * 0.915 / logo::plate_height(1.0)).min(logo_at_most(screen));
         let flat = (room / logo::flat_height(1.0)).min(240.0).min(width);
         let great = (great >= LEAST_GREAT).then(|| vec2(great, logo::plate_height(great)));
         let flat = (great.is_none() && flat >= LEAST_FLAT).then(|| vec2(flat, logo::flat_height(flat)));
@@ -242,7 +242,7 @@ impl LoadingScreen {
         });
         progress::great_at(&painter, rail, come, Burn::Working, time);
         if self.seasonal.is_some() {
-            crate::seasonal::rail(&painter, rail, joined, s.max(0.6));
+            crate::seasonal::rail(&painter, rail, joined, gap(17.0), gap(20.0));
         }
 
         // The field notes, rising to their place a moment after the rest has come. They fade only as
@@ -296,7 +296,7 @@ impl LoadingScreen {
             widgets::soft_glow(&painter, at, 0.0, plate.width() * 0.44, Color32::from_rgba_unmultiplied(84, 255, 92, light as u8));
         }
         logo::great(&painter, plate, built, Color32::WHITE);
-        if self.seasonal.is_some() { crate::seasonal::logo_great(&painter, plate); }
+        if self.seasonal.is_some() { crate::seasonal::logo_great(&painter, plate, plate.width(), built.share); }
     }
 
     /// The note shown at `time`, with its heading and the heading's colour. In season the
@@ -336,6 +336,13 @@ const LEAST_GREAT: f32 = 300.0;
 const LEAST_FLAT: f32 = 84.0;
 /// The least scale there are signs and conduits on the wall at.
 const LEAST_STEEL: f32 = 0.5;
+
+/// Whether both sides' signs hang on the wall, either side of the logo: not in a window narrower than that, where the logo
+/// has the whole of it.
+fn has_signs(screen: Rect) -> bool { scale_of(screen) >= LEAST_STEEL && screen.width() >= screen.height() * 1.5 }
+
+/// How wide the great logo's plate may be: with the signs beside it, no wider than leaves both of them to be seen.
+fn logo_at_most(screen: Rect) -> f32 { if has_signs(screen) { 980.0 * scale_of(screen) } else { screen.width() * 0.72 } }
 
 /// How much is there of the stage before and of the new one, `change` (0..1) of the way from one to the
 /// other: the one is as good as gone before the other can be read. Both at once are neither.
@@ -391,7 +398,7 @@ pub fn curtain(ctx: &Context, alpha: f32, picture: Option<&egui::TextureHandle>)
     }
     let mut painter = ctx.layer_painter(LayerId::new(Order::Debug, Id::new("ta_ui::loading::curtain"))).with_clip_rect(screen);
     painter.set_opacity(alpha.min(1.0));
-    backdrop(&painter, ctx, screen, picture);
+    backdrop(&painter, ctx, screen, picture, true);
 }
 
 /// Where its words are, whatever they say: from behind the logo down to the window's foot, as wide as any of them may be.
@@ -401,8 +408,9 @@ pub(crate) fn words(screen: Rect) -> Rect {
 }
 
 /// What it all stands on: the wall with both sides' signs and the conduits down its sides, or a menu theme's
-/// `picture` over the whole screen (cut to fill it), darkened so that the words read over it.
-fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egui::TextureHandle>) {
+/// `picture` over the whole screen (cut to fill it), darkened so that the words read over it; `dressed`, in season, with what
+/// hangs on the wall then.
+fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egui::TextureHandle>, dressed: bool) {
     if let Some(picture) = picture {
         let size = picture.size_vec2();
         let (want, have) = (screen.width() / screen.height().max(1.0), size.x / size.y.max(1.0));
@@ -415,12 +423,18 @@ fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egu
     }
     let s = scale_of(screen);
     let y = screen.min.y + screen.height() * 0.465;
-    let signs = [(-590.0, true), (605.0, false)]
-        .map(|(across, arm)| Sign { rect: Rect::from_center_size(pos2(screen.center().x + across * s, y), Vec2::splat(264.0 * s)), arm, strength: 1.0, plate: None });
-    // (No signs in a window as narrow as that: the logo's plate would hide half of each.)
-    let seen = s >= LEAST_STEEL && screen.width() >= screen.height() * 1.5;
-    hall::paint(painter, screen, &crate::title::stands(ctx, screen), if seen { &signs } else { &[] });
-    if s < LEAST_STEEL { return; }
+    let signs = [-590.0, 605.0].map(|across| Rect::from_center_size(pos2(screen.center().x + across * s, y), Vec2::splat(264.0 * s)));
+    let (seen, plate) = (has_signs(screen), Rect::from_center_size(pos2(screen.center().x, y), vec2(1.0, logo::plate_height(1.0)) * logo_at_most(screen)));
+    let [arm, core] = if dressed { crate::seasonal::signs(ctx, signs, plate) } else { signs };
+    let hung = [(arm, true), (core, false)].map(|(rect, arm)| Sign { rect, arm, strength: 1.0, plate: None });
+    hall::paint(painter, screen, &crate::title::stands(ctx, screen), if seen { &hung } else { &[] });
+    let season = |painter: &Painter| {
+        if !dressed { return; }
+        // (The logo is as large as its words leave it room: over where it may have its hat no lamp hangs.)
+        let hat = Rect::from_min_max(pos2(screen.center().x - 480.0 * s, screen.min.y + 6.0 * s), pos2(screen.center().x - 270.0 * s, screen.min.y + 120.0 * s));
+        crate::seasonal::sides(painter, &crate::seasonal::Sides { window: screen, size: s, signs: seen.then_some(signs), plate, stands: &[hat], foot: 18.0 * s });
+    };
+    if s < LEAST_STEEL { return season(painter); }
     // Four conduits down either side, turning off the window one over the other: the outermost first, the shadow of each
     // on the one before.
     let mut works = Works::new(ctx, s);
@@ -433,6 +447,7 @@ fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egu
         }
     }
     painter.add(works.done());
+    season(painter);
 }
 
 /// How dark a menu theme's picture is made behind the bay, by how far down the window: at its sides, and in the middle,
@@ -500,13 +515,15 @@ mod tests {
     use super::*;
     use egui::{Pos2, Shape};
 
-    /// Shows `screen` until the logo's pictures are made.
+    /// Shows `screen` until the logo's pictures and the season's are made.
     fn warm(ctx: &Context, size: Vec2, screen: &LoadingScreen) {
         let until = std::time::Instant::now() + Duration::from_secs(60);
         loop {
+            // (Its dress is asked for by the first frame that has the logo itself.)
+            let there = logo::idle(ctx);
             frame_with_screen(ctx, size, 0.0, screen).textures_delta.clear();
-            if logo::idle(ctx) { break; }
-            assert!(std::time::Instant::now() < until, "the logo's pictures never come");
+            if there && logo::idle(ctx) && crate::seasonal::idle(ctx) { break; }
+            assert!(std::time::Instant::now() < until, "the pictures never come");
             std::thread::sleep(Duration::from_millis(5));
         }
         frame_with_screen(ctx, size, 0.0, screen).textures_delta.clear();
@@ -537,12 +554,33 @@ mod tests {
             if let Some(theme) = theme {
                 screen.set_seasonal(&ta_config::Launcher { seasonal_theme: theme, ..Default::default() }, false);
             }
-            for size in [vec2(320.0, 240.0), vec2(640.0, 360.0), vec2(640.0, 480.0), vec2(1280.0, 720.0), vec2(1920.0, 1080.0)] {
+            // (1024 by 768: a wall with room for the logo and for neither side's sign.)
+            for size in [vec2(320.0, 240.0), vec2(640.0, 360.0), vec2(640.0, 480.0), vec2(1024.0, 768.0), vec2(1280.0, 720.0), vec2(1280.0, 800.0), vec2(1920.0, 1080.0)] {
                 let bounds = Rect::from_min_size(Pos2::ZERO, size);
+                warm(&ctx, size, &screen);
                 let mut out = frame_with_screen(&ctx, size, 2.0, &screen);
                 out.textures_delta.clear();
                 let particle_clips: Vec<_> = out.shapes.iter().map(|shape| shape.clip_rect)
                     .filter(|clip| clip.width() < bounds.width() * 0.5).collect();
+                // In season the hall is dressed, where there is room for a hall; none of it over a word.
+                let hung = crate::seasonal::hangs(&ctx, &out.shapes);
+                assert_eq!(hung.iter().filter(|(part, _)| part.starts_with("lamp_")).count() > 6, theme.is_some() && size.y > 480.0, "{theme:?} at {size:?}: {hung:?}");
+                assert_eq!(crate::seasonal::over(&ctx, &out.shapes), Vec::<String>::new(), "{theme:?} at {size:?}");
+                // What hangs on the wall hangs beside the logo, as the signs do.
+                let plate = logo::plate_among(&ctx, &out.shapes);
+                if has_signs(bounds) { assert!(plate.is_some_and(|plate| plate.width() <= logo_at_most(bounds) + 1.0 && (plate.center().x - bounds.center().x).abs() < 1.0), "{plate:?} at {size:?}"); }
+                let beside: Vec<_> = hung.iter().filter(|(part, _)| ["wreath", "board", "spider"].contains(part)).collect();
+                let as_many = match theme { _ if !has_signs(bounds) => 0, None => 0, Some(ta_config::SeasonalTheme::Christmas) => 2, Some(_) => 1 };
+                assert_eq!(beside.len(), as_many, "{theme:?} at {size:?}: {beside:?}");
+                for (part, at) in beside {
+                    let (plate, room) = (plate.expect("a logo"), 5.0 * scale_of(bounds));
+                    assert!(at.max.x + room <= plate.min.x || at.min.x >= plate.max.x + room, "{part} at {at:?}, the logo at {plate:?} in {size:?}");
+                }
+                // (And no lamp hangs before its hat.)
+                if let Some(hat) = plate.map(logo::hat) {
+                    let before: Vec<_> = hung.iter().filter(|(part, at)| part.starts_with("lamp_") && at.intersects(hat)).collect();
+                    assert!(before.is_empty(), "{theme:?} at {size:?}: {before:?} before the hat, {hat:?}");
+                }
                 let mut text_bounds = Vec::new();
                 for clipped in out.shapes {
                     // (The black under the stage's letters, their rim and their shadow, lies beside them.)
@@ -703,6 +741,7 @@ mod tests {
         let settings = ta_config::Launcher { seasonal_effects: true, ..settings };
         screen.set_seasonal(&settings, true);
         screen.set_hint_offset(5);
+        warm(&ctx, size, &screen);
         let themed = shapes(&ctx, size, 1.0, &screen);
         assert!(themed.len() > baseline.len(), "changing a transition hint must retain seasonal decoration");
         let expected = LoadingScreen::new(LoadingKind::Benchmark).with_hint_offset(5).with_seasonal(&settings, true);
@@ -728,7 +767,8 @@ mod tests {
         warm(&ctx, size, &screen);
         let first = shapes(&ctx, size, 0.0, &screen);
         let later = shapes(&ctx, size, HINT_SECONDS + 1.0, &screen);
-        assert_eq!(first, later, "reduced motion holds balloons, particles, logo and hints still");
+        assert_eq!(first, later, "reduced motion holds the lamps, what falls, the logo and the hints still");
+        assert!(!crate::seasonal::hangs(&ctx, &first).is_empty() && crate::seasonal::dressed(&ctx, &first) == [crate::seasonal::Cut::Great]);
     }
 
     #[test]

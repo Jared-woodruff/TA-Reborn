@@ -182,6 +182,7 @@ impl LoadingHost {
         let ctx = loading_context(scale);
         // (The menus have the great logo's pictures from it: `Arrival::lend_logo`.)
         ta_ui::logo::lend(&ctx);
+        ta_ui::seasonal::lend(&ctx);
         let captures = LoadingCaptures::from_env();
         // A transition can begin while the existing window is already unfocused. (Not when its
         // frames are being shot, `TA_LOADING_SHOTS`: a capture's window has no focus, and its

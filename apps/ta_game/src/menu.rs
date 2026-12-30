@@ -1503,7 +1503,7 @@ impl Menu {
             });
             let painter = faded(ui, fade * there);
             title::skyborne(&painter, plate, made_for, built, light, night);
-            ta_ui::seasonal::logo_great(&painter, plate);
+            ta_ui::seasonal::logo_great(&painter, plate, made_for, built.share);
         }
         if moving || !ready {
             ta_ui::motion::next_frame(&ctx, std::time::Duration::from_millis(33));

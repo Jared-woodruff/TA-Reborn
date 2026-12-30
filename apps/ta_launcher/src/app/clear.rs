@@ -99,13 +99,20 @@ fn every_control_says_its_name_whole() {
 }
 
 /// Every page and dialog of the launcher on a copy of the profile folder `TA_SWEEP_ROOT`, at every size, in
-/// the language `TA_TEST_LANGUAGE` and `TA_LANG` name: what is not clear on them, listed.
+/// the language `TA_TEST_LANGUAGE` and `TA_LANG` name: what is not clear on them, listed. With `TA_SWEEP_SEASON` (christmas,
+/// newyear, halloween) as they are dressed then, and what of that is over a word.
 #[test]
 #[ignore]
 fn what_lies_over_what() {
     let Some(from) = std::env::var_os("TA_SWEEP_ROOT").map(std::path::PathBuf::from) else { return };
     let language = std::env::var(LANGUAGE).unwrap_or("en".into());
     let only = std::env::var("TA_SWEEP_ONLY").unwrap_or_default();
+    let season = std::env::var("TA_SWEEP_SEASON").ok().map(|season| match season.as_str() {
+        "christmas" => ta_config::SeasonalTheme::Christmas,
+        "newyear" => ta_config::SeasonalTheme::NewYear,
+        "halloween" => ta_config::SeasonalTheme::Halloween,
+        _ => panic!("no season: {season}"),
+    });
     let root = std::env::temp_dir().join(format!("ta_launcher_sweep_{language}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     copy(&from, &root);
@@ -145,9 +152,13 @@ fn what_lies_over_what() {
             for _ in 0..3 {
                 driven.settle();
             }
+            if let Some(season) = season {
+                driven.dress(season);
+            }
             let mut short: Vec<String> = driven.words.iter().filter(|word| word.short && word.ink.is_positive()).map(|word| format!("{:?} is short of room at {:?}", word.text, word.ink)).collect();
             short.dedup();
-            for wrong in unclear(&driven).into_iter().chain(short) {
+            let shapes = driven.frame(Vec::new()).shapes;
+            for wrong in unclear(&driven).into_iter().chain(short).chain(ta_ui::seasonal::over(&driven.ctx, &shapes)) {
                 println!("SWEEP {language} | {page:?}/{what} | {}x{} x{scale} | {wrong}", pixels.x, pixels.y);
             }
         }
