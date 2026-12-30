@@ -46,17 +46,19 @@ enum Standing {
     Cloak,
     Toggle,
     Power,
+    /// A metal maker's: off by itself while the metal store is full.
+    Auto,
     Duty,
     Destruct,
 }
 
 impl Standing {
-    /// Its key binding's action (none: formation has no key).
+    /// Its key binding's action (none: formation and a metal maker's automatic switch have no key).
     fn action(self) -> &'static str {
         match self {
             Standing::Fire => "fire_orders",
             Standing::Move => "move_orders",
-            Standing::Formation => "",
+            Standing::Formation | Standing::Auto => "",
             Standing::Cloak => "cloak",
             Standing::Toggle => "weapon_toggle",
             Standing::Power => "on_off",
@@ -67,7 +69,11 @@ impl Standing {
 
     /// What its button is lit by ([`Answers`]): its key's action, or its own name without one.
     fn mark(self) -> &'static str {
-        if self == Standing::Formation { "formation" } else { self.action() }
+        match self {
+            Standing::Formation => "formation",
+            Standing::Auto => "auto_switch",
+            _ => self.action(),
+        }
     }
 
     /// Its place along the tray when that is free (self-destruct always at the end, away from the
@@ -77,7 +83,7 @@ impl Standing {
             Standing::Fire => 0,
             Standing::Move => 1,
             Standing::Formation => 2,
-            Standing::Cloak | Standing::Toggle => 3,
+            Standing::Cloak | Standing::Toggle | Standing::Auto => 3,
             Standing::Power | Standing::Duty => 4,
             Standing::Destruct => STANCES - 1,
         }
@@ -101,11 +107,11 @@ struct Stance {
 
 impl Stance {
     /// What it is set to, in the words that stand over its button as it changes: its label, with a
-    /// weapon toggle's setting (its label is the weapon's name), and no duty as the menu of duties
+    /// weapon toggle's setting (its label is the weapon's name) or an automatic switch's, and no duty as the menu of duties
     /// calls it.
     fn words(&self) -> String {
         match self.what {
-            Standing::Toggle => format!("{} · {}", self.label, t(if self.lamp == Lamp::Lit { n("ON") } else { n("OFF") })),
+            Standing::Toggle | Standing::Auto => format!("{} · {}", self.label, t(if self.lamp == Lamp::Lit { n("ON") } else { n("OFF") })),
             Standing::Duty if self.lamp == Lamp::Out => t(crate::game::duty::choice_label(None)).to_string(),
             _ => self.label.clone(),
         }
@@ -419,6 +425,11 @@ fn standing_orders(game: &Game) -> Vec<Stance> {
         let (on, mixed) = (power == crate::game::Power::On, matches!(power, crate::game::Power::Mixed { .. }));
         states.push(Stance { what: Standing::Power, glyph: Glyph::Power, label, tip, lamp: Lamp::of(on, mixed), warn: false, settings: &orders::SWITCH, lit: switched(on, mixed) });
     }
+    // A metal maker's own hand on its switch.
+    if let Some(auto) = game.selection_auto_switch() {
+        let (on, mixed) = (auto == crate::game::Power::On, matches!(auto, crate::game::Power::Mixed { .. }));
+        states.push(Stance { what: Standing::Auto, glyph: Glyph::Duty, label: t(super::AUTO_SWITCH).to_string(), tip: t(super::AUTO_SWITCH_TIP).to_string(), lamp: Lamp::of(on, mixed), warn: false, settings: &orders::SWITCH, lit: switched(on, mixed) });
+    }
     // The constructors' duty: what they do by themselves (a menu of them opens from it).
     if let Some(duty) = game.duty_control() {
         states.push(Stance { what: Standing::Duty, glyph: Glyph::Duty, label: duty.label, tip: duty.tip, lamp: Lamp::of(duty.lit, false), warn: false, settings: &[], lit: 0 });
@@ -513,7 +524,7 @@ impl Hud {
             // (One size for them all, that every setting of each has room in: it stays as they change.)
             let labels: Vec<(&str, f32)> = orders.standing().flat_map(|s| {
                 let within = hud_icons::standing_room(room.width(), tall, s.lamps().1);
-                s.settings.iter().filter(|_| s.what != Standing::Toggle).map(|&(_, label, _)| t(label)).chain([s.label.as_str()]).map(move |label| (label, within))
+                s.settings.iter().filter(|_| !matches!(s.what, Standing::Toggle | Standing::Auto)).map(|&(_, label, _)| t(label)).chain([s.label.as_str()]).map(move |label| (label, within))
             }).collect();
             let size = hud_icons::family_size_of(ui.painter(), labels, WORDS.0.min(tall * 0.52), WORDS.1);
             for (i, s) in orders.standing().enumerate() {
@@ -629,6 +640,7 @@ fn set(game: &mut Game, what: Standing) {
                 game.set_active(power.pressed());
             }
         }
+        Standing::Auto => game.toggle_auto_switch(),
         Standing::Destruct => game.self_destruct_selection(),
         // (The duty button opens its menu by itself.)
         Standing::Duty => {}
@@ -704,13 +716,14 @@ mod tests {
         assert_eq!(places(&[Fire, Move, Formation, Destruct]), [Some(Fire), Some(Move), Some(Formation), None, None, Some(Destruct)]);
         // A metal maker's switch and a constructor's duty stand in one place, a radar's too.
         assert_eq!(places(&[Power, Destruct]), [None, None, None, None, Some(Power), Some(Destruct)]);
+        assert_eq!(places(&[Power, Auto, Destruct]), [None, None, None, Some(Auto), Some(Power), Some(Destruct)]);
         assert_eq!(places(&[Formation, Duty, Destruct]), [None, None, Some(Formation), None, Some(Duty), Some(Destruct)]);
         // The Commander: every place taken.
         assert_eq!(places(&[Fire, Move, Formation, Cloak, Duty, Destruct]), [Some(Fire), Some(Move), Some(Formation), Some(Cloak), Some(Duty), Some(Destruct)]);
         // Two that share a place: the second goes to a free one.
         assert_eq!(places(&[Formation, Power, Duty, Destruct]), [None, None, Some(Formation), Some(Duty), Some(Power), Some(Destruct)]);
-        // Everything at once: eight across, in order.
-        let every = [Fire, Move, Formation, Cloak, Toggle, Power, Duty, Destruct];
+        // Everything at once: nine across, in order.
+        let every = [Fire, Move, Formation, Cloak, Toggle, Power, Auto, Duty, Destruct];
         assert_eq!(places(&every), every.map(Some));
     }
 

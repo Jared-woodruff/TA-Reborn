@@ -767,6 +767,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   down to come round in a tight turn (`UnitType::turning_speed`, `flight_turn_rate`: TA's 90 a tick
   would take them twelve seconds to turn about),
   and glide to a stop within their reach over 40 ticks (`Sim::move_to_work`, `air::GLIDE_TICKS`).
+* **A metal maker's own hand on its switch** (`Command::SetAutoSwitch`, `sim/auto_switch.rs`): off
+  as its side's metal store is full, on again once a tenth of it is free. It undoes only what it
+  did itself: one its owner switched off stays off.
 * **Construction counts whole work**: a type's `build_work` is its `BuildTime` in
   worker-time ticks (× 30, raw 16.16) and a builder does its `work_rate` (`WorkerTime`, raw
   16.16) a tick, so any build takes exactly `BuildTime / WorkerTime` seconds (up to 2^40 and

@@ -191,7 +191,9 @@ pub use transport::{Client, Host, HostEvent};
 /// 179: simulation 167, transports that load by their script, none that loads where it has not been, and
 /// no shots from weapons nothing aims.
 /// 180: simulation 168, shots that pass friends not held back for them.
-pub const PROTOCOL: u32 = 180;
+/// 181: simulation 169, metal makers that switch themselves off while the metal store is full
+/// (`Command::SetAutoSwitch`).
+pub const PROTOCOL: u32 = 181;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -1597,6 +1599,7 @@ pub fn command_player(c: &Command) -> u8 {
         | Command::DirectControl { player, .. }
         | Command::SetToggle { player, .. }
         | Command::SetFormation { player, .. }
+        | Command::SetAutoSwitch { player, .. }
         | Command::Formation { player, .. }
         | Command::Signal { player, .. }
         | Command::Abandon { player }

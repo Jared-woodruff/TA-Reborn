@@ -368,6 +368,64 @@ fn a_copy_shown_orders_before_their_tick_leaves_the_game_alone() {
     assert!(!sim.unit(maker).unwrap().activated);
 }
 
+/// A metal maker set to mind the store switches itself off as the store is full and takes no energy
+/// then, comes on again when a tenth of it is free (not before), and leaves alone what its owner
+/// switched off. One not set so makes on.
+#[test]
+fn a_metal_maker_minds_the_store() {
+    let data = data_of(&[unit("MAKER", "MakesMetal=1; EnergyUse=3; ActivateWhenBuilt=1; OnOffable=1;"), unit("TANK", "CanMove=1; MaxVelocity=1;")]);
+    let mut sim = sim_of(data, 1);
+    let maker_type = sim.types.id("MAKER").unwrap();
+    let maker = sim.spawn_unit(maker_type, 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let other = sim.spawn_unit(maker_type, 0, FxVec3::from_ints(500, 60, 300), 0, true).unwrap();
+    let tank = sim.spawn_unit(sim.types.id("TANK").unwrap(), 0, FxVec3::from_ints(100, 60, 100), 0, true).unwrap();
+    let on = |sim: &Sim, id| sim.unit(id).unwrap().activated;
+    let fill = |sim: &mut Sim, tenths: i64| {
+        let e = &mut sim.players[0].economy;
+        (e.metal, e.energy) = (e.metal_capacity * Fx::from_ratio(tenths, 10), e.energy_capacity);
+    };
+    sim.step(&[Command::SetAutoSwitch { player: 0, units: vec![maker, tank], on: true }]);
+    assert!(!sim.unit(tank).unwrap().auto_switch, "a tank has no switch");
+    fill(&mut sim, 5);
+    sim.step(&[]);
+    assert!(on(&sim, maker), "room in the store");
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(!on(&sim, maker) && sim.unit(maker).unwrap().switched_on(), "the store is full: it waits");
+    assert!(on(&sim, other), "one not told to makes on");
+    // A little spent: not yet. A tenth and more: on again.
+    let e = &mut sim.players[0].economy;
+    e.metal = e.metal_capacity * Fx::from_ratio(95, 100);
+    sim.step(&[]);
+    assert!(!on(&sim, maker));
+    fill(&mut sim, 8);
+    sim.step(&[]);
+    assert!(on(&sim, maker));
+    // Switched off by its owner, as it works or as it waits: off it stays.
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: false }]);
+    sim.step(&[]);
+    assert!(!on(&sim, maker), "off by its owner");
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: true }]);
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(sim.unit(maker).unwrap().auto_off);
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: false }]);
+    fill(&mut sim, 2);
+    sim.step(&[]);
+    assert!(!on(&sim, maker), "off by its owner as it waited");
+    // The setting taken back as it waits: on, as its owner had it.
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: true }]);
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(!on(&sim, maker));
+    sim.step(&[Command::SetAutoSwitch { player: 1, units: vec![maker], on: false }]);
+    assert!(sim.unit(maker).unwrap().auto_switch, "nobody else's to set");
+    sim.step(&[Command::SetAutoSwitch { player: 0, units: vec![maker], on: false }]);
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(on(&sim, maker) && !sim.unit(maker).unwrap().auto_off);
+}
+
 #[test]
 fn nobody_owns_units_who_is_not_in_the_battle() {
     let data = data_of(&[unit("TANK", "CanMove=1; MaxVelocity=1;")]);

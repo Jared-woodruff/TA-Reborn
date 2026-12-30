@@ -23,6 +23,7 @@ pub use ta_ai_api::Feature;
 pub mod adjacency;
 mod air;
 pub(crate) use air::{BEYOND_EDGES, within_flight};
+mod auto_switch;
 pub mod aura;
 pub mod drones;
 pub mod ferry;
@@ -253,6 +254,9 @@ pub enum Command {
     /// Units move in formation with the groups they are sent with (`free` false: as they start),
     /// or free of them (`Unit::free_moving`). (Last: replays keep the earlier variants' numbers.)
     SetFormation { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, free: bool },
+    /// Metal makers switch themselves off while the metal store is full (`on`), or no longer: see
+    /// `sim/auto_switch.rs`. (Last: replays keep the earlier variants' numbers.)
+    SetAutoSwitch { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, on: bool },
 }
 
 /// The index nearest `index` (the lower first, of two as near) of those below `len` that `is`
@@ -2375,6 +2379,10 @@ impl Sim {
             Command::SetActive { player, units, on } => {
                 for &id in units {
                     if self.unit(id).is_some_and(|u| u.owner == *player && !u.dead && u.is_complete() && self.unit_type(u).def.on_offable) {
+                        // (The owner's own switch: a metal maker waiting for room no longer waits.)
+                        if let Some(u) = self.unit_mut(id) {
+                            u.auto_off = false;
+                        }
                         self.set_active(id, *on);
                     }
                 }
@@ -2540,6 +2548,7 @@ impl Sim {
                 }
             }
             Command::SetToggle { player, units, on } => self.set_toggles(*player, units, *on),
+            Command::SetAutoSwitch { player, units, on } => self.set_auto_switch(*player, units, *on),
             Command::SetFormation { player, units, free } => {
                 for &id in units {
                     let Some(u) = self.unit_mut(id).filter(|u| u.owner == *player && !u.dead) else { continue };
@@ -2668,6 +2677,7 @@ impl Sim {
         self.check_mission();
         let t4 = std::time::Instant::now();
         self.economy_end();
+        self.mind_the_store();
         self.sample_stats();
         self.remove_dead();
         let t5 = std::time::Instant::now();
@@ -7023,6 +7033,7 @@ impl Sim {
             target(&mut mix, u.idle_anchor.map(Target::Ground));
             mix(u.formations.len() as i64);
             mix(u.free_moving as i64);
+            mix(u.auto_switch as i64 | (u.auto_off as i64) << 1);
             target(&mut mix, u.patrol_guess.map(Target::Ground));
             for &(id, pos) in &u.formations { mix(id as i64); target(&mut mix, Some(Target::Ground(pos))); }
             mix(u.speed.0);

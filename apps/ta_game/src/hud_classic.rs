@@ -1207,6 +1207,26 @@ impl ClassicHud {
                 }
             }
         }
+        // A metal maker's automatic switch, likewise.
+        if let Some(auto) = game.selection_auto_switch() {
+            let (labels, on) = ([crate::hud::AUTO_SWITCH, n("AUTO")], auto == crate::game::Power::On);
+            let resp = match (wide.pop(), small.pop()) {
+                (Some(r), unused) => {
+                    small.extend(unused);
+                    Some(self.wide_toggle(ui, env, r, ui.id().with("extra_auto_switch"), &labels, on))
+                }
+                (None, Some(r)) => Some(self.plate_button(ui, env, r, ui.id().with("extra_auto_switch"), &labels, on, true)),
+                (None, None) => None,
+            };
+            if let Some(resp) = resp {
+                if resp.hovered() {
+                    self.tip = Some(Tip::Text(crate::hud::AUTO_SWITCH.into(), crate::hud::AUTO_SWITCH_TIP.into()));
+                }
+                if resp.clicked() {
+                    game.toggle_auto_switch();
+                }
+            }
+        }
         // Enhancements, where the selection's first unit has them (TA has no gadget for them):
         // their list beside the panel. (In an order place, else a state place: a Commander's
         // orders take every order place TA's page has.)

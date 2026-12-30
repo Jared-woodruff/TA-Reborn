@@ -74,6 +74,7 @@ pub enum Id {
     Movement(u8),
     Cloak,
     Power,
+    AutoSwitch,
     Repeat,
     /// A unit queued in the factory.
     Produce(usize),
@@ -543,6 +544,7 @@ impl<'a> Choices<'a> {
             self.mode(CommandMode::Resurrect),
             self.mode(CommandMode::DGun),
             self.power(),
+            self.auto_switch(),
             self.destruct(),
             self.info(),
         ]
@@ -639,6 +641,12 @@ impl<'a> Choices<'a> {
 
     fn power(&self) -> Option<Entry> {
         self.facts.on_off.then(|| power_entry(self.game))
+    }
+
+    /// The metal makers' automatic switch.
+    fn auto_switch(&self) -> Option<Entry> {
+        let auto = self.game.selection_auto_switch()?;
+        Some(Entry::new(Id::AutoSwitch, Glyph::Duty, t(crate::hud::AUTO_SWITCH), t(crate::hud::AUTO_SWITCH_TIP)).lit(auto == crate::game::Power::On))
     }
 
     /// The constructors' duty, when the selection holds any that can take one: it opens the ring
@@ -1142,6 +1150,7 @@ impl Game {
                     self.set_active(power.pressed());
                 }
             }
+            Id::AutoSwitch => self.toggle_auto_switch(),
             Id::Repeat => {
                 let on = self.sim.unit(radial.unit).is_some_and(|u| u.factory_repeat);
                 self.set_repeat(!on);

@@ -335,6 +335,7 @@ fn shown_ahead(c: &Command) -> bool {
             | Command::SetStates { .. }
             | Command::SetToggle { .. }
             | Command::SetFormation { .. }
+            | Command::SetAutoSwitch { .. }
             | Command::SelfDestruct { .. }
             | Command::SetRepeat { .. }
             | Command::QueueFront { .. }
@@ -3694,7 +3695,22 @@ impl Game {
     /// switching passes them by).
     pub fn selection_power(&self) -> Option<Power> {
         let switches = || self.selection.iter().filter_map(|&id| self.sim.unit(id)).filter(|u| self.sim.unit_type(u).def.on_offable);
-        Power::of(switches().filter(|u| u.is_complete()).map(|u| u.activated)).or_else(|| Power::of(switches().map(|u| u.activated)))
+        // (A metal maker waiting for room in the store is on: its owner has not switched it off.)
+        Power::of(switches().filter(|u| u.is_complete()).map(|u| u.switched_on())).or_else(|| Power::of(switches().map(|u| u.switched_on())))
+    }
+
+    /// Whether the selection's metal makers switch themselves off while the metal store is full
+    /// (`Command::SetAutoSwitch`); none without any of ours.
+    pub fn selection_auto_switch(&self) -> Option<Power> {
+        let makers = self.selection.iter().filter_map(|&id| self.sim.unit(id)).filter(|u| u.owner == self.local_player && self.sim.unit_type(u).minds_the_store());
+        Power::of(makers.map(|u| u.auto_switch))
+    }
+
+    /// Sets them all to, or no longer (some each way: all one way, the first's other).
+    pub fn toggle_auto_switch(&mut self) {
+        let Some(now) = self.selection_auto_switch() else { return };
+        self.ui_sounds.push("IMMEDIATEORDERS");
+        self.issue(Command::SetAutoSwitch { player: self.local_player, units: self.selection.clone(), on: now.pressed() });
     }
 
     /// Whether the selection moves in formation (on), free of formations (off), or some each

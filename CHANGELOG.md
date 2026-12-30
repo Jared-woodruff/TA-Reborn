@@ -17,6 +17,9 @@
   choose, and in the skins your units wear. The launcher has the game take these pictures in the
   background while you are not playing, once for each look, and stops it as you press PLAY.
   BATTLE PICTURES (Settings, LAUNCHER) switches them off.
+- AUTO STOP, a switch on metal makers: one set to it turns itself off while your metal store is
+  full, to save the energy, and on again once a tenth of the store is free. One you switch off
+  yourself stays off.
 - HOW UNITS MOVE (Settings, GAMEPLAY): in formation, or as in Total Annihilation. New skirmishes,
   quick battles, Conquest and the games you host go by it, and a skirmish can still have it
   otherwise on its own page.
