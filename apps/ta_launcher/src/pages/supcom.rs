@@ -1546,6 +1546,13 @@ mod tests {
         let found = |texts: &[(String, Rect, Rect)], words: &str| texts.iter().find(|(text, _, _)| text == words).map(|(_, rect, _)| rect.center());
         let texts = words(&mut app);
         assert!(found(&texts, "LISTEN").is_none() && found(&texts, "Menu theme").is_some(), "{:?}", texts_of(&texts));
+        // (What the tab asked the copy for has come first: there is none, and that would take the theme's place.)
+        let began = std::time::Instant::now();
+        while !app.supcom.reels.ready() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "the copy is still being read");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            words(&mut app);
+        }
         // (Its sound read, but nothing to play it.)
         app.supcom.reels.pretend_theme(crate::supcom_reel::tests::theme());
         assert!(found(&words(&mut app), "LISTEN").is_none());

@@ -75,8 +75,13 @@
 - Settings and the game's OPTIONS mark what you have changed, with a way back for each setting
   alone, and CHANGED lists them all. CONTROLS has the keyboard drawn: click a key to find what it
   does, or to give it to the action waiting for one. A volume is heard as you set it.
+- UNLOCK ALL MISSIONS, a switch among the CHEATS (or `+missions` on the chat line), opens every mission of
+  every campaign (issue 341). What you have won stays as it is, a mission you win out of turn counts by
+  itself, and the campaign goes on from there. Your battle keeps its XP, and you can switch it off again.
 
 ### Changed
+- A campaign mission won with cheats opens the next one (issue 341). It counted for nothing, so the campaign
+  stood still. It still earns no XP, no achievements and no place in your statistics.
 - What a unit or building costs and does shows as soon as the pointer is on its picture in the build
   menu, the classic interface's too. The pointer had to rest there for most of a second.
 - That hint is a card in a steel frame, at the pointer and moving with it: the unit's name, its cost in

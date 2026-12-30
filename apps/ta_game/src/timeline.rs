@@ -269,7 +269,7 @@ impl Timeline {
             match self.part {
                 Part::Chronicle => {
                     if let Some(track) = self.chronicle(ui, assets, &campaigns, progress, now, foot) {
-                        (self.part, self.track, self.selected) = (Part::Campaigns, track, progress.unlocked(&campaigns[track].id));
+                        (self.part, self.track, self.selected) = (Part::Campaigns, track, crate::campaign::next_mission(progress, campaigns[track]));
                     }
                 }
                 Part::Archive => {
@@ -433,7 +433,7 @@ impl Timeline {
                         ui.label(w::caption("FIGHT IT").color(CREAM));
                         for i in fought {
                             let c = campaigns[i];
-                            let done = progress.unlocked(&c.id).min(c.missions.len());
+                            let done = progress.won(&c.id).min(c.missions.len());
                             let label = format!("{}  ·  {}/{}", upper(&crate::campaign::campaign_title(&c.title)), done, c.missions.len());
                             if ui.add(ActionButton::secondary(&label).height(30.0)).on_hover_text(t("Its missions, on the CAMPAIGNS tab")).clicked() {
                                 go = Some(i);
@@ -487,7 +487,7 @@ impl Timeline {
         let index = self.selected;
         let entry = c.missions.get(index)?;
         let mission = self.mission(assets, &entry.file);
-        let unlocked = index <= progress.unlocked(&c.id);
+        let unlocked = progress.is_open(&c.id, index);
         let top = ui.cursor().top();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 22.0;
@@ -568,7 +568,7 @@ impl Timeline {
                 ui.horizontal(|ui| {
                     // (Big and lit, as the campaign's START MISSION is: it starts a battle.)
                     let play = panel::hero_button(ui, "PLAY THIS MISSION", PLAY, unlocked);
-                    let play = if unlocked { play } else { play.on_hover_text(t("Win the missions before it first")) };
+                    let play = if unlocked { play } else { play.on_hover_text(t(crate::campaign::LOCKED)) };
                     if play.clicked() {
                         *action = TimelineAction::Play { campaign: c.id.clone(), mission: index };
                     }

@@ -314,28 +314,30 @@ fn read_rematch(settings: &Path) -> Option<Rematch> {
     (!map.is_empty() && players >= 2).then_some(Rematch { map, players })
 }
 
-/// The campaign mission the commander `id` is to play next: of the campaign of the last mission
-/// their career records (its match history), the first not won yet (its progress, `progress.toml`
-/// in `settings`), as the install's campaigns with the mods `enabled` have it. None without such a
-/// battle, or once that campaign is won.
+/// The campaign mission the commander `id` is to play next: the one their campaign ([`last_campaign`])
+/// goes on with (its progress, `progress.toml` in `settings`), as the install's campaigns with the
+/// mods `enabled` have it. None without a campaign, or once it is won.
 fn next_mission(store: &ta_config::profiles::ProfileStore, id: &str, settings: &Path, install: &Path, enabled: &[String], available: &[ta_vfs::mods::ModInfo]) -> Option<NextMission> {
-    let last = last_campaign(&store.history(id).ok()?)?;
     let progress: ta_config::CampaignProgress = std::fs::read_to_string(settings.join("progress.toml")).ok().and_then(|text| toml::from_str(&text).ok()).unwrap_or_default();
-    let index = progress.completed.iter().find(|(campaign, _)| campaign.eq_ignore_ascii_case(&last)).map_or(0, |(_, done)| *done);
+    let last = last_campaign(&store.history(id).ok()?, &progress)?;
     // (The game's campaigns, and any the mods on add, as the game reads them.)
     let game = ta_vfs::mods::mount_enabled(Some(install), ta_vfs::builtin_dir().as_deref(), enabled, available);
     game.install.ok()?;
     let campaign = ta_data::mission::campaigns(&game.vfs).into_iter().find(|c| c.id.eq_ignore_ascii_case(&last))?;
+    let kept = progress.campaigns().find(|kept| kept.eq_ignore_ascii_case(&last)).unwrap_or(&last);
+    let index = progress.next(kept, campaign.missions.len())?;
     // (Its title as the game's menus write it: "Core Contingency – Arm".)
     let title = campaign.title.replace(" - ", " \u{2013} ");
-    (index < campaign.missions.len()).then_some(NextMission { missions: campaign.missions.len(), campaign: campaign.id, title, index })
+    Some(NextMission { missions: campaign.missions.len(), campaign: campaign.id, title, index })
 }
 
-/// The campaign of the last mission a career's history records (by when it was last played).
-fn last_campaign(history: &[ta_config::profiles::MatchRecord]) -> Option<String> {
+/// The campaign of the last mission a career's history records (by when it was last played). The
+/// history leaves out battles with cheats in them: with no other there, the campaign most is won of.
+fn last_campaign(history: &[ta_config::profiles::MatchRecord], progress: &ta_config::CampaignProgress) -> Option<String> {
     history.iter().filter(|m| m.context.mode == ta_config::profiles::MatchMode::Campaign)
         .filter_map(|m| Some((m.updated_at, &m.context.mission.as_ref()?.campaign)))
-        .max_by_key(|(at, _)| *at).map(|(_, campaign)| campaign.clone())
+        .max_by_key(|(at, _)| *at).map(|(_, campaign)| campaign)
+        .or_else(|| progress.campaigns().max_by_key(|campaign| progress.won(campaign))).cloned()
 }
 
 /// Of the pictures `newest_first`, the newest that reads, unless it is the one `shown` (`None`:
@@ -994,7 +996,7 @@ mod tests {
     }
 
     /// NEXT MISSION: the campaign of the last campaign battle the career records, by when it
-    /// was last played; none without one.
+    /// was last played; without one, that with the most missions won (with cheats, then); else none.
     #[test]
     fn the_next_mission_is_of_the_campaign_last_played() {
         use ta_config::profiles::{CampaignMission, MatchContext, MatchMode, MatchRecord};
@@ -1003,10 +1005,16 @@ mod tests {
             context: MatchContext { mode, mission: campaign.map(|c| CampaignMission { campaign: c.into(), index: 3 }), ..Default::default() },
             counters: Default::default(), earned_xp: 0, started_at: at, updated_at: at,
         };
-        assert_eq!(last_campaign(&[]), None);
-        assert_eq!(last_campaign(&[played(MatchMode::Skirmish, None, 9)]), None, "skirmishes are no campaign");
-        let history = [played(MatchMode::Campaign, Some("arm campaign"), 5), played(MatchMode::Campaign, Some("core campaign"), 7), played(MatchMode::Skirmish, None, 9)];
-        assert_eq!(last_campaign(&history).as_deref(), Some("core campaign"));
+        let mut progress = ta_config::CampaignProgress::default();
+        assert_eq!(last_campaign(&[], &progress), None);
+        let skirmish = played(MatchMode::Skirmish, None, 9);
+        assert_eq!(last_campaign(std::slice::from_ref(&skirmish), &progress), None, "skirmishes are no campaign");
+        for (campaign, missions) in [("arm campaign", 2), ("core campaign", 1)] {
+            (0..missions).for_each(|mission| progress.complete(campaign, mission));
+        }
+        assert_eq!(last_campaign(std::slice::from_ref(&skirmish), &progress).as_deref(), Some("arm campaign"));
+        let history = [played(MatchMode::Campaign, Some("arm campaign"), 5), played(MatchMode::Campaign, Some("core campaign"), 7), skirmish];
+        assert_eq!(last_campaign(&history, &progress).as_deref(), Some("core campaign"));
     }
 
     #[test]

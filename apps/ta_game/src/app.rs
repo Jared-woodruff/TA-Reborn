@@ -2961,13 +2961,14 @@ impl State {
         }
         if let Some(wanted) = &args.open_campaign {
             let progress = ta_config::CampaignProgress::load();
-            // (`--mission "<campaign>:<index>"` with it: that mission's briefing, as far as the
-            // campaign has got, the launcher's NEXT MISSION; else the campaign named, by its id
+            // (`--mission "<campaign>:<index>"` with it: that mission's briefing, or while it is
+            // locked the next one's, the launcher's NEXT MISSION; else the campaign named, by its id
             // or title, one of its maps' OPEN THE CAMPAIGN, or the first, where it would pick up.)
             let mission = args.mission.as_deref().and_then(|spec| {
                 let (name, index) = spec.rsplit_once(':')?;
                 let c = assets.campaigns.iter().find(|c| c.id.eq_ignore_ascii_case(name.trim()) || c.title.eq_ignore_ascii_case(name.trim()))?;
-                Some((c.id.clone(), index.trim().parse::<usize>().ok()?.min(progress.unlocked(&c.id))))
+                let index = index.trim().parse::<usize>().ok()?;
+                Some((c.id.clone(), if progress.is_open(&c.id, index) { index } else { crate::campaign::next_mission(&progress, c) }))
             });
             match mission {
                 Some((id, index)) => {
@@ -2978,8 +2979,7 @@ impl State {
                     let wanted = wanted.trim();
                     let named = assets.campaigns.iter().find(|c| !wanted.is_empty() && (c.id.eq_ignore_ascii_case(wanted) || c.title.eq_ignore_ascii_case(wanted)));
                     if let Some(c) = named.or(assets.campaigns.first()) {
-                        let id = c.id.clone();
-                        menu.campaign.select(&assets, &id, progress.unlocked(&id));
+                        menu.campaign.select(&assets, &c.id, crate::campaign::next_mission(&progress, c));
                     }
                 }
             }
@@ -6955,12 +6955,22 @@ impl State {
         }
         self.checkpoint_profile(false);
         self.career_for_the_result();
-        let genuine_play = self.profile_eligible && self.profile_editor.is_none() && self.screen == Screen::Playing
-            && !self.game.spectator && self.game.playback.is_none() && !self.game.staged && !self.game.cheated()
-            && !self.game.profile_progress.disqualified;
+        // (UNLOCK ALL MISSIONS, turned on or off among the cheats: kept with the campaigns' progress, and
+        // no cheat of this battle's.)
+        if let Some(on) = self.game.missions_asked.take() {
+            self.progress.all_missions = on;
+            self.progress_writes.progress(progress::Update::AllMissions(on));
+        }
+        self.game.all_missions = self.progress.all_missions;
+        // What the battle's end is kept for: a campaign mission won opens the next one, cheats or not
+        // (they cost the battle its XP and its achievements, not the player the campaign); all else
+        // asks for a battle without them, in this session and in those before it was saved.
+        let played = self.profile_eligible && self.profile_editor.is_none() && self.screen == Screen::Playing
+            && !self.game.spectator && self.game.playback.is_none() && !self.game.staged;
+        let genuine_play = played && !self.game.cheated() && !self.game.profile_progress.disqualified;
         // Capture a completed result only once. Failed disk writes remain in a separate
         // queue, so continued play cannot inflate times or change Conquest survivors.
-        if genuine_play && !self.progress_recorded && self.game.outcome == Some(Outcome::Victory) && let Some(ms) = &self.game.setup.mission {
+        if played && !self.progress_recorded && self.game.outcome == Some(Outcome::Victory) && let Some(ms) = &self.game.setup.mission {
             self.progress.complete(&ms.campaign, ms.index);
             self.progress_writes.progress(progress::Update::Mission { campaign: ms.campaign.clone(), index: ms.index });
             self.progress_recorded = true;
@@ -8546,13 +8556,13 @@ fn shows_identity_card(page: crate::menu::Page, options_open: bool, film_watch: 
 }
 
 /// Where the campaign page opens after a mission (CONTINUE CAMPAIGN, BACK TO BRIEFING): at that
-/// mission, but no further than the campaign has got (a victory that recorded nothing, one with
-/// cheats, leaves the next mission locked), and on the difficulty the mission was played at (the
-/// page may not have been open before: a mission loaded from a save, or started from the command
-/// line).
+/// mission, or, while it is locked (one lost that was loaded from another's save), at the campaign's
+/// next; and on the difficulty the mission was played at (the page may not have been open before: a
+/// mission loaded from a save, or started from the command line).
 fn campaign_return(progress: &ta_config::CampaignProgress, played: Option<&crate::setup::MissionStart>, campaign: &str, mission: usize) -> (usize, String) {
     let difficulty = played.map_or_else(|| progress.difficulty.clone(), |m| m.difficulty.clone());
-    (mission.min(progress.unlocked(campaign)), difficulty)
+    let at = if progress.is_open(campaign, mission) { mission } else { progress.next(campaign, mission).unwrap_or(mission) };
+    (at, difficulty)
 }
 
 /// The way back from a battle, named after where it goes (the page it came from).
@@ -11707,20 +11717,22 @@ mod tests {
         }
     }
 
-    /// After a mission the campaign page opens no further than the campaign has got (a victory
-    /// with cheats records nothing: its CONTINUE CAMPAIGN selected the locked mission after it),
-    /// on the difficulty the mission was played at.
+    /// After a mission the campaign page opens at the next one, or at the one to try again, never at
+    /// a locked one, on the difficulty the mission was played at.
     #[test]
     fn the_campaign_page_reopens_on_an_unlocked_mission_at_the_difficulty_played() {
         let mut progress = ta_config::CampaignProgress { difficulty: "Medium".into(), ..Default::default() };
-        progress.complete("arm campaign", 17);
+        (0..18).for_each(|mission| progress.complete("arm campaign", mission));
         let played = |index: usize| crate::setup::MissionStart { campaign: "arm campaign".into(), index, file: "AC20.ota".into(), difficulty: "Hard".into() };
-        // 18 missions done; the 20th (index 19, still locked) won with cheats, which records
-        // nothing: CONTINUE CAMPAIGN asks for index 20, and gets the 19th, the one unlocked.
-        assert_eq!(campaign_return(&progress, Some(&played(19)), "arm campaign", 20), (18, "Hard".to_string()));
-        // The 19th won for real (recorded as it ended): on to the 20th.
+        // 18 missions won; the 22nd (index 21, still locked), of another's saved game, lost: BACK TO
+        // BRIEFING goes to the 19th, the one unlocked.
+        assert_eq!(campaign_return(&progress, Some(&played(21)), "arm campaign", 21), (18, "Hard".to_string()));
+        // The 19th won (recorded as it ended): on to the 20th.
         progress.complete("arm campaign", 18);
         assert_eq!(campaign_return(&progress, Some(&played(18)), "arm campaign", 19).0, 19);
+        // That 22nd won after all: on from there.
+        progress.complete("arm campaign", 21);
+        assert_eq!(campaign_return(&progress, Some(&played(21)), "arm campaign", 22).0, 22);
         // BACK TO BRIEFING after a defeat: that mission.
         assert_eq!(campaign_return(&progress, Some(&played(5)), "arm campaign", 5).0, 5);
         // No mission played this session: the difficulty last chosen.

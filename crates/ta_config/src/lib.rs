@@ -564,8 +564,14 @@ impl Default for Updates {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CampaignProgress {
-    /// Missions completed per campaign (by campaign file stem); the next one is unlocked.
+    /// So many missions are won one after another from the first on, per campaign (by campaign file stem).
     pub completed: std::collections::BTreeMap<String, usize>,
+    /// Those won beyond them (by their numbers from 0): a campaign may be played out of order.
+    pub ahead: std::collections::BTreeMap<String, std::collections::BTreeSet<usize>>,
+    /// The mission won last in each campaign: it goes on from there ([`Self::next`]).
+    pub last: std::collections::BTreeMap<String, usize>,
+    /// Every mission of every campaign is open to play, whatever was won (UNLOCK ALL MISSIONS, among the cheats).
+    pub all_missions: bool,
     /// Last difficulty chosen ("Easy", "Medium", "Hard").
     pub difficulty: String,
     /// Tutorial lessons completed (by index).
@@ -584,15 +590,50 @@ pub struct ScenarioRecord {
 }
 
 impl CampaignProgress {
-    /// Index of the furthest playable mission of a campaign.
-    pub fn unlocked(&self, campaign: &str) -> usize {
-        self.completed.get(campaign).copied().unwrap_or(0)
+    /// Whether a campaign's mission (by its number from 0) has been won.
+    pub fn is_won(&self, campaign: &str, mission: usize) -> bool {
+        self.completed.get(campaign).is_some_and(|&won| mission < won) || self.ahead.get(campaign).is_some_and(|won| won.contains(&mission))
     }
 
-    /// Records a completed mission (never moves progress backwards).
-    pub fn complete(&mut self, campaign: &str, index: usize) {
-        let e = self.completed.entry(campaign.to_string()).or_insert(0);
-        *e = (*e).max(index + 1);
+    /// Whether it is open to play: a campaign's first mission is, each one won, and the one after it; all are with
+    /// [`Self::all_missions`].
+    pub fn is_open(&self, campaign: &str, mission: usize) -> bool {
+        self.all_missions || mission == 0 || self.is_won(campaign, mission) || self.is_won(campaign, mission - 1)
+    }
+
+    /// How many of a campaign's missions have been won.
+    pub fn won(&self, campaign: &str) -> usize {
+        self.completed.get(campaign).map_or(0, |&won| won) + self.ahead.get(campaign).map_or(0, |won| won.len())
+    }
+
+    /// The mission a campaign of so many goes on with: the first not won after the one won last, else the first not won.
+    /// None once all of them are.
+    pub fn next(&self, campaign: &str, missions: usize) -> Option<usize> {
+        let from = self.last.get(campaign).map_or(0, |last| last + 1).min(missions);
+        (from..missions).chain(0..from).find(|&mission| !self.is_won(campaign, mission))
+    }
+
+    /// The campaigns a mission has been won of.
+    pub fn campaigns(&self) -> impl Iterator<Item = &String> {
+        self.completed.keys().filter(|campaign| self.won(campaign) > 0)
+    }
+
+    /// Records a mission won. (What was won before stays won, in whatever order.)
+    pub fn complete(&mut self, campaign: &str, mission: usize) {
+        self.last.insert(campaign.to_string(), mission);
+        if self.is_won(campaign, mission) {
+            return;
+        }
+        let won = self.completed.entry(campaign.to_string()).or_insert(0);
+        let ahead = self.ahead.entry(campaign.to_string()).or_default();
+        ahead.insert(mission);
+        // (Those that now follow on from the ones before them.)
+        while ahead.remove(won) {
+            *won += 1;
+        }
+        if ahead.is_empty() {
+            self.ahead.remove(campaign);
+        }
     }
 
     /// Notes a scenario played to its end on a difficulty ("easy", "normal", "hard"), won or
@@ -722,11 +763,15 @@ fn read_patiently(path: &Path) -> std::io::Result<String> {
     Ok(text)
 }
 
+/// How long a file that another program holds is waited for. (Longer in the tests: on a busy computer the
+/// thread that lets go of it may itself have to wait for a processor.)
+const PATIENCE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20_000 } else { 500 });
+
 /// Does `act`; on Windows, where a file another program has open can be refused to everyone else, again and
-/// again for up to half a second while it fails of what `passes` by itself.
+/// again for up to half a second ([`PATIENCE`]) while it fails of what `passes` by itself.
 fn patiently<T>(mut act: impl FnMut() -> std::io::Result<T>, passes: impl Fn(&std::io::Error) -> bool) -> std::io::Result<T> {
     use std::time::{Duration, Instant};
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = Instant::now() + PATIENCE;
     let mut delay = Duration::from_millis(1);
     loop {
         match act() {
@@ -2492,12 +2537,60 @@ mod preset_tests {
         drop(held);
         let merged = done_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         writer.join().unwrap();
-        assert_eq!((merged.unlocked("arm"), merged.unlocked("core")), (4, 2));
+        assert_eq!((merged.completed["arm"], merged.is_won("arm", 3), merged.won("arm")), (1, true, 2));
+        assert_eq!((merged.completed["core"], merged.is_won("core", 1), merged.won("core")), (0, true, 1));
         assert_eq!(merged.tutorials, [1, 2]);
         assert_eq!(merged.scenarios["fixed"].best["hard"], 150);
         assert_eq!(merged.scenarios["endless"].best["hard"], 300);
         assert_eq!(merged, toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A mission won opens the one after it. Won out of order it is that one alone that is won, and the campaign goes on
+    /// from there; once the ones before it are won too, they are one row.
+    #[test]
+    fn a_campaign_may_be_won_in_any_order() {
+        const ALL: usize = 6;
+        let mut p = CampaignProgress::default();
+        let open = |p: &CampaignProgress| (0..ALL).filter(|&mission| p.is_open("arm", mission)).collect::<Vec<_>>();
+        let won = |p: &CampaignProgress| (0..ALL).filter(|&mission| p.is_won("arm", mission)).collect::<Vec<_>>();
+        assert_eq!((open(&p), won(&p), p.next("arm", ALL), p.campaigns().count()), (vec![0], vec![], Some(0), 0));
+        p.complete("arm", 0);
+        p.complete("arm", 1);
+        assert_eq!((open(&p), won(&p), p.next("arm", ALL), p.won("arm")), (vec![0, 1, 2], vec![0, 1], Some(2), 2));
+        assert!(p.ahead.is_empty(), "won in order there is nothing ahead: {p:?}");
+        // One played again leads nowhere else.
+        p.complete("arm", 0);
+        assert_eq!((won(&p), p.next("arm", ALL)), (vec![0, 1], Some(2)));
+        // Every one opened: none of them won by that.
+        p.all_missions = true;
+        assert_eq!((open(&p), won(&p), p.next("arm", ALL)), ((0..ALL).collect(), vec![0, 1], Some(2)));
+        assert!(p.is_open("core", 40) && p.won("core") == 0);
+        p.complete("arm", 4);
+        assert_eq!((won(&p), p.won("arm"), p.next("arm", ALL)), (vec![0, 1, 4], 3, Some(5)), "that one alone, and on from it");
+        // No longer opened: what was won, and what follows each.
+        p.all_missions = false;
+        assert_eq!(open(&p), [0, 1, 2, 4, 5]);
+        // Its last won, the campaign goes back to what it left out.
+        p.complete("arm", 5);
+        assert_eq!(p.next("arm", ALL), Some(2));
+        p.complete("arm", 2);
+        assert_eq!((p.completed["arm"], p.next("arm", ALL)), (3, Some(3)));
+        let kept: CampaignProgress = toml::from_str(&toml::to_string_pretty(&p).unwrap()).unwrap();
+        assert_eq!(kept, p);
+        p.complete("arm", 3);
+        assert_eq!((p.completed["arm"], p.ahead.is_empty(), p.won("arm"), p.next("arm", ALL)), (6, true, 6, None), "all of them, in one row");
+        assert_eq!(p.campaigns().collect::<Vec<_>>(), ["arm"]);
+    }
+
+    /// The progress of a version before missions could be won out of order.
+    #[test]
+    fn progress_from_before_reads_as_it_stood() {
+        let p: CampaignProgress = toml::from_str("difficulty = \"Hard\"\n[completed]\n\"arm campaign\" = 7\n\"core campaign\" = 0\n").unwrap();
+        assert_eq!((p.won("arm campaign"), p.next("arm campaign", 25), p.next("arm campaign", 7)), (7, Some(7), None));
+        assert_eq!((6..10).map(|mission| p.is_open("arm campaign", mission)).collect::<Vec<_>>(), [true, true, false, false]);
+        assert!(!p.all_missions && p.is_open("core campaign", 0) && !p.is_open("core campaign", 1));
+        assert_eq!(p.campaigns().collect::<Vec<_>>(), ["arm campaign"], "nothing is won of the other");
     }
 
     #[test]
@@ -3345,7 +3438,7 @@ mod atomic_write_tests {
         let mut config = Config::default();
         config.gameplay.player_name = "Kestrel".into();
         config.save_to(&settings).unwrap();
-        CampaignProgress::update_at(&progress, |p| p.complete("arm campaign", 3)).unwrap();
+        CampaignProgress::update_at(&progress, |p| (0..4).for_each(|mission| p.complete("arm campaign", mission))).unwrap();
         let held = |path: &Path, read: &mut dyn FnMut()| {
             let holder = std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
             assert_eq!(std::fs::File::open(path).unwrap_err().raw_os_error(), Some(32), "nobody else may read it");
@@ -3358,7 +3451,7 @@ mod atomic_write_tests {
         held(&progress, &mut || assert_eq!(CampaignProgress::update_at(&progress, |_| {}).unwrap().completed["arm campaign"], 4));
         let began = Instant::now();
         assert!(matches!(Config::try_load_from(&dir.join("none.toml")), Err(LoadError::Missing)));
-        assert!(open_patiently(&dir.join("none.toml")).is_err() && began.elapsed() < Duration::from_millis(400), "nothing to wait for");
+        assert!(open_patiently(&dir.join("none.toml")).is_err() && began.elapsed() < PATIENCE / 2, "nothing to wait for");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

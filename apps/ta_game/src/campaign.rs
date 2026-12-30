@@ -1,5 +1,6 @@
-//! Campaign page: campaigns and missions (unlocked in order); the chosen one's ground on the sand
-//! table over its briefing, TA's picture of it, its objectives, the difficulty and the way in.
+//! Campaign page: campaigns and missions (each won opens the next, `ta_config::CampaignProgress`); the
+//! chosen one's ground on the sand table over its briefing, TA's picture of it, its objectives, the
+//! difficulty and the way in.
 
 use std::collections::HashMap;
 
@@ -108,8 +109,7 @@ impl CampaignPage {
         }
         self.campaign = self.campaign.min(assets.campaigns.len() - 1);
         let campaign = assets.campaigns[self.campaign].clone();
-        let unlocked = progress.unlocked(&campaign.id).min(campaign.missions.len().saturating_sub(1));
-        let done_count = progress.completed.get(&campaign.id).copied().unwrap_or(0).min(campaign.missions.len());
+        let done_count = progress.won(&campaign.id).min(campaign.missions.len());
         let subtitle = ta_ui::i18n::tf("{campaign} · {done} OF {total} MISSIONS COMPLETE", &[("campaign", &ta_ui::i18n::upper(&campaign_title(&campaign.title))), ("done", &done_count), ("total", &campaign.missions.len())]);
         // As tall as the screen leaves it: the ground is given what the words under it leave.
         let fit = PageFit::new(&ctx, "campaign", BODY);
@@ -122,12 +122,13 @@ impl CampaignPage {
                 ui.vertical(|ui| {
                     ui.set_width(LIST);
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    self.mission_list(ui, assets, &campaign, progress, unlocked, foot);
+                    self.mission_list(ui, assets, &campaign, progress, foot);
                 });
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if let Some(start) = self.mission_pane(ui, assets, &campaign, unlocked, &fit, foot) {
+                    let open = progress.is_open(&campaign.id, self.mission);
+                    if let Some(start) = self.mission_pane(ui, assets, &campaign, open, &fit, foot) {
                         action = start;
                     }
                 });
@@ -142,23 +143,23 @@ impl CampaignPage {
     }
 
     /// The campaigns, and the missions of the one chosen, down to `foot`.
-    fn mission_list(&mut self, ui: &mut egui::Ui, assets: &Assets, campaign: &ta_data::mission::Campaign, progress: &ta_config::CampaignProgress, unlocked: usize, foot: f32) {
+    fn mission_list(&mut self, ui: &mut egui::Ui, assets: &Assets, campaign: &ta_data::mission::Campaign, progress: &ta_config::CampaignProgress, foot: f32) {
         panel::section(ui, "OPERATIONS");
         egui::ComboBox::from_id_salt("campaign").width(LIST).selected_text(RichText::new(campaign_title(&campaign.title)).font(strong(14.0))).show_list(ui, |ui| {
             for (i, c) in assets.campaigns.iter().enumerate() {
-                let done = progress.completed.get(&c.id).copied().unwrap_or(0);
-                let label = format!("{}   ·   {}/{}", campaign_title(&c.title), done.min(c.missions.len()), c.missions.len());
+                let label = format!("{}   ·   {}/{}", campaign_title(&c.title), progress.won(&c.id).min(c.missions.len()), c.missions.len());
                 if ui.selectable_label(i == self.campaign, label).clicked() && i != self.campaign {
                     self.campaign = i;
-                    self.mission = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
+                    self.mission = next_mission(progress, c);
                 }
             }
         });
         ui.add_space(6.0);
         // Up and down the missions open to play, the arrow keys (brought into view).
-        let open: Vec<usize> = (0..=unlocked).collect();
-        if let Some(next) = panel::step_through(&open, self.mission, panel::list_arrows(ui)) {
-            self.mission = next;
+        let open: Vec<usize> = (0..campaign.missions.len()).filter(|&i| progress.is_open(&campaign.id, i)).collect();
+        let next = progress.next(&campaign.id, campaign.missions.len());
+        if let Some(to) = panel::step_through(&open, self.mission, panel::list_arrows(ui)) {
+            self.mission = to;
             self.reveal = true;
         }
         let reveal = std::mem::take(&mut self.reveal);
@@ -171,17 +172,17 @@ impl CampaignPage {
             scroll::show(ui, area, Behind::Well, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 for (i, m) in campaign.missions.iter().enumerate() {
-                    let locked = i > unlocked;
-                    let done = i < progress.unlocked(&campaign.id);
+                    let locked = !open.contains(&i);
                     let name = if m.name.is_empty() { m.file.trim_end_matches(".ota").to_string() } else { mission_title(&m.name) };
-                    let status = if done {
-                        RichText::new(ta_ui::i18n::t("DONE")).font(strong(11.0)).color(GREEN)
+                    // (One open to play that is neither won nor next has nothing to it.)
+                    let status = if progress.is_won(&campaign.id, i) {
+                        Some(RichText::new(ta_ui::i18n::t("DONE")).font(strong(11.0)).color(GREEN))
                     } else if locked {
-                        RichText::new(ta_ui::i18n::t("LOCKED")).font(strong(11.0))
+                        Some(RichText::new(ta_ui::i18n::t("LOCKED")).font(strong(11.0)))
                     } else {
-                        RichText::new(ta_ui::i18n::t("NEXT")).font(strong(11.0)).color(CREAM)
+                        (next == Some(i)).then(|| RichText::new(ta_ui::i18n::t("NEXT")).font(strong(11.0)).color(CREAM))
                     };
-                    let row = panel::numbered_row(ui, i == self.mission, !locked, i + 1, campaign.missions.len(), RichText::new(name), Some(status));
+                    let row = panel::numbered_row(ui, i == self.mission, !locked, i + 1, campaign.missions.len(), RichText::new(name), status);
                     if reveal && i == self.mission {
                         scroll::centre_row(ui, &row);
                     }
@@ -194,8 +195,8 @@ impl CampaignPage {
     }
 
     /// The mission chosen, down to `foot`: its title over the ground it is fought on and its
-    /// briefing, TA's picture of it, what it asks, and the way in.
-    fn mission_pane(&mut self, ui: &mut egui::Ui, assets: &Assets, campaign: &ta_data::mission::Campaign, unlocked: usize, fit: &PageFit, foot: f32) -> Option<CampaignAction> {
+    /// briefing, TA's picture of it, what it asks, and the way in (once it is `open` to play).
+    fn mission_pane(&mut self, ui: &mut egui::Ui, assets: &Assets, campaign: &ta_data::mission::Campaign, open: bool, fit: &PageFit, foot: f32) -> Option<CampaignAction> {
         let ctx = ui.ctx().clone();
         let entry = campaign.missions.get(self.mission).cloned()?;
         let Some(mission) = self.mission(assets, &entry.file).cloned() else {
@@ -223,7 +224,7 @@ impl CampaignPage {
                 ui.set_width(CARD);
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let why_not = self.not_playable.entry((entry.file.clone(), self.difficulty)).or_insert_with(|| not_playable(assets, &mission, DIFFICULTIES[self.difficulty.min(2)])).clone();
-                if self.mission_card(ui, assets, &mission, unlocked, why_not.as_deref(), fit, foot)
+                if self.mission_card(ui, assets, &mission, open, why_not.as_deref(), fit, foot)
                     && let Some(setup) = GameSetup::mission(assets, campaign, self.mission, self.difficulty())
                 {
                     let glamour = self.glamour(&ctx, assets, &mission.glamour);
@@ -271,9 +272,10 @@ impl CampaignPage {
     }
 
     /// TA's picture of the mission, what it asks, its difficulty and the way in; true when it is to
-    /// start. (`why_not`: why the mods that are on can't play it.)
+    /// start. (`open`: the campaign has got to it, or every mission is unlocked. `why_not`: why the
+    /// mods that are on can't play it.)
     #[allow(clippy::too_many_arguments)]
-    fn mission_card(&mut self, ui: &mut egui::Ui, assets: &Assets, mission: &Mission, unlocked: usize, why_not: Option<&str>, fit: &PageFit, foot: f32) -> bool {
+    fn mission_card(&mut self, ui: &mut egui::Ui, assets: &Assets, mission: &Mission, open: bool, why_not: Option<&str>, fit: &PageFit, foot: f32) -> bool {
         let ctx = ui.ctx().clone();
         let (below, asks) = (fit.part(&ctx, "the card's foot", 126.0), fit.part(&ctx, "the goals", 130.0));
         let top = ui.cursor().top();
@@ -307,15 +309,14 @@ impl CampaignPage {
         ui.label(w::caption("DIFFICULTY"));
         w::segmented_fill(ui, &mut self.difficulty, &[(0, "EASY"), (1, "NORMAL"), (2, "HARD")]);
         ui.add_space(8.0);
-        // The briefing first, as TA gave it; the mission when the player is ready, once the
-        // campaign has got to it (a victory with cheats unlocks nothing). (Captures' `--open
-        // briefing` opens any mission's.)
-        let startable = self.mission <= unlocked && why_not.is_none();
+        // The briefing first, as TA gave it; the mission when the player is ready, once it is open.
+        // (Captures' `--open briefing` opens any mission's.)
+        let startable = open && why_not.is_none();
         let start = panel::hero_button(ui, "START MISSION", vec2(ui.available_width(), 58.0), startable);
         let start = match why_not {
             Some(why) => start.on_hover_text(why),
             None if startable => start.on_hover_text(ta_ui::i18n::t("The briefing, then the mission")),
-            None => start.on_hover_text(ta_ui::i18n::t("Win the missions before it first")),
+            None => start.on_hover_text(ta_ui::i18n::t(LOCKED)),
         };
         fit.measured(&ctx, "the card's foot", 126.0, ui.min_rect().bottom() - from);
         start.clicked() || std::mem::take(&mut self.auto_brief) && why_not.is_none()
@@ -389,8 +390,17 @@ const GAP: f32 = 24.0;
 const BODY: (f32, f32) = (480.0, 760.0);
 const GROUND: f32 = 250.0;
 
+/// The mission a campaign goes on with; once all of them are won, its last.
+pub(crate) fn next_mission(progress: &ta_config::CampaignProgress, campaign: &ta_data::mission::Campaign) -> usize {
+    let missions = campaign.missions.len();
+    progress.next(&campaign.id, missions).unwrap_or(missions.saturating_sub(1))
+}
+
 /// The title of what the game says of a mission it can't play ([`not_playable`]).
 pub const NOT_PLAYABLE: &str = ta_ui::i18n::n("MISSION NOT PLAYABLE");
+
+/// What opens a locked one: here, and where the timeline shows one.
+pub const LOCKED: &str = ta_ui::i18n::n("Win the mission before it first, or turn on UNLOCK ALL MISSIONS under CHEATS in a battle");
 
 /// The map a mission is fought on (its file's stem).
 fn map_name(mission: &Mission) -> String {
@@ -647,9 +657,9 @@ mod tests {
         }
     }
 
-    /// A mission is started once the campaign has got to it: START MISSION on a locked one (as
-    /// CONTINUE CAMPAIGN showed after a victory that recorded nothing, a battle with cheats) does
-    /// nothing; on the furthest unlocked one it opens the briefing.
+    /// A mission is started once it is open: START MISSION on a locked one does nothing; on the
+    /// first, on the one after one won, and with every mission unlocked on any it opens the briefing.
+    /// The list says of each how it stands.
     #[test]
     fn a_locked_mission_is_not_started() {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -658,7 +668,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("units")).unwrap();
         // (The unit the missions give the player: a mission the data can't play is not offered.)
         std::fs::write(dir.join("units").join("armcom.fbi"), "[UNITINFO]{UnitName=ARMCOM;Objectname=armcom;Commander=1;}").unwrap();
-        for file in ["one.ota", "two.ota"] {
+        for file in ["one.ota", "two.ota", "three.ota", "four.ota"] {
             std::fs::write(dir.join("maps").join(file), "[GlobalHeader]{missionname=Test;DestroyAllUnits=1;[Schema 0]{Type=Easy;[units]{[unit0]{Unitname=ARMCOM;XPos=100;ZPos=100;Player=1;}}}}").unwrap();
         }
         let mut vfs = ta_vfs::Vfs::new();
@@ -670,45 +680,60 @@ mod tests {
         let assets = Assets {
             vfs, data, types, maps: Vec::new(), selectable_maps: Vec::new(), data_hash: 0,
             compatibility: Default::default(), mods: Default::default(),
-            campaigns: vec![Campaign { id: "test".into(), title: "Test campaign".into(), side: "ARM".into(), missions: vec![entry("one.ota"), entry("two.ota")] }],
+            campaigns: vec![Campaign { id: "test".into(), title: "Test campaign".into(), side: "ARM".into(), missions: ["one.ota", "two.ota", "three.ota", "four.ota"].map(entry).into() }],
         };
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
         ta_ui::motion::set_reduced(&ctx, true);
-        let progress = ta_config::CampaignProgress::default();
         let mut time = 0.0;
-        let mut frame = |page: &mut CampaignPage, events: Vec<egui::Event>| {
+        let mut frame = |page: &mut CampaignPage, progress: &ta_config::CampaignProgress, events: Vec<egui::Event>| {
             time += 1.0 / 60.0;
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0))), time: Some(time), focused: true, events, ..Default::default() };
             ctx.run_ui(raw, |ui| {
-                page.draw(ui, &assets, &progress);
+                page.draw(ui, &assets, progress);
             })
         };
-        fn text_center(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+        fn texts(shape: &egui::Shape, said: &mut Vec<(String, egui::Pos2)>) {
             match shape {
-                egui::Shape::Text(text) if text.galley.text() == label => Some(Rect::from_min_size(text.pos, text.galley.size()).center()),
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| text_center(s, label)),
-                _ => None,
+                egui::Shape::Text(text) => said.push((text.galley.text().to_string(), Rect::from_min_size(text.pos, text.galley.size()).center())),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, said)),
+                _ => {}
             }
         }
-        let mut press_start = |page: &mut CampaignPage| {
+        // Whether START MISSION opens the briefing of `mission`, and what the list says of the four.
+        let mut started = |mission: usize, progress: &ta_config::CampaignProgress| {
+            let mut page = CampaignPage { mission, ..Default::default() };
             for _ in 0..3 {
-                frame(page, Vec::new()).drop_without_applying_deltas();
+                frame(&mut page, progress, Vec::new()).drop_without_applying_deltas();
             }
-            let output = frame(page, Vec::new());
-            let at = output.shapes.iter().find_map(|s| text_center(&s.shape, "START MISSION")).expect("START MISSION shows");
+            let output = frame(&mut page, progress, Vec::new());
+            let mut said = Vec::new();
+            output.shapes.iter().for_each(|s| texts(&s.shape, &mut said));
             output.drop_without_applying_deltas();
+            let at = said.iter().find(|(words, _)| words == "START MISSION").expect("START MISSION shows").1;
             for pressed in [true, false] {
                 let events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }];
-                frame(page, events).drop_without_applying_deltas();
+                frame(&mut page, progress, events).drop_without_applying_deltas();
             }
+            // (The list is laid out before the mission's own words.)
+            let stands = ["one.ota", "two.ota", "three.ota", "four.ota"].map(|name| {
+                let row = said.iter().find(|(words, _)| words == name).expect("its row").1;
+                said.iter().find(|(words, at)| ["DONE", "NEXT", "LOCKED"].contains(&words.as_str()) && (at.y - row.y).abs() < 6.0 && at.x > row.x).map_or("", |(words, _)| words.as_str()).to_string()
+            });
+            (page.briefing.is_some(), stands.join(" "))
         };
-        let mut page = CampaignPage { mission: 1, ..Default::default() };
-        press_start(&mut page);
-        assert!(page.briefing.is_none(), "the second mission is locked: no briefing");
-        page.mission = 0;
-        press_start(&mut page);
-        assert!(page.briefing.is_some(), "the first mission's briefing opens");
+        let mut progress = ta_config::CampaignProgress::default();
+        assert_eq!(started(1, &progress), (false, "NEXT LOCKED LOCKED LOCKED".into()), "the second mission is locked: no briefing");
+        assert!(started(0, &progress).0, "the first mission's briefing opens");
+        progress.complete("test", 0);
+        assert_eq!(started(1, &progress), (true, "DONE NEXT LOCKED LOCKED".into()));
+        assert!(!started(2, &progress).0);
+        progress.all_missions = true;
+        assert_eq!(started(3, &progress), (true, "DONE NEXT  ".into()), "every mission is unlocked");
+        progress.complete("test", 2);
+        progress.all_missions = false;
+        assert_eq!(started(3, &progress), (true, "DONE  DONE NEXT".into()), "on from the one won last; the one left out stays open");
+        assert!(started(1, &progress).0);
         std::fs::remove_dir_all(dir).ok();
     }
 

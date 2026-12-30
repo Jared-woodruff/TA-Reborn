@@ -1603,7 +1603,7 @@ impl Menu {
 
     /// A player new to the game: nothing played, nothing saved.
     fn newcomer(&self, progress: &ta_config::CampaignProgress) -> bool {
-        progress.tutorials.is_empty() && progress.completed.values().all(|&n| n == 0) && progress.scenarios.is_empty() && self.latest_save.is_none()
+        progress.tutorials.is_empty() && progress.campaigns().next().is_none() && progress.scenarios.is_empty() && self.latest_save.is_none()
     }
 
     /// The main plates: playing alone, the way back into the war (the newest saved game, the campaign's next
@@ -1665,15 +1665,13 @@ impl Menu {
         }
         // Where the campaign would pick up.
         let campaign = assets.campaigns.get(self.campaign.campaign).map(|c| {
-            let next = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
+            let next = crate::campaign::next_mission(progress, c);
             tf("{campaign} · mission {n} of {total}", &[("campaign", &crate::campaign::campaign_title(&c.title)), ("n", &(next + 1)), ("total", &c.missions.len())])
         });
         if items.menu_item(ui, "CAMPAIGN", campaign.as_deref(), !assets.campaigns.is_empty()).clicked() {
-            // Resume at the furthest unlocked mission of the current campaign.
+            // On from where the campaign the page stands on has got to.
             if let Some(c) = assets.campaigns.get(self.campaign.campaign) {
-                let next = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
-                let id = c.id.clone();
-                self.campaign.select(assets, &id, next);
+                self.campaign.select(assets, &c.id, crate::campaign::next_mission(progress, c));
             }
             self.campaign.set_difficulty(&progress.difficulty);
             self.page = Page::Campaign;
