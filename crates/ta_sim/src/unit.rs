@@ -743,6 +743,10 @@ pub struct Unit {
     /// under the rule "modern movement", it still goes to its own place in the group's shape, but
     /// at its own speed, not held to the group's pace nor waited for.
     pub free_moving: bool,
+    /// A metal maker that switches itself off while the metal store is full
+    /// (`Command::SetAutoSwitch`, `sim/auto_switch.rs`), and that it is off for that now.
+    pub auto_switch: bool,
+    pub auto_off: bool,
     /// The standing orders a factory gives the units it makes (`Command::SetMadeOrder`,
     /// `sim/made_orders.rs`).
     pub made: crate::sim::made_orders::MadeOrders,
@@ -911,6 +915,8 @@ impl Unit {
             rng: unit_rng(0, id),
             formations: Vec::new(),
             free_moving: false,
+            auto_switch: false,
+            auto_off: false,
             made: Default::default(),
             patrol_guess: None,
             face: None,

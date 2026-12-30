@@ -332,7 +332,7 @@ impl LauncherApp {
         works.of(path.expand(steel::reach(weight))).glass(path, INSET);
         ui.painter().add(works.done());
         asked = asked.or(self.within_reach(ui, notice.view(), weight, &near, career));
-        notice.steel(ui, |_| {});
+        notice.bolted(ui, |_| {});
         asked
     }
 

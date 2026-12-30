@@ -45,7 +45,8 @@ impl LoadingScreen {
         let elapsed = if telling.elapsed.is_finite() { telling.elapsed.max(0.0) } else { 0.0 };
         let page = Page::new(screen);
         let parts = Parts::new(ctx, &page, elapsed, telling.leaving);
-        self.season(ctx, &parts.painter, screen);
+        // (Out here there is no weather.)
+        self.season(ctx, &parts.painter, None);
         let (dark, _) = parts.part(0.0);
         dark.add(shade(Rect::from_min_max(pos2(screen.min.x, screen.max.y - screen.height() * 0.30), screen.max), vec2(0.0, 1.0), 0.78));
         self.foot(ctx, &page, &parts, telling, elapsed);
@@ -78,8 +79,8 @@ impl LoadingScreen {
         }
         title::skyborne(&painter, plate, made_for, built, sky.light(screen), 1.0);
         if self.seasonal.is_some() {
-            // (In season it wears the season's hat, and keeps it on all the way to the menu.)
-            crate::seasonal::logo_great(&painter, plate);
+            // (In season it wears the season's dress, and keeps it on all the way to the menu.)
+            crate::seasonal::logo_great(&painter, plate, made_for, built.share);
         }
     }
 }
@@ -239,28 +240,44 @@ mod tests {
         assert_eq!(name(0.0, true, sky(0.2)), [true, false]);
     }
 
-    /// In season it wears the season's hat.
+    /// In season it wears the season's dress, as far as it is built, and the bar under it has something of it too; space has
+    /// no weather, and nothing hangs over the words.
     #[test]
-    fn the_name_wears_the_seasons_hat() {
-        let hats = |seasonal_effects: bool| {
-            let ctx = context();
-            let size = vec2(1280.0, 720.0);
-            let settings = ta_config::Launcher { seasonal_effects, seasonal_theme: ta_config::SeasonalTheme::Christmas, ..Default::default() };
-            let screen = LoadingScreen::new(LoadingKind::Game).with_seasonal(&settings, false);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while !logo::great_ready(&ctx, title::made_for(Rect::from_min_size(Pos2::ZERO, size))) {
-                assert!(std::time::Instant::now() < until, "its pictures never come");
-                std::thread::sleep(Duration::from_millis(5));
+    fn the_name_wears_the_seasons_dress() {
+        use crate::seasonal::{Cut, dressed, hangs, idle, of_a_season, over};
+        let themes = crate::seasonal::tests::THEMES.map(Some).into_iter().chain([None]);
+        for theme in themes {
+            for size in [vec2(940.0, 600.0), vec2(1280.0, 720.0), vec2(1920.0, 1080.0), vec2(1080.0, 1920.0)] {
+                let ctx = context();
+                let settings = ta_config::Launcher { seasonal_effects: theme.is_some(), seasonal_theme: theme.unwrap_or_default(), ..Default::default() };
+                let screen = LoadingScreen::new(LoadingKind::Game).with_seasonal(&settings, false);
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                let shown = |time: f64, built: f32| {
+                    let telling = Telling { status: "Starting TA Reborn", detail: "", come: 1.0, elapsed: time, leaving: 0.0, tags: &[], hint: None, driver: 0.0, brief: false };
+                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), ..Default::default() };
+                    let mut out = ctx.run_ui(input, |ui| screen.show_opening(ui.ctx(), &telling, &Sky { sun: (0.7, 0.6), dawn: 1.0, built, taken: false }));
+                    out.textures_delta.clear();
+                    out.shapes
+                };
+                // (Its dress is asked for by the first frame that has the name itself.)
+                let named = || logo::great_ready(&ctx, title::made_for(Rect::from_min_size(Pos2::ZERO, size)));
+                while { let there = named(); shown(3.0, 1.0); !(there && idle(&ctx)) } {
+                    assert!(std::time::Instant::now() < until, "its pictures never come");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                // (The name has come up by the third frame, and its dress with it.)
+                shown(3.0, 1.0);
+                shown(4.0, 1.0);
+                let there = shown(5.0, 1.0);
+                assert_eq!(dressed(&ctx, &there), if theme.is_some() { vec![Cut::Great] } else { Vec::new() }, "{theme:?} at {size:?}");
+                assert_eq!(!hangs(&ctx, &there).is_empty(), theme.is_some(), "{theme:?} at {size:?}");
+                assert_eq!(over(&ctx, &there), Vec::<String>::new(), "{theme:?} at {size:?}");
+                for part in there.iter().filter(|clipped| of_a_season(&ctx, &clipped.shape)) {
+                    let at = part.shape.visual_bounding_rect();
+                    assert!(at.min.y > 0.8 * size.y, "{theme:?} at {size:?}: something in the sky at {at:?}");
+                }
+                assert!(dressed(&ctx, &shown(6.0, 0.0)).is_empty(), "{theme:?}: dressed before it is there");
             }
-            // (The name has come up by the second frame.)
-            [3.0, 5.0].map(|time| {
-                let telling = Telling { status: "Starting TA Reborn", detail: "", come: 1.0, elapsed: time, leaving: 0.0, tags: &[], hint: None, driver: 0.0, brief: false };
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), ..Default::default() };
-                let mut out = ctx.run_ui(input, |ui| screen.show_opening(ui.ctx(), &telling, &Sky { sun: (0.7, 0.6), dawn: 1.0, built: 1.0, taken: false }));
-                out.textures_delta.clear();
-                out.shapes.iter().filter(|s| matches!(&s.shape, Shape::Path(p) if p.fill == Color32::from_rgb(198, 43, 52))).count()
-            })[1]
-        };
-        assert_eq!((hats(true), hats(false)), (1, 0));
+        }
     }
 }

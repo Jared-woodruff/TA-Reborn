@@ -19,6 +19,7 @@ pub fn command_memory(command: &Command) -> usize {
         | Command::SetRepeat { factories: units, .. }
         | Command::SetMadeOrder { factories: units, .. }
         | Command::SetToggle { units, .. }
+        | Command::SetAutoSwitch { units, .. }
         | Command::SetFormation { units, .. } => units.capacity(),
         Command::Cheat { cheat, .. } => match cheat {
             ta_sim::cheats::Cheat::Destroy(units)

@@ -5,13 +5,14 @@
 //! While the game itself loads, its name is built in the sky over a world at war ([`crate::loading::opening`]), smaller and
 //! higher than here, clear of the world's edge; the title has it from there ([`between`]): one name on both, never away.
 
-use egui::{Color32, Context, CursorIcon, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Color32, Context, CursorIcon, Painter, Pos2, Rangef, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 
 use crate::hall::{self, Sign, Stands};
 use crate::i18n::t;
 use crate::logo::{self, Built};
 use crate::metal::{self, Slab};
 use crate::motion::{clamp01, in_out_cubic, lerp};
+use crate::seasonal::{self, Ledge, Sides};
 use crate::sound::{self, UiSound};
 use crate::steel::{Lamp, Piece, Works};
 use crate::theme::*;
@@ -117,18 +118,37 @@ pub fn stands(ctx: &Context, screen: Rect) -> Stands {
     Stands { column: None, words: [layout.words, foot, crate::loading::words(screen)].into_iter().chain(pages).collect() }
 }
 
+fn corner() -> egui::Id { egui::Id::new("ta_ui::title::corner") }
+
+/// Tells `ctx` what stands in the title's upper corner in this frame (the commander's plate): nothing hangs behind it.
+pub fn set_corner(ctx: &Context, stands: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(corner(), (pass, stands)));
+}
+
 /// The hall over `screen`, both sides' signs on its wall either side of the great plate, as far as they are to be seen
-/// (`signs`, 0 to 1: none of them behind a page).
+/// (`signs`, 0 to 1: none of them behind a page), and in season what hangs there with them, before the season's air.
 pub fn wall(painter: &Painter, screen: Rect, signs: f32) {
+    let seen = signs;
     let layout = Layout::new(screen, Ground::Wall);
     // (Each half beside the plate, in a window with the room for that.)
     let side = 268.0 * layout.scale;
     let beside = (screen.width() - layout.plate.width()) * 0.5;
-    let y = layout.plate.center().y;
-    let signs = [(layout.plate.min.x - side * 0.47, true), (layout.plate.max.x + side * 0.47, false)]
-        .map(|(x, arm)| Sign { rect: Rect::from_center_size(pos2(x, y), Vec2::splat(side)), arm, strength: signs, plate: None });
-    let seen = layout.scale >= LEAST_STEEL && beside >= side * 0.8;
-    hall::paint(painter, screen, &stands(painter.ctx(), screen), if seen { &signs } else { &[] });
+    let ctx = painter.ctx();
+    let signs = [layout.plate.min.x - side * 0.47, layout.plate.max.x + side * 0.47]
+        .map(|x| Rect::from_center_size(pos2(x, layout.plate.center().y), Vec2::splat(side)));
+    let room = layout.scale >= LEAST_STEEL && beside >= side * 0.8;
+    let [arm, core] = seasonal::signs(ctx, signs, layout.plate);
+    let hung = [(arm, true), (core, false)].map(|(rect, arm)| Sign { rect, arm, strength: seen, plate: None });
+    hall::paint(painter, screen, &stands(ctx, screen), if room { &hung } else { &[] });
+    if seen > 0.0 {
+        let mut painter = painter.clone();
+        painter.multiply_opacity(seen);
+        let card = ctx.data(|d| d.get_temp::<(u64, Rect)>(corner())).filter(|(pass, _)| pass + 2 > ctx.cumulative_pass_nr()).map(|(_, card)| card);
+        let stands: Vec<Rect> = card.into_iter().chain([logo::hat(layout.plate)]).collect();
+        seasonal::sides(&painter, &Sides { window: screen, size: layout.scale, signs: room.then_some(signs), plate: layout.plate, stands: &stands, foot: screen.max.y - layout.foot.max.y - 2.0 });
+    }
+    seasonal::background(painter, screen);
 }
 
 /// The shade along a picture's foot that the menu's words and plates stand on, `amount` of it (0 to 1).
@@ -146,8 +166,14 @@ pub fn steelwork(painter: &Painter, screen: Rect, layout: &Layout) {
     if s < LEAST_STEEL { return; }
     let mut works = Works::new(painter.ctx(), s);
     let under = 6.0 * s;
+    // (What something can lie on, in season, and where one goes on down.)
+    let (mut ledges, mut turns_down) = (Vec::new(), Vec::new());
     for row in layout.entries.chunks(ACROSS) {
-        for pair in row.windows(2) { works.conduit(pos2(pair[0].max.x - under, pair[0].center().y), pos2(pair[1].min.x + under, pair[1].center().y)); }
+        for pair in row.windows(2) {
+            let y = pair[0].center().y;
+            works.conduit(pos2(pair[0].max.x - under, y), pos2(pair[1].min.x + under, y));
+            ledges.push(Ledge { across: Rangef::new(pair[0].max.x, pair[1].min.x), y, below: 0.0 });
+        }
     }
     let (first, second) = (layout.entries[0], layout.entries[ACROSS]);
     let beyond = 24.0 * s;
@@ -166,6 +192,7 @@ pub fn steelwork(painter: &Painter, screen: Rect, layout: &Layout) {
         works.conduit(pos2(edge - side * under, z), pos2(far, z));
         works.conduit(pos2(far, z), pos2(far, screen.max.y + beyond));
         works.put(inward_down, pos2(far, z));
+        turns_down.push((pos2(far, z), side < 0.0));
         works.conduit(pos2(edge - side * under, y), pos2(near, y));
         if layout.ground == Ground::Wall {
             let up = lerp(layout.plate.center().y, layout.plate.max.y, 0.42);
@@ -173,12 +200,18 @@ pub fn steelwork(painter: &Painter, screen: Rect, layout: &Layout) {
             works.conduit(pos2(near, up), pos2(out, up));
             works.put(outward_down, pos2(near, up));
             works.put(inward_up, pos2(near, y));
+            // (The long ones, bare from the window's side to the corner.)
+            let (corner, end) = (near + side * 22.0 * s, if side < 0.0 { screen.min.x } else { screen.max.x });
+            ledges.push(Ledge { across: Rangef::new(corner.min(end), corner.max(end)), y: up, below: 60.0 * s });
+            turns_down.push((pos2(near, up), side > 0.0));
         } else {
             works.conduit(pos2(near, y), pos2(near, screen.max.y + beyond));
             works.put(inward_down, pos2(near, y));
+            turns_down.push((pos2(near, y), side < 0.0));
         }
     }
     painter.add(works.done());
+    seasonal::conduits(painter, s, &ledges, &turns_down);
 }
 
 // ---- The logo --------------------------------------------------------------------------------
@@ -281,6 +314,7 @@ pub fn entry(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, rect: Rect
         light: Lamp::Green,
         off: !enabled,
     });
+    seasonal::plate(ui.painter(), rect);
     widgets::focus_ring(ui, &response, rect);
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
@@ -351,6 +385,74 @@ mod tests {
                 assert!(layout.entries.iter().all(|entry| entry.height() >= 30.0 && entry.width() >= 160.0), "{layout:?}");
                 for row in layout.entries.chunks(ACROSS) {
                     assert!((row[0].min.x - screen.min.x - (screen.max.x - row[2].max.x)).abs() <= 2.0, "{row:?}");
+                }
+            }
+        }
+    }
+
+    /// In every season the wall is dressed: nothing of it lies over a word of the title, under its plates' lower halves or
+    /// behind the commander's card in the corner, and each sign hangs clear in its wreath. (The first time the card's place
+    /// was asked for within egui's own lock, and the menu stood still.)
+    #[test]
+    fn in_season_everything_on_the_title_is_clear() {
+        use crate::seasonal::{hangs, idle, over};
+        for seasonal_theme in crate::seasonal::tests::THEMES {
+            let ctx = Context::default();
+            crate::theme::install(&ctx);
+            let settings = ta_config::Launcher { seasonal_theme, ..Default::default() };
+            for size in WINDOWS {
+                for ground in [Ground::Wall, Ground::Picture] {
+                    let screen = Rect::from_min_size(Pos2::ZERO, size);
+                    let layout = Layout::new(screen, ground);
+                    let card = Rect::from_min_size(pos2(screen.max.x - 258.0 * layout.scale.clamp(0.72, 1.0), 14.0), vec2(240.0, 52.0) * layout.scale.clamp(0.72, 1.0));
+                    let mut time = 0.0;
+                    let mut shown = || {
+                        time += 0.5;
+                        let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), max_texture_side: Some(8192), ..Default::default() };
+                        let mut output = ctx.run_ui(input, |ui| {
+                            seasonal::begin(ui.ctx(), &settings, false);
+                            if ground == Ground::Wall { wall(ui.painter(), screen, 1.0); }
+                            steelwork(ui.painter(), screen, &layout);
+                            say(ui, ui.painter(), &layout, "NEXT MISSION", "Arm Campaign · mission 6 of 25");
+                            for (k, words) in ["SINGLE PLAYER", "NEXT MISSION", "MULTIPLAYER", "EXTRAS", "OPTIONS", "QUIT"].into_iter().enumerate() {
+                                entry(ui, k, layout.entries[k], words, true, if k == 1 { Lamps::Lit } else { Lamps::None });
+                            }
+                            ui.painter().text(layout.foot.center(), egui::Align2::CENTER_CENTER, "Version 1.1.6", body(13.0), STEEL);
+                            for (corner, align) in [(layout.foot.min.y, egui::Align2::LEFT_CENTER), (layout.foot.max.y, egui::Align2::LEFT_CENTER)] {
+                                ui.painter().text(pos2(screen.min.x + 24.0, corner.min(layout.foot.center().y)), align, "Watch", strong(14.0), CREAM);
+                            }
+                            ui.painter().text(card.center(), egui::Align2::CENTER_CENTER, "Commander Kestrel", strong(13.0), CREAM);
+                            set_corner(ui.ctx(), card);
+                        });
+                        output.textures_delta.clear();
+                        output.shapes
+                    };
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    while { shown(); !idle(&ctx) } {
+                        assert!(std::time::Instant::now() < until, "the season never comes");
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    shown();
+                    let there = shown();
+                    let (what, hung) = (format!("{seasonal_theme:?} at {size:?} on {ground:?}"), hangs(&ctx, &there));
+                    assert_eq!(over(&ctx, &there), Vec::<String>::new(), "{what}");
+                    assert!(hung.len() > if ground == Ground::Wall && layout.scale > LEAST_STEEL { 12 } else { 3 }, "{what}: {hung:?}");
+                    for (part, at) in &hung {
+                        assert!(!at.shrink(0.6).intersects(card), "{what}: {part} at {at:?} behind the card at {card:?}");
+                        for entry in layout.entries { assert!(!at.intersects(entry.with_min_y(entry.min.y + 0.3 * entry.height()).shrink2(vec2(20.0, 0.0))), "{what}: {part} at {at:?} on {entry:?}"); }
+                    }
+                    // Each sign has its wreath, or stands where it always does.
+                    let wreaths: Vec<Rect> = hung.iter().filter(|(part, _)| *part == "wreath").map(|(_, at)| *at).collect();
+                    let side = 268.0 * layout.scale;
+                    let signs = [layout.plate.min.x - side * 0.47, layout.plate.max.x + side * 0.47].map(|x| Rect::from_center_size(pos2(x, layout.plate.center().y), Vec2::splat(side)));
+                    let within = seasonal::signs(&ctx, signs, layout.plate);
+                    let few = ground == Ground::Picture || layout.scale < LEAST_STEEL || (screen.width() - layout.plate.width()) * 0.5 < side * 0.8;
+                    if seasonal_theme == ta_config::SeasonalTheme::Christmas && !few {
+                        assert!(wreaths.len() == 2 && wreaths.iter().zip(within).all(|(wreath, sign)| wreath.shrink(0.1 * wreath.width()).contains_rect(sign)), "{what}: {wreaths:?}, {within:?}");
+                        assert!(wreaths.iter().all(|wreath| !wreath.shrink(4.0 * layout.scale).intersects(layout.plate)), "{what}: {wreaths:?} on {:?}", layout.plate);
+                    } else {
+                        assert!(wreaths.is_empty() && (seasonal_theme == ta_config::SeasonalTheme::Christmas || within == signs), "{what}: {wreaths:?}");
+                    }
                 }
             }
         }

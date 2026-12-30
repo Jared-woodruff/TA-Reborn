@@ -138,7 +138,8 @@ impl Menu {
             }
         }
         self.strip(ui, assets, plan, room);
-        plan.table.steel(ui, |works| {
+        // (Its columns' names stand right over it.)
+        plan.table.bolted(ui, |works| {
             let (path, foot) = (plan.table.path, plan.strip.min.y);
             works.divider_across(foot, path.min.x, path.max.x);
             for x in &plan.cuts[1..COLUMNS] {

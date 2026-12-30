@@ -326,14 +326,14 @@ fn compare(battle: &Sim, orders: &[Command], ahead: &Sim) {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use ta_formats::tnt::{FEATURE_NONE, TntMap};
     use ta_sim::{Fx, FxVec3, Order, PlayerSetup, UnitId, UnitTypes};
 
     /// Two players' tanks and towers on open ground strewn with rocks: they drive, fight, fall and
     /// leave wrecks, so that the ground's occupants change as they do in a battle.
-    pub(in crate::game) fn battle() -> Sim {
+    pub(crate) fn battle() -> Sim {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!("ta-next-tick-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let write = |path: &str, text: &str| {

@@ -430,6 +430,7 @@ impl Page<'_> {
         let mut choice = None;
         ui.scope_builder(UiBuilder::new().id_salt("result's ways").max_rect(plan.great), |ui| {
             let mut response = screen::placed(ui, Id::new("result_way_on"), plan.great, |ui| panel::hero_button(ui, main.label, plan.great.size(), lit && main.closed.is_none()));
+            ta_ui::seasonal::way_on(ui.painter(), plan.great);
             if let Some(why) = main.closed {
                 response = response.on_hover_text(t(why));
             }

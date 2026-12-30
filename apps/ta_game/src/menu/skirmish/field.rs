@@ -45,8 +45,9 @@ impl Menu {
         let words = w::fitted_letters(ui, |size| RichText::new(t("The Battlefield")).font(strong(size)), size, size * 0.13, plan.table.path.width() * 0.4, 0.7);
         let at = screen::standing_on(&words, plan.named.x, plan.named.y);
         let after = at.x + words.size().x + screen::by(plan.weight, 14.0, 22.0);
+        let named = Rect::from_min_size(at, words.size());
         screen::lettered(ui, at, words, CREAM);
-        self.starts_word(ui, Rect::from_min_max(pos2(after, plan.named.y - 22.0), pos2(plan.table.path.max.x, plan.named.y + 5.0)), plan.named.y);
+        let words = named.union(self.starts_word(ui, Rect::from_min_max(pos2(after, plan.named.y - 22.0), pos2(plan.table.path.max.x, plan.named.y + 5.0)), plan.named.y));
 
         plan.map.glass(ui);
         plan.told.glass_of(ui, INSET);
@@ -55,8 +56,8 @@ impl Menu {
             self.start_map(ui, assets, m, plan.map.view(), hot, hot_now);
             told(ui, m, plan);
         }
-        plan.map.steel(ui, |_| {});
-        plan.told.steel(ui, |_| {});
+        plan.map.steel_under(ui, words, |_| {});
+        plan.told.steel_under(ui, words, |_| {});
 
         let half = ((plan.maps.width() - screen::between(plan.weight)) / 2.0).floor();
         let ways = screen::joined(ui, plan.weight, plan.maps, &[half]);
@@ -289,18 +290,22 @@ impl Menu {
     }
 
     /// Beside the battlefield's name, in `room`, standing on `foot`: how its starts are dealt, a word to deal them again
-    /// where the player chose some, or to choose them where they are dealt at random.
-    fn starts_word(&mut self, ui: &mut Ui, room: Rect, foot: f32) {
+    /// where the player chose some, or to choose them where they are dealt at random. Where its words are.
+    fn starts_word(&mut self, ui: &mut Ui, room: Rect, foot: f32) -> Rect {
         if self.rules.random_starts {
-            if text_link(ui, "CHOOSE STARTS", room.min.x, foot).on_hover_text(t("Starts are dealt at random as the battle begins: turn that off, and choose them on the map")).clicked() {
+            let link = text_link(ui, "CHOOSE STARTS", room.min.x, foot).on_hover_text(t("Starts are dealt at random as the battle begins: turn that off, and choose them on the map"));
+            if link.clicked() {
                 self.rules.random_starts = false;
             }
+            link.rect
         } else if self.slots.iter().any(|s| s.start.is_some()) {
-            if text_link(ui, "DEAL AGAIN", room.min.x, foot).on_hover_text(t("Let the game deal every start again")).clicked() {
+            let link = text_link(ui, "DEAL AGAIN", room.min.x, foot).on_hover_text(t("Let the game deal every start again"));
+            if link.clicked() {
                 for slot in &mut self.slots {
                     slot.start = None;
                 }
             }
+            link.rect
         } else {
             // (With nobody's seat the player's, the starts are only moved about.)
             let hint = if self.slots.iter().any(|s| s.kind == SlotKind::Human) { t("Click a start to begin there") } else { t("Drag a start onto another to swap them") };
@@ -309,7 +314,7 @@ impl Menu {
             let response = ui.interact(Rect::from_min_size(at, words.size()), Id::new("skirmish_starts"), Sense::hover());
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, hint));
             screen::lettered(ui, at, words, STEEL);
-            response.on_hover_text(t(MAP_HINT));
+            response.on_hover_text(t(MAP_HINT)).rect
         }
     }
 }

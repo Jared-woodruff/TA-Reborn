@@ -139,6 +139,7 @@ impl Menu {
         }
         let hindrance = self.hindrance(assets);
         let start = screen::placed(ui, Id::new("skirmish_start_battle"), plan.start, |ui| panel::hero_button(ui, "START", plan.start.size(), hindrance.is_none()));
+        ta_ui::seasonal::way_on(ui.painter(), plan.start);
         if let Some(why) = hindrance {
             start.on_hover_text(t(why));
             return MenuAction::None;

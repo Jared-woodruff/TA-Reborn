@@ -7558,6 +7558,7 @@ impl State {
             } else if screen == Screen::Menu && shows_identity_card(menu.page, *options_open, film_watch) && let Some(profile) = profile {
                 let card = identity_plate(ui.ctx(), profile, career, menu.ground(), (1.0 - film_watch) * menu.settled());
                 if card.inner.clicked() { open_career = true; }
+                ta_ui::title::set_corner(ui.ctx(), card.response.rect);
                 jukebox_top = card.response.rect.max.y - ui.ctx().content_rect().min.y + 8.0;
             }
             // Achievements earned: their notices at the top right (in the menus, under the

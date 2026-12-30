@@ -114,7 +114,10 @@ impl Driven {
         let root = std::env::temp_dir().join(format!("ta_launcher_driven_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = ProfileStore::open(&root).unwrap();
-        let made: Vec<Profile> = commanders.iter().map(|name| store.create(name, Allegiance::Arm, None, &ta_config::Config::default()).unwrap()).collect();
+        // (Whatever day it is: a season is put on by the tests that want one.)
+        let mut settings = ta_config::Config::default();
+        settings.launcher.seasonal_effects = false;
+        let made: Vec<Profile> = commanders.iter().map(|name| store.create(name, Allegiance::Arm, None, &settings).unwrap()).collect();
         store.select(&made[0].id).unwrap();
         (Self::on(root, pixels), store, made)
     }
@@ -136,6 +139,7 @@ impl Driven {
         }
         app.skins.shutdown();
         app.config.gameplay.reduced_motion = true;
+        app.config.launcher.seasonal_effects = false;
         ctx.enable_accesskit();
         let stood = (app.page, pixels, 1.0, 0);
         let mut driven = Driven { root, ctx, app, pixels, time: 1.0, spoken: Vec::new(), words: Vec::new(), over: Vec::new(), commands: Vec::new(), stood };
@@ -233,6 +237,14 @@ impl Driven {
             use std::io::Write as _;
             std::fs::OpenOptions::new().create(true).append(true).open(file).unwrap().write_all(told.as_bytes()).unwrap();
         }
+    }
+
+    /// In `season` from now on, all of its parts made and up.
+    pub fn dress(&mut self, season: ta_config::SeasonalTheme) {
+        (self.app.config.launcher.seasonal_effects, self.app.config.launcher.seasonal_theme) = (true, season);
+        self.settle();
+        self.until(|driven| ta_ui::seasonal::idle(&driven.ctx));
+        self.settle();
     }
 
     /// A few frames: a page lays itself out over its first.

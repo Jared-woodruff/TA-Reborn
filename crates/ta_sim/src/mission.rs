@@ -885,6 +885,7 @@ impl Sim {
                 many(units, &|units| Command::Formation { player: *player, units, order: order.clone(), queue: *queue, shape: shape.clone() })
             }
             Command::SetActive { player, units, on } => many(units, &|units| Command::SetActive { player: *player, units, on: *on }),
+            Command::SetAutoSwitch { player, units, on } => many(units, &|units| Command::SetAutoSwitch { player: *player, units, on: *on }),
             Command::SetCloak { player, units, on } => many(units, &|units| Command::SetCloak { player: *player, units, on: *on }),
             Command::SetToggle { player, units, on } => many(units, &|units| Command::SetToggle { player: *player, units, on: *on }),
             Command::SetStates { player, units, fire, movement } => many(units, &|units| Command::SetStates { player: *player, units, fire: *fire, movement: *movement }),

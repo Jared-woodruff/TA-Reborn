@@ -466,6 +466,11 @@ pub fn paint(painter: &Painter, window: Rect, stands: &Stands, signs: &[Sign]) {
     ctx.data_mut(|d| d.insert_temp(place(), up));
 }
 
+/// Where the signs are on the wall painted last, by [`paint`]: for tests of what hangs beside them.
+pub fn signs_up(ctx: &egui::Context) -> Vec<Rect> {
+    ctx.data(|d| d.get_temp::<Kept>(place())).map_or_else(Vec::new, |up| up.signs.0.iter().map(|(sign, _)| sign.rect).collect())
+}
+
 /// A `sign` alone, in the light there is on the wall behind `window`: one that comes and goes with a page of its own.
 pub fn sign(painter: &Painter, window: Rect, sign: &Sign) {
     if !window.is_positive() || sign.strength <= 0.0 { return; }

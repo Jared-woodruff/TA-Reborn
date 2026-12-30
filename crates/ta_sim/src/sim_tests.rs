@@ -368,6 +368,113 @@ fn a_copy_shown_orders_before_their_tick_leaves_the_game_alone() {
     assert!(!sim.unit(maker).unwrap().activated);
 }
 
+/// A metal maker set to mind the store switches itself off as the store is full and takes no energy
+/// then, comes on again when a tenth of it is free (not before), and leaves alone what its owner
+/// switched off. One not set so makes on.
+#[test]
+fn a_metal_maker_minds_the_store() {
+    let data = data_of(&[unit("MAKER", "MakesMetal=1; EnergyUse=3; ActivateWhenBuilt=1; OnOffable=1;"), unit("TANK", "CanMove=1; MaxVelocity=1;")]);
+    let mut sim = sim_of(data, 1);
+    let maker_type = sim.types.id("MAKER").unwrap();
+    let maker = sim.spawn_unit(maker_type, 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let other = sim.spawn_unit(maker_type, 0, FxVec3::from_ints(500, 60, 300), 0, true).unwrap();
+    let tank = sim.spawn_unit(sim.types.id("TANK").unwrap(), 0, FxVec3::from_ints(100, 60, 100), 0, true).unwrap();
+    let on = |sim: &Sim, id| sim.unit(id).unwrap().activated;
+    let fill = |sim: &mut Sim, tenths: i64| {
+        let e = &mut sim.players[0].economy;
+        (e.metal, e.energy) = (e.metal_capacity * Fx::from_ratio(tenths, 10), e.energy_capacity);
+    };
+    sim.step(&[Command::SetAutoSwitch { player: 0, units: vec![maker, tank], on: true }]);
+    assert!(!sim.unit(tank).unwrap().auto_switch, "a tank has no switch");
+    fill(&mut sim, 5);
+    sim.step(&[]);
+    assert!(on(&sim, maker), "room in the store");
+    fill(&mut sim, 9);
+    sim.step(&[]);
+    assert!(on(&sim, maker), "nearly full is not full");
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(!on(&sim, maker) && sim.unit(maker).unwrap().switched_on(), "the store is full: it waits");
+    assert!(on(&sim, other), "one not told to makes on");
+    // A little spent: not yet. A tenth and more: on again.
+    let e = &mut sim.players[0].economy;
+    e.metal = e.metal_capacity * Fx::from_ratio(95, 100);
+    sim.step(&[]);
+    assert!(!on(&sim, maker));
+    fill(&mut sim, 8);
+    sim.step(&[]);
+    assert!(on(&sim, maker));
+    // Switched off by its owner, as it works or as it waits: off it stays.
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: false }]);
+    sim.step(&[]);
+    assert!(!on(&sim, maker), "off by its owner");
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: true }]);
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(sim.unit(maker).unwrap().auto_off);
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: false }]);
+    fill(&mut sim, 2);
+    sim.step(&[]);
+    assert!(!on(&sim, maker), "off by its owner as it waited");
+    // The setting taken back as it waits: on, as its owner had it.
+    sim.step(&[Command::SetActive { player: 0, units: vec![maker], on: true }]);
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(!on(&sim, maker));
+    sim.step(&[Command::SetAutoSwitch { player: 1, units: vec![maker], on: false }]);
+    assert!(sim.unit(maker).unwrap().auto_switch, "nobody else's to set");
+    sim.step(&[Command::SetAutoSwitch { player: 0, units: vec![maker], on: false }]);
+    fill(&mut sim, 10);
+    sim.step(&[]);
+    assert!(on(&sim, maker) && !sim.unit(maker).unwrap().auto_off);
+}
+
+/// What makes metal out of energy and has a switch minds the store: no extractor, whatever else it makes.
+#[test]
+fn only_metal_makers_with_a_switch_mind_the_store() {
+    let names = ["MAKER", "NOSWITCH", "EXTRACTOR", "BOTH", "RADAR"];
+    let keys = ["MakesMetal=1; EnergyUse=3; OnOffable=1;", "MakesMetal=1; EnergyUse=3;", "ExtractsMetal=0.001; EnergyUse=3; OnOffable=1;", "ExtractsMetal=0.001; MakesMetal=1; EnergyUse=3; OnOffable=1;", "EnergyUse=3; OnOffable=1;"];
+    let files: Vec<_> = names.iter().zip(keys).map(|(name, keys)| unit(name, keys)).collect();
+    let sim = sim_of(data_of(&files), 1);
+    let minding: Vec<&str> = names.into_iter().filter(|name| sim.types.get(sim.types.id(name).unwrap()).minds_the_store()).collect();
+    assert_eq!(minding, ["MAKER"]);
+}
+
+/// Each side's makers go by that side's store, and one that changes hands is as a new one: without
+/// the setting, and on if it only waited for room.
+#[test]
+fn a_metal_maker_minds_its_own_sides_store() {
+    let data = data_of(&[unit("MAKER", "MakesMetal=1; EnergyUse=3; ActivateWhenBuilt=1; OnOffable=1;")]);
+    let mut sim = sim_of(data, 2);
+    (0..2).for_each(|player| sim.set_team(player, 0));
+    let maker_type = sim.types.id("MAKER").unwrap();
+    let mut put = |owner, x| sim.spawn_unit(maker_type, owner, FxVec3::from_ints(x, 60, 300), 0, true).unwrap();
+    let (ours, given, off, theirs) = (put(0, 200), put(0, 400), put(0, 600), put(1, 800));
+    let fill = |sim: &mut Sim, player: usize, tenths: i64| {
+        let e = &mut sim.players[player].economy;
+        (e.metal, e.energy) = (e.metal_capacity * Fx::from_ratio(tenths, 10), e.energy_capacity);
+    };
+    let state = |sim: &Sim, id| { let u = sim.unit(id).unwrap(); (u.activated, u.auto_switch, u.auto_off) };
+    sim.step(&[
+        Command::SetAutoSwitch { player: 0, units: vec![ours, given, off], on: true },
+        Command::SetAutoSwitch { player: 1, units: vec![theirs], on: true },
+        Command::SetActive { player: 0, units: vec![off], on: false },
+    ]);
+    // Our store is full, theirs is not.
+    (fill(&mut sim, 0, 10), fill(&mut sim, 1, 5));
+    sim.step(&[]);
+    assert_eq!([ours, given, off, theirs].map(|id| state(&sim, id)), [(false, true, true), (false, true, true), (false, true, false), (true, true, false)]);
+    // Given away as they wait, or switched off.
+    (fill(&mut sim, 0, 10), fill(&mut sim, 1, 5));
+    sim.step(&[Command::GiveUnits { player: 0, units: vec![given, off], to: 1 }]);
+    assert_eq!(sim.unit(given).unwrap().owner, 1);
+    assert_eq!([ours, given, off].map(|id| state(&sim, id)), [(false, true, true), (true, false, false), (false, false, false)]);
+    // Without the setting it makes on, their store full or not.
+    (fill(&mut sim, 0, 10), fill(&mut sim, 1, 10));
+    sim.step(&[]);
+    assert_eq!([given, theirs].map(|id| state(&sim, id)), [(true, false, false), (false, true, true)]);
+}
+
 #[test]
 fn nobody_owns_units_who_is_not_in_the_battle() {
     let data = data_of(&[unit("TANK", "CanMove=1; MaxVelocity=1;")]);
