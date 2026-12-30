@@ -228,7 +228,7 @@ impl Sim {
                 unit.orders.clear();
                 unit.auto_work = false;
                 unit.idle_anchor = None;
-                unit.transport_job = None;
+                unit.leave_off_loading(ty);
             }
         } else {
             unit.speed = Fx::ZERO;

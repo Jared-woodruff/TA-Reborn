@@ -87,6 +87,9 @@ const LANDING_DISTANCE: i64 = 320;
 const LANDING_DISTANCE_UNKNOWN: i64 = 900;
 /// After an air lift is called off, surface transports are preferred for this long.
 const AIR_WARY: u64 = 6 * MINUTE;
+/// How long a passenger a hovercraft or a ship could not get to, or take aboard, waits before one
+/// calls on it again: it was sent for the same one twice a second.
+const MISSED: u64 = 90 * SECOND;
 
 impl SkirmishAi {
     /// A ground or hover unit that cannot get from home to the enemy by itself.
@@ -495,6 +498,8 @@ impl SkirmishAi {
         // or no longer awaited.
         let mut set_down: Vec<UnitId> = Vec::new();
         let mut released: Vec<UnitId> = Vec::new();
+        let mut missed = std::mem::take(&mut self.missed);
+        missed.retain(|&(_, until)| now < until);
         let mut riders = std::mem::take(&mut self.riders);
         riders.retain_mut(|r| {
             let transport = sim.unit(r.transport).filter(|t| !t.dead && t.owner == me);
@@ -530,12 +535,16 @@ impl SkirmishAi {
                         true
                     } else {
                         released.push(r.transport);
+                        if self.info[t.type_id].kind != Locomotion::Air {
+                            missed.push((r.unit, now + MISSED));
+                        }
                         false
                     }
                 }
             }
         });
         self.riders = riders;
+        self.missed = missed;
         for id in released {
             // Waiting for no one now (unless it still has others to pick up).
             let Some(t) = sim.unit(id) else { continue };
@@ -788,7 +797,7 @@ impl SkirmishAi {
                                 break;
                             }
                             let p = waiting[k];
-                            if !tt.can_carry(sim.unit_type(p)) || !self.can_pick_up(&way, p.pos) {
+                            if !tt.can_carry(sim.unit_type(p)) || !self.can_pick_up(&way, p.pos) || way != Way::Air && self.missed.iter().any(|m| m.0 == p.id) {
                                 continue;
                             }
                             // (Aboard one with slots, those picked and this one must each find a

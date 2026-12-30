@@ -146,10 +146,28 @@ pub enum HostRequest {
     Activation { unit: crate::unit::UnitId, on: bool },
     /// Update a building's passable yard cells after the script changes YARD_OPEN.
     Yard { unit: crate::unit::UnitId, open: bool },
-    /// Carry `unit` (script id) on COB `piece` (-1 = stowed inside, hidden).
-    Attach { transport: crate::unit::UnitId, unit: i32, piece: i32 },
-    /// Set `unit` (script id) down where it hangs.
-    Drop { transport: crate::unit::UnitId, unit: i32 },
+    /// Carry `unit` (script id) on COB `piece` (-1 = stowed inside, hidden). `ordered`: for the
+    /// load order the transport is about, not of the script's own accord.
+    Attach { transport: crate::unit::UnitId, unit: i32, piece: i32, ordered: bool },
+    /// Set `unit` (script id) down where it `stands` then: the ground nearest where it hung as the
+    /// script let it go.
+    Drop { transport: crate::unit::UnitId, unit: i32, stands: FxVec3 },
+}
+
+/// A unit aboard another, as the other's script may set it down.
+#[derive(Clone, Copy, Debug)]
+pub struct Passenger {
+    pub transport: crate::unit::UnitId,
+    /// The model piece it hangs from (none: stowed inside).
+    pub piece: Option<usize>,
+    pub type_id: usize,
+}
+
+impl Passenger {
+    /// What the script of the unit carrying `u` may ask about it.
+    pub fn of(u: &Unit) -> Option<Passenger> {
+        Some(Passenger { transport: u.carried_by?, piece: u.carry_piece, type_id: u.type_id })
+    }
 }
 
 pub struct UnitHost<'a> {
@@ -161,12 +179,38 @@ pub struct UnitHost<'a> {
     pub now_ms: i64,
     /// Lookup of other units by script id.
     pub lookup: &'a dyn Fn(i32) -> Option<OtherUnit>,
-    /// The highest script id a unit may have (`MAX_ID`): as many as the battle has places for
-    /// units.
+    /// The highest script id a unit may have by now (`MAX_ID`, [`crate::sim::Sim::highest_id`]).
     pub max_id: i32,
     /// The players allied with the unit's, its own among them (bit n: player n), for
     /// `UNIT_ALLIED`.
     pub allies: u64,
+    /// Another unit's place aboard, by its script id.
+    pub passenger: &'a dyn Fn(i32) -> Option<Passenger>,
+    /// The ground nearest a place that a unit of a type can be set down on, if any is near.
+    pub ground_for: &'a dyn Fn(usize, FxVec3) -> Option<FxVec3>,
+    /// Whom the script has let go in this run (their script ids), and where each will stand.
+    pub let_go: Vec<(i32, FxVec3)>,
+}
+
+impl UnitHost<'_> {
+    /// Where the unit's passenger of that script id is by now: where it will stand, let go in this
+    /// run, else where the piece it hangs from is (the one its script put it on last). None for a
+    /// unit that is no passenger of it.
+    fn passenger_at(&self, instance: &CobInstance, unit: i32) -> Option<FxVec3> {
+        let p = (self.passenger)(unit).filter(|p| p.transport == self.unit.id)?;
+        if let Some(&(_, at)) = self.let_go.iter().find(|g| g.0 == unit) {
+            return Some(at);
+        }
+        let put_on = self.requests.iter().rev().find_map(|r| match *r {
+            HostRequest::Attach { transport, unit: u, piece, .. } if transport == p.transport && u == unit => Some(piece),
+            _ => None,
+        });
+        let piece = match put_on {
+            Some(cob_piece) => usize::try_from(cob_piece).ok().and_then(|p| instance.program.piece_map.get(p).copied().flatten()),
+            None => p.piece,
+        };
+        Some(piece.map_or(self.unit.pos, |piece| piece_world_position(self.unit, self.unit_type, Some(instance), piece)))
+    }
 }
 
 /// Where a script's piece is in the world.
@@ -284,9 +328,12 @@ impl Asked<'_> {
                     UNIT_ALLIED => (self.allies >> owner.min(63) & 1) as i32,
                     // TA's engine ran each player's units on that player's computer, and scripts
                     // made changes there alone (taking a unit on, letting it go). Every computer
-                    // plays the whole battle here, so every unit is this computer's: each makes
-                    // the change in its own copy, as the owner's did in TA.
-                    _ => 1,
+                    // plays the whole battle here, and makes the change in its own copy, as the
+                    // owner's did in TA. So a unit's own player's units are this computer's, as they
+                    // were to its script there, and another player's are not (Total Mayhem's
+                    // multi-lifters ask only this of who stands round them, and counted aboard an
+                    // enemy they had not taken).
+                    _ => (owner == u.owner) as i32,
                 }
             }
             _ => 0,
@@ -305,6 +352,13 @@ impl CobHost for UnitHost<'_> {
     }
 
     fn get_value(&mut self, instance: &CobInstance, id: i32, args: [i32; 4]) -> i32 {
+        // Where a passenger of its own is, a script asks to know whether it let go: TA:
+        // Escalation's transports put a unit out on an arm, drop it, draw the arm in and look
+        // whether it came along (there was no ground for it: they take it back inside and try the
+        // next place). So it is told where it is by now, not at the start of the tick.
+        if matches!(id, value::UNIT_XZ | value::UNIT_Y) && !self.unit.cargo.is_empty() && let Some(at) = self.passenger_at(instance, args[0]) {
+            return if id == value::UNIT_XZ { pack_xz(at.x, at.z) } else { at.y.to_cob() };
+        }
         Asked { unit: self.unit, unit_type: self.unit_type, world: self.world, lookup: self.lookup, max_id: self.max_id, allies: self.allies }.get_value(instance, id, args)
     }
 
@@ -335,12 +389,39 @@ impl CobHost for UnitHost<'_> {
         }
     }
 
-    fn attach_unit(&mut self, unit: i32, piece: i32) {
-        self.requests.push(HostRequest::Attach { transport: self.unit.id, unit, piece });
+    fn attach_unit(&mut self, unit: i32, piece: i32, ordered: bool) {
+        // Let go and taken on again in one breath, it only changes its piece (a building puts the
+        // module it holds on its pad anew each time it has built something).
+        if let Some(i) = self.let_go.iter().position(|g| g.0 == unit) {
+            self.let_go.remove(i);
+            let me = self.unit.id;
+            self.requests.retain(|r| !matches!(*r, HostRequest::Drop { transport, unit: u, .. } if transport == me && u == unit));
+        }
+        self.requests.push(HostRequest::Attach { transport: self.unit.id, unit, piece, ordered });
     }
 
-    fn drop_unit(&mut self, unit: i32) {
-        self.requests.push(HostRequest::Drop { transport: self.unit.id, unit });
+    fn drop_unit(&mut self, instance: &CobInstance, unit: i32, ordered: bool) {
+        // Only a passenger of its own, and once. (Some scripts let go of every id there is, one
+        // after another: TA: Escalation's mobile gates as they set off.)
+        let Some(p) = (self.passenger)(unit).filter(|p| p.transport == self.unit.id) else { return };
+        if self.let_go.iter().any(|g| g.0 == unit) {
+            return;
+        }
+        // What an order had it set down, only while that order stands: an unloading animation may
+        // finish after Stop, another order or its end.
+        if ordered && (self.unit.dead || !matches!(self.unit.orders.front(), Some(crate::unit::Order::Unload(_)))) {
+            return;
+        }
+        // One that unloads as its fire orders say, while they say so (or as it dies): it sets
+        // everyone down in one go, and looks at them only before the next.
+        if crate::sim::ferry::by_script(self.unit, self.unit_type) && self.unit.fire_state != crate::sim::ferry::UNLOAD && !self.unit.dead {
+            return;
+        }
+        // Where there is no ground for it, it stays aboard, and the script sees that it did.
+        let Some(at) = self.passenger_at(instance, unit) else { return };
+        let Some(stands) = (self.ground_for)(p.type_id, at) else { return };
+        self.let_go.push((unit, stands));
+        self.requests.push(HostRequest::Drop { transport: self.unit.id, unit, stands });
     }
 
     fn explode(&mut self, instance: &CobInstance, piece: usize, flags: i32) {

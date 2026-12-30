@@ -535,7 +535,9 @@ fn abilities(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim
     if d.can_resurrect {
         can.push(t("Raises wrecks as units").to_string());
     }
-    if ty.transport_capacity == 1 {
+    if super::card::room_by_size(ty) {
+        can.push(t("Carries units: how many depends on their size").to_string());
+    } else if ty.transport_capacity == 1 {
         can.push(t("Carries 1 unit").to_string());
     } else if ty.transport_capacity > 1 {
         can.push(tf("Carries {n} units", &[("n", &ty.transport_capacity)]));

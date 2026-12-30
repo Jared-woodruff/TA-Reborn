@@ -74,17 +74,21 @@ pub enum Glyph {
     /// A switch's two places, as every machine's are marked: off, a ring; on, a bar.
     SwitchOff,
     SwitchOn,
+    /// A transport told neither to load nor to unload: a crate, shut. And transports told different
+    /// things: one shut and one open.
+    Carry,
+    MixedLoad,
 }
 
 #[cfg(test)]
 impl Glyph {
     /// Every glyph, in the atlas's order.
-    pub const ALL: [Glyph; 41] = [
+    pub const ALL: [Glyph; 43] = [
         Glyph::Stop, Glyph::Move, Glyph::Attack, Glyph::Fight, Glyph::Patrol, Glyph::Guard, Glyph::Capture, Glyph::Repair, Glyph::Load, Glyph::Unload,
         Glyph::Resurrect, Glyph::Reclaim, Glyph::DGun, Glyph::HoldFire, Glyph::ReturnFire, Glyph::FireAtWill, Glyph::HoldPosition, Glyph::Maneuver,
         Glyph::Roam, Glyph::Cloaked, Glyph::Visible, Glyph::Power, Glyph::SelfDestruct, Glyph::AreaMex, Glyph::Perspective,
         Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::MixedFire,
-        Glyph::Formation, Glyph::FreeMovement, Glyph::MixedMove, Glyph::MixedFormation, Glyph::SwitchOff, Glyph::SwitchOn,
+        Glyph::Formation, Glyph::FreeMovement, Glyph::MixedMove, Glyph::MixedFormation, Glyph::SwitchOff, Glyph::SwitchOn, Glyph::Carry, Glyph::MixedLoad,
     ];
 }
 

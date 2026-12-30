@@ -1338,6 +1338,11 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   targets are `wpri_`, `wsec_` or `wspe_badTargetCategory` for the first three, or
   `BadTargetCategory<n>` for any slot (`n` from 1), else the unit's `BadTargetCategory`. TA
   itself never fires a fourth weapon, and the mod check reads the numbered functions too.
+- **A weapon that never fires.** A turret (`turret=1`) or a missile launched upright (`vlaunch=1`) with
+  an `ID` fires once its aim function has answered 1. A script without that function never lets it, as in
+  TA: the unit counts as unarmed, and with `CanAttack=1` it can still be sent to attack, as near as the
+  weapon would reach (a radar or a jammer that goes along with an army). Any other weapon needs no aim
+  function. The mod check tells of each.
 - **A weapon's only targets.** `OnlyTargetCategory<n>` (Spring's name; `n` the weapon's slot,
   from 1) names the categories of the only units the weapon takes on: of its own accord, firing
   back, and by order too. Told to attack any other unit, or a place on the ground, it does not
@@ -2093,12 +2098,12 @@ its own, `IMMOBILE`:
 | Value | Name | Answer |
 | --- | --- | --- |
 | 69 | `MIN_ID` | 1, the lowest id a unit may have |
-| 70 | `MAX_ID` | The highest id a unit may have |
+| 70 | `MAX_ID` | The highest id a unit may have so far; a variable the script sets to it once, and to nothing else, reads as the latest |
 | 71 | `MY_ID` | The unit's own id |
 | 72 | `UNIT_TEAM` | The player owning the unit whose id is given (none given: the unit itself) |
 | 73 | `UNIT_BUILD_PERCENT_LEFT` | How much of that unit is left to build |
 | 74 | `UNIT_ALLIED` | Whether that unit is an ally of the unit asking |
-| 75 | `UNIT_IS_ON_THIS_COMP` | 1: every computer plays the whole battle |
+| 75 | `UNIT_IS_ON_THIS_COMP` | Whether that unit is of the same player as the unit asking (every computer plays the whole battle, and each gives the same answer) |
 | 83 | `TARGET_ID` | Spring's: the target of the unit's weapon given (from 1): a unit's id, -1 none, -2 a place on the ground, -3 a missile it intercepts, -4 no such weapon |
 | 111 | `UNIT_CLOAKED` | Whether the unit is cloaked; setting it cloaks or uncloaks the unit |
 | 200 | `IMMOBILE` | TA Reborn's own: whether the script holds its unit still; setting it holds it or lets it go |
@@ -2139,6 +2144,31 @@ pad and takes on through its scripts. TA Reborn plays them as those engines did:
 
 [FORMATS.md](FORMATS.md) gives the details, mod by mod; `crates/ta_sim/tests/mod_upgrades.rs` plays
 every building of a mod that offers an upgrade ([testing](#from-the-source-tree)).
+
+#### Transports that load by their script, and commands to a script
+
+TA: Escalation's air transports load and unload by themselves: their scripts take aboard who stands
+round them while the fire orders are at 0, set everyone down at 1 and do neither at 2. TA Reborn
+tells such a unit by its script, which takes units on (`attach-unit`), lets them go (`drop-unit`) and
+compares `STANDING_FIRE_ORDERS` (3) with both 0 and 1:
+
+- Its button for the fire orders reads LOAD UNITS, UNLOAD UNITS and CARRY UNITS. The classic interface
+  shows the unit's own pictures where the mod has them: the entry `<PREFIX>FIREORD` of
+  `anims/<unit>1.gaf`, five frames at least (load, unload, neither, mixed, pressed). A selection with
+  armed units in it shows and sets those units' fire orders, not its transports'.
+- LOAD, UNLOAD and a click on a unit work as with any transport, through the same script: the game
+  sends the transport beside the unit, or so that the place is 150 pixels ahead of its nose, and sets
+  its fire orders. The script alone reckons what there is room for. A `TransportCapacity` is for one that
+  loads by the game's own orders as well, while it is switched off (`OnOffable=1`).
+- It fires at nobody of its own accord, so its weapon may be one that does nothing.
+- A `drop-unit` where there is no ground for the unit lets nobody go: look a tick later where the unit
+  is, as Escalation's scripts do. Only the transport's own player's units are taken aboard.
+
+A first weapon without any damage that is `commandfire=1` or `interceptor=1`, on a unit with
+`CanAttack=1`, is a command to its script rather than a gun: the player's attack order, at a place or at
+any unit, the player's own as well, runs its `AimPrimary`, and with `commandfire=1` its `FirePrimary` once
+it is aimed, and is over with that. Escalation's Galactic Gates are linked with each other so, and
+Total Mayhem's Hercules and Raven pick up every unit round the place.
 
 #### Factories' ways out
 

@@ -54,12 +54,44 @@ impl Clone for Pathfinder {
     }
 }
 
+/// Where a way may end: on any cell of the square so many cells to each side of its goal (none: the
+/// goal itself), or on any within so many cells of a place all round, which need not be the goal it is
+/// looked for towards (that is moved off a building, or to the unit's own shore).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ends {
+    Square(i32),
+    Round { of: (i32, i32), cells: i32 },
+}
+
+impl Ends {
+    /// At the goal itself.
+    pub const THERE: Ends = Ends::Square(0);
+
+    pub fn holds(self, goal: (i32, i32), c: (i32, i32)) -> bool {
+        match self {
+            Ends::Square(cells) => (c.0 - goal.0).abs() <= cells && (c.1 - goal.1).abs() <= cells,
+            Ends::Round { of, cells } => {
+                let (x, z) = ((c.0 - of.0) as i64, (c.1 - of.1) as i64);
+                x * x + z * z <= cells as i64 * cells as i64
+            }
+        }
+    }
+
+    /// The cells a way to `goal` may end on.
+    fn cells(self, goal: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+        let (of, r) = match self {
+            Ends::Square(cells) => (goal, cells),
+            Ends::Round { of, cells } => (of, cells),
+        };
+        (of.1 - r..=of.1 + r).flat_map(move |z| (of.0 - r..=of.0 + r).map(move |x| (x, z))).filter(move |&c| self.holds(goal, c))
+    }
+}
+
 pub struct PathQuery {
     pub spec: MoveSpec,
     pub start: (i32, i32),
     pub goal: (i32, i32),
-    /// Accept any cell within this Chebyshev distance of the goal.
-    pub goal_radius: i32,
+    pub ends: Ends,
     /// Building slot to ignore (e.g. the factory a unit is leaving).
     pub ignore: Option<u32>,
     pub max_expansions: usize,
@@ -127,7 +159,7 @@ impl Pathfinder {
             if h < best.0 {
                 best = (h, node);
             }
-            if (c.0 - goal.0).abs() <= q.goal_radius && (c.1 - goal.1).abs() <= q.goal_radius {
+            if q.ends.holds(goal, c) {
                 found = Some(node);
                 break;
             }
@@ -489,6 +521,14 @@ impl FlowField {
     /// (up to date with `world`: `Sim::footing`) when given, instead of working it out for the
     /// window. The field is the same.
     pub fn build_on(world: &World, spec: &MoveSpec, footing: Option<&Footing>, goal: (i32, i32), tick: u64, from: (i32, i32), to: (i32, i32)) -> FlowField {
+        Self::build_to(world, spec, footing, goal, Ends::THERE, tick, from, to)
+    }
+
+    /// [`FlowField::build_on`] to every open cell a way to `goal` may end on: from anywhere it leads to
+    /// the one that is nearest by the way there. (Not one to keep up to date where they are several:
+    /// [`FlowField::repair`] measures from the goal alone.)
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_to(world: &World, spec: &MoveSpec, footing: Option<&Footing>, goal: (i32, i32), ends: Ends, tick: u64, from: (i32, i32), to: (i32, i32)) -> FlowField {
         let (mw, mh) = (world.width as i32, world.height as i32);
         let (x0, z0) = (from.0.clamp(0, mw), from.1.clamp(0, mh));
         let (x1, z1) = (to.0.clamp(x0, mw), to.1.clamp(z0, mh));
@@ -519,12 +559,14 @@ impl FlowField {
         }
         let mut dist = vec![u32::MAX; n];
         let mut ring: [Bucket; 16] = Default::default();
-        let inside = goal.0 >= x0 && goal.1 >= z0 && goal.0 < x1 && goal.1 < z1;
-        let g = (goal.1 - z0 + 1).max(0) as usize * pw + (goal.0 - x0 + 1).max(0) as usize;
-        if inside && open[g] {
-            dist[g] = 0;
-            ring[0].room();
-            ring[0].add(g as u32, true);
+        for (x, z) in ends.cells(goal) {
+            let inside = x >= x0 && z >= z0 && x < x1 && z < z1;
+            let g = (z - z0 + 1).max(0) as usize * pw + (x - x0 + 1).max(0) as usize;
+            if inside && open[g] {
+                dist[g] = 0;
+                ring[0].room();
+                ring[0].add(g as u32, true);
+            }
         }
         let steps = grid_steps(pw).map(|s| s.0);
         let ways = step_ways(&open, pw);
@@ -967,6 +1009,47 @@ mod tests {
         dist
     }
 
+    /// A field to several places leads each cell to whichever of the open ones it comes to first: its
+    /// distance is the least of those to each of them. A search ends on one of them too.
+    #[test]
+    fn a_way_to_somewhere_near_ends_on_the_first_place_there() {
+        let mut world = test_world();
+        let mut pf = Pathfinder::new(world.width, world.height);
+        let whole = ((0, 0), (world.width as i32, world.height as i32));
+        for footprint in [(1, 1), (3, 3)] {
+            let spec = MoveSpec { footprint, max_slope: 12, max_depth: 12, min_depth: -10_000, hover: false };
+            world.prepare(&spec);
+            // (One goal is a building's: what is open round it is what they go to. The last place is at
+            // the map's edge, and the goal it is looked for towards beside it.)
+            for (goal, ends, cells) in [
+                ((40, 30), Ends::THERE, 1),
+                ((40, 30), Ends::Square(3), 49),
+                ((22, 12), Ends::Square(4), 81),
+                ((40, 30), Ends::Round { of: (40, 30), cells: 3 }, 29),
+                ((1, 40), Ends::Round { of: (0, 46), cells: 5 }, 81),
+            ] {
+                assert_eq!(ends.cells(goal).count(), cells);
+                let near = FlowField::build_to(&world, &spec, None, goal, ends, 0, whole.0, whole.1);
+                let each: Vec<Vec<u32>> = ends.cells(goal).map(|c| reference(&world, &spec, c)).collect();
+                let mut led = 0;
+                for z in 0..world.height as i32 {
+                    for x in 0..world.width as i32 {
+                        let least = each.iter().map(|d| d[(z as u32 * world.width + x as u32) as usize]).min().unwrap();
+                        assert_eq!(near.at((x, z)), least, "{footprint:?} from ({x}, {z}) to {ends:?} of {goal:?}");
+                        if least != u32::MAX && least > 0 {
+                            let end = *near.route((x, z)).unwrap().last().unwrap();
+                            assert!(ends.holds(goal, end) && world.passable(&spec, end, None), "ends at {end:?}, not {ends:?} of {goal:?}");
+                            let (way, reached, _) = pf.find(&world, &PathQuery { spec, start: (x, z), goal, ends, ignore: None, max_expansions: 10_000 });
+                            assert!(reached && ends.holds(goal, *way.last().unwrap()), "the search ends at {:?}", way.last());
+                            led += 1;
+                        }
+                    }
+                }
+                assert!(led > 500, "{footprint:?} to {ends:?} of {goal:?}: {led}");
+            }
+        }
+    }
+
     #[test]
     fn flow_fields_hold_the_shortest_distances() {
         let mut world = test_world();
@@ -1105,7 +1188,7 @@ mod tests {
         assert!(!line_slides(&world, &spec, a, (45, 38), None), "nor over blocked cells");
         // A route along it keeps to it, cell by cell.
         let mut pf = Pathfinder::new(world.width, world.height);
-        let (route, reached, _) = pf.find(&world, &PathQuery { spec, start: a, goal: (45, 41), goal_radius: 0, ignore: None, max_expansions: 10_000 });
+        let (route, reached, _) = pf.find(&world, &PathQuery { spec, start: a, goal: (45, 41), ends: Ends::THERE, ignore: None, max_expansions: 10_000 });
         assert!(reached, "the corridor leads there");
         assert!(route.len() >= 9, "turning at every cell: {route:?}");
     }

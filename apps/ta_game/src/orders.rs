@@ -2,7 +2,7 @@
 //! action its key is bound to and the group it belongs to. One list for every place that offers
 //! orders (the plate, the radial menu), so that they never differ.
 
-use ta_sim::UnitId;
+use ta_sim::{Sim, Unit, UnitId};
 use ta_ui::i18n::{n, t, tf};
 
 use crate::game::{CommandMode, Game};
@@ -106,6 +106,13 @@ pub const FIRE: [Setting; 3] = [
     (Glyph::ReturnFire, n("RETURN FIRE"), n("Return fire: shoots back when shot at")),
     (Glyph::FireAtWill, n("FIRE AT WILL"), n("Fire at will: shoots whatever comes in range")),
 ];
+/// The fire orders of a transport that loads and unloads as they say (`UnitType::loads_by_fire_orders`:
+/// TA: Escalation's, whose own buttons read LOAD, UNLOAD and NO ORDERS), by the same numbers.
+pub const LOADING: [Setting; 3] = [
+    (Glyph::Load, n("LOAD UNITS"), n("Load: takes aboard your units near it while it stays still")),
+    (Glyph::Unload, n("UNLOAD UNITS"), n("Unload: sets all its units down round it")),
+    (Glyph::Carry, n("CARRY UNITS"), n("Carry: keeps its units aboard and takes on no more")),
+];
 pub const MOVEMENT: [Setting; 3] = [
     (Glyph::HoldPosition, n("HOLD POSITION"), n("Hold position: stays where it is")),
     (Glyph::Maneuver, n("MANEUVER"), n("Maneuver: moves to answer fire nearby")),
@@ -117,6 +124,55 @@ pub const FORMATION: [Setting; 2] = [
 ];
 pub const CLOAK: [Setting; 2] = [(Glyph::Visible, n("VISIBLE"), ""), (Glyph::Cloaked, n("CLOAKED"), "")];
 pub const SWITCH: [Setting; 2] = [(Glyph::SwitchOff, n("OFF"), ""), (Glyph::SwitchOn, n("ON"), "")];
+
+/// A selection's fire orders: whom they are for, and what they are to them.
+pub struct FireOrders<'a> {
+    /// The units they are for (one at least): the first's is the setting shown.
+    pub units: Vec<&'a Unit>,
+    /// They tell transports to load and unload ([`LOADING`]), not guns when to fire ([`FIRE`]).
+    pub loading: bool,
+}
+
+impl FireOrders<'_> {
+    pub fn settings(&self) -> &'static [Setting; 3] {
+        if self.loading { &LOADING } else { &FIRE }
+    }
+
+    /// The setting a click goes on from: the first unit's.
+    pub fn first(&self) -> u8 {
+        self.units[0].fire_state.min(2)
+    }
+
+    /// The setting shown: the units' own, or where they differ a word for that.
+    pub fn shown(&self) -> Setting {
+        if self.units.iter().any(|u| u.fire_state.min(2) != self.first()) {
+            if self.loading {
+                (Glyph::MixedLoad, n("MIXED LOADING"), n("Mixed: the selection's transports are told different things"))
+            } else {
+                (Glyph::MixedFire, n("MIXED FIRE"), n("Mixed: the selection's units have different fire orders"))
+            }
+        } else {
+            self.settings()[usize::from(self.first())]
+        }
+    }
+
+    /// The words that say what a click on the button does (`{key}`: its key).
+    pub fn next(&self) -> &'static str {
+        if self.loading { n("Click for the next: load, unload, carry ({key})") } else { n("Click for the next fire order ({key})") }
+    }
+}
+
+/// The fire orders of the units selected: of its armed units, who fire as they say, or, with no gun
+/// among them, of its transports that load and unload as theirs say. (Never of both at once: an army
+/// told to hold its fire would be taken aboard.) None where the selection has neither.
+pub fn fire_orders<'a>(sim: &'a Sim, selection: &[UnitId]) -> Option<FireOrders<'a>> {
+    let units = || selection.iter().filter_map(|&id| sim.unit(id));
+    let loads = |u: &&Unit| sim.unit_type(u).loads_by_fire_orders;
+    let guns: Vec<&Unit> = units().filter(|u| !loads(u) && sim.unit_type(u).weapons.iter().any(|w| w.is_some())).collect();
+    let loading = guns.is_empty();
+    let units = if loading { units().filter(loads).collect() } else { guns };
+    (!units.is_empty()).then_some(FireOrders { units, loading })
+}
 
 /// What a unit of type `from` upgrades into, by name: the new type's, with its tech level where
 /// the two share a name (Supreme Commander's factories are all "Land Factory": "Land Factory T2"),
@@ -281,6 +337,33 @@ mod tests {
         // A building's lone Stop.
         assert_eq!(laid_out(&["stop"]), [vec!["stop", "", "", "", "", ""], vec![""; 6]]);
         assert_eq!(laid_out(&[]), [vec![""; 6], vec![""; 6]]);
+    }
+
+    /// The fire orders of a selection are its guns'; with none in it they are its transports' that load and
+    /// unload by them, in words of their own, never both.
+    #[test]
+    fn the_fire_orders_are_for_guns_else_for_transports() {
+        use ta_sim::Command;
+        let mut y = crate::game::clicks::tests::Yard::new();
+        let (tank, con) = (y.put("TANK", 0, 100, true), y.put("CON", 0, 140, true));
+        let (one, two) = (y.put("FERRY", 0, 200, true), y.put("FERRY", 0, 240, true));
+        let set = |units: Vec<UnitId>, fire: u8| Command::SetStates { player: 0, units, fire: Some(fire), movement: None };
+        assert!(fire_orders(&y.sim, &[]).is_none());
+        assert!(fire_orders(&y.sim, &[con]).is_none());
+        // (Nor for a radar whose weapon never fires.)
+        let radar = y.put("RADAR", 0, 300, true);
+        assert!(fire_orders(&y.sim, &[radar]).is_none());
+        y.sim.step(&[set(vec![tank], 1), set(vec![one, two], 2)]);
+        let ids = |fire: &FireOrders| fire.units.iter().map(|u| u.id).collect::<Vec<_>>();
+        let guns = fire_orders(&y.sim, &[one, con, tank, two]).unwrap();
+        assert_eq!((guns.loading, ids(&guns), guns.first(), guns.shown()), (false, vec![tank], 1, FIRE[1]));
+        let ferries = fire_orders(&y.sim, &[con, two, one]).unwrap();
+        assert_eq!((ferries.loading, ids(&ferries), ferries.first(), ferries.shown()), (true, vec![two, one], 2, LOADING[2]));
+        assert_eq!((ferries.settings(), guns.settings()), (&LOADING, &FIRE));
+        assert_ne!(ferries.next(), guns.next());
+        y.sim.step(&[set(vec![one], 0)]);
+        let mixed = fire_orders(&y.sim, &[one, two]).unwrap();
+        assert_eq!((mixed.first(), mixed.shown().0, mixed.shown().1), (0, Glyph::MixedLoad, "MIXED LOADING"));
     }
 
     /// Orders that share a home, all of them to give at once (a transport among constructors): the

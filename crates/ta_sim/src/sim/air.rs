@@ -4,6 +4,9 @@ use super::*;
 
 /// Ticks an aircraft has had nothing to do before it lands: a second.
 const IDLE_BEFORE_LANDING: u32 = 30;
+/// Ticks an idle transport that loads by its script waits at most for the script to take in that it
+/// flies before it comes down.
+const TAKING_IN: u32 = 120;
 /// How far round it (anchor cells: 256 px) an aircraft that may not set down where it is looks
 /// for the nearest place it may. Finding none, it stays in the air (hovering, as over the sea),
 /// and looks again every [`LANDING_SEARCH_EVERY`] ticks.
@@ -71,9 +74,11 @@ impl Sim {
 
     /// How high above the ground a transport with cargo aboard comes down to land: its cargo, still
     /// aboard, standing on the ground under it (as it hovers to set it down, `update_unload_order`).
-    /// None aboard, nothing.
+    /// None aboard, nothing. (One that loads by its script stows them inside itself, on no piece, as
+    /// TA: Escalation's do: they take no room under it.)
     fn cargo_lift(&self, u: &Unit, t: &UnitType) -> Fx {
-        let Some(tallest) = u.cargo.iter().filter_map(|&c| self.unit(c)).map(|c| self.types.get(c.type_id).model.height).max() else { return Fx::ZERO };
+        let under = |c: &Unit| !t.loads_by_fire_orders || c.carry_piece.is_some();
+        let Some(tallest) = u.cargo.iter().filter_map(|&c| self.unit(c)).filter(|c| under(c)).map(|c| self.types.get(c.type_id).model.height).max() else { return Fx::ZERO };
         if t.has_slots() { self.slot_pickup_height(t, tallest) - Fx::from_int(2) } else { tallest + Fx::from_int(6) }
     }
 
@@ -506,7 +511,11 @@ impl Sim {
             u.landed = false;
             activate = Some(true);
         }
-        let landing = !external && can_land && (pad.is_some() || !busy && u.idle_ticks > IDLE_BEFORE_LANDING);
+        // (One that loads by its script comes down once the script has taken in that it flies. TA:
+        // Escalation's take a second and a half; one told of its landing sooner, after a hop or where it
+        // was made, went on as in flight where it then stood, and neither loaded nor unloaded.)
+        let taking_in = t.loads_by_fire_orders && u.activated && u.idle_ticks <= IDLE_BEFORE_LANDING + TAKING_IN && u.cob.as_ref().is_some_and(|c| c.runs("Activate"));
+        let landing = !external && can_land && (pad.is_some() || !busy && !taking_in && u.idle_ticks > IDLE_BEFORE_LANDING);
         // Horizontal flight only once clear of the ground (take-off climbs first; on its way to
         // land, clear of all the ground on the way).
         let airborne = u.pos.y >= under + Self::clear_height(cruise_alt);
@@ -688,6 +697,12 @@ impl Sim {
             u.landed = true;
             u.roll = 0;
             activate = Some(false);
+        } else if t.loads_by_fire_orders && !u.landed && u.activated == (landing && over_pad) {
+            // (One that loads by its script is told as it begins to come down, not once it stands.
+            // TA: Escalation's look every three seconds, while they fly, whether they are over the
+            // map's edge; one that looked a hand's breadth above the ground lost count, and neither
+            // loaded nor unloaded where it then stood.)
+            activate = Some(!u.activated);
         }
         u.pos = within_flight(world, u.pos);
         // Leaving the factory: once clear of its yard it no longer holds up the next unit

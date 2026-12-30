@@ -73,7 +73,7 @@ impl Sim {
             return UnitFlows::default();
         }
         let mut f = self.own_flows(u);
-        if self.unit_type(u).transport_capacity == 0 {
+        if !self.unit_type(u).carries_passengers() {
             for module in u.cargo.iter().filter_map(|&m| self.unit(m)).filter(|m| m.carried_by == Some(u.id)) {
                 f += self.own_flows(module);
             }

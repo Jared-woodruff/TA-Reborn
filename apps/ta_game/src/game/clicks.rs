@@ -70,7 +70,24 @@ pub(super) fn allied_target(sim: &Sim, me: u8, hovered: Option<UnitId>) -> Optio
 /// at once). Not a building that carries the module it upgraded with and nothing else.
 pub(crate) fn sets_down(sim: &Sim, u: &ta_sim::Unit) -> bool {
     let t = sim.unit_type(u);
-    t.transport_capacity > 0 && (!u.cargo.is_empty() || t.locomotion != ta_sim::Locomotion::Static)
+    t.carries_passengers() && (!u.cargo.is_empty() || t.locomotion != ta_sim::Locomotion::Static)
+}
+
+/// Whether the transport `u` may be sent to pick `cargo` up: a unit it carries, with room for one more. One
+/// that loads by its script (`ta_sim::ferry`) takes its own player's alone, and what room it has only the
+/// script knows.
+fn picks_up(sim: &Sim, u: &ta_sim::Unit, cargo: &ta_sim::Unit) -> bool {
+    let (t, ct) = (sim.unit_type(u), sim.unit_type(cargo));
+    if ta_sim::ferry::by_script(u, t) { cargo.owner == u.owner && t.picks_up(ct) } else { t.can_carry(ct) && (u.cargo.len() as u32) < t.transport_capacity }
+}
+
+/// The transport among `selection` to send for `target`: the first that may be; of those that load by their
+/// script, the one with the fewest aboard and still to fetch.
+pub(super) fn carrier_for(sim: &Sim, me: u8, selection: &[UnitId], target: UnitId) -> Option<UnitId> {
+    let cargo = sim.unit(target)?;
+    let able = selection.iter().filter(|&&id| id != target).filter_map(|&id| sim.unit(id)).filter(|u| u.owner == me && picks_up(sim, u, cargo));
+    let taken = |u: &ta_sim::Unit| u.cargo.len() + u.orders.iter().filter(|order| matches!(order, ta_sim::Order::Load(_))).count();
+    able.min_by_key(|u| if ta_sim::ferry::by_script(u, sim.unit_type(u)) { taken(u) } else { 0 }).map(|u| u.id)
 }
 
 /// What a click on `target` does to the selection, or `None` when it does nothing to the unit
@@ -90,7 +107,7 @@ pub(super) fn click_on(sim: &Sim, me: u8, selection: &[UnitId], target: UnitId) 
     }
     // Our units are picked up (by a transport with room for one), not one a mission keeps in hand;
     // an enemy's too, by a selection with nothing to fire on it.
-    let carrier = || selection.iter().copied().find(|&id| mine(id).is_some_and(|(u, t)| t.can_carry(tt) && (u.cargo.len() as u32) < t.transport_capacity));
+    let carrier = || carrier_for(sim, me, selection, target);
     if tu.owner == me && !sim.held_by_mission(target) && let Some(carrier) = carrier() {
         return Some(UnitClick::Load(carrier));
     }
@@ -163,10 +180,12 @@ pub(super) fn at_work(u: &ta_sim::Unit) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
-    use ta_sim::{Command, Fx, FxVec3};
+    use ta_formats::cob::{Assembler, Function, op};
+    use ta_sim::host::value::STANDING_FIRE_ORDERS;
+    use ta_sim::{Command, Fx, FxVec3, Order};
 
     #[test]
     fn guard_and_repair_accept_allies_but_not_enemies_or_dead_units() {
@@ -210,14 +229,27 @@ mod tests {
         (format!("units/{}.fbi", name.to_ascii_lowercase()), format!("[UNITINFO]\n{{\nUnitName={name};\nObjectname={name};\nMaxDamage=1000;\nFootprintX=2;\nFootprintZ=2;\nBuildTime=100;\n{keys}\n}}\n"))
     }
 
-    /// A lab, a constructor, a tank with a gun, a radar tower, a plane, a repair pad and a
-    /// transport, for two players, allied or not.
-    struct Yard {
-        sim: Sim,
+    /// A script that loads and unloads as its unit's fire orders say, by what stands in it: it does nothing.
+    fn ferry_script() -> Vec<u8> {
+        let mut script = Assembler::new(vec!["base".into()]);
+        let mut both = Function::new(1);
+        let is = both.local();
+        for state in [0, 1] {
+            both.push(STANDING_FIRE_ORDERS).op(op::GET_UNIT_VALUE).push(state).op(op::SET_EQUAL).pop_local(is);
+        }
+        both.push_local(0).push(-1).push(0).op(op::ATTACH_UNIT).push_local(0).op(op::DROP_UNIT).ret(0);
+        script.define("Both", both);
+        script.finish().to_bytes()
+    }
+
+    /// A lab, a constructor, a tank with a gun, a radar tower, a plane, a repair pad and
+    /// transports, for two players, allied or not.
+    pub(crate) struct Yard {
+        pub(crate) sim: Sim,
     }
 
     impl Yard {
-        fn new() -> Yard {
+        pub(crate) fn new() -> Yard {
             let data = data_of(&[
                 unit("LAB", "Builder=1; WorkerTime=100; FootprintX=6; FootprintZ=6;"),
                 unit("CON", "Builder=1; WorkerTime=100; CanMove=1; MaxVelocity=2;"),
@@ -227,6 +259,12 @@ mod tests {
                 unit("PAD", "IsAirBase=1;"),
                 unit("TRANSPORT", "CanMove=1; MaxVelocity=2; TransportCapacity=2; TransportSize=3;"),
                 unit("AIRTRANSPORT", "CanFly=1; CanMove=1; MaxVelocity=2; TransportCapacity=2; TransportSize=3;"),
+                // (One that loads by its script, and a gate its script links by an attack order: TA: Escalation's.)
+                unit("FERRY", "CanFly=1; CanMove=1; CanLoad=1; CanAttack=1; MaxVelocity=2; Weapon1=NOTHING;"),
+                unit("GATE", "CanAttack=1; Weapon1=LINK;"),
+                // (Two with a turret their script never aims, one of them to be sent to attack: mods' radars.)
+                unit("RADAR", "CanMove=1; CanAttack=1; MaxVelocity=2; Weapon1=DUMMY;"),
+                unit("JAMMER", "CanMove=1; MaxVelocity=2; Weapon1=DUMMY;"),
                 unit("SILO", "CanDgun=1; Weapon1=NUKE;"),
                 unit("ANTI", "CanDgun=1; Weapon1=INTERCEPTOR;"),
                 unit("BOMBER", "CanFly=1; CanMove=1; MaxVelocity=6; Weapon1=BOMB;"),
@@ -237,12 +275,17 @@ mod tests {
                 unit("NOVA", "CanMove=1; MaxVelocity=2; CanDgun=1; Weapon1=GUN;"),
                 unit("NANO", "Builder=1; WorkerTime=100; CanReclamate=1; CanResurrect=1;"),
                 ("weapons/gun.tdf".into(), "[GUN]\n{\nname=Gun;\nrange=300;\nreloadtime=1;\n[DAMAGE]\n{\ndefault=10;\n}\n}\n".into()),
-                ("weapons/special.tdf".into(), "[NUKE] { range=1000; stockpile=1; commandfire=1; } [INTERCEPTOR] { stockpile=1; interceptor=1; } [BOMB] { dropped=1; commandfire=1; } [DGUN] { rendertype=3; commandfire=1; noexplode=1; }".into()),
+                ("weapons/special.tdf".into(), "[NUKE] { range=1000; stockpile=1; commandfire=1; } [INTERCEPTOR] { stockpile=1; interceptor=1; } [BOMB] { dropped=1; commandfire=1; } [DGUN] { rendertype=3; commandfire=1; noexplode=1; } \
+                 [NOTHING] { range=750; [DAMAGE] { default=0; } } [LINK] { range=5000; interceptor=1; [DAMAGE] { default=0; } } [DUMMY] { ID=200; turret=1; range=750; }".into()),
                 // The lab builds tanks.
                 ("download/menu.tdf".into(), "[MENUENTRY1]\n{\nUNITMENU=LAB;\nUNITNAME=TANK;\nMENU=1;\nBUTTON=0;\n}\n".into()),
             ]);
             let data = Arc::new(data);
-            let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+            let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|path| match path {
+                "scripts/ferry.cob" => Some(ferry_script()),
+                "scripts/radar.cob" | "scripts/jammer.cob" => Some(Assembler::new(vec!["base".into()]).finish().to_bytes()),
+                _ => None,
+            }));
             let map = ta_formats::tnt::TntMap {
                 width: 64,
                 height: 64,
@@ -264,7 +307,7 @@ mod tests {
             Yard { sim }
         }
 
-        fn put(&mut self, kind: &str, owner: u8, x: i64, complete: bool) -> UnitId {
+        pub(crate) fn put(&mut self, kind: &str, owner: u8, x: i64, complete: bool) -> UnitId {
             let t = self.sim.types.id(kind).unwrap();
             self.sim.spawn_unit(t, owner, FxVec3::from_ints(x, 60, 300), 0, complete).unwrap()
         }
@@ -286,12 +329,56 @@ mod tests {
         assert!(!sets_down(&y.sim, y.sim.unit(tank).unwrap()), "no transport");
     }
 
+    /// A transport that loads by its script is sent for our own units alone, those that go over the ground,
+    /// the one with the fewest aboard and still to fetch first; what else is clicked with it selected, it
+    /// does what other unarmed aircraft do.
+    #[test]
+    fn a_transport_that_loads_by_its_script_fetches_our_units() {
+        use crate::game::{CommandMode, type_supports_mode};
+        let mut y = Yard::new();
+        let (one, two) = (y.put("FERRY", 0, 100, true), y.put("FERRY", 0, 140, true));
+        let tanks = [400, 440, 480].map(|x| y.put("TANK", 0, x, true));
+        let (ours, theirs, plane) = (y.put("TANK", 1, 560, true), y.put("TANK", 2, 640, true), y.put("PLANE", 0, 720, true));
+        assert_eq!(y.click(&[one, two], tanks[0]), Some(UnitClick::Load(one)));
+        let load = |unit: UnitId, cargo: UnitId| Command::Order { player: 0, units: vec![unit], order: Order::Load(cargo), queue: true };
+        y.sim.step(&[load(one, tanks[0])]);
+        assert_eq!(y.click(&[one, two], tanks[1]), Some(UnitClick::Load(two)), "the first is on its way already");
+        y.sim.step(&[load(two, tanks[1])]);
+        assert_eq!(y.click(&[one, two], tanks[2]), Some(UnitClick::Load(one)));
+        assert_eq!(y.click(&[one], ours), Some(UnitClick::Help { repair: vec![], guard: vec![one], assists: false }), "an ally's it guards");
+        assert_eq!(y.click(&[one], plane), Some(UnitClick::Help { repair: vec![], guard: vec![one], assists: false }));
+        assert_eq!(y.click(&[one], theirs), None, "it has nothing to fire");
+        assert!(sets_down(&y.sim, y.sim.unit(one).unwrap()));
+        let ty = y.sim.types.by_name("FERRY").unwrap();
+        for (mode, can) in [(CommandMode::Load, true), (CommandMode::Unload, true), (CommandMode::Attack, false), (CommandMode::Move, true)] {
+            assert_eq!(type_supports_mode(&y.sim, ty, mode), can, "{mode:?}");
+        }
+    }
+
+    /// An attack order is a command to a gate's script, on another gate of ours too; no gun fires at one of
+    /// ours for it.
+    #[test]
+    fn an_attack_on_one_of_ours_is_for_a_gate_alone() {
+        use crate::game::{CommandMode, takes_attack, type_supports_mode};
+        use ta_sim::Target;
+        let mut y = Yard::new();
+        let (gate, ally, enemy) = (y.put("GATE", 0, 100, true), y.put("GATE", 1, 300, true), y.put("GATE", 2, 500, true));
+        let takes = |name: &str, target: Target| takes_attack(&y.sim, 0, y.sim.types.by_name(name).unwrap(), target);
+        for (name, on_ours, on_others) in [("GATE", true, true), ("TANK", false, true), ("FERRY", false, false), ("CON", false, false)] {
+            assert_eq!(takes(name, Target::Unit(gate)), on_ours, "{name}");
+            for target in [Target::Unit(ally), Target::Unit(enemy), Target::Ground(FxVec3::from_ints(100, 60, 100))] {
+                assert_eq!(takes(name, target), on_others, "{name} at {target:?}");
+            }
+        }
+        assert!(type_supports_mode(&y.sim, y.sim.types.by_name("GATE").unwrap(), CommandMode::Attack));
+    }
+
     #[test]
     fn contextual_commands_match_weapons_and_construction_capabilities() {
         use crate::game::{CommandMode::*, type_supports_mode};
         let mut y = Yard::new();
         let enemy = y.put("TANK", 2, 800, true);
-        for (name, attack, dgun) in [("SILO", true, false), ("ANTI", false, false), ("BOMBER", true, false), ("COMMANDER", true, true), ("CON", false, false), ("DESTROYER", true, true), ("NOVA", true, false)] {
+        for (name, attack, dgun) in [("SILO", true, false), ("ANTI", false, false), ("BOMBER", true, false), ("COMMANDER", true, true), ("CON", false, false), ("DESTROYER", true, true), ("NOVA", true, false), ("RADAR", true, false), ("JAMMER", false, false)] {
             let id = y.put(name, 0, 100, true);
             let ty = y.sim.unit_type(y.sim.unit(id).unwrap());
             assert_eq!(type_supports_mode(&y.sim, ty, Attack), attack, "{name} Attack");

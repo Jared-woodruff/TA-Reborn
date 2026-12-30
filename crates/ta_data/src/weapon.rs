@@ -395,6 +395,21 @@ impl WeaponDef {
         self.paralyze_time > 0.0 && !self.paralyzer
     }
 
+    /// Whether it fires only once its unit's script has aimed it, as TA has it: a turret, or a missile
+    /// launched upright. A fixed gun (an aircraft's, a submarine's tubes) needs no such function: it fires
+    /// ahead. Mods made for TA rely on it for what is to look armed and never fire (their scouts, radars and
+    /// jammers: docs/FORMATS.md). (Not an interceptor, which a mod may draw a range circle with; nor a
+    /// weapon without an `ID`, which TA would not load: TA Reborn's own, such as those the Supreme
+    /// Commander import makes, are always aimed where no function aims them.)
+    pub fn needs_aim(&self) -> bool {
+        self.id >= 0 && (self.turret || self.vlaunch) && !self.interceptor
+    }
+
+    /// It harms nothing it hits: a mod's command to its unit's script, fired or aimed as a weapon.
+    pub fn harms_nothing(&self) -> bool {
+        self.default_damage <= 0.0 && self.damage.values().all(|&d| d <= 0.0)
+    }
+
     /// Damage dealt to a unit type (TA looks up the target's unit name).
     pub fn damage_against(&self, unit_name: &str) -> f64 {
         self.damage.get(unit_name).copied().unwrap_or(self.default_damage)

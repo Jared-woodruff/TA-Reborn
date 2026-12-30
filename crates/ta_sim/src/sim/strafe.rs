@@ -53,15 +53,15 @@ impl Sim {
     }
 
     /// How far round `target` (at `tp`) gunship `u` of `t` strafes: [`Sim::strafe_reach`] for its
-    /// weapons on it (else those it fires of its own accord), less [`STRAFE_IN`] (at most half of
-    /// it less).
+    /// weapons on it (else those it fires of its own accord, else those it never fires: a mod's radar plane
+    /// sent along, `Sim::comes_along_to`), less [`STRAFE_IN`] (at most half of it less).
     fn strafe_radius(&self, u: &Unit, t: &UnitType, target: Target, tp: FxVec3) -> Fx {
         let own = u.weapon_slots(t);
         let dy = tp.y - (u.model_pos(t).y + t.model.height / 2);
         let reach = |w: usize| self.weapon_reach(self.weapon_types.get(w), dy);
         let on_it = (0..MAX_WEAPONS).filter(|&s| u.weapons[s].target == Some(target)).filter_map(|s| own[s]).map(reach).max();
         let any = || own.iter().flatten().filter(|&&w| !self.weapon_types.get(w).command_fire).map(|&w| reach(w)).max();
-        let most = Self::strafe_reach(on_it.or_else(any).unwrap_or(Fx::ZERO), u.sight(t));
+        let most = Self::strafe_reach(on_it.or_else(any).or_else(|| self.comes_along_to(t)).unwrap_or(Fx::ZERO), u.sight(t));
         (most - Fx::from_int(STRAFE_IN)).max(most / 2)
     }
 

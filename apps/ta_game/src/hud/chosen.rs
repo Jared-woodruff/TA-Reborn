@@ -124,7 +124,7 @@ impl Hud {
         let &[(kind, many)] = &of.kinds[..] else { return false };
         let ty = game.sim.types.get(kind);
         let owner = game.selection.iter().find_map(|&id| game.sim.unit(id)).map(|u| u.owner);
-        owner.is_some_and(|owner| game.may_inspect(owner)) && (ty.is_factory || many == 1 && (ty.is_builder || ty.transport_capacity > 0))
+        owner.is_some_and(|owner| game.may_inspect(owner)) && (ty.is_factory || many == 1 && (ty.is_builder || ty.carries_passengers()))
     }
 
     /// What a factory or a constructor has still to build, or a transport carries, in a dark slot over `rect`; with nothing
@@ -147,7 +147,7 @@ impl Hud {
             let words = match (ty.is_factory, builds) {
                 (true, _) => t("QUEUE").to_string(),
                 (_, true) => t("BUILD QUEUE").to_string(),
-                _ => upper(&tf("Cargo: {n} of {room}", &[("n", &cargo.len()), ("room", &ty.transport_capacity)])),
+                _ => upper(&super::card::cargo_words(ty, cargo.len())),
             };
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, words, strong(10.5), pal().steel_dim.gamma_multiply(0.7));
         }

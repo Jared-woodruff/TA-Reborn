@@ -267,8 +267,28 @@ pub struct UnitType {
     pub build_distance: Fx,
     pub sight: Fx,
     pub radar: Fx,
-    /// Its weapons by slot (TA's units fill the first three at most).
+    /// Its weapons by slot (TA's units fill the first three at most), but for those that never fire
+    /// ([`UnitType::unaimed`]).
     pub weapons: [Option<usize>; MAX_WEAPONS],
+    /// Weapons its file names that never fire: they need its script to aim them, and it has no function
+    /// for that ([`ta_data::WeaponDef::needs_aim`]). Mods give them to what is unarmed so that it may be sent
+    /// along with an attack: an attack order it has nothing to fire at brings it as near as they reach
+    /// (`Sim::comes_along_to`). TA: Escalation's scouts, radars, jammers and flak (`NULL_WEAPON`), Total
+    /// Mayhem's too.
+    pub unaimed: Vec<usize>,
+    /// Its first weapon is a command to its script and no gun: it harms nothing, no unit fires it of
+    /// its own accord (`commandfire`, `interceptor`), and the unit takes attack orders (`CanAttack`).
+    /// An attack order is for that weapon alone and over once the script has answered it; the unit's
+    /// guns go on choosing for themselves. Total Mayhem's multi-lifters take aboard what stands round
+    /// the place (as they fire it), TA: Escalation's Galactic Gates link with the gate there (as they
+    /// aim it: an interceptor by its file, which never fires).
+    pub script_weapon: bool,
+    /// A transport that loads and unloads by its script alone, as its fire orders say: 0 takes aboard
+    /// whoever stands round it, 1 sets them down, 2 neither ([`CobProgram::loads_by_fire_orders`]: TA:
+    /// Escalation's; `sim/ferry.rs`).
+    pub loads_by_fire_orders: bool,
+    /// Its script takes units aboard itself ([`CobProgram::takes_units_on`]).
+    pub script_takes_units_on: bool,
     /// It builds missiles to launch (a `stockpile` weapon: nuclear silos, anti-missile
     /// defences).
     pub stockpile: bool,
@@ -941,9 +961,25 @@ impl UnitType {
             && (self.transport_slots.is_empty() || self.transport_slots.iter().any(|s| s.class >= other.transport_class))
     }
 
-    /// Fixed-wing combat aircraft: they attack in passes and can't hover over a target.
+    /// Whether what it has aboard are passengers, who do nothing there, not modules at work on the
+    /// building that took them on (a mod's upgrade: TA: Escalation's fusion reactor's shield): a
+    /// transport, loaded by orders or by its script alone.
+    pub fn carries_passengers(&self) -> bool {
+        self.transport_capacity > 0 || self.loads_by_fire_orders
+    }
+
+    /// Whether this transport may be sent to take a unit of type `other` aboard: one it can carry, or,
+    /// loading by its script ([`UnitType::loads_by_fire_orders`]), any that goes on the ground (whether
+    /// there is room for it only its script knows).
+    pub fn picks_up(&self, other: &UnitType) -> bool {
+        self.can_carry(other) || self.loads_by_fire_orders && matches!(other.locomotion, Locomotion::Ground | Locomotion::Hover)
+    }
+
+    /// Fixed-wing combat aircraft: they attack in passes and can't hover over a target. So does a mod's
+    /// scout with a weapon that never fires ([`UnitType::unaimed`]): sent at something, it passes over it.
+    /// (Not a transport that loads by its fire orders, whose weapon is there for their button alone.)
     pub fn is_plane(&self) -> bool {
-        self.locomotion == Locomotion::Air && !self.hover_attack && self.weapons.iter().any(|w| w.is_some())
+        self.locomotion == Locomotion::Air && !self.hover_attack && !self.loads_by_fire_orders && (self.weapons.iter().any(|w| w.is_some()) || !self.unaimed.is_empty())
     }
 
     /// A construction aircraft: it hovers over its work, and flies to it as a plane does, along its
@@ -1069,7 +1105,14 @@ impl UnitTypes {
                 (yard_blocking(&u.yard_map, fp, false), yard_blocking(&u.yard_map, fp, true))
             };
             let build_time = Fx::from_f64(u.build_time);
-            let weapons: [Option<usize>; MAX_WEAPONS] = std::array::from_fn(|i| u.weapons[i].as_deref().and_then(|w| data.weapon_id(w)));
+            let callins = Callins::of(script.as_deref());
+            let named: [Option<usize>; MAX_WEAPONS] = std::array::from_fn(|i| u.weapons[i].as_deref().and_then(|w| data.weapon_id(w)));
+            // (Without a script nothing is asked: its weapons are always aimed.)
+            let never_aimed = |slot: usize, w: usize| {
+                data.weapons[w].needs_aim() && script.as_ref().is_some_and(|s| s.function(callins.weapon_functions[slot][WeaponFunction::Aim as usize]).is_none())
+            };
+            let unaimed: Vec<usize> = (0..MAX_WEAPONS).filter_map(|slot| named[slot].filter(|&w| never_aimed(slot, w))).collect();
+            let weapons: [Option<usize>; MAX_WEAPONS] = std::array::from_fn(|slot| named[slot].filter(|&w| !never_aimed(slot, w)));
             let big_walker = big_walker(u, &model, class, locomotion);
             let stands_upright = stands_upright(u, &model);
             // A unit builds with build power (`WorkerTime`): what its menu offers, whatever its
@@ -1101,7 +1144,9 @@ impl UnitTypes {
                 id,
                 name: u.name.clone(),
                 model,
-                callins: Callins::of(script.as_deref()),
+                callins,
+                loads_by_fire_orders: script.as_ref().is_some_and(|s| s.loads_by_fire_orders()),
+                script_takes_units_on: script.as_ref().is_some_and(|s| s.takes_units_on()),
                 script,
                 model_to_cob,
                 locomotion,
@@ -1127,6 +1172,7 @@ impl UnitTypes {
                 sight: Fx::from_f64(u.sight_distance),
                 radar: Fx::from_f64(u.radar_distance),
                 weapons,
+                unaimed,
                 stockpile: weapons.iter().flatten().any(|&w| data.weapons[w].stockpile),
                 energy_make: per_tick(u.energy_make),
                 metal_make: per_tick(u.metal_make),
@@ -1180,6 +1226,10 @@ impl UnitTypes {
                 build_line_of_sight: u.build_line_of_sight,
                 land_speed: u.land_speed.map_or(Fx::ONE, speed_share),
                 water_speed: u.water_speed.map_or(Fx::ONE, speed_share),
+                script_weapon: u.can_attack && weapons[0].is_some_and(|w| {
+                    let w = &data.weapons[w];
+                    w.harms_nothing() && (w.command_fire || w.interceptor) && !w.stockpile
+                }),
                 big_walker,
                 stands_upright,
                 // (`HealTime` seconds, in ticks: at least one; none, or none given, no mending.)
