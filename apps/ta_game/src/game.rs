@@ -479,6 +479,18 @@ struct IdleUnits {
     factories: Vec<UnitId>,
 }
 
+/// How many of the ticks it owes a frame runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pace {
+    /// Played or watched: as many as leave it time to be drawn. (A battle too big for the computer
+    /// then runs slower than the clock, as TA's did, rather than at a few frames a second.)
+    Played,
+    /// The benchmark, whose frames are a tenth of a second at most: all of them.
+    Measured,
+    /// A film, or captures on a clock of their own: all of them, in the picture they belong to.
+    Filmed,
+}
+
 pub struct Game {
     /// Selected veterans that could not deploy on this map. Recreated deterministically
     /// with the setup when a save/replay loads; they stay in the Conquest reserve.
@@ -510,12 +522,15 @@ pub struct Game {
     /// A test battle on a map the editor is editing (its way home is the editor).
     pub from_editor: bool,
     /// The battle: shared with the computer players while they think ahead of its next tick
-    /// (`game/ahead.rs`); changed through [`Game::sim_mut`] alone, which waits for them.
+    /// (`game/ahead.rs`), and with the thread that steps that tick ahead while it copies it
+    /// (`game/next_tick.rs`); changed through [`Game::sim_mut`] alone, which waits for them.
     pub sim: Arc<Sim>,
     pub scene: Scene,
     pub features: crate::features::FeatureView,
     pub effects: crate::effects::Effects,
     ais: ahead::Computers,
+    /// The battle's next tick, stepped while the frame draws.
+    next: next_tick::NextTick,
     /// Mods' computer players that could not start (TA Reborn's own plays in their places), to
     /// tell the players of as the battle begins.
     ai_unstarted: Vec<(u8, ta_ai_host::Failure)>,
@@ -831,13 +846,13 @@ pub struct Game {
     /// Physical pixels per interface point (the strategic icons' size; set by the app).
     pub ppp: f32,
     pub last_tick_ms: f32,
-    /// This frame's simulation ticks and their time (the benchmark's).
+    /// This frame's simulation ticks and their time (the benchmark's), whichever thread stepped
+    /// them; and the frame's own time in them, which the clock goes by.
     pub frame_ticks: u32,
     pub frame_tick_ms: f32,
-    /// Whether a frame runs only as many ticks as leave it time to be drawn (a battle too big
-    /// for the computer then runs slower than the clock, as TA's did, rather than at a few
-    /// frames a second): off where the clock is fixed (captures, films, the benchmark).
-    pub paced: bool,
+    pub frame_held_ms: f32,
+    /// How many of the ticks it owes a frame runs.
+    pub pace: Pace,
     /// Our idle constructors and factories, found once a tick (see [`Game::idle_builders`]).
     idle_cache: std::sync::Mutex<Option<IdleUnits>>,
     /// The messages under the top bar: their words, reading time left, tone, and where a click on
@@ -1139,6 +1154,7 @@ impl Game {
             features,
             effects,
             ais: ahead::Computers::new(ais),
+            next: Default::default(),
             ai_unstarted,
             ai_told: Vec::new(),
             computer_voices,
@@ -1295,7 +1311,8 @@ impl Game {
             last_tick_ms: 0.0,
             frame_ticks: 0,
             frame_tick_ms: 0.0,
-            paced: true,
+            frame_held_ms: 0.0,
+            pace: Pace::Played,
             idle_cache: Default::default(),
             messages: Vec::new(),
             event_history: Default::default(),
@@ -1547,9 +1564,11 @@ impl Game {
     }
 
     /// The battle, to change: the computer players thinking ahead of its next tick waited for
-    /// first, their orders thought from it as it stood kept for that tick (`game/ahead.rs`).
+    /// first, their orders thought from it as it stood kept for that tick (`game/ahead.rs`), and
+    /// that tick, if it is stepped ahead, stepped again when it comes (`game/next_tick.rs`).
     pub fn sim_mut(&mut self) -> &mut Sim {
         self.ais.wait();
+        self.next.unwanted();
         Arc::make_mut(&mut self.sim)
     }
 
@@ -1563,6 +1582,35 @@ impl Game {
         }
         let real = self.held.as_ref().unwrap_or(&self.sim);
         self.ais.think_ahead(real);
+    }
+
+    /// Whether another of the `due` ticks a frame owes is left to the next one, which finds it
+    /// stepped ahead (`rest`: the milliseconds the last frame took beside its ticks).
+    fn left_to_the_next_frame(&self, due: f32, rest: f32) -> bool {
+        self.pace != Pace::Filmed && self.next.leaves(due, rest, self.last_tick_ms, TICK_SECONDS * 1000.0 / self.speed)
+    }
+
+    /// The battle's next tick stepped while the frame draws (`game/next_tick.rs`), from the battle as
+    /// it really stands, with the orders known for it: begun as the last tick is done, and again
+    /// when orders have come since.
+    fn step_ahead(&mut self) {
+        if !self.next.pays() || self.paused || self.replay_finished() {
+            return;
+        }
+        let real = self.held.as_ref().unwrap_or(&self.sim);
+        let tick = real.tick + 1;
+        let given = match (&self.playback, &self.net) {
+            (Some(pb), _) => pb.ticks.front().filter(|(t, _)| *t == tick).map_or(&[][..], |(_, c)| c),
+            (None, Some(net)) => net.coming(tick),
+            (None, None) => &self.commands,
+        };
+        if self.next.is_ahead(real, given) || !self.next.is_free() {
+            return;
+        }
+        // (A replay with every order in it has the computer players' too.)
+        let whole = self.playback.as_ref().is_some_and(|p| p.full_commands);
+        let Some(computers) = (if whole { Some(next_tick::Orders::Known(Vec::new())) } else { self.ais.ordering(real) }) else { return };
+        self.next.look_ahead(real, given.to_vec(), computers);
     }
 
     /// The game as it really stands put back in place of the copy that showed orders ahead of
@@ -1668,8 +1716,11 @@ impl Game {
 
     /// Advances the simulation by real time `dt`.
     pub fn update(&mut self, dt: f32) {
+        // (What the frame before took beside its ticks.)
+        let rest = dt * 1000.0 - self.frame_held_ms;
         self.frame_ticks = 0;
         self.frame_tick_ms = 0.0;
+        self.frame_held_ms = 0.0;
         self.tell_conquest_standing();
         expire_messages(&mut self.messages, dt, self.message_duration, self.paused);
         for c in &mut self.chat_log {
@@ -1677,7 +1728,7 @@ impl Game {
         }
         self.chat_log.retain(|c| c.secs > 0.0);
         if self.net.is_some() {
-            self.update_net(dt);
+            self.update_net(dt, rest);
             return;
         }
         if self.paused {
@@ -1696,7 +1747,8 @@ impl Game {
         // frames are a tenth of a second at most, run every tick they are owed: a scene filmed at
         // two pictures a second lagged behind its camera.)
         let budget = TICK_SECONDS * 1000.0;
-        while self.accumulator >= TICK_SECONDS && !self.replay_finished() && (steps == 0 || !self.paced || steps < 8 && self.frame_tick_ms < budget) {
+        let paced = self.pace == Pace::Played;
+        while self.accumulator >= TICK_SECONDS && !self.replay_finished() && (steps == 0 || (!paced || steps < 8 && self.frame_held_ms < budget) && !self.left_to_the_next_frame(self.accumulator / TICK_SECONDS, rest)) {
             let commands = std::mem::take(&mut self.commands);
             self.run_tick(commands);
             self.accumulator -= TICK_SECONDS;
@@ -1706,20 +1758,21 @@ impl Game {
             // Hold the recorded final state, including its last tick of interpolation.
             // AI must not invent a continuation after the original game ended.
             self.accumulator = TICK_SECONDS;
-        } else if self.paced && steps == 8 {
+        } else if paced && steps == 8 {
             self.accumulator = 0.0; // can't keep up: drop time rather than spiral
-        } else if self.paced && self.frame_tick_ms >= budget {
+        } else if paced && self.frame_held_ms >= budget {
             // Ticks slower than the clock: what is behind is let go, a tick's worth kept.
             self.accumulator = self.accumulator.min(TICK_SECONDS);
         }
         self.after_update();
         self.think_ahead();
+        self.step_ahead();
     }
 
     /// Multiplayer: the host seals a bundle every tick; everyone steps with the bundles in
     /// order. Clients run on the host's clock and catch up quickly when bundles pile up.
     /// Pause and speed are the whole game's (see [`Game::set_pace`]).
-    fn update_net(&mut self, dt: f32) {
+    fn update_net(&mut self, dt: f32, rest: f32) {
         let Some(net) = self.net.as_mut() else { return };
         net.poll();
         for name in std::mem::take(&mut net.departed) {
@@ -1789,7 +1842,12 @@ impl Game {
             let next = self.sim.tick + 1;
             // Far behind (back in a game in progress, catching up from the start): simulate
             // for most of the frame rather than a few ticks.
-            let catching_up = net.backlog() > 300 && started.elapsed().as_millis() < 12;
+            let backlog = net.backlog();
+            let catching_up = backlog > 300 && started.elapsed().as_millis() < 12;
+            if steps > 0 && self.left_to_the_next_frame((self.accumulator / TICK_SECONDS).max(backlog as f32), rest) {
+                break;
+            }
+            let Some(net) = self.net.as_mut() else { return };
             if net.is_host() {
                 if !can_produce {
                     // Paused or waiting: no burst of ticks when play resumes.
@@ -1838,13 +1896,16 @@ impl Game {
         }
         self.after_update();
         self.think_ahead();
+        self.step_ahead();
     }
 
     /// All orders for the next tick: historical decisions during playback, live player
-    /// and AI orders otherwise. The complete stream is recorded for replays and saves.
-    fn tick_orders(&mut self, live: Vec<Command>) -> Vec<Command> {
+    /// and AI orders otherwise. The complete stream is recorded for replays and saves. With how
+    /// many of them, the last, are the computer players' as they decided now.
+    fn tick_orders(&mut self, live: Vec<Command>) -> (Vec<Command>, usize) {
         let tick = self.sim.tick + 1;
         let ai_orders = self.ais.think(&self.sim);
+        let computers = if self.playback.as_ref().is_some_and(|p| p.full_commands) { 0 } else { ai_orders.len() };
         let commands = commands_for_tick(self.playback.as_mut(), tick, live, ai_orders);
         self.tell_stopped_computers();
         self.hear_answers();
@@ -1852,7 +1913,7 @@ impl Game {
             self.message(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED));
             log::warn!("{}", crate::replay::RECORDING_STOPPED);
         }
-        commands
+        (commands, computers)
     }
 
     /// Tells the players of each mod's computer player that could not start or has stopped since
@@ -1916,7 +1977,7 @@ impl Game {
             if start.elapsed() >= budget {
                 return false;
             }
-            let commands = self.tick_orders(Vec::new());
+            let (commands, _) = self.tick_orders(Vec::new());
             self.sim_mut().step(&commands);
             let events = self.sim_mut().take_events();
             self.tell_quietly(&events);
@@ -1981,6 +2042,7 @@ impl Game {
         // (Orders shown ahead of their tick were the game's that is left.)
         self.settle();
         self.ais.restore(ais);
+        self.next.unwanted();
         self.sim = Arc::new(sim.clone());
         self.ai_unstarted.clear();
         self.duty = None;
@@ -2033,18 +2095,21 @@ impl Game {
             let t = std::time::Instant::now();
             // (The constructors on duty are sent to work with orders like the player's.)
             self.duty_orders(&mut commands);
-            let commands = self.tick_orders(commands);
-            self.sim_mut().step(&commands);
+            let (commands, computers) = self.tick_orders(commands);
+            // (The computer players have handed the battle back with their orders.)
+            let took = self.next.step(&mut self.sim, &commands, computers);
             self.guard_commander_on_duty();
             if self.probe_tick == Some(self.sim.tick) {
                 self.probe_hash = Some(self.sim.checksum());
             }
             self.scene.skin_viewer = self.hud_player();
             self.scene.after_tick(&self.sim);
-            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            let held = t.elapsed().as_secs_f32() * 1000.0;
+            let ms = held - took.frame + took.own;
             self.last_tick_ms = self.last_tick_ms * 0.9 + ms * 0.1;
             self.frame_ticks += 1;
             self.frame_tick_ms += ms;
+            self.frame_held_ms += held;
             let now = self.sim.tick as f32 / 30.0;
             self.effects.viewer = self.viewer();
             let events = self.sim_mut().take_events();
@@ -5809,6 +5874,7 @@ mod abilities;
 pub(crate) mod ahead;
 pub(crate) mod clicks;
 mod computers;
+pub(crate) mod next_tick;
 pub(crate) mod nuclear;
 pub mod duty;
 pub(crate) mod watching;

@@ -525,7 +525,7 @@ fn drive(sim: &mut Sim, t: &UnitType, at: FxVec3, target_type: usize, check: &mu
                     }
                     *was = ws.aimed;
                 }
-                let turning = |piece: usize| t.model_to_cob[piece].zip(u.cob.as_ref()).is_some_and(|(c, cob)| cob.pieces[c].is_turning(1));
+                let turning = |piece: usize| t.model_to_cob[piece].zip(u.cob.as_ref()).is_some_and(|(c, cob)| cob.is_turning(c, 1));
                 pending.retain(|&(slot, turret, heading)| {
                     if u.weapons[slot].aim_heading != heading {
                         return false;

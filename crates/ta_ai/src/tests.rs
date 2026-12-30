@@ -688,7 +688,7 @@ fn captured_commander_is_not_remembered_as_an_enemy_air_target() {
 fn the_helper_never_sites_a_building_in_the_dark() {
     let mut sim = fixture();
     // (Metal everywhere: an extractor may stand anywhere.)
-    sim.world.metal.fill(200);
+    std::sync::Arc::make_mut(&mut sim.world.metal).fill(200);
     sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(200, 0, 200), 0, true).unwrap();
     sim.step(&[]);
     let dark = FxVec3::from_ints(820, 0, 820);
@@ -707,7 +707,7 @@ fn the_helper_never_sites_a_building_in_the_dark() {
 #[test]
 fn a_unit_taken_off_duty_mid_upgrade_is_left_alone() {
     let mut sim = fixture();
-    sim.world.metal.fill(200);
+    std::sync::Arc::make_mut(&mut sim.world.metal).fill(200);
     let builder_type = sim.types.id("BUILDER").unwrap();
     let builder = sim.spawn_unit(builder_type, 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
     let other = sim.spawn_unit(builder_type, 0, FxVec3::from_ints(380, 0, 300), 0, true).unwrap();
@@ -772,7 +772,7 @@ fn an_extractor_being_taken_apart_for_an_upgrade_is_not_given_helpers() {
 #[test]
 fn capturing_an_upgrade_builder_does_not_destroy_the_old_extractor() {
     let mut sim = fixture();
-    sim.world.metal.fill(200);
+    std::sync::Arc::make_mut(&mut sim.world.metal).fill(200);
     let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(300, 0, 300), 0, true).unwrap();
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Normal);
     let deposit = ai.deposits.iter().enumerate().min_by_key(|(_, d)| dist(d.pos, ai.base)).unwrap().0;
@@ -1461,7 +1461,7 @@ fn upgrade_scene_with(walled: bool, can_reclaim: bool, free: &[(usize, usize)]) 
     let width = sim.world.width as usize;
     for (x, z) in [(16, 16), (24, 16), (16, 24)].into_iter().chain(free.iter().copied()) {
         for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            sim.world.metal[(z + dz) * width + x + dx] = 200;
+            std::sync::Arc::make_mut(&mut sim.world.metal)[(z + dz) * width + x + dx] = 200;
         }
     }
     if walled {
@@ -1657,7 +1657,7 @@ fn what_is_left_of_a_beaten_enemy_is_searched_for() {
         let width = sim.world.width as usize;
         for (x, z) in [(16, 108), (108, 16), (60, 60), (108, 60)] {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                sim.world.metal[(z + dz) * width + x + dx] = 200;
+                std::sync::Arc::make_mut(&mut sim.world.metal)[(z + dz) * width + x + dx] = 200;
             }
         }
         let spawn = |sim: &mut Sim, name: &str, owner: u8, x: i64, z: i64| sim.spawn_unit(sim.types.id(name).unwrap(), owner, FxVec3::from_ints(x, 60, z), 0, true).unwrap();
@@ -1791,7 +1791,7 @@ fn where_a_builder_was_lost_no_other_is_sent() {
     });
     let width = sim.world.width as usize;
     for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-        sim.world.metal[(40 + dz) * width + 40 + dx] = 200;
+        std::sync::Arc::make_mut(&mut sim.world.metal)[(40 + dz) * width + 40 + dx] = 200;
     }
     let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
     let at = ai.deposits[0].pos;

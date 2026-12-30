@@ -65,6 +65,31 @@ fn until_installed(sim: &mut Sim, unit: UnitId, id: &str, ticks: u64) -> Option<
     None
 }
 
+/// A weapon taken out with its reload running reloads on in its empty slot, for its return: with
+/// nothing in its unit's sights, and while the unit fights on with the others.
+#[test]
+fn a_weapon_taken_out_reloads_on_for_its_return() {
+    let mut sim = base();
+    let a = acu(&mut sim);
+    let missile = index(&sim, "MISSILE");
+    sim.set_enhancement(a, missile, true);
+    sim.unit_mut(a).unwrap().weapons[1].reload = 200;
+    sim.set_enhancement(a, missile, false);
+    let reload = |sim: &Sim| sim.unit(a).unwrap().weapons[1].reload;
+    for _ in 0..20 {
+        sim.step(&[]);
+    }
+    assert_eq!(reload(&sim), 180);
+    sim.spawn_unit(sim.types.id("TANK").unwrap(), 1, FxVec3::from_ints(560, 60, 400), 0, true).unwrap();
+    let mut fighting = 0;
+    for _ in 0..60 {
+        sim.step(&[]);
+        fighting += sim.unit(a).unwrap().weapons[0].target.is_some() as u32;
+    }
+    assert!(fighting > 20, "its other gun on the enemy for {fighting} ticks");
+    assert_eq!(reload(&sim), 120);
+}
+
 /// An enhancement takes its build time at the unit's own build power and costs its price, no
 /// more; installed, its numbers are the unit's: more health (and its health risen by as much),
 /// mending, build power and units on its menu.

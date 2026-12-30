@@ -1939,6 +1939,8 @@ pub struct StageRun {
     watches: Vec<Watch>,
     /// Frames drawn finished: to be finished in the game.
     risen: Vec<UnitId>,
+    /// The tick the game's frames were last made as far built as they are drawn.
+    paced: u64,
     /// The player's selection, as a `select` event made it (for the game to take).
     select: Option<Vec<UnitId>>,
     /// Constructors put on a duty (or taken off one) by `duty` events (for the game to do).
@@ -2004,6 +2006,7 @@ impl StageRun {
             due: Default::default(),
             watches: Vec::new(),
             risen: Vec::new(),
+            paced: 0,
             select: None,
             duties: Vec::new(),
             held: Vec::new(),
@@ -2170,7 +2173,7 @@ impl StageRun {
     /// Sets the scene up in `game` (see [`StageRun::start`]): its computer players retired unless
     /// the scene wants them, the fog of war, the weather, nothing to decide the battle.
     pub fn begin(stage: &Stage, game: &mut Game) -> StageRun {
-        let run = StageRun::start(stage, &mut game.sim_mut());
+        let run = StageRun::start(stage, game.sim_mut());
         game.staged = true;
         game.chatter = None;
         game.selection.clear();
@@ -2299,10 +2302,22 @@ impl StageRun {
                 Cue::Event(i) => self.event(i, sim, tick),
             }
         }
+        self.sent_by(next)
+    }
+
+    /// What waits to be sent by the tick `next`.
+    fn sent_by(&mut self, next: u64) -> Vec<Command> {
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.outbox).into_iter().partition(|(t, _)| *t <= next);
         self.outbox = later;
         self.posted = self.posted.split_off(&(next + 1));
         due.into_iter().map(|(_, c)| c).collect()
+    }
+
+    /// Whether anything of the scene is due by the tick `next` that may change the battle itself (units
+    /// put down, orders and events): on most ticks nothing is, and the battle is left alone, stepped
+    /// ahead as any other (`game/next_tick.rs`).
+    fn stirs(&self, next: u64) -> bool {
+        self.due.front().is_some_and(|d| d.from <= next) || self.cues.first().is_some_and(|(t, _)| *t <= next)
     }
 
     /// A unit of the scene put down in the game: finished (in the air if it is one flying, with all
@@ -2656,7 +2671,7 @@ impl StageRun {
         for id in std::mem::take(&mut self.risen) {
             sim.finish_frame(id);
         }
-        for r in self.raises.iter_mut().filter(|r| r.per_tick.is_some() && r.shown.1 > 0.0) {
+        for r in self.raises.iter_mut().filter(|r| r.is_paced()) {
             let Some(total) = sim.unit(r.unit).map(|u| sim.types.get(u.type_id).build_work) else { continue };
             sim.pace_frame(r.unit, (r.shown.1 as f64 * total as f64) as u64);
             // (Work the scene gave is not the builders': it moves the drawing on no further.)
@@ -2680,7 +2695,9 @@ impl StageRun {
                 }
             }
         }
-        for c in self.commands(&mut game.sim_mut()) {
+        let next = game.sim.tick + 1;
+        let commands = if self.stirs(next) { self.commands(game.sim_mut()) } else { self.sent_by(next) };
+        for c in commands {
             game.direct(c);
         }
         if let Some(units) = self.select.take() {
@@ -2695,7 +2712,11 @@ impl StageRun {
     /// the scene has them, and finished in the game where they are drawn so.
     pub fn after_update(&mut self, game: &mut Game) {
         let blasts = self.after_ticks(&game.sim);
-        self.finish_risen(&mut game.sim_mut());
+        // (Once a tick, while something rises: the battle is left alone otherwise.)
+        if !self.risen.is_empty() || self.paced != game.sim.tick && self.raises.iter().any(Raise::is_paced) {
+            self.finish_risen(game.sim_mut());
+            self.paced = game.sim.tick;
+        }
         let now = crate::scene::game_seconds(game.sim.tick, game.alpha()) as f32;
         for (round, reach, seconds) in self.volleys.drain(..) {
             game.effects.firework_volley(round, reach, now + seconds);
@@ -2929,6 +2950,11 @@ impl Raise {
     fn new(sim: &Sim, unit: UnitId, from: f32, per_tick: Option<f32>) -> Raise {
         let work = sim.unit(unit).map_or(0, |u| u.build_work);
         Raise { unit, from, per_tick, worked: 0, work, tick: sim.tick, shown: (from, from), finishing: false, alone: None }
+    }
+
+    /// Whether the scene, not its builders, says how far it is in the game too.
+    fn is_paced(&self) -> bool {
+        self.per_tick.is_some() && self.shown.1 > 0.0
     }
 }
 
@@ -4101,6 +4127,64 @@ by = [120, 0]
         assert_eq!((run.cast.len(), run.due.len()), (ARRIVE_PER_TICK + 100, 0));
         assert!(Stage::parse("[[unit]]\ntype = \"ARMCOM\"\nat = [1, 2]\nbuilt = 0\nbuild_seconds = 2\narrive = 1").is_err(), "a frame rises instead");
         assert!(Stage::parse("[[unit]]\ntype = \"ARMCOM\"\nat = [1, 2]\narrive = -1").is_err());
+    }
+
+    /// Between its cues a scene leaves the battle alone, so that its ticks are stepped ahead as any other
+    /// battle's: what it says, and when, is the same as if it took the battle to change on every tick.
+    #[test]
+    fn a_scene_leaves_the_battle_alone_between_its_cues() {
+        let Some(assets) = test_assets() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        // (An order each, three of them a tick: what waits is sent without the battle.)
+        let scene = r#"
+map = "The Desert Triad"
+orders_per_tick = 3
+[[clear]]
+at = [2400, 480]
+radius = 700
+[[unit]]
+type = "ARMPW"
+at = [2400, 480]
+label = "first"
+count = 8
+[[unit]]
+type = "ARMPW"
+at = [2400, 640]
+arrive = 2
+[[order]]
+t = 1
+units = "first"
+do = "move"
+by = [120, 0]
+formation = false
+"#;
+        let stage = Stage::parse(scene).unwrap();
+        let (mut sim, mut asked) = (battle(&assets, &stage), battle(&assets, &stage));
+        let mut run = StageRun::start(&stage, &mut sim);
+        let mut ask = StageRun::start(&stage, &mut asked);
+        let (mut stirred, mut spoke) = (Vec::new(), Vec::new());
+        for next in 1..=90 {
+            let stirs = run.stirs(next);
+            let commands = if stirs { run.commands(&mut sim) } else { run.sent_by(next) };
+            assert_eq!(commands, ask.commands(&mut asked), "tick {next}");
+            if stirs {
+                stirred.push(next);
+            }
+            if next > 1 && !commands.is_empty() {
+                spoke.push(next);
+            }
+            for (sim, run) in [(&mut sim, &mut run), (&mut asked, &mut ask)] {
+                sim.step(&commands);
+                sim.take_events();
+                run.after_ticks(sim);
+                run.finish_risen(sim);
+            }
+            assert_eq!(sim.checksum(), asked.checksum(), "tick {next}");
+        }
+        assert_eq!(stirred, [30, 60], "the order and the arrival");
+        assert_eq!(spoke, [30, 31, 32, 60], "eight orders, three a tick, and the newcomer's standing ones");
     }
 
     /// A frame nobody builds, rising on its own on the scene's clock from `rise_at`: not in the

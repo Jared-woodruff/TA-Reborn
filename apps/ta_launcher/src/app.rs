@@ -5261,7 +5261,7 @@ mod tests {
     /// the first benchmark wrote one (`first`: three battles).
     fn sample_report(when: u64, first: bool) -> ta_config::benchmark::Report {
         use ta_config::benchmark::{CONTENT, Effect, EffectRun, FIRST_PARTS, FORMAT, FULL_PARTS, LEVELS, LevelRun, Memory, Part, PassTime, Report, Sample, Stats, System, WAR, WarStep};
-        let stats = |fps: f32, units: u32| Stats { frames: 4000, fps, low1: fps * 0.7, low01: fps * 0.6, frame_ms: 1000.0 / fps, frame_p99: 1400.0 / fps, frame_p50: 1000.0 / fps, frame_p90: 1200.0 / fps, hitches: (fps < 80.0) as u32 * 3, cpu_ms: 4.0, gpu_ms: 900.0 / fps, tick_ms: units as f32 / 900.0, ticks_per_second: 30.0, units };
+        let stats = |fps: f32, units: u32| Stats { frames: 4000, fps, low1: fps * 0.7, low01: fps * 0.6, frame_ms: 1000.0 / fps, frame_p99: 1400.0 / fps, frame_p50: 1000.0 / fps, frame_p90: 1200.0 / fps, hitches: (fps < 80.0) as u32 * 3, cpu_ms: 4.0, gpu_ms: 900.0 / fps, tick_ms: units as f32 / 900.0, ticks_per_second: 30.0, held_ms: (!first).then_some(units as f32 / 30.0 / fps), units };
         let ids: &[&str] = if first { &FIRST_PARTS } else { &FULL_PARTS };
         let passes = |fps: f32| ["shadow", "scene", "reflection", "water and effects", "bloom"].iter().zip([0.1, 0.55, 0.12, 0.08, 0.02]).map(|(pass, share)| PassTime { pass: pass.to_string(), ms: 900.0 / fps * share }).collect();
         let parts: Vec<Part> = ids.iter().enumerate().map(|(i, id)| {

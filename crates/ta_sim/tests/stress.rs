@@ -46,9 +46,27 @@ fn measure(sim: &mut Sim, mut step: impl FnMut(&mut Sim)) {
     // `TA_STRESS_SPIKES=<ms>`: what took the time in ticks slower than that.
     let spikes: f64 = setting("TA_STRESS_SPIKES", f64::MAX);
     let mut times = Vec::with_capacity(ticks);
+    // `TA_STRESS_COPY=1`: each tick stepped on a copy made over the battle of the tick before, as the game steps
+    // ahead of the frame it draws; how long the copies take.
+    let copies = setting("TA_STRESS_COPY", 0) > 0;
+    let mut spare: Option<Sim> = None;
+    let mut copied = 0.0f64;
     let started = Instant::now();
     for tick in 0..ticks {
         let last = sim.stats.clone();
+        if copies {
+            let t = Instant::now();
+            let mut next = match spare.take() {
+                Some(mut over) => {
+                    over.clone_from(sim);
+                    over
+                }
+                None => sim.clone(),
+            };
+            copied += t.elapsed().as_secs_f64() * 1000.0;
+            std::mem::swap(sim, &mut next);
+            spare = Some(next);
+        }
         let t = Instant::now();
         step(sim);
         sim.take_events();
@@ -76,6 +94,9 @@ fn measure(sim: &mut Sim, mut step: impl FnMut(&mut Sim)) {
         }
     }
     let avg = started.elapsed().as_secs_f64() * 1000.0 / ticks as f64;
+    if copies {
+        println!("a copy of the battle: {:.2} ms", copied / ticks as f64);
+    }
     times.sort_by(f64::total_cmp);
     let at = |p: f64| times[((times.len() as f64 * p) as usize).min(times.len() - 1)];
     println!("average {avg:.2} ms/tick, p50 {:.2}, p95 {:.2}, p99 {:.2}, worst {:.2} ms", at(0.5), at(0.95), at(0.99), times[times.len() - 1]);

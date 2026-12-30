@@ -52,6 +52,13 @@ impl Clone for Pathfinder {
     fn clone(&self) -> Pathfinder {
         self.fresh()
     }
+
+    /// (What searches it has made is nothing to the next one: it keeps its own memory of them.)
+    fn clone_from(&mut self, from: &Pathfinder) {
+        if (self.width, self.height) != (from.width, from.height) {
+            *self = from.fresh();
+        }
+    }
 }
 
 /// Where a way may end: on any cell of the square so many cells to each side of its goal (none: the

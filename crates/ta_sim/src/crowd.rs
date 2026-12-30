@@ -38,7 +38,8 @@ struct Body {
 /// units coming the other way, or standing in its way, was among the pushers.
 type Push = (u32, i64, i64, bool);
 
-#[derive(Clone, Default)]
+copied_in_place! {
+#[derive(Default)]
 pub struct CrowdGrid {
     width: i64,
     height: i64,
@@ -47,6 +48,7 @@ pub struct CrowdGrid {
     sorted: Vec<Body>,
     pushes: Vec<Push>,
     max_radius: i64,
+}
 }
 
 fn isqrt_u64(n: u64) -> u64 {

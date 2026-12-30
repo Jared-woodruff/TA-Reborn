@@ -183,7 +183,6 @@ impl Footing {
 /// The map's cells. What never changes after the map is set up (the terrain, the regions
 /// and passability computed from it) is shared between copies (`Arc`), so a copy of the
 /// game (the battle highlights keep a few) costs little more than its buildings and units.
-#[derive(Clone)]
 pub struct World {
     pub width: u32,
     pub height: u32,
@@ -202,7 +201,7 @@ pub struct World {
     /// Per-cell slope: max minus min of the cell's four corner heights.
     slope: Arc<Vec<u8>>,
     /// Per-cell extractable metal value.
-    pub metal: Vec<u32>,
+    pub metal: Arc<Vec<u32>>,
     /// The map's plain ground metal (`SurfaceMetal`); richer cells are deposits.
     pub surface_metal: u32,
     occupancy: Vec<Occupant>,
@@ -230,6 +229,86 @@ pub struct World {
     /// Footprint-expanded terrain passability per spec (bit per anchor cell), so a path
     /// step costs one bit test plus the dynamic occupancy check.
     anchor_ok: FxHashMap<MoveSpec, Arc<Vec<u64>>>,
+    /// Its own number, which no other world has, and a new one each time it is made a copy of another
+    /// ([`copy_number`]); and the number of the world it was last made a copy of, with the version of
+    /// the occupants then: at that version the two were the same. (No part of the battle's state.)
+    number: u64,
+    copy_of: Option<(u64, u64)>,
+}
+
+/// The number of a world just made, or just made a copy of another (`World::number`).
+fn copy_number() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Clone for World {
+    fn clone(&self) -> World {
+        World {
+            width: self.width,
+            height: self.height,
+            heights: self.heights.clone(),
+            sea_level: self.sea_level,
+            lava: self.lava,
+            closed_yards: self.closed_yards,
+            void: self.void.clone(),
+            slope: self.slope.clone(),
+            metal: self.metal.clone(),
+            surface_metal: self.surface_metal,
+            occupancy: self.occupancy.clone(),
+            reservations: self.reservations.clone(),
+            geo: self.geo.clone(),
+            occupancy_version: self.occupancy_version,
+            blocking_version: self.blocking_version,
+            changes: self.changes.clone(),
+            terrain_ok: self.terrain_ok.clone(),
+            water_slopes: self.water_slopes.clone(),
+            components: self.components.clone(),
+            anchor_ok: self.anchor_ok.clone(),
+            number: copy_number(),
+            copy_of: Some((self.number, self.occupancy_version)),
+        }
+    }
+
+    /// Over an older copy, in its memory. Of the occupants, a cell each over the whole map, only those
+    /// changed in either of the two since they were the same are copied, when one was last made a copy
+    /// of the other: the battle's next tick is stepped on a copy, tick after tick (the game's
+    /// `game/next_tick.rs`), and few cells change in one.
+    fn clone_from(&mut self, from: &World) {
+        // (Taken apart whole: a field added to the world has to be dealt with here.)
+        let World {
+            width, height, heights, sea_level, lava, closed_yards, void, slope, metal, surface_metal, occupancy, reservations, geo,
+            occupancy_version, blocking_version, changes, terrain_ok, water_slopes, components, anchor_ok, number, copy_of: _,
+        } = from;
+        if let Some(changed) = self.apart(from) {
+            let (across, down) = (*width as i32, *height as i32);
+            for c in changed {
+                let (x0, x1) = (c.from.0.clamp(0, across), c.to.0.clamp(0, across));
+                for z in c.from.1.clamp(0, down)..c.to.1.clamp(0, down) {
+                    let row = self.idx(x0, z)..self.idx(x0, z) + (x1 - x0).max(0) as usize;
+                    self.occupancy[row.clone()].copy_from_slice(&occupancy[row.clone()]);
+                    self.reservations[row.clone()].copy_from_slice(&reservations[row]);
+                }
+            }
+            debug_assert!(self.occupancy == *occupancy && self.reservations == *reservations, "a cell changed and not noted (World::note_change)");
+        } else {
+            self.occupancy.clone_from(occupancy);
+            self.reservations.clone_from(reservations);
+        }
+        (self.width, self.height, self.sea_level, self.lava, self.closed_yards) = (*width, *height, *sea_level, *lava, *closed_yards);
+        (self.surface_metal, self.occupancy_version, self.blocking_version) = (*surface_metal, *occupancy_version, *blocking_version);
+        self.heights.clone_from(heights);
+        self.void.clone_from(void);
+        self.slope.clone_from(slope);
+        self.metal.clone_from(metal);
+        self.geo.clone_from(geo);
+        self.changes.clone_from(changes);
+        self.terrain_ok.clone_from(terrain_ok);
+        self.water_slopes.clone_from(water_slopes);
+        self.components.clone_from(components);
+        self.anchor_ok.clone_from(anchor_ok);
+        (self.number, self.copy_of) = (copy_number(), Some((*number, *occupancy_version)));
+    }
 }
 
 impl World {
@@ -259,7 +338,7 @@ impl World {
             closed_yards: false,
             void: Arc::new(void),
             slope: Arc::new(slope),
-            metal: vec![0; cells],
+            metal: Arc::new(vec![0; cells]),
             surface_metal: 0,
             occupancy: vec![Occupant::Free; cells],
             reservations: vec![None; cells],
@@ -271,6 +350,8 @@ impl World {
             water_slopes: FxHashMap::default(),
             components: FxHashMap::default(),
             anchor_ok: FxHashMap::default(),
+            number: copy_number(),
+            copy_of: None,
         }
     }
 
@@ -879,6 +960,13 @@ impl World {
         Some(self.changes.iter().skip(skip))
     }
 
+    /// Where the occupants of this world and `other`'s can differ: the footprints changed in either
+    /// since they were the same, when one was last made a copy of the other. None: anywhere.
+    fn apart(&self, other: &World) -> Option<Vec<OccupancyChange>> {
+        let (_, same) = self.copy_of.filter(|c| c.0 == other.number).or(other.copy_of.filter(|c| c.0 == self.number))?;
+        Some(self.changes_since(same)?.chain(other.changes_since(same)?).copied().collect())
+    }
+
     /// Forgets the changes made so far (a new world's buildings and features are where it
     /// starts from).
     pub fn forget_changes(&mut self) {
@@ -1079,7 +1167,8 @@ impl World {
     pub fn set_metal(&mut self, cx: i32, cz: i32, value: u32) {
         if self.in_bounds(cx, cz) {
             let i = self.idx(cx, cz);
-            self.metal[i] = self.metal[i].max(value);
+            let metal = Arc::make_mut(&mut self.metal);
+            metal[i] = metal[i].max(value);
         }
     }
 
@@ -1194,6 +1283,58 @@ pub(crate) mod tests {
             }
             assert_eq!((0..=30).map(|r| ring(c, r).count()).sum::<usize>(), 61 * 61);
         }
+    }
+
+    /// Copies made over older ones, whatever has happened to either since and whichever was the
+    /// other's copy, are whole; between two that were the same once, only what changed is copied.
+    #[test]
+    fn a_copy_over_an_older_one_is_whole() {
+        let mut rng = crate::rng::Rng::new(7);
+        let mut below = |n: u32| rng.next_u32() % n;
+        let mut worlds = vec![test_world(), test_world(), test_world()];
+        let (w, h) = (worlds[0].width as i32, worlds[0].height as i32);
+        assert!(worlds[0].apart(&worlds[2]).is_none(), "two worlds made on their own");
+        let mut standing: Vec<Vec<(Occupant, (i32, i32), (u32, u32))>> = vec![Vec::new(); 3];
+        let (mut some, mut all) = (0, 0);
+        for round in 0..4000u32 {
+            let k = below(3) as usize;
+            // (Footprints over the map's edge too.)
+            let (origin, fp) = ((below(w as u32 + 6) as i32 - 3, below(h as u32 + 6) as i32 - 3), (1 + below(6), 1 + below(6)));
+            match below(8) {
+                0..=2 => {
+                    let who = if below(2) == 0 { Occupant::Unit(round) } else { Occupant::Feature(round) };
+                    worlds[k].occupy(who, origin, fp, &[]);
+                    standing[k].push((who, origin, fp));
+                }
+                3 => {
+                    let open: Vec<bool> = (0..fp.0 * fp.1).map(|_| below(2) == 0).collect();
+                    worlds[k].occupy_yard(round, origin, fp, &[], &open, below(2) == 0);
+                    standing[k].push((Occupant::Unit(round), origin, fp));
+                }
+                4 | 5 => {
+                    if let Some((who, origin, fp)) = standing[k].pop() {
+                        worlds[k].release(who, origin, fp);
+                    }
+                }
+                _ => {
+                    let from = (k + 1 + below(2) as usize) % 3;
+                    let there = worlds[from].clone();
+                    let mut over = std::mem::replace(&mut worlds[k], test_world());
+                    let apart = over.apart(&worlds[from]);
+                    match &apart {
+                        Some(changed) => { some += 1; assert!(changed.len() < 4000, "{}", changed.len()); }
+                        None => all += 1,
+                    }
+                    over.clone_from(&worlds[from]);
+                    assert!(over.occupancy == there.occupancy && over.reservations == there.reservations, "round {round}: {k} over {from}, apart {:?}", apart.map(|a| a.len()));
+                    assert_eq!((over.occupancy_version, over.blocking_version, over.changes.len()), (there.occupancy_version, there.blocking_version, there.changes.len()));
+                    assert_eq!(over.apart(&worlds[from]).map(|a| a.len()), Some(0), "the same now");
+                    worlds[k] = over;
+                    standing[k] = standing[from].clone();
+                }
+            }
+        }
+        assert!(some > 50 && all > 50, "{some} brought up to date, {all} copied whole");
     }
 
     /// Whether a region lies within so many cells is answered as by a look at every cell, on the map and

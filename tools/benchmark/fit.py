@@ -13,7 +13,7 @@ import json
 import statistics
 import sys
 
-from summary import battle, tick_at
+from summary import battle, held, tick_at
 
 tag = sys.argv[1] if len(sys.argv) > 1 else "a"
 B = 1.09
@@ -21,7 +21,7 @@ runs = []
 for path in sorted(glob.glob(f"scratch/bench/cal/{tag}_*.json")):
     r = json.load(open(path, encoding="utf-8"))
     ref = r["reference"]
-    prep = ref["cpu_ms"] - ref["tick_ms"] * ref["ticks_per_second"] / max(ref["fps"], 1.0)
+    prep = ref["cpu_ms"] - held(ref)
     tick, smooth = tick_at(r["war"]), battle(r["war"])
     shown = r["width"] * r["height"] / 1e6
     drawn = shown * r["reference_scale"] ** 2

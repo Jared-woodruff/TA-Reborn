@@ -12,6 +12,33 @@ use super::*;
 use crate::unit::{PlayerSetup, Target};
 use crate::vision::Seen;
 
+/// Thousands of units copied, on all cores, over an older copy with fewer, more or none: every slot is
+/// as in the battle copied, filled or empty.
+#[test]
+fn thousands_of_units_are_copied_whole_over_older_ones() {
+    let mut sim = sim_of(data_of(&[unit("TANK", "CanMove=1; MaxVelocity=1;")]), 1);
+    let id = sim.spawn_unit(sim.types.id("TANK").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let one = sim.unit(id).unwrap().clone();
+    let slots = |count: usize, empty: usize, health: i64| {
+        let mut slots = Slots::default();
+        slots.extend((0..count).map(|k| {
+            (k % empty != 0).then(|| {
+                let mut unit = one.clone();
+                unit.health = Fx::from_int(health + k as i64);
+                unit
+            })
+        }));
+        slots
+    };
+    let healths = |slots: &Slots| slots.iter().map(|u| u.as_ref().map(|u| u.health)).collect::<Vec<_>>();
+    let from = slots(3 * PARALLEL_COPY, 7, 1000);
+    for (older, mut over) in [("none", Slots::default()), ("fewer", slots(PARALLEL_COPY, 5, 5)), ("more", slots(4 * PARALLEL_COPY, 3, 5))] {
+        over.clone_from(&from);
+        assert!(healths(&over) == healths(&from), "over {older}");
+    }
+    assert!(healths(&from.clone()) == healths(&from));
+}
+
 #[test]
 fn possession_adjusts_elevation_for_a_visible_enemy_under_the_sight() {
     let data = data_of(&[

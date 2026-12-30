@@ -53,6 +53,89 @@ impl WeaponState {
     }
 }
 
+copied_in_place! {
+/// The states of a unit's weapons by slot ([`ta_data::unit::MAX_WEAPONS`]). Most units have one weapon
+/// or two: a slot nothing has touched reads as it starts, and takes no room. (A battle's units are
+/// walked over many times a tick, and copied whole each tick.)
+#[derive(Debug, Default)]
+pub struct WeaponStates {
+    first: WeaponState,
+    more: Vec<WeaponState>,
+}
+}
+
+/// A slot's state as it starts.
+static FRESH: WeaponState = WeaponState {
+    reload: 0,
+    target: None,
+    aimed: false,
+    aim_heading: 0,
+    aim_pitch: 0,
+    last_aim_tick: 0,
+    aim_asked: false,
+    burst_left: 0,
+    burst_timer: 0,
+    blocked: None,
+    friend_check: None,
+};
+
+impl WeaponStates {
+    /// The slots touched so far: those past them are as they started.
+    pub fn len(&self) -> usize {
+        1 + self.more.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// Those of the slots touched so far, from the first.
+    pub fn iter(&self) -> impl Iterator<Item = &WeaponState> {
+        std::iter::once(&self.first).chain(&self.more)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut WeaponState> {
+        std::iter::once(&mut self.first).chain(&mut self.more)
+    }
+
+    /// Every slot's.
+    pub fn all(&self) -> impl Iterator<Item = &WeaponState> {
+        self.iter().chain(std::iter::repeat(&FRESH)).take(ta_data::unit::MAX_WEAPONS)
+    }
+
+    /// Slot `slot`'s, where a unit has such a slot.
+    pub fn get(&self, slot: usize) -> Option<&WeaponState> {
+        (slot < ta_data::unit::MAX_WEAPONS).then(|| &self[slot])
+    }
+
+    /// Slot `slot`'s to change, where it has been touched.
+    pub fn touched_mut(&mut self, slot: usize) -> Option<&mut WeaponState> {
+        if slot == 0 { Some(&mut self.first) } else { self.more.get_mut(slot - 1) }
+    }
+}
+
+impl std::ops::Index<usize> for WeaponStates {
+    type Output = WeaponState;
+
+    fn index(&self, slot: usize) -> &WeaponState {
+        assert!(slot < ta_data::unit::MAX_WEAPONS);
+        if slot == 0 { &self.first } else { self.more.get(slot - 1).unwrap_or(&FRESH) }
+    }
+}
+
+impl std::ops::IndexMut<usize> for WeaponStates {
+    fn index_mut(&mut self, slot: usize) -> &mut WeaponState {
+        assert!(slot < ta_data::unit::MAX_WEAPONS);
+        if slot == 0 {
+            return &mut self.first;
+        }
+        if self.more.len() < slot {
+            self.more.resize(slot, FRESH);
+        }
+        &mut self.more[slot - 1]
+    }
+}
+
 /// A unit's figures with the enhancements it has installed (its type's with each one's added: see
 /// `sim/enhance.rs`), where it has any; [`Unit`]'s accessors give its type's otherwise.
 #[derive(Clone, Debug, PartialEq)]
@@ -413,7 +496,7 @@ impl Quarry {
     }
 }
 
-#[derive(Clone)]
+copied_in_place! {
 pub struct Unit {
     /// Driven by its owner from the first-person view: their input, its orders waiting meanwhile
     /// (given up once it is driven off).
@@ -615,8 +698,7 @@ pub struct Unit {
     /// Footprint origin cell for buildings that occupy the grid.
     pub occupied_origin: Option<(i32, i32)>,
     pub cob: Option<CobInstance>,
-    /// Its weapons' states by slot ([`ta_data::unit::MAX_WEAPONS`]).
-    pub weapons: [WeaponState; ta_data::unit::MAX_WEAPONS],
+    pub weapons: WeaponStates,
     pub last_attacker: Option<UnitId>,
     /// Size of the most recent hit (determines death severity).
     pub last_damage: Fx,
@@ -687,6 +769,7 @@ pub struct Unit {
     /// making again (its type, and the work paid for so far).
     pub drones: Vec<UnitId>,
     pub drone_work: Option<(usize, u64)>,
+}
 }
 
 /// A unit's own random numbers: from the game's `seed` and its id.
@@ -803,7 +886,7 @@ impl Unit {
             yard: Vec::new(),
             occupied_origin: None,
             cob: None,
-            weapons: [WeaponState::default(); ta_data::unit::MAX_WEAPONS],
+            weapons: WeaponStates::default(),
             last_attacker: None,
             last_damage: Fx::ZERO,
             last_weapon: None,
@@ -1011,10 +1094,10 @@ impl Unit {
     /// else: none of their answers count any more (those still running run on, see
     /// [`CobInstance::supersede_aims`]), and it aims anew.
     pub(crate) fn retarget(&mut self, slot: usize, target: Option<Target>) {
-        let ws = &mut self.weapons[slot];
-        if ws.target == target {
+        if self.weapons[slot].target == target {
             return;
         }
+        let ws = &mut self.weapons[slot];
         ws.target = target;
         ws.aimed = false;
         ws.aim_asked = false;
@@ -1037,9 +1120,10 @@ impl Unit {
     /// its unit turns to bring a weapon slaved to its body round, aimed before the turn, would fire
     /// wide of where it then points.
     pub(crate) fn forget_aim(&mut self, slot: usize) {
-        let ws = &mut self.weapons[slot];
-        ws.aimed = false;
-        ws.aim_asked = false;
+        if let Some(ws) = self.weapons.touched_mut(slot) {
+            ws.aimed = false;
+            ws.aim_asked = false;
+        }
         if let Some(c) = &mut self.cob {
             c.supersede_aims(slot as u16);
         }
@@ -1256,7 +1340,8 @@ impl Economy {
     }
 }
 
-#[derive(Clone, Debug)]
+copied_in_place! {
+#[derive(Debug)]
 pub struct Player {
     pub index: u8,
     pub side: String,
@@ -1301,6 +1386,7 @@ pub struct Player {
     /// radar's coverage counts (`Sim::working`).
     pub radar_targeting: bool,
 }
+}
 
 /// What a player passes to its allies on its own, each tick (TA's `+sharemetal`,
 /// `+shareenergy`, `+setsharemetal N` and `+setshareenergy N`): metal and energy above what it
@@ -1321,8 +1407,9 @@ impl Default for Sharing {
     }
 }
 
+copied_in_place! {
 /// A player's running totals, plus a sample every [`PlayerStats::SAMPLE_TICKS`].
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PlayerStats {
     /// Units finished by construction (not placed at the start).
     pub built: u64,
@@ -1333,6 +1420,7 @@ pub struct PlayerStats {
     pub metal_spent: Fx,
     pub energy_spent: Fx,
     pub history: Vec<StatSample>,
+}
 }
 
 impl PlayerStats {
@@ -1394,5 +1482,34 @@ impl Default for GameRules {
             true_sight: false,
             mutators: crate::Mutators::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit's weapons by slot: those nothing has touched read as they start and take no room, and one
+    /// touched stands in its own place, in a copy too.
+    #[test]
+    fn a_slot_nothing_touched_reads_as_it_starts() {
+        let reloads = |weapons: &WeaponStates| weapons.all().map(|w| w.reload).collect::<Vec<_>>();
+        assert_eq!(format!("{FRESH:?}"), format!("{:?}", WeaponState::default()));
+        let mut weapons = WeaponStates::default();
+        assert_eq!(reloads(&weapons), [0; ta_data::unit::MAX_WEAPONS]);
+        assert!(weapons.touched_mut(5).is_none());
+        assert_eq!((weapons[5].reload, weapons.len()), (0, 1), "read, and no room made for it");
+        weapons[5].reload = 9;
+        weapons[0].reload = 3;
+        assert_eq!((reloads(&weapons), weapons.len()), (vec![3, 0, 0, 0, 0, 9, 0, 0], 6));
+        weapons.touched_mut(5).unwrap().reload -= 1;
+        weapons.iter_mut().for_each(|w| w.reload += 1);
+        assert_eq!(reloads(&weapons), [4, 1, 1, 1, 1, 9, 0, 0], "those touched alone");
+        assert_eq!(weapons.get(5).map(|w| w.reload), Some(9));
+        assert!(weapons.get(ta_data::unit::MAX_WEAPONS).is_none(), "no such slot");
+        let mut older = WeaponStates::default();
+        older[7].reload = 4;
+        older.clone_from(&weapons);
+        assert_eq!((reloads(&older), older.len()), (reloads(&weapons), 6));
     }
 }

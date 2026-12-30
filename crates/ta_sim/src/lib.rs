@@ -5,6 +5,9 @@
 //! — the basis for lockstep multiplayer and replays. Units are driven by their original COB
 //! scripts ([`cob`]) exactly as in the 1997 game.
 
+#[macro_use]
+mod copied;
+
 pub mod avoid;
 pub mod bonus;
 pub mod cheats;
@@ -14,6 +17,7 @@ pub mod crowd;
 pub mod defs;
 pub mod events;
 pub mod features;
+mod fetch;
 pub mod formation;
 pub mod flows;
 pub mod host;

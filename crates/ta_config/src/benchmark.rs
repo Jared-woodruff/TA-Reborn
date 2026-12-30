@@ -416,14 +416,19 @@ pub struct Stats {
     /// A simulation tick on average, and the ticks a second it played (30: it kept up).
     pub tick_ms: f32,
     pub ticks_per_second: f32,
+    /// What of a frame's work was the simulation's, on average: a tick stepped while the frame before
+    /// it drew is none of it, but for what the frame waited for it. (Not in the reports of versions
+    /// that stepped every tick in its frame.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_ms: Option<f32>,
     /// The most units at once.
     pub units: u32,
 }
 
 impl Stats {
-    /// The simulation's work a frame, on average.
+    /// What of a frame's work was the simulation's, on average.
     pub fn sim_ms(&self) -> f32 {
-        self.tick_ms * self.ticks_per_second / self.fps.max(1.0)
+        self.held_ms.unwrap_or_else(|| self.tick_ms * self.ticks_per_second / self.fps.max(1.0))
     }
 
     /// The processor's work on a frame besides the simulation's.
@@ -601,9 +606,11 @@ pub struct Frame {
     pub cpu_ms: f32,
     /// None: no new timing came from the graphics card for it.
     pub gpu_ms: Option<f32>,
-    /// The simulation's ticks in the frame and their time.
+    /// The simulation's ticks in the frame and their time, and what of the frame's own work they
+    /// were (one stepped while the frame before drew is ready for it).
     pub ticks: u32,
     pub tick_ms: f32,
+    pub held_ms: f32,
     pub units: u32,
 }
 
@@ -644,6 +651,7 @@ pub fn summarize(frames: &[Frame]) -> Stats {
         gpu_ms: if gpu.is_empty() { 0.0 } else { gpu.iter().sum::<f32>() / gpu.len() as f32 },
         tick_ms: if ticks > 0 { tick_ms / ticks as f32 } else { 0.0 },
         ticks_per_second: if seconds > 0.0 { ticks as f32 / seconds } else { 0.0 },
+        held_ms: Some(frames.iter().map(|f| f.held_ms).sum::<f32>() / n as f32),
         units: frames.iter().map(|f| f.units).max().unwrap_or(0),
     }
 }
@@ -1027,6 +1035,7 @@ impl Report {
             gpu_ms: weighted(|s| s.gpu_ms),
             tick_ms: weighted(|s| s.tick_ms),
             ticks_per_second: weighted(|s| s.ticks_per_second),
+            held_ms: Some(weighted(Stats::sim_ms)),
             units: scenes.iter().map(|p| p.stats.units).max().unwrap_or(0),
         }
     }
@@ -1157,7 +1166,7 @@ mod tests {
         ms.iter()
             .map(|&ms| {
                 t += ms / 1000.0;
-                Frame { t, ms, cpu_ms: ms * 0.5, gpu_ms: Some(ms * 0.8), ticks: 1, tick_ms: 2.0, units: 100 }
+                Frame { t, ms, cpu_ms: ms * 0.5, gpu_ms: Some(ms * 0.8), ticks: 1, tick_ms: 2.0, held_ms: 0.5, units: 100 }
             })
             .collect()
     }
@@ -1473,6 +1482,11 @@ mod tests {
         assert_eq!(stats(10.0, 4.0, 9.0, 2.0).pace(), Some(Pace::GraphicsCard));
         assert_eq!(stats(10.0, 7.0, 4.0, 2.0).pace(), Some(Pace::Processor));
         assert_eq!(stats(43.0, 39.0, 17.0, 20.0).pace(), Some(Pace::Simulation));
+        // Stepped while the frames drew, the same ticks hold up none of them; half a frame's wait for them does.
+        let beside = |held| Stats { held_ms: Some(held), ..stats(33.0, 28.0, 17.0, 25.0) };
+        assert_eq!(beside(1.0).pace(), Some(Pace::Processor));
+        assert!((beside(1.0).prep_ms() - 27.0).abs() < 0.01);
+        assert_eq!(beside(15.0).pace(), Some(Pace::Simulation));
         assert_eq!(stats(10.0, 7.0, 0.0, 2.0).pace(), None, "a card that does not time its work");
     }
 

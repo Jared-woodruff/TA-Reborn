@@ -678,7 +678,7 @@ fn fill_unit(m: &mut Unit, u: &ta_sim::Unit) {
     rally.clone_from(&u.rally);
     *factory = u.factory;
     yard.clone_from(&u.yard);
-    for (m, w) in weapons.iter_mut().zip(&u.weapons) {
+    for (m, w) in weapons.iter_mut().zip(u.weapons.all()) {
         m.target = w.target;
     }
     *dead = u.dead;
