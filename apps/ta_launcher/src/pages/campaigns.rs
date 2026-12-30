@@ -1,5 +1,5 @@
 //! The campaigns of a career, the Profile page's CAMPAIGN: a bay each with the land of the mission to play next, its name,
-//! and its missions, a numbered light each, lit as far as the commander has come and starred where one was won on Hard.
+//! and its missions, a numbered light each, lit where it was won and starred where it was won on Hard.
 //! Beside them the chosen campaign's next mission: its land large, its name, and its briefing. The pointer on a mission's
 //! light shows that one there, a press keeps it. In a page with no room beside the list a press opens the briefing.
 
@@ -45,8 +45,12 @@ pub(crate) struct Marches {
 struct March {
     campaign: CampaignSummary,
     side: Option<Allegiance>,
-    /// How many missions are done: the next to play is the one after them.
+    /// How many missions are won; which of them, and which are open to play.
     done: usize,
+    won: Vec<bool>,
+    open: Vec<bool>,
+    /// The mission to play next: none once all of them are won.
+    next: Option<usize>,
     /// The missions won on Hard, and how many of those won count for achievements.
     hard: Vec<u32>,
     counted: usize,
@@ -56,16 +60,20 @@ impl March {
     /// The campaigns the game has, then those only the record knows (of a mod turned off since).
     fn all(data: &CareerData) -> Vec<March> {
         let mut campaigns = data.campaigns.clone();
-        for id in data.progress.completed.keys().chain(data.career.campaign_completed.keys()) {
+        for id in data.progress.campaigns().chain(data.career.campaign_completed.keys()) {
             if !campaigns.iter().any(|campaign| &campaign.id == id) {
                 campaigns.push(CampaignSummary { id: id.clone(), title: id.clone(), ..Default::default() });
             }
         }
         campaigns.into_iter().map(|campaign| {
-            let unlocked = data.progress.unlocked(&campaign.id);
+            let (progress, missions) = (&data.progress, campaign.missions.len());
+            let won: Vec<bool> = (0..missions).map(|mission| progress.is_won(&campaign.id, mission)).collect();
             March {
                 side: campaign_side(&campaign.id),
-                done: if campaign.missions.is_empty() { unlocked } else { unlocked.min(campaign.missions.len()) },
+                done: if missions == 0 { progress.won(&campaign.id) } else { won.iter().filter(|won| **won).count() },
+                open: (0..missions).map(|mission| progress.is_open(&campaign.id, mission)).collect(),
+                next: progress.next(&campaign.id, missions),
+                won,
                 hard: data.career.hard_completed.get(&campaign.id).cloned().unwrap_or_default(),
                 counted: data.career.campaign_completed.get(&campaign.id).map_or(0, Vec::len),
                 campaign,
@@ -78,12 +86,21 @@ impl March {
     }
 
     fn complete(&self) -> bool {
-        self.missions() > 0 && self.done == self.missions()
+        self.missions() > 0 && self.next.is_none()
     }
 
     /// The mission its picture is of: the next to play, or its last.
     fn at(&self) -> usize {
-        self.done.min(self.missions().saturating_sub(1))
+        self.next.unwrap_or(self.missions().saturating_sub(1))
+    }
+
+    /// Whether `mission` is won, and whether it is open to play.
+    fn is_won(&self, mission: usize) -> bool {
+        self.won.get(mission) == Some(&true)
+    }
+
+    fn is_open(&self, mission: usize) -> bool {
+        self.open.get(mission) == Some(&true)
     }
 
     fn map(&self, mission: usize) -> Option<&str> {
@@ -108,16 +125,21 @@ impl March {
     }
 
     fn next(&self) -> String {
-        match self.campaign.missions.get(self.done) {
+        match self.next.and_then(|next| self.campaign.missions.get(next)) {
             Some(next) => tf("Next mission: {name}", &[("name", next)]),
             None if self.missions() > 0 => t("Campaign complete").to_string(),
             None => String::new(),
         }
     }
 
-    /// Where `mission` stands: won, to be played next, or not reached yet.
+    /// Where `mission` stands: won, to be played next, open to play, or not reached yet.
     fn stands(&self, mission: usize) -> &'static str {
-        if mission < self.done { n("DONE") } else if mission == self.done { n("NEXT MISSION") } else { n("LOCKED") }
+        match self.is_won(mission) {
+            true => n("DONE"),
+            false if self.next == Some(mission) => n("NEXT MISSION"),
+            false if self.is_open(mission) => n("UNLOCKED"),
+            false => n("LOCKED"),
+        }
     }
 
     /// What a press on it in a narrow page is for.
@@ -190,7 +212,7 @@ impl LauncherApp {
             let march = &marches[at];
             if stand.is_none() {
                 ta_ui::sound::play(ui.ctx(), Mode::Campaign.sound());
-                return Some(Asked::Play(march.opens(mission.or((!march.complete()).then_some(march.done)))));
+                return Some(Asked::Play(march.opens(mission.or(march.next))));
             }
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
             self.marches.chosen = Some((march.campaign.id.clone(), mission));
@@ -243,7 +265,7 @@ impl LauncherApp {
             if response.contains_pointer() { touched.on = Some(at); }
             for (k, light) in bay.lights.iter().enumerate().filter(|_| seen) {
                 // (By the mouse: the keys have the bay, and the game's own page for the rest.)
-                let presses = k <= march.done || !opens;
+                let presses = march.is_open(k) || !opens;
                 let light = ui.interact(light.expand2(vec2(1.5, 6.0)), response.id.with(("mission", k)), if presses { Sense::CLICK } else { Sense::HOVER });
                 if light.contains_pointer() && ui.is_enabled() { (touched.over, touched.on) = (Some((at, k)), Some(at)); }
                 if light.clicked() { touched.pressed = Some((at, Some(k))); }
@@ -296,13 +318,13 @@ impl LauncherApp {
         let mut works = Works::new(ctx, 1.0);
         for (k, light) in bay.lights.iter().enumerate() {
             // (The next to play is half alight.)
-            works.one_lamp(*light, if k < march.done { 1.0 } else if k == march.done { 0.42 } else { 0.0 }, Lamp::Green);
+            works.one_lamp(*light, if march.is_won(k) { 1.0 } else if march.next == Some(k) { 0.42 } else { 0.0 }, Lamp::Green);
             if over == Some(k) { works.border(light.expand(1.5), *light, CREAM_BRIGHT, CREAM_BRIGHT); }
         }
         painter.add(works.done());
         for (k, light) in bay.lights.iter().enumerate() {
             if light.width() >= NUMBERED {
-                let ink = if k < march.done { ON_LIVE } else if k == march.done { CREAM_BRIGHT } else { STEEL_DIM };
+                let ink = if march.is_won(k) { ON_LIVE } else if march.next == Some(k) { CREAM_BRIGHT } else if march.is_open(k) { STEEL } else { STEEL_DIM };
                 let number = widgets::galley(ui, RichText::new((k + 1).to_string()).font(strong(if light.width() >= 19.0 { 11.5 } else { 9.5 })));
                 painter.galley_with_override_text_color(light.center() - number.size() / 2.0, number, ink);
             }
@@ -321,7 +343,7 @@ impl LauncherApp {
             }
         }
         let (said, ink) = match over {
-            Some(k) => (format!("{} · {}", march.campaign.missions[k], t(march.stands(k))), if k <= march.done { CREAM_BRIGHT } else { STEEL }),
+            Some(k) => (format!("{} · {}", march.campaign.missions[k], t(march.stands(k))), if march.is_open(k) { CREAM_BRIGHT } else { STEEL }),
             None if march.missions() == 0 => (march.count(), TEXT),
             None => (march.next(), if march.complete() { CREAM } else { TEXT }),
         };
@@ -335,8 +357,7 @@ impl LauncherApp {
     fn told_march(&mut self, ui: &mut Ui, march: &March, mission: Option<usize>, stand: &Stand) -> Option<Asked> {
         let (weight, known) = (stand.screen.weight, march.missions() > 0);
         let at = mission.unwrap_or(march.at());
-        let open = known && at <= march.done;
-        let map = march.map(at).filter(|_| open).map(str::to_string);
+        let map = march.map(at).filter(|_| march.is_open(at)).map(str::to_string);
         self.want_lands(ui.ctx(), map.clone());
         let named = march.campaign.missions.get(at).map_or(march.campaign.title.as_str(), |name| plain(name)).to_string();
         let asked = RefCell::new(None);
@@ -379,11 +400,11 @@ impl LauncherApp {
 
     /// The briefing of the campaign's `mission` (None: the next; of one won to its end, the campaign's own page) at `rect`.
     fn briefing_button(&self, ui: &mut Ui, rect: Rect, march: &March, mission: Option<usize>) -> Option<Asked> {
-        let mission = mission.or((!march.complete()).then_some(march.done));
+        let mission = mission.or(march.next);
         let why_not = if march.missions() == 0 {
             Some(t("The mod this campaign is from is turned off."))
-        } else if mission.is_some_and(|k| k > march.done) {
-            Some(t("Win the missions before this one first."))
+        } else if mission.is_some_and(|k| !march.is_open(k)) {
+            Some(t("Win the mission before this one first, or turn on UNLOCK ALL MISSIONS under CHEATS in a battle."))
         } else {
             self.game_running().then(|| t("The game is running. Close it to launch again."))
         };
@@ -455,13 +476,40 @@ mod tests {
         let arm = &marches[0];
         assert_eq!((arm.side, arm.done, arm.complete(), arm.map(arm.at())), (Some(Allegiance::Arm), 11, false, Some("AC12")));
         assert_eq!(arm.next(), "Next mission: 12: Mission");
-        assert_eq!(words(arm.opens(Some(arm.done))), "--skip-intro --open-campaign --mission arm campaign:11");
+        assert_eq!(words(arm.opens(arm.next)), "--skip-intro --open-campaign --mission arm campaign:11");
+        assert_eq!([10, 11, 12].map(|mission| (arm.stands(mission), arm.is_open(mission))), [("DONE", true), ("NEXT MISSION", true), ("LOCKED", false)]);
         let core = &marches[1];
         assert_eq!((core.done, core.complete(), core.map(core.at())), (3, true, Some("CC03")), "no more than it has");
         assert_eq!(words(core.opens(None)), "--skip-intro --open-campaign core campaign");
         let gone = &marches[2];
         assert_eq!((gone.side, gone.missions(), gone.complete(), gone.map(gone.at())), (None, 0, false, None));
         assert_eq!((gone.count().as_str(), gone.next().as_str()), ("Campaign progress: 4 missions", ""));
+    }
+
+    /// A campaign played out of order goes on from the mission won last; with every mission unlocked they all open, and
+    /// none counts as won for it.
+    #[test]
+    fn a_campaign_played_out_of_order_tells_what_was_won() {
+        let mut data = record();
+        data.progress.all_missions = true;
+        let march = |data: &CareerData| March::all(data).remove(0);
+        let arm = march(&data);
+        assert_eq!((arm.done, arm.next, arm.open.iter().all(|open| *open)), (11, Some(11), true));
+        assert_eq!([10, 11, 12, 24].map(|mission| arm.stands(mission)), ["DONE", "NEXT MISSION", "UNLOCKED", "UNLOCKED"]);
+        data.progress.complete("arm campaign", 19);
+        let arm = march(&data);
+        assert_eq!((arm.done, arm.next, arm.map(arm.at()), arm.complete()), (12, Some(20), Some("AC21"), false));
+        assert_eq!([11, 19, 20].map(|mission| arm.stands(mission)), ["UNLOCKED", "DONE", "NEXT MISSION"]);
+        data.progress.all_missions = false;
+        let arm = march(&data);
+        assert_eq!([11, 12, 19, 20, 21].map(|mission| arm.stands(mission)), ["UNLOCKED", "LOCKED", "DONE", "NEXT MISSION", "LOCKED"]);
+        // Its last mission won does not end it: those passed over are still to be won.
+        data.progress.complete("arm campaign", 24);
+        let arm = march(&data);
+        assert_eq!((arm.done, arm.next, arm.map(arm.at()), arm.complete()), (13, Some(11), Some("AC12"), false));
+        (0..25).for_each(|mission| data.progress.complete("arm campaign", mission));
+        let arm = march(&data);
+        assert_eq!((arm.done, arm.next, arm.map(arm.at()), arm.complete()), (25, None, Some("AC25"), true));
     }
 
     /// The lights of a campaign's missions stand side by side on its road, however many they are.

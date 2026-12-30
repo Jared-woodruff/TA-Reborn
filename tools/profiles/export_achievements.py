@@ -47,7 +47,8 @@ progress. A battle in which cheats are used earns nothing: as the first cheat is
 it had earned is taken back (its XP, its share of the totals and single-battle records, the
 campaign missions it completed first, and the achievements it unlocked that the career no
 longer meets, with their pictures), and no copy of its saves can earn again. Other battles'
-progress remains intact.
+progress remains intact. The campaign itself goes on: a mission won with cheats opens the next
+one, but counts for no achievement until it is won without them.
 Unlocks persist by stable identifier and notify only once. Each grants XP by its tier
 (bronze 100, silver 250, gold 500, platinum 1,000), counted toward the rank with the battles'
 XP; an achievement's XP can raise the rank to another rank achievement in the same checkpoint.

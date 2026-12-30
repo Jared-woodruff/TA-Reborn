@@ -59,7 +59,8 @@ is the guide.
 
 **Cheats** work in single player: TA's codes (`+atm`, `+nowisee`, `+radar`…) and new ones (`+god`,
 `+instant`, `+spawn peewee 10 enemy`), with a panel that places any unit anywhere. A cheat costs the
-battle its career: its XP, records and achievements are taken back.
+battle its career: its XP, records and achievements are taken back. A campaign goes on all the same: a
+mission won with cheats opens the next one, and UNLOCK ALL MISSIONS opens them all.
 
 <br>
 

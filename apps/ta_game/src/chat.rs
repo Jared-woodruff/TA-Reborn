@@ -98,7 +98,7 @@ const CHAT_LINES: usize = 8;
 /// The codes `+help` lists.
 /// TA's chat commands that are not cheats (see `Game::ta_command`).
 const COMMANDS: &str = "+sharemetal [N]  +shareenergy [N]  +setsharemetal N  +setshareenergy N  +sharemapping  +shootall  +showranges  +switchalt  +contour  +clock  +noshake  +cdstart  +cdstop  +cdnext  +cdrandom  +cdplay N  +sing";
-const CODES: &str = "+atm  +nowisee  +radar  +doubleshot  +halfshot  +view N  +control N  ·  +god  +instant  +unlimited  +heal  +elite  +kill  +unlock  +win  +spawn UNIT [COUNT] [ENEMY]  +cheats";
+const CODES: &str = "+atm  +nowisee  +radar  +doubleshot  +halfshot  +view N  +control N  ·  +god  +instant  +unlimited  +heal  +elite  +kill  +unlock  +win  +spawn UNIT [COUNT] [ENEMY]  +missions  +cheats";
 
 impl Game {
     /// Puts a line on the chat.
@@ -206,6 +206,17 @@ impl Game {
     /// Whether any cheat was used, by the simulation's count or this computer's.
     pub fn cheated(&self) -> bool {
         self.view_cheats_used || self.sim.players.get(self.local_player as usize).is_some_and(|p| p.cheats.used)
+    }
+
+    /// Opens every mission of every campaign to play, or, off, those that follow one won: no cheat of
+    /// this battle's, which keeps what it earns.
+    pub fn unlock_missions(&mut self, on: bool) {
+        self.missions_asked = Some(on);
+    }
+
+    /// Whether they are all open.
+    pub fn missions_unlocked(&self) -> bool {
+        self.missions_asked.unwrap_or(self.all_missions)
     }
 
     /// Shows more than the rules allow (see [`Reveal`]).
@@ -446,6 +457,11 @@ Cheat codes: {codes}", &[("commands", &COMMANDS), ("codes", &CODES)]);
             "win" => {
                 self.cheat(Cheat::Win);
                 t("Your enemies surrender").to_string()
+            }
+            "missions" => {
+                let on = !self.missions_unlocked();
+                self.unlock_missions(on);
+                on_off(on, n("Every campaign mission is open to play"), n("Each campaign mission won opens the next one"))
             }
             "spawn" | "give" => self.spawn_code(args),
             "cheats" => {

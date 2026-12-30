@@ -325,7 +325,7 @@ impl CareerView {
 
     fn campaign(&self, ui: &mut Ui, data: &CareerData) {
         let mut campaigns = data.campaigns.clone();
-        for id in data.progress.completed.keys().chain(data.career.campaign_completed.keys()) {
+        for id in data.progress.campaigns().chain(data.career.campaign_completed.keys()) {
             if !campaigns.iter().any(|c| &c.id == id) {
                 campaigns.push(CampaignSummary { id: id.clone(), title: id.clone(), ..Default::default() });
             }
@@ -337,13 +337,13 @@ impl CareerView {
         ui.add(egui::Label::new(RichText::new(t("Campaign progress includes your existing saves. Verified victories and hard victories are tracked separately for achievements."))
             .color(STEEL).size(12.0)).wrap());
         for campaign in &campaigns {
-            let legacy = data.progress.unlocked(&campaign.id);
+            let won = data.progress.won(&campaign.id);
             let verified = data.career.campaign_completed.get(&campaign.id).map_or(0, Vec::len);
             let hard = data.career.hard_completed.get(&campaign.id).map_or(0, Vec::len);
             ui.add_space(space::XS);
             super::card(ui, None, |ui| {
-                let count = legacy.min(campaign.missions.len());
-                let progress = if campaign.missions.is_empty() { tf("Campaign progress: {count} missions", &[("count", &legacy)]) }
+                let count = won.min(campaign.missions.len());
+                let progress = if campaign.missions.is_empty() { tf("Campaign progress: {count} missions", &[("count", &won)]) }
                     else { tf("{done} / {total} missions complete", &[("done", &count), ("total", &campaign.missions.len())]) };
                 // Its head: the side's seal (TA's own two), its name, and how far it has gone.
                 let wide = ui.available_width() >= 520.0;
@@ -370,7 +370,7 @@ impl CareerView {
                     super::paint_xp_track(ui, rect, count as f32 / campaign.missions.len() as f32);
                 }
                 let record = tf("{wins} verified victories · {hard} on Hard", &[("wins", &verified), ("hard", &hard)]);
-                let next = campaign.missions.get(count).map(|next| tf("Next mission: {name}", &[("name", next)]));
+                let next = data.progress.next(&campaign.id, campaign.missions.len()).map(|next| tf("Next mission: {name}", &[("name", &campaign.missions[next])]));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = space::L;
                     match &next {

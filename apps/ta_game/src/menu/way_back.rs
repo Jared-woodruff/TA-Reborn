@@ -49,11 +49,11 @@ impl Menu {
             return None;
         }
         // (Of the campaigns under way, the one the campaign page stands on, else the furthest.)
-        let under_way = |c: &usize| assets.campaigns.get(*c).is_some_and(|c| (1..c.missions.len()).contains(&progress.unlocked(&c.id)));
-        let campaign = Some(self.campaign.campaign).filter(under_way).or_else(|| (0..assets.campaigns.len()).filter(under_way).max_by_key(|&c| progress.unlocked(&assets.campaigns[c].id)));
-        if let Some(c) = campaign {
+        let next = |c: usize| assets.campaigns.get(c).filter(|c| progress.won(&c.id) > 0).and_then(|c| progress.next(&c.id, c.missions.len()));
+        let under_way = |c: &usize| next(*c).is_some();
+        let campaign = Some(self.campaign.campaign).filter(under_way).or_else(|| (0..assets.campaigns.len()).filter(under_way).max_by_key(|&c| progress.won(&assets.campaigns[c].id)));
+        if let Some((c, next)) = campaign.and_then(|c| Some((c, next(c)?))) {
             let campaign = &assets.campaigns[c];
-            let next = progress.unlocked(&campaign.id);
             let mission = &campaign.missions[next];
             let name = if mission.name.is_empty() { self.campaign.ground(assets, &mission.file) } else { mission.name.clone() };
             return Some(WayBack {
@@ -160,7 +160,12 @@ mod tests {
         assert_eq!(way(&mut menu, &progress), Some(Way::Mission(1, 3)));
         progress.completed.insert("arm".into(), 1);
         assert_eq!(way(&mut menu, &progress), Some(Way::Mission(0, 1)));
-        progress.completed.insert("arm".into(), 4);
+        // (One won out of order: on from it.)
+        progress.complete("arm", 2);
+        assert_eq!(way(&mut menu, &progress), Some(Way::Mission(0, 3)));
+        progress.complete("arm", 3);
+        assert_eq!(way(&mut menu, &progress), Some(Way::Mission(0, 1)), "and back to the one left out");
+        progress.complete("arm", 1);
         assert_eq!(way(&mut menu, &progress), Some(Way::Mission(1, 3)));
         let card = crate::replay::SaveCard { title: "First map".into(), map: assets.selectable_maps[0].name.clone(), start: Some(0), ticks: 30 * 754 };
         menu.latest_save = Some(("autosave.tasav".into(), std::time::SystemTime::now(), card));

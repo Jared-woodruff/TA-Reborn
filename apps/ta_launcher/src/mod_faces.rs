@@ -216,11 +216,20 @@ impl Faces {
                 }
             }
         }
+        self.ask(ctx, ground);
+    }
+
+    /// Puts what the frame asked for on the board: neither the one under way, nor one that came since
+    /// [`Faces::take_in`] looked (it was made anew, and one that cannot be read tried twice).
+    fn ask(&mut self, ctx: &Context, ground: Arc<Ground>) {
         let Some((shared, _)) = &self.worker else { return };
         let mut board = shared.board();
-        board.wanted.clear();
-        let under_way = board.under_way.clone();
-        board.wanted.extend(self.wanted.drain(..).filter(|wish| under_way.as_ref() != Some(&(wish.id.clone(), wish.large))));
+        let Board { wanted, under_way, made, .. } = &mut *board;
+        wanted.clear();
+        wanted.extend(self.wanted.drain(..).filter(|wish| {
+            under_way.as_ref().is_none_or(|(id, large)| (id, large) != (&wish.id, &wish.large))
+                && !made.iter().any(|made| made.look == ground.look && (&made.id, made.large) == (&wish.id, wish.large))
+        }));
         board.ground = Some(ground);
         board.wake = Some(ctx.clone());
         if !board.wanted.is_empty() { shared.ready.notify_one(); }
@@ -1257,6 +1266,36 @@ mod tests {
         // Another start: only what is not on the disk.
         drop(start(&changed, 1));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The worker may be done with one between a frame's taking in what has come and its asking for the
+    /// rest: that one is not asked for again, but for one made of the mods as they were before.
+    #[test]
+    fn one_that_has_just_come_is_not_asked_for_again() {
+        let mods = ModList::scan(Vec::new(), &[]);
+        let ctx = Context::default();
+        let mut faces = Faces::with(Some(colour), PathBuf::new(), Latch::at(None));
+        let shared = Arc::new(Shared::default());
+        faces.worker = Some((shared.clone(), std::thread::spawn(|| {})));
+        faces.begin(Some(Path::new("game")), &mods, false);
+        let made = |id: &str, large: bool, look: u64| Made { id: id.into(), large, look, key: String::new(), outcome: Outcome::Nobody };
+        let asked = |faces: &mut Faces, made: Vec<Made>| {
+            for id in ["army", "songs", "islands"] {
+                faces.stands(id, false);
+            }
+            faces.take_in(&ctx);
+            shared.board().made = made;
+            let ground = faces.ground.clone().unwrap();
+            faces.ask(&ctx, ground);
+            std::mem::take(&mut shared.board().made);
+            shared.board().wanted.iter().map(|wish| wish.id.clone()).collect::<Vec<_>>()
+        };
+        let look = faces.look;
+        assert_eq!(asked(&mut faces, Vec::new()), ["army", "songs", "islands"]);
+        assert_eq!(asked(&mut faces, vec![made("songs", false, look)]), ["army", "islands"]);
+        assert_eq!(asked(&mut faces, vec![made("songs", true, look), made("islands", false, look + 1)]), ["army", "songs", "islands"], "its large one, and an older one");
+        shared.board().under_way = Some(("army".into(), false));
+        assert_eq!(asked(&mut faces, Vec::new()), ["songs", "islands"]);
     }
 
     /// More of them in sight at once than are kept otherwise: each has its face, and the page comes to

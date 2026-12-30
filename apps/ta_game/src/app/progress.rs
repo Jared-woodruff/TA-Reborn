@@ -23,6 +23,8 @@ enum Value { Progress(Vec<Update>), Conquest(BattleResult) }
 pub(super) enum Update {
     Difficulty(String),
     Mission { campaign: String, index: usize },
+    /// UNLOCK ALL MISSIONS turned on or off.
+    AllMissions(bool),
     Tutorial(usize),
     Scenario { id: String, difficulty: String, won: bool, seconds: u32, endless: bool },
 }
@@ -32,6 +34,7 @@ impl Update {
         match self {
             Self::Difficulty(value) => progress.difficulty = value.clone(),
             Self::Mission { campaign, index } => progress.complete(campaign, *index),
+            Self::AllMissions(on) => progress.all_missions = *on,
             Self::Tutorial(lesson) => progress.complete_tutorial(*lesson),
             Self::Scenario { id, difficulty, won, seconds, endless } => { progress.record_scenario(id, difficulty, *won, *seconds, *endless); }
         }
@@ -151,7 +154,7 @@ mod tests {
         pending.flush_with(now + Duration::from_secs(1), false, |_| panic!("retry cadence ignored"));
         assert!(pending.flush_with(now + RETRY, false, |_| Err(std::io::Error::other("disk full"))).error.is_none(), "repeat failures do not flood messages");
         let saved = pending.flush_with(now + RETRY + Duration::from_secs(1), true, Pending::write).progress.unwrap();
-        assert_eq!((saved.unlocked("arm"), saved.tutorials.as_slice()), (3, &[1][..]));
+        assert_eq!((saved.is_won("arm", 2), saved.tutorials.as_slice()), (true, &[1][..]));
         assert_eq!(saved.scenarios["endless"].best["normal"], 120);
         assert_ne!(saved.scenarios["endless"].best["normal"], seconds);
         assert!(pending.pending.is_empty());
@@ -177,7 +180,7 @@ mod tests {
             other.record_scenario("siege", "normal", false, 600, true);
         }).unwrap();
         let saved = pending.flush(true).progress.unwrap();
-        assert_eq!((saved.unlocked("arm"), saved.unlocked("core")), (4, 5));
+        assert_eq!((saved.is_won("arm", 3), saved.is_won("core", 4)), (true, true));
         assert_eq!(saved.tutorials, [1, 2]);
         assert_eq!(saved.difficulty, "Hard", "an unlock must not restore this process's stale difficulty");
         assert_eq!(saved.scenarios["race"].best["hard"], 80);
@@ -185,6 +188,12 @@ mod tests {
         assert!(saved.scenarios["race"].won.contains(&"hard".to_string()));
         pending.progress_at(path.clone(), Update::Difficulty("Easy".into()));
         assert_eq!(pending.flush(true).progress.unwrap().difficulty, "Easy", "a deliberate preference change still applies");
+        // Every mission unlocked, and no longer: kept beside what was won.
+        for on in [true, false] {
+            pending.progress_at(path.clone(), Update::AllMissions(on));
+            let saved = pending.flush(true).progress.unwrap();
+            assert_eq!((saved.all_missions, saved.is_open("arm", 20), saved.won("arm")), (on, on, 2));
+        }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

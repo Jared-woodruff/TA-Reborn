@@ -123,7 +123,7 @@ mod tests {
                 ("NOT READY", lobby), ("REJOIN", egui::vec2(412.0, 40.0)), ("BACK", egui::vec2(110.0, 46.0)), ("VETERANS", egui::vec2(116.0, 54.0)), ("CHOOSE", egui::vec2(180.0, 34.0)),
                 ("LATER", egui::vec2(160.0, 36.0)), ("CONTINUE", egui::vec2(220.0, 44.0)), ("START ANEW", conquered), ("KEEP IT", conquered), ("NEW CONQUEST", conquered),
                 ("CAMPAIGN RECORD", conquered), ("MAIN MENU", conquered), ("WATCH THE WHOLE BATTLE", egui::vec2(372.0, 38.0)), ("SHOW IN FOLDER", egui::vec2(196.0, 34.0)),
-                ("WATCH IT", egui::vec2(196.0, 34.0)), ("BACK TO THE REPLAY", egui::vec2(196.0, 34.0)), ("UNLOCK ALL", across), ("WIN NOW", across), ("FILL STORAGE", egui::vec2(364.0, 30.0)),
+                ("WATCH IT", egui::vec2(196.0, 34.0)), ("BACK TO THE REPLAY", egui::vec2(196.0, 34.0)), ("UNLOCK ALL UNITS", across), ("WIN NOW", across), ("FILL STORAGE", egui::vec2(364.0, 30.0)),
                 ("MEND", egui::vec2(116.0, 30.0)), ("ELITE", egui::vec2(116.0, 30.0)), ("DESTROY", egui::vec2(116.0, 30.0)), ("PLACE ON THE MAP", egui::vec2(364.0, 36.0)), ("STOP PLACING", egui::vec2(364.0, 36.0)),
                 ("UNDO", egui::vec2(130.0, 32.0)), ("REDO", egui::vec2(130.0, 32.0)), ("CHOOSE TILES…", egui::vec2(260.0, 32.0)), ("FROM A PICTURE…", egui::vec2(260.0, 30.0)),
             ];

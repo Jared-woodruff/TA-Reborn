@@ -647,6 +647,10 @@ pub struct Game {
     /// Cheats that change only what this computer shows, and whether one was used.
     pub view_cheats: crate::chat::ViewCheats,
     pub view_cheats_used: bool,
+    /// Every campaign mission is open to play, and what the player has just asked for there
+    /// ([`Game::unlock_missions`]): the app keeps it with the campaigns' progress, and says so here.
+    pub all_missions: bool,
+    pub missions_asked: Option<bool>,
     /// The cheat panel is open; its spawn tool is out.
     pub cheat_panel: bool,
     /// The share panel is open (TA's H: resources and units for an ally).
@@ -1196,6 +1200,8 @@ impl Game {
             transmissions: Vec::new(),
             view_cheats: Default::default(),
             view_cheats_used: false,
+            all_missions: false,
+            missions_asked: None,
             cheat_panel: false,
             share_panel: false,
             unit_info: None,

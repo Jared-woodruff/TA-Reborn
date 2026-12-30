@@ -50,9 +50,9 @@ pub enum Choice {
     Menu,
     /// The same battle again: a skirmish's rematch, a scenario's or a lost mission's retry.
     Again,
-    /// The campaign's page at this mission: the next after a victory, this one's briefing after
-    /// a defeat.
-    Campaign { campaign: String, mission: usize },
+    /// The campaign's page: at the mission it goes on with after a victory (`None`), at this one's
+    /// briefing after a defeat.
+    Campaign { campaign: String, mission: Option<usize> },
     Scenarios,
     Conquest,
     Highlights,

@@ -136,11 +136,18 @@ impl Hud {
                 let (note, colour) = if game.cheated() {
                     (t("Cheats used: this battle earns no XP or achievements"), pal().bad)
                 } else {
-                    (t("A battle with cheats earns no XP or achievements, and what it has earned is taken back."), caution())
+                    (t("Cheats cost this battle its XP and achievements."), caution())
                 };
-                ui.add(egui::Label::new(RichText::new(note).font(body(12.5)).color(colour)).wrap());
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(egui::Label::new(RichText::new(note).font(body(12.5)).color(colour)).wrap());
+                    // (And what they do not cost.)
+                    if game.setup.mission.is_some() {
+                        ui.add(egui::Label::new(RichText::new(t("A mission won with cheats still opens the next one.")).font(body(12.5)).color(pal().text)).wrap());
+                    }
+                });
                 w::segmented(ui, &mut self.cheats.tab, &[(Tab::Battle, "BATTLE"), (Tab::Units, "UNITS")]);
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 // (An area offers only the room it took last frame: ask for the height outright.)
                 let area = egui::ScrollArea::vertical().id_salt(("cheats", tab as u8, columns)).max_height(height).min_scrolled_height(height).auto_shrink([false, true]);
                 list = ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
@@ -220,7 +227,7 @@ fn battle_switches(ui: &mut egui::Ui, game: &mut Game, rows: &mut Rows) {
         game.cheat(Cheat::Resources);
     }
     rows.end(ui);
-    ui.add_space(6.0);
+    ui.add_space(4.0);
     rows.start(ui);
     let mut unlimited = mine.unlimited;
     if panel::switch_row(ui, "UNLIMITED RESOURCES", "Storage stays full, whatever you spend", &mut unlimited) {
@@ -247,7 +254,7 @@ fn battle_switches(ui: &mut egui::Ui, game: &mut Game, rows: &mut Rows) {
     rows.end(ui);
 }
 
-/// Those with more settings, sight among them, and the battle's end.
+/// Those with more settings, sight among them, the campaigns' missions, and the battle's end.
 fn battle_choices(ui: &mut egui::Ui, game: &mut Game, rows: &mut Rows) {
     let mine = game.my_cheats();
     let half = (ui.available_width() - 8.0) / 2.0;
@@ -259,7 +266,7 @@ fn battle_choices(ui: &mut egui::Ui, game: &mut Game, rows: &mut Rows) {
         game.cheat(Cheat::Damage(damage));
     }
     rows.end(ui);
-    ui.add_space(8.0);
+    ui.add_space(6.0);
     rows.start(ui);
     ui.label(w::caption("SIGHT"));
     let mut reveal = match game.view_cheats.reveal {
@@ -270,14 +277,19 @@ fn battle_choices(ui: &mut egui::Ui, game: &mut Game, rows: &mut Rows) {
         game.set_reveal(reveal);
     }
     rows.end(ui);
-    ui.add_space(8.0);
+    ui.add_space(6.0);
+    // (The campaigns', not this battle's: it keeps what it earns.)
     rows.start(ui);
-    ui.label(w::caption("THE GAME"));
-    // (The buttons' steel stands higher than the plates above: a letter that goes under its line met it.)
-    ui.add_space(2.0);
+    let mut all = game.missions_unlocked();
+    if panel::switch_row(ui, "UNLOCK ALL MISSIONS", "Play any mission of any campaign (+missions)", &mut all) {
+        game.unlock_missions(all);
+    }
+    rows.end(ui);
+    // (No caption over them: they say what they do, and the tab stands whole on a screen 720 points tall.)
+    rows.start(ui);
     ui.horizontal(|ui| {
         let restricted = game.sim.allowed.is_some();
-        if ui.add_enabled(restricted, ActionButton::secondary("UNLOCK ALL").size(half, 30.0)).on_hover_text(t("Every unit may be built, whatever the mission allows (+unlock)")).clicked() {
+        if ui.add_enabled(restricted, ActionButton::secondary("UNLOCK ALL UNITS").size(half, 30.0)).on_hover_text(t("Every unit may be built, whatever the mission allows (+unlock)")).clicked() {
             game.cheat(Cheat::Unlock);
         }
         if ui.add(ActionButton::danger("WIN NOW").size(half, 30.0)).on_hover_text(t("Your enemies surrender (+win)")).clicked() {
@@ -443,4 +455,63 @@ fn spawn_hint(ctx: &egui::Context, game: &Game, clear: Clearance) {
     panel::strip(ctx, "spawn_hint", Align2::CENTER_BOTTOM, EVec2::new(centre, -clear.bottom - 60.0), |ui| {
         ui.label(RichText::new(text).font(strong(13.5)).color(pal().accent_bright));
     });
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+
+    /// UNLOCK ALL MISSIONS, by its switch and by its code, asks the app for it and costs the battle nothing; a cheat
+    /// of its own does.
+    /// Run with `cargo test --release -p ta_game native_every_mission -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs installed Total Annihilation data and a Windows graphics adapter"]
+    #[allow(deprecated)]
+    fn native_every_mission_is_unlocked_at_no_cost_to_the_battle() {
+        let install = ta_vfs::install::discover(None).expect("Total Annihilation install");
+        let mut vfs = Vfs::new();
+        vfs.mount_game_dir(&install.root, "base").unwrap();
+        let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap();
+        let window = Arc::new(event_loop.create_window(winit::window::Window::default_attributes().with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(1024, 768))).unwrap());
+        let mut renderer = ta_render::Renderer::new(window, 1024, 768).unwrap();
+        let assets = crate::setup::Assets::load(Arc::new(vfs), Default::default(), &mut renderer, None, None, &Default::default()).unwrap();
+        let mut game = Game::new(&assets, &mut renderer, &crate::setup::GameSetup::duel("Coast To Coast")).unwrap();
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        ctx.enable_accesskit();
+        // The switch as the panel draws it: whether it is on, and where it is.
+        let switch = |game: &mut Game, events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, max_texture_side: Some(8192), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.set_width(WIDTH);
+                battle_choices(ui, game, &mut Rows::new(ui));
+            });
+            let tree = output.platform_output.accesskit_update.take().expect("a tree for a screen reader");
+            output.drop_without_applying_deltas();
+            let node = tree.nodes.iter().find(|(_, node)| node.label() == Some("UNLOCK ALL MISSIONS")).expect("its switch").1.clone();
+            let at = node.bounds().expect("its place");
+            (node.toggled() == Some(egui::accesskit::Toggled::True), egui::pos2((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0))
+        };
+        let press = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for on in [true, false] {
+            let (was, at) = switch(&mut game, Vec::new());
+            assert_eq!(was, !on);
+            switch(&mut game, vec![egui::Event::PointerMoved(at), press(at, true)]);
+            switch(&mut game, vec![press(at, false)]);
+            assert_eq!(game.missions_asked, Some(on));
+            assert_eq!(switch(&mut game, Vec::new()).0, on);
+            // (As the app does: it keeps it, and says so.)
+            game.all_missions = game.missions_asked.take().unwrap();
+            assert_eq!(switch(&mut game, Vec::new()).0, on, "as kept");
+        }
+        for on in [true, false] {
+            game.say("+missions", false);
+            assert_eq!((game.missions_asked, game.missions_unlocked()), (Some(on), on));
+        }
+        assert!(!game.cheated(), "no cheat of the battle's");
+        game.say("+radar", false);
+        assert!(game.cheated());
+    }
 }

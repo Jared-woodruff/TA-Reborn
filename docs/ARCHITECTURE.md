@@ -97,6 +97,8 @@ voided (`ProfileStore::void_match`, as the first cheat is used, once a session):
 takes back what it gave the career (its XP and totals; its records, recounted from the battles
 left; the missions and achievements it alone gave, from what `MatchEntry::gave` noted at its
 checkpoints) and refuses further awards, from any copy of its saves; the history leaves it out.
+(The way through a campaign is another matter, kept in `progress.toml`: a mission won with cheats
+opens the next one. See Campaigns, **Client**.)
 Nothing in the deterministic simulation depends on profile IDs, wall-clock dates or rank.
 
 The game writes a battle's checkpoints (every thirty seconds, and as something is earned) on a
@@ -4162,10 +4164,12 @@ TOOLTIPS), its words made for the picture pointed at alone.
   singing acknowledgements, `GameAudio::sing`, a note of the Ode to Joy each) or a cheat code
   (`cheat_code`: TA's `+atm`, `+nowisee`, `+radar`, `+doubleshot`, `+halfshot`, `+view`,
   `+control`, and `+god`, `+instant`, `+unlimited`, `+heal`, `+elite`, `+kill`, `+unlock`,
-  `+win`, `+spawn`); the answer goes on the chat in green. Cheats that change the battle are
+  `+win`, `+spawn`, `+missions`); the answer goes on the chat in green. Cheats that change the battle are
   `Command::Cheat`s (see the simulation); the others only change this computer's view
   (`ViewCheats`: `Reveal` makes `viewer()` see everything or through another player's eyes,
-  or `seen()` put every hidden unit on radar). Cheats need `Game::cheats_available` (live, not multiplayer); the
+  or `seen()` put every hidden unit on radar), but for `+missions`, which opens the campaigns'
+  missions (`Game::unlock_missions`; the app keeps it with their progress) and is no cheat of
+  the battle's. Cheats need `Game::cheats_available` (live, not multiplayer); the
   cheat panel (`hud/cheats.rs`, key `cheats`, Ctrl+Alt+C, or the pause menu) has them all,
   and a spawn tool with a searchable list of every unit type (mods' too) whose clicks
   place units (`spawn_tool_input`), on two tabs, the battle's rules and its units. The end panel says
@@ -5517,7 +5521,13 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   (`Sim::side_group`).
 * **Client**: campaign page (unlocked missions, glamour art, colour-coded briefing,
   objectives, narration, difficulty), objective rings on the ground and minimap, mission
-  outcome screens, progress in `progress.toml`.
+  outcome screens, progress in `progress.toml` (`ta_config::CampaignProgress`): how many
+  missions are won in a row from the first on (`completed`), those won out of turn (`ahead`)
+  and the one won last (`last`). A mission is open (`is_open`) when it is the campaign's first,
+  has been won, or follows one won; a campaign goes on (`next`) with the first mission not won
+  after the one won last. A mission won counts there with cheats too, which cost a battle its
+  career alone. `all_missions` (UNLOCK ALL MISSIONS in the cheat panel, `+missions`) opens every
+  one and counts none as won.
 * `ta-tools missions` validates every campaign mission against the game data.
 
 ## Scenarios (`apps/ta_game/src/scenario.rs`, `menu/scenarios.rs`, `hud/scenario.rs`)
