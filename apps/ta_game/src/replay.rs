@@ -903,6 +903,7 @@ mod tests {
             Command::GiveUnits { player: 0, units: vec![], to: 1 },
             Command::SetFormation { player: 0, units: vec![], free: true },
             Command::SetAutoSwitch { player: 0, units: vec![], on: true },
+            Command::SetMadeOrder { player: 0, factories: vec![], order: ta_sim::made_orders::MadeOrder::Fire(2) },
             Command::Formation { player: 0, units: vec![], order: ta_sim::Order::Stop, queue: false, shape: ta_sim::formation::Shape::Keep },
         ];
         for command in commands {

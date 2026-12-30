@@ -27,6 +27,7 @@ mod auto_switch;
 pub mod aura;
 pub mod drones;
 pub mod ferry;
+pub mod made_orders;
 mod mobile_factory;
 mod possession;
 mod blockers;
@@ -257,6 +258,9 @@ pub enum Command {
     /// Metal makers switch themselves off while the metal store is full (`on`), or no longer: see
     /// `sim/auto_switch.rs`. (Last: replays keep the earlier variants' numbers.)
     SetAutoSwitch { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] units: Vec<UnitId>, on: bool },
+    /// Factories give the units they make a standing order (fire, movement, formation): see
+    /// `sim/made_orders.rs`. (Last: replays keep the earlier variants' numbers.)
+    SetMadeOrder { player: u8, #[serde(deserialize_with = "crate::serde_limits::command_list")] factories: Vec<UnitId>, order: made_orders::MadeOrder },
 }
 
 /// The index nearest `index` (the lower first, of two as near) of those below `len` that `is`
@@ -1285,6 +1289,7 @@ impl Sim {
         unit.health = if complete { t.max_health } else { (t.max_health / 100).max(Fx::ONE) };
         unit.set_build_work(if complete { t.build_work } else { 0 }, t.build_work);
         unit.fire_state = initial_fire_state(&t.def, t.weapons.iter().flatten().any(|&w| self.weapon_types.get(w).def.interceptor));
+        unit.made = self.first_made_orders(t, owner);
         unit.move_state = t.def.standing_move_order as u8;
         unit.occupied_origin = occupied_origin;
         unit.cob = t.script.clone().map(CobInstance::new);
@@ -2549,6 +2554,7 @@ impl Sim {
             }
             Command::SetToggle { player, units, on } => self.set_toggles(*player, units, *on),
             Command::SetAutoSwitch { player, units, on } => self.set_auto_switch(*player, units, *on),
+            Command::SetMadeOrder { player, factories, order } => self.set_made_order(*player, factories, *order),
             Command::SetFormation { player, units, free } => {
                 for &id in units {
                     let Some(u) = self.unit_mut(id).filter(|u| u.owner == *player && !u.dead) else { continue };
@@ -3332,6 +3338,8 @@ impl Sim {
         let types = self.types.clone();
         let mut pending = vec![id];
         while let Some(id) = pending.pop() {
+            let Some(type_id) = self.unit(id).map(|u| u.type_id) else { continue };
+            let made = self.first_made_orders(types.get(type_id), to);
             let Some(u) = self.unit_mut(id).filter(|u| !u.dead) else { continue };
             let from = u.owner;
             if from == to {
@@ -3362,6 +3370,7 @@ impl Sim {
             // (A metal maker that minded the store: as a new one, on if it only waited for room.)
             u.auto_switch = false;
             let waited = std::mem::take(&mut u.auto_off);
+            u.made = made;
             u.self_destruct_at = None;
             u.self_destruct_manual = false;
             u.last_attacker = None;
@@ -5816,6 +5825,7 @@ impl Sim {
                 nu.factory = Some(id);
                 nu.roll_off = exit.map(|k| RollOff { exit: k as u8, way: None });
             }
+            self.give_made_orders(new, id);
             // (On its pad from the first: `spawn_unit` stood it on the ground under the pad.)
             if exit.is_some() {
                 self.follow_build_pad(new, id);
@@ -7045,6 +7055,8 @@ impl Sim {
             mix(u.formations.len() as i64);
             mix(u.free_moving as i64);
             mix(u.auto_switch as i64 | (u.auto_off as i64) << 1);
+            for order in [u.made.fire, u.made.movement] { mix(order.map_or(-1, |v| v as i64)); }
+            mix(u.made.free as i64);
             target(&mut mix, u.patrol_guess.map(Target::Ground));
             for &(id, pos) in &u.formations { mix(id as i64); target(&mut mix, Some(Target::Ground(pos))); }
             mix(u.speed.0);

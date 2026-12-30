@@ -1010,9 +1010,17 @@ take up to all 32 bits of a texel.
   units placed for the player were never built, and keep their file's `StandingFireOrder`
   (`sim::file_fire_state`: the Annihilators placed in I09 and T31 fire at will). The anti-nukes say
   `NoAutoFire=1` too but are the exception: they keep fire at will, and fire at nukes by
-  default whatever their fire orders. The others that start at hold fire say
+  default whatever their fire orders. The others whose files have them hold fire say
   `StandingFireOrder=0`: the bombers, the crawling bombs, the silos, the EMP launcher and the
   Sniper.
+* A factory's own `StandingFireOrder` and `StandingMoveOrder` are for the units it makes, whatever
+  their files say (what cannot move has no other use for a move order, and guides to TA have new
+  units take on the orders set at the building that makes them): `Sim::first_made_orders`. Its owner
+  may set others; a computer player's gives none. TA's factories say fire at will and maneuver (2 and
+  1), but for the Arm's vehicle plant, which says roam (2) and has its units maneuver here like the
+  others. 46 of TA: Escalation's 50 and 30 of Total Mayhem's 43 say hold position (0). So a Thunder
+  or a Sniper a player makes fires at will, unless its plant is told otherwise; a `NoAutoFire` unit
+  holds its fire as it is finished all the same.
 * Weapon `rendertype`: 0 laser, 1 model (missile), 2 point, 3 D-gun, 4 shell, 5 flame,
   6 bomb, 7 lightning.
 * Weapon `smokedelay` and `endsmoke`, as TA's own weapons file explains them in its comments: the

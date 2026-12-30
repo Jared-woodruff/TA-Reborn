@@ -336,6 +336,7 @@ fn shown_ahead(c: &Command) -> bool {
             | Command::SetToggle { .. }
             | Command::SetFormation { .. }
             | Command::SetAutoSwitch { .. }
+            | Command::SetMadeOrder { .. }
             | Command::SelfDestruct { .. }
             | Command::SetRepeat { .. }
             | Command::QueueFront { .. }
@@ -3654,6 +3655,10 @@ impl Game {
     /// that load by them, load, unload, carry), from the first unit's that has any (`orders::fire_orders`).
     pub fn cycle_fire_orders(&mut self) {
         self.ui_sounds.push("SETFIREORDERS");
+        if let Some(step) = self.step_made_fire(false) {
+            self.message(ta_ui::i18n::t([ta_ui::i18n::n("Units made here: hold fire"), ta_ui::i18n::n("Units made here: return fire"), ta_ui::i18n::n("Units made here: fire at will")][usize::from(step)]));
+            return;
+        }
         let Some(fire) = crate::orders::fire_orders(&self.sim, &self.selection) else { return };
         let next = (fire.first() + 1) % 3;
         let said = if fire.loading { crate::orders::LOADING.map(|setting| setting.2) } else { [ta_ui::i18n::n("Fire orders: hold fire"), ta_ui::i18n::n("Fire orders: return fire"), ta_ui::i18n::n("Fire orders: fire at will")] };
@@ -3665,6 +3670,10 @@ impl Game {
     /// the first armed unit's that moves.
     pub fn cycle_move_orders(&mut self) {
         self.ui_sounds.push("SETMOVEORDERS");
+        if let Some(step) = self.step_made_movement(false) {
+            self.message(ta_ui::i18n::t([ta_ui::i18n::n("Units made here: hold position"), ta_ui::i18n::n("Units made here: maneuver"), ta_ui::i18n::n("Units made here: roam")][usize::from(step)]));
+            return;
+        }
         let Some(movement) = self
             .selection
             .iter()
@@ -3680,6 +3689,28 @@ impl Game {
         let next = (movement + 1) % 3;
         self.set_states(None, Some(next));
         self.message(ta_ui::i18n::t([ta_ui::i18n::n("Move orders: hold position"), ta_ui::i18n::n("Move orders: maneuver"), ta_ui::i18n::n("Move orders: roam")][usize::from(next)]));
+    }
+
+    /// The factories selected (and nothing else) that make armed units: the fire orders they give them
+    /// one step on, or `back`; what is set now. None for any other selection.
+    pub fn step_made_fire(&mut self, back: bool) -> Option<u8> {
+        let step = crate::orders::made(&self.sim, &self.selection).filter(|made| made.armed)?.fire();
+        let step = if back { step + 2 } else { step + 1 } % 3;
+        self.set_made_order(ta_sim::made_orders::MadeOrder::Fire(step));
+        Some(step)
+    }
+
+    /// The same of the move orders.
+    pub fn step_made_movement(&mut self, back: bool) -> Option<u8> {
+        let step = crate::orders::made(&self.sim, &self.selection).filter(|made| made.armed)?.movement();
+        let step = if back { step + 2 } else { step + 1 } % 3;
+        self.set_made_order(ta_sim::made_orders::MadeOrder::Movement(step));
+        Some(step)
+    }
+
+    /// The factories selected give the units they make `order` from now on.
+    pub fn set_made_order(&mut self, order: ta_sim::made_orders::MadeOrder) {
+        self.issue(Command::SetMadeOrder { player: self.local_player, factories: self.selection.clone(), order });
     }
 
     /// TA's X: turns the selection off if the first unit that can be is on, else on (a group
@@ -3715,10 +3746,14 @@ impl Game {
 
     /// Whether the selection moves in formation (on), free of formations (off), or some each
     /// way: its units that march in formations (ground, hover and naval), only under the rule
-    /// "modern movement" (without it there are none to march in).
+    /// "modern movement" (without it there are none to march in). Of factories alone: how the units
+    /// they make will.
     pub fn selection_formation(&self) -> Option<Power> {
         if !self.sim.group_formations {
             return None;
+        }
+        if let Some(made) = crate::orders::made(&self.sim, &self.selection) {
+            return if made.marching { Power::of(made.factories.iter().map(|f| !f.made.free)) } else { None };
         }
         let marchers = self.selection.iter().filter_map(|&id| self.sim.unit(id)).filter(|u| u.owner == self.local_player && u.is_complete() && matches!(self.sim.unit_type(u).locomotion, ta_sim::Locomotion::Ground | ta_sim::Locomotion::Hover | ta_sim::Locomotion::Naval));
         Power::of(marchers.map(|u| !u.free_moving))
@@ -3734,6 +3769,10 @@ impl Game {
     /// Sets the selection to move free of formations, or (`free` off) in them.
     pub fn set_free_movement(&mut self, free: bool) {
         self.ui_sounds.push("IMMEDIATEORDERS");
+        if crate::orders::made(&self.sim, &self.selection).is_some() {
+            self.set_made_order(ta_sim::made_orders::MadeOrder::Formation { free });
+            return;
+        }
         self.issue(Command::SetFormation { player: self.local_player, units: self.selection.clone(), free });
     }
 

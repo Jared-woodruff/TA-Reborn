@@ -216,7 +216,7 @@ fn a_metal_maker_minds_the_store_once_it_is_upgraded() {
 }
 
 /// A factory makes nothing while it upgrades: the unit on its pad waits, its queue too; done, the
-/// new factory finishes that unit and goes on with the queue, its route kept.
+/// new factory finishes that unit and goes on with the queue, its route and the orders it gives kept.
 #[test]
 fn a_factory_makes_nothing_while_it_upgrades_and_carries_its_work_over() {
     let mut sim = base();
@@ -226,6 +226,9 @@ fn a_factory_makes_nothing_while_it_upgrades_and_carries_its_work_over() {
     let tank = sim.types.id("TANK").unwrap();
     sim.step(&[Command::Produce { player: 0, factory: lab, type_id: tank, count: 3 }]);
     sim.step(&[Command::SetRally { player: 0, factory: lab, pos: FxVec3::from_ints(900, 0, 900) }]);
+    use made_orders::MadeOrder;
+    sim.step(&[MadeOrder::Fire(1), MadeOrder::Movement(0), MadeOrder::Formation { free: true }].map(|order| Command::SetMadeOrder { player: 0, factories: vec![lab], order }));
+    let given = sim.unit(lab).unwrap().made;
     for _ in 0..60 {
         sim.step(&[]);
     }
@@ -243,6 +246,7 @@ fn a_factory_makes_nothing_while_it_upgrades_and_carries_its_work_over() {
     assert_eq!(f.factory_queue.len(), 3);
     assert_eq!(f.build.map(|b| b.target), Some(frame), "the unit on its pad is the new one's");
     assert_eq!(f.rally, vec![Order::Move(FxVec3::from_ints(900, 0, 900))]);
+    assert_eq!((f.made, f.made.fire, f.made.movement, f.made.free), (given, Some(1), Some(0), true));
     assert_eq!(sim.unit(frame).unwrap().factory, Some(lab2));
     for _ in 0..200 {
         sim.step(&[]);

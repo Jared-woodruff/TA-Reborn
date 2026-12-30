@@ -747,6 +747,9 @@ pub struct Unit {
     /// (`Command::SetAutoSwitch`, `sim/auto_switch.rs`), and that it is off for that now.
     pub auto_switch: bool,
     pub auto_off: bool,
+    /// The standing orders a factory gives the units it makes (`Command::SetMadeOrder`,
+    /// `sim/made_orders.rs`).
+    pub made: crate::sim::made_orders::MadeOrders,
     /// The closing point of a patrol queued behind orders that don't say where they end, as
     /// guessed when it was given: made where the unit is as it sets out on the patrol
     /// (`Sim::update_patrol_order`).
@@ -914,6 +917,7 @@ impl Unit {
             free_moving: false,
             auto_switch: false,
             auto_off: false,
+            made: Default::default(),
             patrol_guess: None,
             face: None,
             toggled: false,

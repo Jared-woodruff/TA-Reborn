@@ -17,6 +17,7 @@ pub fn command_memory(command: &Command) -> usize {
         | Command::SelfDestruct { units, .. }
         | Command::GiveUnits { units, .. }
         | Command::SetRepeat { factories: units, .. }
+        | Command::SetMadeOrder { factories: units, .. }
         | Command::SetToggle { units, .. }
         | Command::SetAutoSwitch { units, .. }
         | Command::SetFormation { units, .. } => units.capacity(),

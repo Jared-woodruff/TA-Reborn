@@ -426,7 +426,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// 168: shots that pass friends are not held back for them (`WeaponType::passes_friends`).
 /// 169: metal makers can switch themselves off while the metal store is full (`Command::SetAutoSwitch`,
 /// `sim/auto_switch.rs`).
-pub const SIMULATION_VERSION: u32 = 169;
+/// 170: factories give the units they make their standing orders (`Command::SetMadeOrder`,
+/// `sim/made_orders.rs`).
+pub const SIMULATION_VERSION: u32 = 170;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
