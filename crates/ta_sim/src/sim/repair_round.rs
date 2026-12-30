@@ -34,7 +34,7 @@ impl Sim {
     /// Whether `u`, carried by another unit, works where it rides: a module that repairs round
     /// itself on the building that took it on (one that carries none, unlike a transport).
     pub(crate) fn module_at_work(&self, u: &Unit, t: &UnitType) -> bool {
-        Self::repairs_round(t) && u.carried_by.and_then(|c| self.unit(c)).is_some_and(|c| !c.dead && self.types.get(c.type_id).transport_capacity == 0)
+        Self::repairs_round(t) && u.carried_by.and_then(|c| self.unit(c)).is_some_and(|c| !c.dead && !self.types.get(c.type_id).carries_passengers())
     }
 
     /// An idle builder that repairs round itself: the nearest damaged unit of its side or an

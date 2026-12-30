@@ -212,6 +212,9 @@ struct Env<'a> {
 /// and whether the others agree.
 struct Selection {
     fire: Option<(u8, bool)>,
+    /// The fire orders tell transports to load and unload (`orders::fire_orders`): the page of the
+    /// first one's own, whose pictures of the button say so (TA: Escalation's `armatlas1`).
+    loading: Option<String>,
     movement: Option<(u8, bool)>,
     active: Option<(bool, bool)>,
     cloak: Option<(bool, bool)>,
@@ -233,13 +236,15 @@ impl Selection {
         let units: Vec<(&ta_sim::Unit, &ta_sim::UnitType)> = game.selection.iter().filter_map(|&id| sim.unit(id)).map(|u| (u, sim.unit_type(u))).collect();
         let armed = |t: &ta_sim::UnitType| t.weapons.iter().any(|w| w.is_some());
         let first = units.first();
+        let fire = crate::orders::fire_orders(sim, &game.selection);
         Selection {
-            fire: agree(units.iter().filter(|(_, t)| armed(t)).map(|(u, _)| u.fire_state)),
+            fire: fire.as_ref().and_then(|f| agree(f.units.iter().map(|u| u.fire_state))),
+            loading: fire.filter(|f| f.loading).map(|f| format!("{}1", sim.unit_type(f.units[0]).name.to_ascii_lowercase())),
             movement: agree(units.iter().filter(|(_, t)| armed(t) && t.locomotion != ta_sim::Locomotion::Static).map(|(u, _)| u.move_state)),
             // (As the modern interface's button has it: frames not counted beside finished units.)
             active: game.selection_power().map(|p| (p.first_on(), !matches!(p, crate::game::Power::Mixed { .. }))),
             cloak: agree(units.iter().filter(|(_, t)| t.def.cloak_cost > 0.0).map(|(u, _)| u.cloak_on)),
-            transport: units.iter().any(|(_, t)| t.transport_capacity > 0),
+            transport: units.iter().any(|(_, t)| t.carries_passengers()),
             repeat: first.filter(|(_, t)| t.is_factory).map(|(u, _)| u.factory_repeat),
             destructing: first.is_some_and(|(u, _)| u.self_destruct_at.is_some() && u.self_destruct_manual),
         }
@@ -464,6 +469,22 @@ fn emblem_places(name: &str, side: Option<&ta_data::SideDef>) -> [(String, Strin
 fn emblem_frames(art: &mut Art, vfs: &Vfs, palette: &ta_formats::image::Palette, sides: &[ta_data::SideDef], name: &str) -> Option<Frames> {
     let side = sides.iter().find(|s| s.name.eq_ignore_ascii_case(name.trim()));
     emblem_places(name, side).into_iter().find_map(|(gaf, entry)| art.frames(vfs, palette, &gaf, &entry))
+}
+
+/// The pictures of the button by which a transport loads and unloads, on the unit's own page `page` of a mod
+/// (TA: Escalation's `armatlas1`): LOAD, UNLOAD, NO ORDERS, mixed and pressed, and for most a greyed one.
+fn loading_frames(art: &mut Art, vfs: &Vfs, palette: &ta_formats::image::Palette, prefixes: &[String], page: &str) -> Option<Frames> {
+    prefixes.iter().find_map(|p| art.frames(vfs, palette, page, &format!("{p}FIREORD"))).filter(|frames| frames.len() >= 5)
+}
+
+/// Which picture a button of so many states shows, the units' state being `value` (and whether they agree):
+/// the state's, after them one for units that differ, and one while it is pressed.
+fn state_frame(states: usize, value: Option<(usize, bool)>, down: bool) -> usize {
+    match value {
+        _ if down => states + 1,
+        Some((v, true)) => v.min(states - 1),
+        _ => states,
+    }
 }
 
 /// "12.5", "250": rates keep a decimal while small.
@@ -841,8 +862,22 @@ impl ClassicHud {
         if !shown {
             return false;
         }
-        let Some(frames) = self.art(env, "commongui", &g.name) else { return false };
-        let resp = ui.interact(env.ta.rect(rect), id, Sense::click());
+        // (The button that loads and unloads by the fire orders has pictures of its own, the unit's: LOAD,
+        // UNLOAD, NO ORDERS. Without them it is lettered.)
+        let loading = sel.loading.as_ref().filter(|_| action == Action::Fire);
+        let art = match loading {
+            Some(page) => loading_frames(&mut self.art, env.vfs, &env.data.palette, &env.st.prefixes, page),
+            None => self.art(env, "commongui", &g.name),
+        };
+        let lettered = match (&art, loading, sel.fire) {
+            (None, Some(_), Some((v, same))) => Some(if same { crate::orders::LOADING[usize::from(v.min(2))].1 } else { n("MIXED LOADING") }),
+            (None, ..) => return false,
+            _ => None,
+        };
+        let resp = match lettered {
+            Some(words) => self.plate_button(ui, env, rect, id, &[words], false, true),
+            None => ui.interact(env.ta.rect(rect), id, Sense::click()),
+        };
         // (For the tutorial's guide: the way to the build menu, its pages, the orders.)
         match action {
             Action::BuildTab if enabled && !self.building => self.anchors.build_page(resp.rect),
@@ -857,25 +892,19 @@ impl ClassicHud {
             _ => {}
         }
         let down = enabled && resp.is_pointer_button_down_on();
-        let n = frames.len();
+        let n = art.as_ref().map_or(0, |frames| frames.len());
         let frame = match action {
-            // State buttons: a frame per state, then "mixed", pressed and greyed.
+            // State buttons: a frame per state, then "mixed", pressed and greyed (which TA: Escalation's
+            // Valkyrie's has none of).
             Action::Fire | Action::Movement | Action::OnOff | Action::Cloak => {
-                let states = n.saturating_sub(3).max(1);
+                let states = if loading.is_some() { 3 } else { n.saturating_sub(3).max(1) };
                 let value = match action {
                     Action::Fire => sel.fire.map(|(v, same)| (v as usize, same)),
                     Action::Movement => sel.movement.map(|(v, same)| (v as usize, same)),
                     Action::OnOff => sel.active.map(|(v, same)| (v as usize, same)),
                     _ => sel.cloak.map(|(v, same)| (v as usize, same)),
                 };
-                if down {
-                    states + 1
-                } else {
-                    match value {
-                        Some((v, true)) => v.min(states - 1),
-                        _ => states,
-                    }
-                }
+                state_frame(states, value, down)
             }
             // Buttons: up, down, greyed. Tabs and pending orders stay down.
             _ => {
@@ -894,7 +923,9 @@ impl ClassicHud {
                 }
             }
         };
-        blit(ui.painter(), &frames[frame.min(n - 1)], env.ta, rect.min, Color32::WHITE);
+        if let Some(frames) = &art {
+            blit(ui.painter(), &frames[frame.min(n - 1)], env.ta, rect.min, Color32::WHITE);
+        }
         if resp.hovered() {
             self.tip = Some(action_tip(action, game, menu));
         }
@@ -1628,6 +1659,9 @@ fn action_tip(action: Action, game: &Game, menu: Option<MenuAt>) -> Tip {
             };
             (ta_ui::i18n::upper(t(m.label_for(game))), game.keys.with_key(t(what), action))
         }
+        Action::Fire if crate::orders::fire_orders(&game.sim, &game.selection).is_some_and(|fire| fire.loading) => {
+            (n("LOADING ORDERS").into(), n("Load units, unload them, carry them (right-click steps back)").into())
+        }
         Action::Fire => (n("FIRE ORDERS").into(), n("Hold fire, return fire, fire at will (right-click steps back)").into()),
         Action::Movement => (n("MOVE ORDERS").into(), n("Hold position, maneuver, roam (right-click steps back)").into()),
         Action::OnOff => (n("ON / OFF").into(), n("Switch the selected units on or off").into()),
@@ -1697,5 +1731,32 @@ mod tests {
         assert_eq!(size("GOK"), Some((10, 5.0)), "a GAF not there: TA's square");
         assert_eq!(size("NOBODY"), Some((10, 5.0)), "no side of the name: TA's square");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The button by which a transport loads and unloads has the pictures of its unit's own page, by the
+    /// side's name for it, where there are enough of them; the last, greyed, may be missing.
+    #[test]
+    fn a_transports_own_pictures_say_load_and_unload() {
+        use ta_formats::gaf::{Gaf, GafEntry, GafFrame};
+        use ta_formats::image::{IndexedImage, Palette};
+        let root = std::env::temp_dir().join(format!("ta_hud_loading_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("anims")).unwrap();
+        for (page, name, frames) in [("ferry1", "ARMFIREORD", 6), ("lifter1", "CORFIREORD", 5), ("barge1", "ARMFIREORD", 4), ("tug1", "ARMMOVEORD", 6)] {
+            let frame = || GafFrame { image: IndexedImage { width: 2, height: 2, pixels: vec![1; 4], opaque: vec![true; 4] }, origin_x: 0, origin_y: 0, transparency_index: 9, duration: 0 };
+            let entry = GafEntry { name: name.into(), frames: (0..frames).map(|_| frame()).collect() };
+            std::fs::write(root.join(format!("anims/{page}.gaf")), Gaf { entries: vec![entry] }.write().unwrap()).unwrap();
+        }
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&root, "test").unwrap();
+        let mut art = Art::default();
+        let prefixes = ["ARM".to_string(), "COR".to_string()];
+        let mut pictures = |page: &str| loading_frames(&mut art, &vfs, &Palette::default(), &prefixes, page).map(|frames| frames.len());
+        assert_eq!(["ferry1", "lifter1", "barge1", "tug1", "raft1"].map(&mut pictures), [Some(6), Some(5), None, None, None]);
+        std::fs::remove_dir_all(&root).ok();
+
+        assert_eq!([0, 1, 2].map(|v| state_frame(3, Some((v, true)), false)), [0, 1, 2]);
+        assert_eq!([Some((0, false)), None].map(|value| state_frame(3, value, false)), [3; 2], "they differ, or nobody has any");
+        assert_eq!(state_frame(3, Some((1, true)), true), 4, "pressed");
+        assert_eq!(state_frame(2, Some((7, true)), false), 1, "no state of it");
     }
 }

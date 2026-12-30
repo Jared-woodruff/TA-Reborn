@@ -795,7 +795,8 @@ impl Sim {
         // A plane on patrol or attack-move: its bombs (command-fire in TA's data, otherwise
         // dropped only on an attack order) go on what it comes upon near its way.
         let roving = t.is_plane() && matches!(u.orders.front(), Some(Order::Patrol(_) | Order::Fight(_)));
-        let fire_state = u.fire_state;
+        // (A transport's that loads by its fire orders are none: it fires when told to alone.)
+        let fire_state = if t.loads_by_fire_orders { 0 } else { u.fire_state };
         let owner = u.owner;
         // Cloaking can happen after this unit's order phase but before its weapon phase.
         let forced = forced.filter(|&target| self.attack_follows(id, target, owner));
@@ -806,6 +807,9 @@ impl Sim {
             _ => None,
         };
         let forced = forced.or(last_seen);
+        // The order is a command to its script (`UnitType::script_weapon`): its first weapon's alone,
+        // wherever that points.
+        let scripted = t.script_weapon && forced.is_some() && matches!(u.orders.front(), Some(Order::Attack(_)));
         // Nothing in its sights, no attack order and not its tick to look round: only the
         // reload and burst timers run down (as below, for most units on most ticks).
         let looking = fire_state >= 2 && (self.tick + id.slot as u64).is_multiple_of(RETARGET_TICKS);
@@ -869,7 +873,8 @@ impl Sim {
             // Interceptors are launched exclusively by update_interceptors. Neither an
             // automatic target, a retained target nor an explicit order may turn one into
             // a gun against ordinary units or the ground.
-            if w.def.interceptor {
+            // (But one that is a command to its unit's script is aimed as told; it never fires.)
+            if w.def.interceptor && !(scripted && slot == 0) {
                 let pending = self.unit(id).and_then(|u| u.weapons[slot].target);
                 let valid = matches!(pending, Some(Target::Projectile(pid)) if !self.intercepted.contains(&pid)
                     && self.projectiles.iter().any(|p| p.id == pid && !p.dead && self.is_enemy(owner, p.owner_player) && w.def.intercepts(&weapons.get(p.weapon).def)));
@@ -890,12 +895,15 @@ impl Sim {
             // (Nor one out of the weapon's arc, `Sim::arc_allows`: the Fatboy's guns on the far side
             // from it choose their own.)
             let forced = forced
+                .filter(|_| !scripted || slot == 0)
                 .filter(|_| last_seen.is_none() || w.trajectory == Trajectory::Dropped)
-                .filter(|&tg| (if dgun[slot] { self.takes_manual_fire(t, slot, w, tg) } else { self.takes_order(t, slot, w, tg, owner) }) && self.arc_allows(id, t, slot, w, tg));
+                .filter(|&tg| scripted || (if dgun[slot] { self.takes_manual_fire(t, slot, w, tg) } else { self.takes_order(t, slot, w, tg, owner) }) && self.arc_allows(id, t, slot, w, tg));
             // Choose a target: forced (attack order) or automatic when allowed.
             let current = self.unit(id).and_then(|u| u.weapons[slot].target);
             // Hold fire: only what an attack order names (a target kept from before is dropped).
-            let mut target = if !available[slot] {
+            let mut target = if scripted && slot == 0 {
+                forced
+            } else if !available[slot] {
                 None
             } else if w.command_fire {
                 forced
@@ -942,7 +950,8 @@ impl Sim {
             let Some(target) = target else {
                 continue;
             };
-            let Some(tp) = self.weapon_target_point(w, target) else {
+            let commanded = scripted && slot == 0;
+            let Some(tp) = (if commanded { self.target_point(target) } else { self.weapon_target_point(w, target) }) else {
                 if let Some(u) = self.unit_mut(id) {
                     u.retarget(slot, None);
                 }
@@ -988,7 +997,7 @@ impl Sim {
             // Under the water only torpedoes and depth charges reach (an ordered target is
             // left to the order: the unit has nothing to hit it with).
             let under = matches!(target, Target::Unit(tid) if !w.water && self.unit(tid).is_some_and(|tu| self.submerged(tu)));
-            let pitch = if under { None } else { self.launch_pitch(w, to) };
+            let pitch = if commanded { Some(atan2(to.y, to.length_xz().max(Fx::ONE))) } else if under { None } else { self.launch_pitch(w, to) };
             let Some(pitch) = pitch else {
                 // Out of the shells' reach (or under the water): an automatic target is passed
                 // over for a while, for one it can hit.
@@ -1002,6 +1011,16 @@ impl Sim {
                 continue;
             };
             let aimed_now = self.aim_weapon(id, slot, heading, pitch);
+            // A command its script carries out as it aims (a gate's link) is over once the aim has
+            // answered; one it carries out as it fires, with the shot (below).
+            if commanded && (if aimed_now { w.def.interceptor } else { self.aim_answered(id, slot) }) {
+                if let Some(u) = self.unit_mut(id) {
+                    u.orders.pop_front();
+                    u.retarget(slot, None);
+                }
+                self.halt(id);
+                continue;
+            }
             let ready = self.unit(id).is_some_and(|u| u.weapons[slot].ready());
             // Aircraft weapons fire forward: bombs when they would land on the target,
             // fixed guns and missiles when the nose points within the weapon's tolerance.
@@ -1059,7 +1078,7 @@ impl Sim {
                     let salvo_left = dgun[slot] && !w.def.stockpile && u.weapons[slot].burst_left > 0;
                     if (w.command_fire || w.def.stockpile || dgun[slot]) && !(roving_bombs && forced != Some(target)) && !salvo_left {
                         if matches!(u.orders.front(), Some(Order::ManualFire(_)))
-                            || w.def.stockpile && matches!(u.orders.front(), Some(Order::Attack(_)))
+                            || (w.def.stockpile || commanded) && matches!(u.orders.front(), Some(Order::Attack(_)))
                         {
                             u.orders.pop_front();
                             completed_order = true;
@@ -1469,6 +1488,15 @@ impl Sim {
                 ws.aimed
             }
         }
+    }
+
+    /// Whether the script of unit `id` has answered the last aim asked of its weapon in `slot`
+    /// ([`Sim::aim_weapon`]).
+    fn aim_answered(&self, id: UnitId, slot: usize) -> bool {
+        self.unit(id).is_some_and(|u| {
+            let ws = &u.weapons[slot];
+            ws.aim_asked && ws.last_aim_tick < self.tick && !u.cob.as_ref().is_some_and(|c| c.is_running(ThreadTag::Aim(slot as u16)))
+        })
     }
 
     /// Whether a bomb released now would land on the target (fall time from the drop
@@ -3071,6 +3099,12 @@ impl Sim {
         }
     }
 
+    /// How near its target an attack order brings a unit of type `t` that has nothing to fire at it: as
+    /// near as the weapons its script never aims would reach ([`UnitType::unaimed`]; none: it is not sent).
+    pub(crate) fn comes_along_to(&self, t: &crate::defs::UnitType) -> Option<Fx> {
+        t.unaimed.iter().map(|&w| self.weapon_types.get(w).range).max()
+    }
+
     /// Order handling for attack orders: close to weapon range.
     pub(crate) fn update_attack_order(&mut self, id: UnitId, target: Target) {
         let types = self.types.clone();
@@ -3102,7 +3136,12 @@ impl Sim {
         // at all (a weapon's only targets: anti-air told to attack a tank or the ground,
         // `Sim::only_allows`): the order ends, as a failed one, rather than following the target
         // about for ever.
-        if own.iter().flatten().next().is_some() && !(0..MAX_WEAPONS).any(|s| own[s].is_some_and(|w| self.weapon_reaches(weapons.get(w), target) && self.only_allows(t, s, weapons.get(w), target))) {
+        // (A command to its script goes wherever it is told: `UnitType::script_weapon`. And one a mod
+        // means to be sent along goes along: `Sim::comes_along_to`.)
+        let scripted = t.script_weapon && matches!(u.orders.front(), Some(Order::Attack(_)));
+        let along = self.comes_along_to(t);
+        let armed_for_it = (0..MAX_WEAPONS).any(|s| own[s].is_some_and(|w| self.weapon_reaches(weapons.get(w), target) && self.only_allows(t, s, weapons.get(w), target)));
+        if !scripted && along.is_none() && own.iter().flatten().next().is_some() && !armed_for_it {
             self.halt(id);
             if let Some(u) = self.unit_mut(id) {
                 u.orders.pop_front();
@@ -3127,7 +3166,9 @@ impl Sim {
         // weapon's of a unit that can D-gun and has nothing fired on command.)
         let dgun = if manual { self.dgun_slots(t, &own) } else { [false; MAX_WEAPONS] };
         let fires = |slot: usize, w: &WeaponType| {
-            if manual {
+            if scripted {
+                slot == 0
+            } else if manual {
                 dgun[slot] && can_hit(w) && self.only_allows(t, slot, w, target)
             } else if w.command_fire {
                 (slot == 0 || !has_normal) && can_hit(w)
@@ -3143,7 +3184,9 @@ impl Sim {
         // (Nearer than the minimum ranges of every weapon the order fires, `minrange`, it backs
         // off: none for most, any one of them firing as near as it likes.)
         let near = available.clone().filter(|&(s, w)| fires(s, w)).map(|(_, w)| w.min_range).min().unwrap_or(Fx::ZERO);
-        let range = firing.or_else(|| available.map(|(_, w)| w.range).max()).unwrap_or(Fx::ZERO);
+        // (Its guns under water, it goes on to where they can fire.)
+        let along = along.filter(|_| !(submerged_guns && armed_for_it));
+        let range = firing.or(along).or_else(|| available.map(|(_, w)| w.range).max()).unwrap_or(Fx::ZERO);
         if range.is_zero() && (t.def.kamikaze || submerged_guns) && t.locomotion != Locomotion::Static {
             // Crawling bombs approach for their proximity check. A submerged tank keeps
             // approaching too: it must reach the shore before its surface gun can fire.

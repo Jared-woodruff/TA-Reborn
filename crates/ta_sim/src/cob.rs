@@ -17,10 +17,11 @@
 //!   negated; there, moves along x and turns about z apply negated and the rest as they are
 //!   (`unit::piece_world_position` and the renderer's piece matrices; docs/FORMATS.md).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
-use ta_formats::cob::{CobScript, op};
+use ta_formats::cob::{CobScript, op, operand_count};
 
 use crate::fixed::wrap_angle;
 
@@ -37,6 +38,11 @@ const MAX_STACK: usize = 1024;
 const MAX_CALL_DEPTH: usize = 64;
 pub const TICKS_PER_SECOND: i64 = 30;
 
+/// The machine's own instruction, in no script: push the highest id a unit may have
+/// (`host::value::MAX_ID`) as it is by now. One operand, the variable it is read for
+/// ([`with_the_latest_id`]).
+const PUSH_HIGHEST_ID: u32 = 0x1002_10FF;
+
 /// A loaded script plus lookup tables, shared by all units of a type.
 #[derive(Debug)]
 pub struct CobProgram {
@@ -44,6 +50,113 @@ pub struct CobProgram {
     functions: FxHashMap<String, usize>,
     /// COB piece index → model piece index.
     pub piece_map: Vec<Option<usize>>,
+    /// The code as the machine runs it, where that is not the script's own
+    /// ([`with_the_latest_id`]).
+    latest: Option<Vec<u32>>,
+}
+
+/// The script's code with every reading of a variable that keeps the highest id (`MAX_ID`) made to
+/// read it afresh ([`PUSH_HIGHEST_ID`]). None where the script keeps none.
+///
+/// The mods' scripts that go through every unit ask for the highest id once, as their unit is made,
+/// and go up to it from then on: 266 of TA: Escalation's 574 keep it so, its shielded towers and
+/// its transports among them, 8 of Total Mayhem's. In TA it was the most units the battle could
+/// ever have. Here it is as many as there are places for units so far, which grows with the battle
+/// (going through thousands of places that nobody has would cost each of those scripts dear), so
+/// that a script knew nobody made after its own unit: an Atlas loaded no kbot built later than
+/// itself, and a tower stayed bare beside an Aegis built after it.
+///
+/// Such a variable is one of a function's own set once in it, to that, before it is ever read, or
+/// one of the script's set to it once and never otherwise; and no jump goes past where it is set.
+fn with_the_latest_id(script: &CobScript) -> Option<Vec<u32>> {
+    /// How often a variable is set, how often to the highest id, and where it is read.
+    #[derive(Default)]
+    struct Kept {
+        set: u32,
+        to_the_highest: u32,
+        read: Vec<usize>,
+        read_first: bool,
+        jumped_over: bool,
+    }
+    let keeps = |k: &Kept| k.set == 1 && k.to_the_highest == 1 && !k.jumped_over;
+    let code = &script.code;
+    // (The functions lie one after another.)
+    let mut starts: Vec<usize> = script.functions.iter().map(|f| f.offset as usize).filter(|&at| at < code.len()).collect();
+    starts.push(code.len());
+    starts.sort_unstable();
+    starts.dedup();
+    let mut statics: BTreeMap<u32, Kept> = BTreeMap::new();
+    let mut readings: Vec<usize> = Vec::new();
+    // Every function read through: else one of the script's variables may be set out of sight.
+    let mut all_read = true;
+    for span in starts.windows(2) {
+        let Some(at) = instructions_between(code, span[0], span[1]) else {
+            all_read = false;
+            continue;
+        };
+        let mut own: BTreeMap<u32, Kept> = BTreeMap::new();
+        // The farthest any jump so far goes.
+        let mut farthest = 0;
+        for (k, &pc) in at.iter().enumerate() {
+            if matches!(code[pc], op::JUMP | op::JUMP_IF_FALSE) {
+                farthest = farthest.max(code[pc + 1] as usize);
+            }
+            let variables = match code[pc] {
+                op::POP_LOCAL | op::PUSH_LOCAL => &mut own,
+                op::POP_STATIC | op::PUSH_STATIC => &mut statics,
+                _ => continue,
+            };
+            let kept = variables.entry(code[pc + 1]).or_default();
+            if matches!(code[pc], op::POP_LOCAL | op::POP_STATIC) {
+                kept.set += 1;
+                kept.to_the_highest += asks_for_the_highest_id(code, &at[..k]) as u32;
+                kept.jumped_over |= farthest > pc;
+            } else {
+                kept.read_first |= kept.set == 0;
+                kept.read.push(pc);
+            }
+        }
+        readings.extend(own.into_values().filter(|k| keeps(k) && !k.read_first).flat_map(|k| k.read));
+    }
+    if all_read {
+        readings.extend(statics.into_values().filter(keeps).flat_map(|k| k.read));
+    }
+    if readings.is_empty() {
+        return None;
+    }
+    let mut latest = code.clone();
+    for pc in readings {
+        latest[pc] = PUSH_HIGHEST_ID;
+    }
+    Some(latest)
+}
+
+/// Where the instructions of the code from `start` to `end` lie: one function's, whole. None where
+/// something in it is no instruction, or it jumps out of itself.
+fn instructions_between(code: &[u32], start: usize, end: usize) -> Option<Vec<usize>> {
+    let mut at = Vec::new();
+    let mut pc = start;
+    while pc < end {
+        let next = pc + 1 + operand_count(code[pc])?;
+        if next > end || matches!(code[pc], op::JUMP | op::JUMP_IF_FALSE) && !(start..end).contains(&(code[pc + 1] as usize)) {
+            return None;
+        }
+        at.push(pc);
+        pc = next;
+    }
+    Some(at)
+}
+
+/// Whether the last of the instructions `before` ask for the highest id a unit may have
+/// (`get MAX_ID`, with four arguments or none), leaving it on the stack.
+fn asks_for_the_highest_id(code: &[u32], before: &[usize]) -> bool {
+    let pushes = |pc: &usize| matches!(code[*pc], op::PUSH_CONSTANT | op::PUSH_LOCAL | op::PUSH_STATIC);
+    let the_id = |pc: &usize| code[*pc] == op::PUSH_CONSTANT && code[*pc + 1] as i32 == crate::host::value::MAX_ID;
+    match before {
+        [.., id, get] if code[*get] == op::GET_UNIT_VALUE => the_id(id),
+        [.., id, a, b, c, d, get] if code[*get] == op::GET => the_id(id) && [a, b, c, d].into_iter().all(pushes),
+        _ => false,
+    }
 }
 
 impl CobProgram {
@@ -54,13 +167,48 @@ impl CobProgram {
             .iter()
             .map(|p| model_piece_names.iter().position(|m| m.eq_ignore_ascii_case(p)))
             .collect();
-        CobProgram { script, functions, piece_map }
+        let latest = with_the_latest_id(&script);
+        CobProgram { script, functions, piece_map, latest }
+    }
+
+    /// The code the machine runs.
+    fn code(&self) -> &[u32] {
+        self.latest.as_deref().unwrap_or(&self.script.code)
+    }
+
+    /// Whether the script takes units aboard its own (`attach-unit`), for an order or by itself.
+    pub fn takes_units_on(&self) -> bool {
+        let code = &self.script.code;
+        let mut pc = 0;
+        while pc < code.len() && code[pc] != op::ATTACH_UNIT {
+            pc += 1 + operand_count(code[pc]).unwrap_or(0);
+        }
+        pc < code.len()
+    }
+
+    /// Whether the script loads and unloads its unit as its fire orders say: at 0 it takes aboard who
+    /// stands round it, at 1 it sets them down, else it does neither (TA: Escalation's transports,
+    /// whose button for the fire orders reads LOAD, UNLOAD and NO ORDERS). Told by what it does: it
+    /// takes units on and lets them go, and compares the fire orders with both.
+    pub fn loads_by_fire_orders(&self) -> bool {
+        let code = &self.script.code;
+        let (mut takes, mut lets_go, mut asks) = (false, false, [false; 2]);
+        let mut pc = 0;
+        while pc < code.len() {
+            match code[pc..] {
+                [op::PUSH_CONSTANT, port, op::GET_UNIT_VALUE, op::PUSH_CONSTANT, state @ (0 | 1), op::SET_EQUAL, ..] if port as i32 == crate::host::value::STANDING_FIRE_ORDERS => asks[state as usize] = true,
+                [op::ATTACH_UNIT, ..] => takes = true,
+                [op::DROP_UNIT, ..] => lets_go = true,
+                _ => {}
+            }
+            pc += 1 + operand_count(code[pc]).unwrap_or(0);
+        }
+        takes && lets_go && asks == [true; 2]
     }
 
     /// Whether the script may set the unit value `port`: a `set` in it names it, or one works out
     /// which value it sets as it runs.
     pub fn may_set(&self, port: i32) -> bool {
-        use ta_formats::cob::{op, operand_count};
         let code = &self.script.code;
         // (`set` takes the port pushed first, then the value: told where both are plain pushes.)
         let mut before: [Option<(u32, u32)>; 2] = [None, None];
@@ -233,8 +381,11 @@ pub trait CobHost {
     fn explode(&mut self, instance: &CobInstance, piece: usize, flags: i32);
     fn emit_sfx(&mut self, instance: &CobInstance, piece: usize, kind: i32);
     fn play_sound(&mut self, _sound: i32) {}
-    fn attach_unit(&mut self, _unit: i32, _piece: i32) {}
-    fn drop_unit(&mut self, _unit: i32) {}
+    /// `attach-unit`: `ordered` where the script does it for an order the engine told it of
+    /// (`TransportPickup`, and whatever that starts), not of its own accord.
+    fn attach_unit(&mut self, _unit: i32, _piece: i32, _ordered: bool) {}
+    /// `drop-unit`: `ordered` as above (`TransportDrop`).
+    fn drop_unit(&mut self, _instance: &CobInstance, _unit: i32, _ordered: bool) {}
 }
 
 /// Engine-assigned label identifying why a thread was started, so results can be collected.
@@ -282,6 +433,9 @@ struct Thread {
     wait: Wait,
     dead: bool,
     tag: ThreadTag,
+    /// It works for an order, as does whatever it starts: a transport's script the engine told of one
+    /// ([`ThreadTag::Transport`]).
+    ordered: bool,
 }
 
 /// Result of a finished engine-started thread.
@@ -334,10 +488,10 @@ impl CobInstance {
     /// Starts `name(args)` as a new thread (runs on the next [`CobInstance::run`]).
     pub fn start(&mut self, name: &str, args: &[i32], tag: ThreadTag) -> bool {
         let Some(f) = self.program.function(name) else { return false };
-        self.spawn(f, args.to_vec(), 0, tag).is_some()
+        self.spawn(f, args.to_vec(), 0, tag, tag == ThreadTag::Transport).is_some()
     }
 
-    fn spawn(&mut self, function: usize, args: Vec<i32>, signal_mask: i32, tag: ThreadTag) -> Option<u32> {
+    fn spawn(&mut self, function: usize, args: Vec<i32>, signal_mask: i32, tag: ThreadTag, ordered: bool) -> Option<u32> {
         if self.threads.len() >= MAX_THREADS || args.len() > MAX_STACK {
             return None;
         }
@@ -354,6 +508,7 @@ impl CobInstance {
             wait: Wait::Ready,
             dead: false,
             tag,
+            ordered,
         });
         Some(id)
     }
@@ -364,7 +519,7 @@ impl CobInstance {
     pub fn call(&mut self, host: &mut dyn CobHost, name: &str, args: &[i32]) -> Option<CallResult> {
         let f = self.program.function(name)?;
         let finished_before = self.finished.len();
-        let id = self.spawn(f, args.to_vec(), 0, ThreadTag::None)?;
+        let id = self.spawn(f, args.to_vec(), 0, ThreadTag::None, false)?;
         let idx = self.threads.len() - 1;
         let mut budget = INSTRUCTION_BUDGET;
         self.run_thread(idx, host, &mut budget);
@@ -405,6 +560,11 @@ impl CobInstance {
 
     pub fn is_running(&self, tag: ThreadTag) -> bool {
         self.threads.iter().any(|t| !t.dead && t.tag == tag)
+    }
+
+    /// Whether a thread that began with function `name` has not come to its end.
+    pub(crate) fn runs(&self, name: &str) -> bool {
+        self.program.function(name).is_some_and(|f| self.threads.iter().any(|t| !t.dead && t.frames.first().is_some_and(|frame| frame.function == f)))
     }
 
     pub(crate) fn waiting_for_turn(&self, tag: ThreadTag) -> bool {
@@ -500,12 +660,12 @@ impl CobInstance {
 
     fn run_thread(&mut self, idx: usize, host: &mut dyn CobHost, run_budget: &mut u32) {
         let program = self.program.clone();
-        let code = &program.script.code;
+        let code = program.code();
         let mut budget = INSTRUCTION_BUDGET;
         // Take the thread out so the instance (pieces, statics, other threads) stays usable.
         let mut t = std::mem::replace(
             &mut self.threads[idx],
-            Thread { id: 0, pc: 0, stack: Vec::new(), frames: Vec::new(), signal_mask: 0, wait: Wait::Ready, dead: true, tag: ThreadTag::None },
+            Thread { id: 0, pc: 0, stack: Vec::new(), frames: Vec::new(), signal_mask: 0, wait: Wait::Ready, dead: true, tag: ThreadTag::None, ordered: false },
         );
 
         macro_rules! pop {
@@ -689,6 +849,11 @@ impl CobInstance {
                     t.stack.push(v);
                     t.pc += 2;
                 }
+                PUSH_HIGHEST_ID => {
+                    let v = host.get_value(self, crate::host::value::MAX_ID, [0; 4]);
+                    t.stack.push(v);
+                    t.pc += 2;
+                }
                 op::CREATE_LOCAL => {
                     if let Some(f) = t.frames.last_mut() {
                         if f.params_unclaimed > 0 {
@@ -803,7 +968,7 @@ impl CobInstance {
                     let split = t.stack.len().saturating_sub(argc);
                     let args = t.stack.split_off(split);
                     if let Ok(f) = usize::try_from(func) && f < program.script.functions.len() {
-                        self.spawn(f, args, t.signal_mask, ThreadTag::None);
+                        self.spawn(f, args, t.signal_mask, ThreadTag::None, t.ordered);
                     }
                 }
                 op::CALL_SCRIPT => {
@@ -871,12 +1036,12 @@ impl CobInstance {
                     let _c = pop!();
                     let piece = pop!();
                     let unit = pop!();
-                    host.attach_unit(unit, piece);
+                    host.attach_unit(unit, piece, t.ordered);
                     t.pc += 1;
                 }
                 op::DROP_UNIT => {
                     let unit = pop!();
-                    host.drop_unit(unit);
+                    host.drop_unit(self, unit, t.ordered);
                     t.pc += 1;
                 }
                 other => {
@@ -942,6 +1107,150 @@ mod tests {
         assert_eq!(sets(vec![op::PUSH_CONSTANT, BUSY as u32, op::PUSH_CONSTANT, ACTIVATION as u32, op::SET_VALUE]), (false, true), "the value set is not the one named");
         assert_eq!(sets(vec![op::PUSH_CONSTANT, ACTIVATION as u32, op::PUSH_LOCAL, 0, op::SET_VALUE]), (true, false));
         assert_eq!(sets(vec![op::PUSH_LOCAL, 0, op::PUSH_CONSTANT, 1, op::SET_VALUE]), (true, true), "worked out as it runs");
+    }
+
+    /// A script that loads and unloads as its unit's fire orders say is told by what stands in it: it takes
+    /// units on, lets them go, and compares the fire orders with 0 and with 1.
+    #[test]
+    fn a_script_tells_whether_it_loads_by_its_fire_orders() {
+        use crate::host::value::{ACTIVATION, STANDING_FIRE_ORDERS};
+        let is = |port: i32, state: u32| [op::PUSH_CONSTANT, port as u32, op::GET_UNIT_VALUE, op::PUSH_CONSTANT, state, op::SET_EQUAL];
+        let (load, unload) = (is(STANDING_FIRE_ORDERS, 0), is(STANDING_FIRE_ORDERS, 1));
+        let takes = [op::PUSH_CONSTANT, 2, op::PUSH_CONSTANT, u32::MAX, op::PUSH_CONSTANT, 0, op::ATTACH_UNIT];
+        let lets_go = [op::PUSH_CONSTANT, 2, op::DROP_UNIT];
+        let told = |parts: &[&[u32]]| {
+            let p = program(&[("Track", parts.concat())]);
+            (p.takes_units_on(), p.loads_by_fire_orders())
+        };
+        assert_eq!(told(&[&load, &takes, &unload, &lets_go]), (true, true));
+        assert_eq!(told(&[&load, &takes, &unload]), (true, false), "it never lets go");
+        assert_eq!(told(&[&load, &unload, &lets_go]), (false, false), "it takes nobody on");
+        assert_eq!(told(&[&load, &takes, &lets_go]), (true, false), "it asks for the one alone");
+        assert_eq!(told(&[&unload, &is(STANDING_FIRE_ORDERS, 2), &takes, &lets_go]), (true, false));
+        assert_eq!(told(&[&is(ACTIVATION, 0), &is(ACTIVATION, 1), &takes, &lets_go]), (true, false), "another value");
+    }
+
+    /// A battle that grows: the highest id a unit may have, and what a script says it knows of it.
+    struct Growing {
+        now: i64,
+        highest: i32,
+        told: Vec<i32>,
+    }
+
+    impl CobHost for Growing {
+        fn now_ms(&self) -> i64 {
+            self.now
+        }
+        fn random(&mut self, lo: i32, _hi: i32) -> i32 {
+            lo
+        }
+        fn get_value(&mut self, _i: &CobInstance, id: i32, _args: [i32; 4]) -> i32 {
+            if id == crate::host::value::MAX_ID { self.highest } else { 0 }
+        }
+        fn set_value(&mut self, _id: i32, value: i32) {
+            self.told.push(value);
+        }
+        fn explode(&mut self, _i: &CobInstance, _p: usize, _f: i32) {}
+        fn emit_sfx(&mut self, _i: &CobInstance, _p: usize, _k: i32) {}
+    }
+
+    /// The highest id a unit may have, kept in a variable once and for all, is read as it is by now:
+    /// TA's was the most units a battle could ever have. A variable the script sets otherwise too, reads
+    /// before it is set, or may pass the setting of, is the script's own business.
+    #[test]
+    fn a_highest_id_kept_for_good_is_the_latest() {
+        use crate::host::value::MAX_ID;
+        use ta_formats::cob::{Assembler, Function};
+        /// What function `Look` tells, the battle growing from 5 to 9 while it sleeps: `write` is given
+        /// it, `Create` (which runs first), a variable of `Look`'s own and one of the script's.
+        fn told(write: impl FnOnce(&mut Function, &mut Function, u32, u32)) -> Vec<i32> {
+            let mut s = Assembler::new(vec!["base".into()]);
+            let var = s.static_var();
+            let (mut look, mut create) = (Function::new(0), Function::new(0));
+            let own = look.local();
+            write(&mut look, &mut create, own, var);
+            look.ret(0);
+            create.ret(0);
+            s.define("Create", create);
+            s.define("Look", look);
+            let mut script = CobInstance::new(Arc::new(CobProgram::new(s.finish(), &["base".into()])));
+            let mut host = Growing { now: 0, highest: 5, told: Vec::new() };
+            script.start("Create", &[], ThreadTag::None);
+            script.run(&mut host);
+            script.start("Look", &[], ThreadTag::None);
+            assert!(script.runs("Look") && !script.runs("Create"));
+            script.run(&mut host);
+            (host.now, host.highest) = (1000, 9);
+            script.run(&mut host);
+            assert!(!script.runs("Look"), "at its end");
+            host.told
+        }
+        fn ask(f: &mut Function) -> &mut Function {
+            f.push(MAX_ID).op(op::GET_UNIT_VALUE)
+        }
+        fn tell(f: &mut Function, own: u32) {
+            f.push(1).push_local(own).op(op::SET_VALUE);
+        }
+        fn rest(f: &mut Function) {
+            f.push(500).op(op::SLEEP);
+        }
+        let kept = told(|look, _, own, _| {
+            ask(look).pop_local(own);
+            tell(look, own);
+            rest(look);
+            tell(look, own);
+        });
+        assert_eq!(kept, [5, 9], "in a variable of the function's own");
+        let kept = told(|look, _, own, _| {
+            look.push(MAX_ID).push(0).push(0).push(0).push(0).op(op::GET).pop_local(own);
+            rest(look);
+            tell(look, own);
+        });
+        assert_eq!(kept, [9], "asked with the four arguments");
+        let kept = told(|look, create, _, var| {
+            ask(create).pop_static(var);
+            look.push(1).push_static(var).op(op::SET_VALUE);
+            rest(look);
+            look.push(1).push_static(var).op(op::SET_VALUE);
+        });
+        assert_eq!(kept, [5, 9], "in one of the script's");
+
+        let set_twice = told(|look, _, own, _| {
+            ask(look).pop_local(own);
+            rest(look);
+            tell(look, own);
+            look.push(3).pop_local(own);
+            tell(look, own);
+        });
+        assert_eq!(set_twice, [5, 3]);
+        let set_twice = told(|look, create, _, var| {
+            ask(create).pop_static(var);
+            rest(look);
+            look.push(1).push_static(var).op(op::SET_VALUE).push(3).pop_static(var).push(1).push_static(var).op(op::SET_VALUE);
+        });
+        assert_eq!(set_twice, [5, 3], "the script's own");
+        let read_before = told(|look, _, own, _| {
+            tell(look, own);
+            ask(look).pop_local(own);
+            rest(look);
+            tell(look, own);
+        });
+        assert_eq!(read_before, [0, 5]);
+        let passed_by = told(|look, _, own, _| {
+            let on = look.label();
+            look.push(0).jump_if_false(on);
+            ask(look).pop_local(own);
+            look.mark(on);
+            rest(look);
+            tell(look, own);
+        });
+        assert_eq!(passed_by, [0]);
+        let another = told(|look, _, own, _| {
+            look.push(MAX_ID - 1).op(op::GET_UNIT_VALUE).pop_local(own);
+            rest(look);
+            tell(look, own);
+        });
+        assert_eq!(another, [0], "another value than the highest id");
     }
 
     #[test]

@@ -417,7 +417,13 @@ pub const RECORD_VERSION: u32 = 51;
 /// `defs::goes_ashore`); a ship that does not float is a submarine, and what floats is none, whatever
 /// its `WaterLine` (`defs::dives_to`); scripts are told when their unit is wholly under the water, carried
 /// or in the air (`Sim::occupies`), and work out more in a tick (`cob::INSTRUCTION_BUDGET`).
-pub const SIMULATION_VERSION: u32 = 166;
+/// 167: units load and unload by their fire orders where their script says so (`sim/ferry.rs`), a script
+/// that keeps the highest unit id reads the latest (`cob::with_the_latest_id`) and lets go of whom it means
+/// to, and an attack order runs the script of a unit whose first weapon harms nothing
+/// (`UnitType::script_weapon`); ships and hovercraft load and unload only where they get to
+/// (`Sim::draw_near`), and computer players keep the way of those free; a turret, or a missile launched
+/// upright, that its unit's script has no function to aim never fires (`UnitType::unaimed`).
+pub const SIMULATION_VERSION: u32 = 167;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

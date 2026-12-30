@@ -2500,7 +2500,7 @@ impl SkirmishAi {
                 planes += choice.is_some() as usize;
             }
             if choice.is_none() && lifts < want_lift {
-                choice = self.pick_transport(sim, s, &opts);
+                choice = self.pick_transport(sim, s, &opts).filter(|&t| self.floats_away(sim, f, t));
                 lifts += choice.map_or(0, |t| self.room(t));
             }
             if choice.is_none() && aa_due(aa, fighters) {

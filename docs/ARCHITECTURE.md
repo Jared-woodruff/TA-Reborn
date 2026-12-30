@@ -199,14 +199,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   weapons, cloak, air pads → every unit's COB animate+run at once (`Sim::run_scripts`, on all
   cores in big battles: a script changes only its own unit and reads the others from a
   snapshot taken before; what it asks of the sim (events, attach/drop) is applied after, in
-  slot order) → collision separation (`crowd.rs`: each unit pushed by the mean of its overlaps
-  with the others, so a packed crowd settles; summed, it went to and fro every tick) → shields
-  (`Sim::update_shields`) → projectiles → deaths → defeat check → economy end →
+  slot order, but whether and where a passenger is let go is settled as the script asks, so that
+  it can look whether it was) → collision separation (`crowd.rs`: each unit pushed by the mean of
+  its overlaps with the others, so a packed crowd settles; summed, it went to and fro every tick) →
+  shields (`Sim::update_shields`) → projectiles → deaths → defeat check → economy end →
   removal. Parallel phases give exactly what one core gives (`parallel` off proves it:
   `tests/stress.rs`).
 * **COB VM** (`cob.rs`): cooperative threads, signals, sleeps, wait-for-turn/move, query
   functions via parameters. `host.rs` answers `get`/`set` (PIECE_XZ, BUILD_PERCENT_LEFT,
-  INBUILDSTANCE, YARD_OPEN ...).
+  INBUILDSTANCE, YARD_OPEN ...). A highest id (`MAX_ID`) that a script keeps in a variable for good
+  is read afresh each time (`with_the_latest_id`, as the script is loaded).
 * **World** (`world.rs`): 16 px cells, slope = corner height range, per-movement-spec
   passability bitsets, **connected regions** (`u32` labels: unreachable goals resolve
   instantly to the nearest reachable cell), building occupancy, metal map.
@@ -238,8 +240,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   unit alone: the field to its goal if one is kept, a path cached for its 4×4 block of
   starts (serving another cell of it only if its first waypoint is in a clear line from
   there), else A* within the tick's allowance. A goal in the unit's own region that A* gives
-  up on (a long detour round a ridge from its foot floods more than its allowance) gets a
-  field over a wide window, then the whole map's, one build a tick. A waypoint counts as
+  up on (a long detour round a ridge from its foot floods more than its allowance) gets a field
+  over a wide window, then the whole map's, one build a tick. A way may also end near its goal
+  (`path::Ends`): in a square round it (a constructor's at its site), or on any cell within so many
+  of a place (a transport's alongside), which gets such a field too, to all those cells at once
+  (`FlowField::build_to`). A waypoint counts as
   passed only once the next leg is open from where the unit stands (in reach of it but a
   cell short, the line on can graze a tree the route goes round); one the unit has come past
   close by (on the far side of it from the next leg's point of view: a tank whose turning
@@ -358,6 +363,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   has moved (every half second at most, at once past 22°), and after a "no" every 0.2 s;
   older aims still running are `ThreadTag::OldAim`, their answers dropped. A yes holds
   until the next answer.
+  A turret, or a missile launched upright, that the script has no function to aim never fires
+  (`WeaponDef::needs_aim`): it is none of the unit's weapons, but kept aside (`UnitType::unaimed`),
+  since mods give one to what is unarmed so that it can be sent along with an attack. An attack
+  order brings such a unit as near as the weapon would reach (`Sim::comes_along_to`), or as near as
+  a gun beside it needs where that can hit the target. Any other weapon counts as aimed where no
+  function aims it.
   Command-fire weapons (D-gun, bombs) fire on `ManualFire` orders, and on attack orders
   when they are the first weapon (bombers; the Phoenix and Hurricane carry an anti-air
   laser beside their bombs, and used to fire only that) or nothing else the unit carries
@@ -802,11 +813,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `QueryTransport` names (`BeginTransport`/`EndTransport` scripts); ships and hovercraft
   run `TransportPickup`/`TransportDrop`, whose `attach-unit`/`drop-unit` calls reach the
   sim as host requests (piece -1 stows the passenger inside). Their booms reach only so
-  far, so a scripted transport comes alongside before it loads; a loading script that ends
-  without taking its passenger fails the order at once, and an unloading one that ends
-  without letting go (the spot is out of the boom's reach) has the passenger set down on
-  the spot directly (`ThreadTag::Transport` tells when the script is done). Passengers
-  leave collisions, targeting and orders, and die with their transport. An air transport with
+  far, so a scripted transport comes alongside before it loads or unloads (`Sim::draw_near`, in
+  `sim/ferry.rs`: to whichever cell in reach its way comes to first, so that a hovercraft on a lake
+  stays on it for a unit on the bank; anew, ten times at most, where a crowd held it off, `TRIES`;
+  where its way ends farther off than `SHORT`, the order fails and who is aboard stays aboard); a
+  loading script that ends without taking its passenger fails the order at once, and an unloading
+  one that ends without letting go (the spot is out of the boom's reach) has the passenger set down
+  on the spot directly (`ThreadTag::Transport` tells when the script is done). Neither such a script
+  nor one it started loads or unloads once the order is gone (`Thread::ordered`). Passengers leave
+  collisions, targeting and orders, and die with their transport. An air transport with
   slots (`TransportSlots`, `sim/transport.rs`: compiled with each slot's piece, class and the
   slots it overlaps, the nearest of each larger class at rest) takes each passenger into the first
   free slot of its `TransportClass` (else of the smallest larger class: `transport::slot_for`;
@@ -815,6 +830,27 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the place (`Sim::unload_slotted`: the slots' layout twice as wide, turned with it, each on the
   nearest ground clear of the others); its capacity is how many of the smallest class it takes.
   Without slots an air transport carries one, as TA's.
+* **Transports that load by their script** (TA: Escalation's; `sim/ferry.rs`, docs/FORMATS.md).
+  `UnitType::loads_by_fire_orders` is told by the script itself (it takes units on, lets them go and
+  compares the fire orders with 0 and with 1). To such a unit the fire orders say load, unload or
+  carry (`ferry::{LOAD, UNLOAD, CARRY}`; one with a capacity of its own, while it is switched on:
+  `ferry::by_script`): it fires at nobody, hovers rather than flies in passes, lands flat with its
+  passengers inside, and is told `Deactivate` as it begins to come down, once its `Activate` is
+  through. The ordinary orders go by the same script. `Order::Load` brings the transport beside the
+  unit (a ship or a hovercraft by `draw_near`, to within the script's reach), sets the fire orders to
+  LOAD and grants the script only the units its orders name (one it has no room for is left out, with
+  those waiting behind it that are as tall: the script reckons its room by their height);
+  `Order::Unload` flies it there and sets UNLOAD; then it carries. The button pressed meanwhile takes
+  over (`button_pressed`), and a script that gets nowhere for ten seconds fails the order. The
+  interface asks `orders::fire_orders` whose fire orders a selection shows (its guns', else its
+  transports', in words of their own, `LOADING`); the classic one draws the unit's own pictures.
+* **Commands to a script.** A first weapon that harms nothing, and that only an order fires
+  (`commandfire`) or none at all (`interceptor`), is no gun (`UnitType::script_weapon`): an attack
+  order aims it alone, at a unit of the player's own too (`takes_attack` in the game), and is over
+  with the script's answer or the shot. TA: Escalation's gates are linked so, and Total Mayhem's
+  lifters load. An air transport without slots whose script takes units on by itself is unloaded by
+  it as well: the engine sets down the one on `QueryTransport`'s piece, `EndTransport` the others,
+  while it runs.
 * **Modules** (the mods' upgrades, docs/FORMATS.md): a unit that carries none takes on its own
   player's finished, loose units its script attaches (a building the module it made on its pad).
   A module takes no ground and stands where it was made (`UnitDef::takes_no_ground`,
@@ -2345,7 +2381,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   cells round it, one leads nowhere and holds neither a unit of ours nor the front of a factory
   that makes one so wide), and of a factory whether all it makes gets away from it (`gets_out`: to
   2,000 places, or where the ground itself has fewer, there and round our start, to half of them,
-  followed along lanes and valleys for eight looks of 40 cells each). What stands or is to stand in
+  followed along lanes and valleys for eight looks of 40 cells each). Units of ours here are those
+  that fight or build on the ground, and where these cannot get at the enemy by themselves the
+  hovercraft that carry them (they stood in ponds of a few hundred cells, closed by the base's own
+  wind generators, extractors and plants, and set out for nowhere): `Ways::of_side`. A yard keeps
+  its front clear for such a hovercraft only where no aircraft carries our units (TA: Escalation's
+  do so by their scripts, which the computer players do not use), and none makes one that would not
+  get away from it (`floats_away`). What stands or is to stand in
   the way besides what the map shows (the factories' yards, the room kept for the advanced factory,
   the free deposits and vents, the sites given out) is noted as each think begins (`note_ground`,
   `plan_site`). A factory for which no such place is found goes on the first that would have done
@@ -2597,7 +2639,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   landing zone near it that the passengers can fight from, away from anti-aircraft cover
   on the way and at the spot (for a surface transport, a shore it can come close to). It
   goes in waves: the transports pick passengers up together (the most valuable first, or
-  the nearest for a hovercraft or ship), gather, go over together and set their loads down
+  the nearest for a hovercraft or ship; one that a hovercraft or a ship could not bring aboard is
+  left alone for a minute and a half, `MISSED`), gather, go over together and set their loads down
   around the zone, then come back for more; the units set down over there (where they cannot
   get back by themselves to where they were picked up) fight on, and those set down at home
   again (a lift over with them aboard) are home units again. A lift that loses too many

@@ -538,6 +538,26 @@
   window with the battle going on behind it.
 - The benchmark leaves your autosave alone. On a computer that ran short of memory in it, it saved
   its own battle over yours and stopped in the middle of the run.
+- TA: Escalation's transports load and unload (issue 369). The Atlas, the Valkyrie, the Sky Crane, the
+  Emissary, the Hercules and the Dragonfly do it by their fire orders, as the mod means them to: that
+  button now reads LOAD UNITS, UNLOAD UNITS and CARRY UNITS, in the classic interface with the mod's own
+  pictures. They knew no unit built after themselves, and never let go of the others. The mod's transport
+  ships and hovercraft, its Ark and its Courier do the same while they are switched on. The LOAD and
+  UNLOAD orders and a click on a unit work with all of them too.
+- TA: Escalation's Galactic Gates bring units over: choose ATTACK with one, then click on another of yours,
+  and the units standing round that one come through.
+- Total Mayhem's Hercules and Raven pick up all the units round the place they are told to ATTACK, set
+  every one of them down again and can then load anew. They fired their missiles at the place instead.
+- In TA: Escalation and Total Mayhem, scouts, radars, jammers and flak vehicles no longer fire weapons
+  their makers gave them only so that they could be sent along with an attack. In TA: Escalation they
+  shot glowing missiles that did nothing; in Total Mayhem jammers, radars, flak vehicles and the Truck
+  had heavy rockets, or a sniper's gun, for free. Sent to attack, they still go along and keep their
+  distance, and no longer run after the enemy by themselves.
+- TA: Escalation's towers notice an Aegis that is built after them, and are armoured by it. Its advanced
+  plants take on the Level 2 Unit Upgrade they make, which used to stand in their yard.
+- Ships and hovercraft go all the way to where you tell them to load or unload. On large maps their way
+  could end short, and their passengers were set down at the far place all the same, as far as a whole
+  map away. Where they can't get there, they now keep them aboard and say so.
 - TA: Escalation's Triton, Croc and Gimp drive on land and along the sea bed, as amphibious tanks do.
   They were taken for ships: they stayed in the water, and one made on dry land never left its plant,
   which made nothing more. So were its Ark and Courier transports, and Total Mayhem's Mammoth and
@@ -552,7 +572,8 @@
   of their factories makes, a way out of the base. With TA: Escalation their heavier tanks and
   experimentals, four cells across and more, stood walled in behind their own solar collectors, wind
   generators and metal makers, and on worlds of metal the extractors closed the base off, with the
-  original game's units too. Both Reborn AI and TA42 AI see to it.
+  original game's units too. Nor do they wall in the hovercraft that carry their units over the sea,
+  or make one that could not leave its yard. Both Reborn AI and TA42 AI see to it.
 
 ## 1.1.6 — 2026-12-23
 

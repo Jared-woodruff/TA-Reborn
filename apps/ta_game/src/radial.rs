@@ -21,7 +21,7 @@ use crate::input::Input;
 use crate::hud::Purpose;
 use crate::hud::domain::{self, Domain};
 use crate::hud_icons::Glyph;
-use crate::orders::{self, FIRE, Kind, MOVEMENT};
+use crate::orders::{self, Kind, MOVEMENT};
 
 /// The ring's inner and outer radius (points at the smallest window; the interface scales them),
 /// and how far past the ring the pointer may stray before it counts as away from the menu.
@@ -622,9 +622,10 @@ impl<'a> Choices<'a> {
         self.defs.iter().find(|d| matches!(d.kind, Kind::Perspective(_))).map(|d| order_entry(self.game, d))
     }
 
-    /// The fire order, when the selection has weapons: it opens the ring of them.
+    /// The fire order, when the selection has weapons (or loads by them: `orders::fire_orders`): it opens the
+    /// ring of them.
     fn fire(&self) -> Option<Entry> {
-        self.facts.armed.then(|| fire_entry(self.game))
+        fire_entry(self.game)
     }
 
     /// The move order, when the selection has weapons and moves: it opens the ring of them.
@@ -688,35 +689,35 @@ fn order_entry(game: &Game, def: &orders::Def) -> Entry {
     Entry::new(Id::Order(def.kind), def.glyph, label, def.tip(game)).keyed(game, def.action)
 }
 
-/// What the first selected unit that can has set: fire and movement orders as the plate reads them.
-fn settings(game: &Game) -> (u8, u8) {
-    let first = |f: &dyn Fn(&ta_sim::UnitType) -> bool| game.selection.iter().filter_map(|&id| game.sim.unit(id)).find(|u| f(game.sim.unit_type(u)));
-    let fire = first(&|t| t.weapons.iter().any(|w| w.is_some())).map_or(0, |u| u.fire_state.min(2));
-    let movement = first(&|t| t.weapons.iter().any(|w| w.is_some()) && t.locomotion != Locomotion::Static).map_or(0, |u| u.move_state.min(2));
-    (fire, movement)
+/// What the first selected unit that can has its movement orders at, as the plate reads them.
+fn movement_set(game: &Game) -> u8 {
+    let mobile = |u: &&Unit| {
+        let t = game.sim.unit_type(u);
+        t.weapons.iter().any(|w| w.is_some()) && t.locomotion != Locomotion::Static
+    };
+    game.selection.iter().filter_map(|&id| game.sim.unit(id)).find(mobile).map_or(0, |u| u.move_state.min(2))
 }
 
 /// The fire order as it stands, opening the ring of them.
-fn fire_entry(game: &Game) -> Entry {
-    let (fire, _) = settings(game);
-    let (glyph, label, what) = FIRE[usize::from(fire)];
-    Entry::new(Id::Open(Menu::Fire), glyph, t(label), t(what)).keyed(game, "fire_orders").opening()
+fn fire_entry(game: &Game) -> Option<Entry> {
+    let fire = orders::fire_orders(&game.sim, &game.selection)?;
+    let (glyph, label, what) = fire.settings()[usize::from(fire.first())];
+    Some(Entry::new(Id::Open(Menu::Fire), glyph, t(label), t(what)).keyed(game, "fire_orders").opening())
 }
 
 /// The move order as it stands, opening the ring of them.
 fn movement_entry(game: &Game) -> Entry {
-    let (_, movement) = settings(game);
-    let (glyph, label, what) = MOVEMENT[usize::from(movement)];
+    let (glyph, label, what) = MOVEMENT[usize::from(movement_set(game))];
     Entry::new(Id::Open(Menu::Movement), glyph, t(label), t(what)).keyed(game, "move_orders").opening()
 }
 
 fn fire_ring(game: &Game) -> Vec<Entry> {
-    let (fire, _) = settings(game);
-    FIRE.iter().enumerate().map(|(k, &(glyph, label, what))| Entry::new(Id::Fire(k as u8), glyph, t(label), t(what)).lit(usize::from(fire) == k)).collect()
+    let Some(fire) = orders::fire_orders(&game.sim, &game.selection) else { return Vec::new() };
+    fire.settings().iter().enumerate().map(|(k, &(glyph, label, what))| Entry::new(Id::Fire(k as u8), glyph, t(label), t(what)).lit(usize::from(fire.first()) == k)).collect()
 }
 
 fn movement_ring(game: &Game) -> Vec<Entry> {
-    let (_, movement) = settings(game);
+    let movement = movement_set(game);
     MOVEMENT.iter().enumerate().map(|(k, &(glyph, label, what))| Entry::new(Id::Movement(k as u8), glyph, t(label), t(what)).lit(usize::from(movement) == k)).collect()
 }
 

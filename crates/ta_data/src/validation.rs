@@ -85,8 +85,9 @@ pub mod translations;
 /// 35: a missing weapon an error only where it leaves a unit that fights, or a commander, with none
 /// (else a warning), and a small texture whole to its last mip level not noted; 36: a theme's
 /// lettering held to its picture behind the bars as well as the column's, and to the etched wall
-/// where it gives one of them none (`theme.contrast`).
-pub const SCHEMA_VERSION: u32 = 36;
+/// where it gives one of them none (`theme.contrast`); 37: a weapon its unit's script never aims told as
+/// one that never fires (`script.weapon`).
+pub const SCHEMA_VERSION: u32 = 37;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -1127,8 +1128,9 @@ enum Use { File(String), Record(String) }
 /// `script`: the unit's script as the game finds it (`UnitDef::script_path`); `builds`: it has
 /// build power (`WorkerTime`), which makes it a builder whatever its Builder flag, as the game
 /// has it; `takes_no_ground`: a mod's upgrade module (`UnitDef::takes_no_ground`).
-/// `icon_type`: the strategic icon its `IconType` names (`looks.rs`).
-struct UnitFacts { name: String, object: String, script: String, commander: bool, builds: bool, upgrades_alone: bool, takes_no_ground: bool, weapons: [bool; crate::unit::MAX_WEAPONS], named_pieces: Vec<String>, icon_type: String }
+/// `icon_type`: the strategic icon its `IconType` names (`looks.rs`). `weapons`: their names by slot (empty:
+/// none).
+struct UnitFacts { name: String, object: String, script: String, commander: bool, builds: bool, upgrades_alone: bool, takes_no_ground: bool, weapons: [String; crate::unit::MAX_WEAPONS], named_pieces: Vec<String>, icon_type: String }
 #[derive(Default)]
 struct Animation { frames: usize, size: AnimSize }
 
@@ -1204,6 +1206,9 @@ struct Scan<'a> {
     menu_entries: Vec<(String, String, bool)>,
     /// Builders whose every option is a module of their own (a mod's upgradeable building).
     module_builders: BTreeSet<String>,
+    /// The weapons that fire only once their unit's script has aimed them ([`crate::WeaponDef::needs_aim`]),
+    /// by name.
+    aimed_weapons: BTreeSet<String>,
     /// The target's definitions an inherited one of the same name comes after, by the
     /// target's file: what, the later file, whose it is.
     shadowed: BTreeMap<String, Vec<(Words, String, Words)>>,
@@ -1230,7 +1235,7 @@ impl<'a> Scan<'a> {
         Self {
             vfs, options, report: Report { complete: true, target_layer: options.target_layer.clone(), ..Default::default() }, retained: 0, halted: false,
             records: BTreeMap::new(), pieces: BTreeMap::new(), functions: BTreeMap::new(), animations: BTreeMap::new(), too_big: BTreeMap::new(), texture_names: BTreeSet::new(), texture_entries: Vec::new(), model_textures: BTreeSet::new(), blanks: Vec::new(), blank_paths: BTreeSet::new(),
-            gui_pages: BTreeMap::new(), buildable: BTreeSet::new(), menu_entries: Vec::new(), module_builders: BTreeSet::new(), shadowed: BTreeMap::new(), uses: BTreeMap::new(), record_paths: BTreeMap::new(),
+            gui_pages: BTreeMap::new(), buildable: BTreeSet::new(), menu_entries: Vec::new(), module_builders: BTreeSet::new(), aimed_weapons: BTreeSet::new(), shadowed: BTreeMap::new(), uses: BTreeMap::new(), record_paths: BTreeMap::new(),
             file_records: BTreeMap::new(), attributed: BTreeMap::new(), relevant: BTreeSet::new(), required: BTreeSet::new(),
             engine: EngineFacts::default(), own_files: Vec::new(),
         }
@@ -1667,7 +1672,7 @@ impl<'a> Scan<'a> {
             // drones are made.)
             let drone_pieces = unit.drones.iter().chain(unit.enhancements.iter().flat_map(|e| e.drones.iter())).map(|d| d.piece.clone());
             let named_pieces = unit.transport_slots.iter().map(|s| s.piece.clone()).chain(Some(unit.build_piece.clone())).chain(drone_pieces).filter(|p| !p.trim().is_empty()).collect();
-            let facts = UnitFacts { name: unit.name.clone(), object: unit.object.clone(), script, commander: unit.is_commander, builds: unit.worker_time > 0.0, upgrades_alone, takes_no_ground: unit.takes_no_ground, weapons: unit.weapons.clone().map(|w| w.is_some_and(|w| !w.trim().is_empty())), named_pieces, icon_type: unit.icon_type.clone() };
+            let facts = UnitFacts { name: unit.name.clone(), object: unit.object.clone(), script, commander: unit.is_commander, builds: unit.worker_time > 0.0, upgrades_alone, takes_no_ground: unit.takes_no_ground, weapons: unit.weapons.clone().map(Option::unwrap_or_default), named_pieces, icon_type: unit.icon_type.clone() };
             self.record(key("unit", &unit.name), Record { path: path.into(), refs, unit: Some(facts) });
         } else if direct(path, "weapons", "tdf") {
             let own = self.own(path);
@@ -1677,6 +1682,12 @@ impl<'a> Scan<'a> {
                 // (An ID of 0, or none, is no number of its own: TA's own leave it so.)
                 if let Some(id) = s.get_i64("id").filter(|&id| id > 0) && self.retain(64 + weapon.name.len(), path) {
                     self.engine.weapon_ids.push((weapon.name.to_ascii_uppercase(), id, own));
+                }
+                // (The later of two of one name is the game's.)
+                if !weapon.needs_aim() {
+                    self.aimed_weapons.remove(&weapon.name);
+                } else if self.retain(64 + weapon.name.len(), path) {
+                    self.aimed_weapons.insert(weapon.name.clone());
                 }
                 let mut refs = Vec::new();
                 if !weapon.model.is_empty() && matches!(weapon.render_type, crate::RenderType::Model | crate::RenderType::Bomb) { refs.push(Reference::new("file", &asset("objects3d", &weapon.model, "3do"), part(en("{name} projectile model"), &weapon.name), Severity::Warning)); }
@@ -2271,25 +2282,40 @@ impl<'a> Scan<'a> {
             self.logistics_pieces(path, unit, &model, &model_names);
             if self.halted { return; }
         }
-        // Where the engine asks a script for its weapons' muzzles and its nano-lathe (it
-        // carries on without them, but it shows). Aim functions may be missing by design:
-        // TA's aircraft fire fixed weapons wherever they fly.
+        // Where the engine asks a script to aim its weapons, for their muzzles and its nano-lathe
+        // (it carries on without them, but it shows). Aim functions may be missing by design:
+        // TA's aircraft fire fixed weapons wherever they fly, and mods give units dummy weapons,
+        // which never fire for want of one.
         if let Some(functions) = self.functions.get(&script).cloned() {
-            // (A note: mods give units dummy weapons, which need no muzzle. One a unit. The query
-            // goes by TA's name or Spring's numbered one: `QueryPrimary` or `QueryWeapon1`.)
-            let query = |slot: usize| crate::unit::WeaponFunction::Query.names(slot);
-            let lacking: Vec<(usize, &str)> = (0..crate::unit::MAX_WEAPONS)
-                .filter(|&slot| unit.weapons[slot] && !query(slot).iter().any(|name| functions.contains(&name.to_ascii_lowercase())))
-                .map(|slot| (slot, query(slot)[0]))
-                .collect();
+            use crate::unit::WeaponFunction;
+            // (Notes, one a unit. The functions go by TA's names or Spring's numbered ones:
+            // `QueryPrimary` or `QueryWeapon1`.)
+            let lacks = |f: WeaponFunction, slot: usize| !f.names(slot).iter().any(|name| functions.contains(&name.to_ascii_lowercase()));
+            let armed = (0..crate::unit::MAX_WEAPONS).filter(|&slot| !unit.weapons[slot].is_empty());
+            let (silent, firing): (Vec<usize>, Vec<usize>) = armed.partition(|&slot| self.aimed_weapons.contains(&unit.weapons[slot]) && lacks(WeaponFunction::Aim, slot));
+            let slots = |of: &[usize]| Fill::List(of.iter().map(|slot| Fill::name(format!("Weapon{}", slot + 1))).collect());
+            let functions_of = |f: WeaponFunction, of: &[usize]| Fill::Either(of.iter().map(|&slot| Fill::name(f.names(slot)[0])).collect());
+            let message = match silent.as_slice() {
+                [] => None,
+                [slot] => Some(enf("{unit}'s {weapon} never fires: a turret, or a missile launched upright, fires once its script has aimed it, and {script} has no {function}. Sent to attack, the unit goes as near as the weapon would reach.", [
+                    ("unit", Fill::name(&unit.name)), ("weapon", Fill::name(format!("Weapon{}", slot + 1))), ("script", Fill::name(&script)), ("function", Fill::name(WeaponFunction::Aim.names(*slot)[0])),
+                ])),
+                many => Some(enf("{unit}'s {weapons} never fire: turrets, and missiles launched upright, fire once their script has aimed them, and {script} has no {functions}. Sent to attack, the unit goes as near as they would reach.", [
+                    ("unit", Fill::name(&unit.name)), ("weapons", slots(many)), ("script", Fill::name(&script)), ("functions", functions_of(WeaponFunction::Aim, many)),
+                ])),
+            };
+            if let Some(message) = message {
+                self.issue(Severity::Info, "script.weapon", path, message, en("Leave it so if the unit is meant to be unarmed. Else add the functions to its BOS script, returning 1 once the weapon is on its target, and recompile."));
+                if self.halted { return; }
+            }
+            let lacking: Vec<usize> = firing.into_iter().filter(|&slot| lacks(WeaponFunction::Query, slot)).collect();
             let message = match lacking.as_slice() {
                 [] => None,
-                [(slot, name)] => Some(enf("{unit} has {weapon} but its script {script} has no {function}: if the weapon fires, its shots leave from the unit's centre, not a barrel.", [
-                    ("unit", Fill::name(&unit.name)), ("weapon", Fill::name(format!("Weapon{}", slot + 1))), ("script", Fill::name(&script)), ("function", Fill::name(*name)),
+                [slot] => Some(enf("{unit} has {weapon} but its script {script} has no {function}: if the weapon fires, its shots leave from the unit's centre, not a barrel.", [
+                    ("unit", Fill::name(&unit.name)), ("weapon", Fill::name(format!("Weapon{}", slot + 1))), ("script", Fill::name(&script)), ("function", Fill::name(WeaponFunction::Query.names(*slot)[0])),
                 ])),
                 many => {
-                    let slots = Fill::List(many.iter().map(|(slot, _)| Fill::name(format!("Weapon{}", slot + 1))).collect());
-                    let names = Fill::Either(many.iter().map(|(_, name)| Fill::name(*name)).collect());
+                    let (slots, names) = (slots(many), functions_of(WeaponFunction::Query, many));
                     Some(enf("{unit} has {weapons} but its script {script} has no {functions}: if they fire, their shots leave from the unit's centre, not a barrel.", [("unit", Fill::name(&unit.name)), ("weapons", slots), ("script", Fill::name(&script)), ("functions", names)]))
                 }
             };
@@ -3635,6 +3661,40 @@ mod tests {
         assert_eq!(weapon.len(), 1, "QueryPrimary is missing: {}", report.to_text());
         assert!(weapon[0].message.contains("QueryPrimary"));
         assert_eq!(report.counts.sounds, 1);
+    }
+
+    #[test]
+    fn a_weapon_no_script_aims_is_told_as_one_that_never_fires() {
+        let f = Fixture::new(); f.valid("mod");
+        f.put("mod", "weapons/w.tdf", b"[DUMMY]{ID=201;turret=1;range=750;}[UPRIGHT]{ID=202;vlaunch=1;range=900;}[FIXED]{ID=203;range=300;}[OURS]{turret=1;range=400;}[RING]{ID=204;turret=1;interceptor=1;range=1344;}\n[LATER]{ID=205;range=300;}[EARLIER]{ID=206;turret=1;range=300;}");
+        // (Another file's of the same name comes later: the game's is that one.)
+        f.put("mod", "weapons/x.tdf", b"[LATER]{ID=205;turret=1;range=300;}[EARLIER]{ID=206;range=300;}");
+        let unit = |name: &str, weapons: &str, functions: &[&str]| {
+            f.put("mod", &format!("units/{name}.fbi"), format!("[UNITINFO]{{UnitName={name};ObjectName={name};Side=ARM;CanAttack=1;{weapons}}}").as_bytes());
+            f.put("mod", &format!("objects3d/{name}.3do"), model("base"));
+            f.put("mod", &format!("scripts/{name}.cob"), script_with("base", functions, &[cob::op::RETURN]));
+        };
+        unit("RADAR", "Weapon1=DUMMY;", &["Create"]);
+        unit("BOTH", "Weapon1=dummy;Weapon2=UPRIGHT;", &["Create", "QueryPrimary"]);
+        unit("FLAK", "Weapon1=DUMMY;Weapon2=FIXED;", &["Create"]);
+        unit("GUN", "Weapon1=DUMMY;", &["Create", "AimWeapon1", "QueryPrimary"]);
+        unit("CONVERTED", "Weapon1=OURS;Weapon2=RING;", &["Create", "QueryPrimary", "QuerySecondary"]);
+        unit("SECOND", "Weapon1=LATER;", &["Create", "QueryPrimary"]);
+        unit("FIRST", "Weapon1=EARLIER;", &["Create", "QueryPrimary"]);
+        let report = validate_all(&f.vfs(&["mod"]));
+        let told = |name: &str| report.issues.iter().filter(|i| i.code == "script.weapon" && i.path == format!("units/{}.fbi", name.to_lowercase())).map(|i| i.message.as_str()).collect::<Vec<_>>();
+        let [radar] = told("RADAR")[..] else { panic!("{}", report.to_text()) };
+        assert!(radar.contains("RADAR's Weapon1 never fires") && radar.contains("no AimPrimary") && !radar.contains("QueryPrimary"), "{radar}");
+        let [both] = told("BOTH")[..] else { panic!("{}", report.to_text()) };
+        assert!(both.contains("Weapon1 and Weapon2 never fire") && both.contains("AimPrimary or AimSecondary"), "{both}");
+        // (One that fires beside it needs its muzzle still.)
+        let flak = told("FLAK");
+        assert!(flak.len() == 2 && flak.iter().any(|m| m.contains("FLAK's Weapon1 never fires")) && flak.iter().any(|m| m.contains("FLAK has Weapon2") && m.contains("QuerySecondary")), "{flak:?}");
+        for silent in ["GUN", "CONVERTED", "FIRST"] {
+            assert!(told(silent).is_empty(), "{:?}", told(silent));
+        }
+        assert!(told("SECOND").len() == 1, "the later definition is the game's: {}", report.to_text());
+        assert_words(&report);
     }
 
     #[test]

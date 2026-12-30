@@ -199,7 +199,7 @@ impl Hud {
         if queue.is_some() {
             rows.push(Row { piece: Piece::Queue, height: CAPTION + QUEUED, need: 1 });
         }
-        if many == 1 && ty.transport_capacity > 0 && !cargo.is_empty() {
+        if many == 1 && ty.carries_passengers() && !cargo.is_empty() {
             rows.push(Row { piece: Piece::Cargo, height: QUEUED + 4.0, need: 1 });
         }
         rows.extend(self.flow_row(ui, game, first, of, beside.width()));
@@ -273,9 +273,9 @@ impl Hud {
             let height = galley.size().y.max(14.0) + 2.0;
             rows.push(Row { piece: Piece::Rank(u.rank(), galley), height, need: 2 });
         }
-        if of.many == 1 && ty.transport_capacity > 0 {
+        if of.many == 1 && ty.carries_passengers() {
             let aboard = u.map_or(0, |u| u.cargo.len());
-            let galley = words(tf("Cargo: {n} of {room}", &[("n", &aboard), ("room", &ty.transport_capacity)]), strong(11.5), pal().accent);
+            let galley = words(cargo_words(ty, aboard), strong(11.5), pal().accent);
             let height = galley.size().y + 2.0;
             rows.push(Row { piece: Piece::Words(galley, false, None), height, need: 0 });
         }
@@ -640,6 +640,21 @@ impl Queue {
 const CAPTION: f32 = 17.0;
 const STARS: f32 = 42.0;
 
+/// Whether how many units a transport of type `ty` takes is for its script to say, by their size: one that loads by its fire
+/// orders, or an aircraft whose script picks up all the units round a place (Total Mayhem's Hercules).
+pub(super) fn room_by_size(ty: &UnitType) -> bool {
+    ty.loads_by_fire_orders || ty.locomotion == ta_sim::Locomotion::Air && ty.script_takes_units_on && ty.transport_slots.is_empty()
+}
+
+/// How many units a transport of type `ty` has aboard, and how many it has room for, where that is known.
+pub(super) fn cargo_words(ty: &UnitType, aboard: usize) -> String {
+    if room_by_size(ty) {
+        tf("Cargo: {n}", &[("n", &aboard)])
+    } else {
+        tf("Cargo: {n} of {room}", &[("n", &aboard), ("room", &ty.transport_capacity)])
+    }
+}
+
 /// The words of a selection's constructors that work by themselves (none: none do).
 pub(super) fn on_duty(of: &SelectionSummary) -> Option<String> {
     let duty = &of.duty;
@@ -803,6 +818,19 @@ mod tests {
         assert_eq!(keep(&rows, 10.0), [true, false, true, false, false, false], "never its name, nor what it does");
         assert_eq!(keep(&[(2, 10.0), (2, 10.0), (2, 10.0)], 20.0), [true, true, false], "of equals, the last");
         assert!(keep(&[], 0.0).is_empty());
+    }
+
+    /// A transport tells how many it has room for where that is known: not one whose script goes by their size.
+    #[test]
+    fn a_transport_tells_its_room_where_that_is_known() {
+        let yard = crate::game::clicks::tests::Yard::new();
+        let ty = |name: &str| yard.sim.types.by_name(name).unwrap().clone();
+        assert_eq!(cargo_words(&ty("TRANSPORT"), 1), "Cargo: 1 of 2");
+        assert_eq!(cargo_words(&ty("FERRY"), 3), "Cargo: 3");
+        let (mut hull, mut lifter) = (ty("TRANSPORT"), ty("AIRTRANSPORT"));
+        (hull.script_takes_units_on, lifter.script_takes_units_on) = (true, true);
+        assert_eq!((cargo_words(&hull, 0), cargo_words(&lifter, 0)), ("Cargo: 0 of 2".to_string(), "Cargo: 0".to_string()));
+        assert_ne!(cargo_words(&ty("AIRTRANSPORT"), 0), "Cargo: 0");
     }
 
     /// The same unit queued several times over is one picture, its run's first place kept (what a

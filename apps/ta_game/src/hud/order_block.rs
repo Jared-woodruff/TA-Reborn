@@ -370,11 +370,14 @@ fn standing_orders(game: &Game) -> Vec<Stance> {
     let settings = |f: &dyn Fn(&UnitType) -> bool, of: &dyn Fn(&Unit) -> u8| settings_lit(units.iter().copied().filter(|x| f(game.sim.unit_type(x))).map(of));
     let mut states: Vec<Stance> = Vec::new();
     let button = |what: Standing, (glyph, label, _): Setting, tip: String, settings: &'static [Setting], lit: u8| Stance { what, glyph, label: t(label).to_string(), tip, lamp: Lamp::Out, warn: false, settings, lit };
-    if let Some(gunner) = first(&armed) {
-        let lit = settings(&armed, &|x| x.fire_state);
-        let now = if lit.count_ones() > 1 { (Glyph::MixedFire, n("MIXED FIRE"), n("Mixed: the selection's units have different fire orders")) } else { orders::FIRE[usize::from(gunner.fire_state.min(2))] };
-        let tip = format!("{}\n{}", t(now.2), game.keys.tip(n("Click for the next fire order ({key})"), "fire_orders"));
-        states.push(button(Standing::Fire, now, tip, &orders::FIRE, lit));
+    // (A transport's that loads as its fire orders say: load, unload, carry.)
+    if let Some(fire) = orders::fire_orders(&game.sim, &game.selection) {
+        let now = fire.shown();
+        let mut tip = format!("{}\n{}", t(now.2), game.keys.tip(fire.next(), "fire_orders"));
+        if fire.loading && fire.units.iter().all(|&u| !ta_sim::ferry::by_script(u, game.sim.unit_type(u))) {
+            tip = format!("{}\n{tip}", t("Switched off: it loads and unloads by orders alone"));
+        }
+        states.push(button(Standing::Fire, now, tip, fire.settings(), settings_lit(fire.units.iter().map(|u| u.fire_state))));
     }
     if let Some(mover) = first(&mobile) {
         let lit = settings(&mobile, &|x| x.move_state);
@@ -610,7 +613,7 @@ fn set(game: &mut Game, what: Standing) {
     let armed = |t: &UnitType| t.weapons.iter().any(|w| w.is_some());
     match what {
         Standing::Fire => {
-            let next = first(&armed).map_or(0, |u| (u.fire_state + 1) % 3);
+            let next = orders::fire_orders(&game.sim, &game.selection).map_or(0, |fire| (fire.first() + 1) % 3);
             game.set_states(Some(next), None);
         }
         Standing::Move => {

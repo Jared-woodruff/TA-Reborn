@@ -30,6 +30,7 @@ GLYPHS = [
     "maneuver", "roam", "cloaked", "visible", "power", "self_destruct", "area_mex", "perspective",
     "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "mixed_fire",
     "formation", "free_movement", "mixed_move", "mixed_formation", "switch_off", "switch_on",
+    "carry", "mixed_load",
 ]
 # Pixel sizes: hud_icons::SIZES.
 SIZES = [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
@@ -171,6 +172,12 @@ def glyph(name):
         return path("M10,8 H54 V30 H10 Z", 6) + line(32, 59, 32, 44, 7) + head(32, 30, 0, -1, 15, 11)
     if name == "unload":
         return path("M10,8 H54 V30 H10 Z", 6) + line(32, 24, 32, 46, 7) + head(32, 60, 0, 1, 15, 11)
+    if name == "carry":
+        # The crate, shut: a band across it, nothing going in or out.
+        return masked(poly([(9, 14), (55, 14), (55, 50), (9, 50)]), black(line(6, 26, 58, 26, 4.5)) + black(line(32, 28, 32, 40, 5)))
+    if name == "mixed_load":
+        # One shut, one open.
+        return poly([(5, 18), (29, 18), (29, 46), (5, 46)]) + path("M39,20 H57 V44 H39 Z", 6)
     if name == "resurrect":
         # Rising from the ground, with a spark.
         return line(6, 56, 58, 56, 6) + line(24, 50, 24, 24, 7) + head(24, 8, 0, -1, 15, 11) + poly(star(47, 22, 11, 3.5, 4))
