@@ -382,7 +382,7 @@ pub trait CobHost {
     fn emit_sfx(&mut self, instance: &CobInstance, piece: usize, kind: i32);
     fn play_sound(&mut self, _sound: i32) {}
     /// `attach-unit`: `ordered` where the script does it for an order the engine told it of
-    /// (`TransportPickup`), not of its own accord.
+    /// (`TransportPickup`, and whatever that starts), not of its own accord.
     fn attach_unit(&mut self, _unit: i32, _piece: i32, _ordered: bool) {}
     /// `drop-unit`: `ordered` as above (`TransportDrop`).
     fn drop_unit(&mut self, _instance: &CobInstance, _unit: i32, _ordered: bool) {}
@@ -433,6 +433,9 @@ struct Thread {
     wait: Wait,
     dead: bool,
     tag: ThreadTag,
+    /// It works for an order, as does whatever it starts: a transport's script the engine told of one
+    /// ([`ThreadTag::Transport`]).
+    ordered: bool,
 }
 
 /// Result of a finished engine-started thread.
@@ -485,10 +488,10 @@ impl CobInstance {
     /// Starts `name(args)` as a new thread (runs on the next [`CobInstance::run`]).
     pub fn start(&mut self, name: &str, args: &[i32], tag: ThreadTag) -> bool {
         let Some(f) = self.program.function(name) else { return false };
-        self.spawn(f, args.to_vec(), 0, tag).is_some()
+        self.spawn(f, args.to_vec(), 0, tag, tag == ThreadTag::Transport).is_some()
     }
 
-    fn spawn(&mut self, function: usize, args: Vec<i32>, signal_mask: i32, tag: ThreadTag) -> Option<u32> {
+    fn spawn(&mut self, function: usize, args: Vec<i32>, signal_mask: i32, tag: ThreadTag, ordered: bool) -> Option<u32> {
         if self.threads.len() >= MAX_THREADS || args.len() > MAX_STACK {
             return None;
         }
@@ -505,6 +508,7 @@ impl CobInstance {
             wait: Wait::Ready,
             dead: false,
             tag,
+            ordered,
         });
         Some(id)
     }
@@ -515,7 +519,7 @@ impl CobInstance {
     pub fn call(&mut self, host: &mut dyn CobHost, name: &str, args: &[i32]) -> Option<CallResult> {
         let f = self.program.function(name)?;
         let finished_before = self.finished.len();
-        let id = self.spawn(f, args.to_vec(), 0, ThreadTag::None)?;
+        let id = self.spawn(f, args.to_vec(), 0, ThreadTag::None, false)?;
         let idx = self.threads.len() - 1;
         let mut budget = INSTRUCTION_BUDGET;
         self.run_thread(idx, host, &mut budget);
@@ -661,7 +665,7 @@ impl CobInstance {
         // Take the thread out so the instance (pieces, statics, other threads) stays usable.
         let mut t = std::mem::replace(
             &mut self.threads[idx],
-            Thread { id: 0, pc: 0, stack: Vec::new(), frames: Vec::new(), signal_mask: 0, wait: Wait::Ready, dead: true, tag: ThreadTag::None },
+            Thread { id: 0, pc: 0, stack: Vec::new(), frames: Vec::new(), signal_mask: 0, wait: Wait::Ready, dead: true, tag: ThreadTag::None, ordered: false },
         );
 
         macro_rules! pop {
@@ -964,7 +968,7 @@ impl CobInstance {
                     let split = t.stack.len().saturating_sub(argc);
                     let args = t.stack.split_off(split);
                     if let Ok(f) = usize::try_from(func) && f < program.script.functions.len() {
-                        self.spawn(f, args, t.signal_mask, ThreadTag::None);
+                        self.spawn(f, args, t.signal_mask, ThreadTag::None, t.ordered);
                     }
                 }
                 op::CALL_SCRIPT => {
@@ -1032,12 +1036,12 @@ impl CobInstance {
                     let _c = pop!();
                     let piece = pop!();
                     let unit = pop!();
-                    host.attach_unit(unit, piece, t.tag == ThreadTag::Transport);
+                    host.attach_unit(unit, piece, t.ordered);
                     t.pc += 1;
                 }
                 op::DROP_UNIT => {
                     let unit = pop!();
-                    host.drop_unit(self, unit, t.tag == ThreadTag::Transport);
+                    host.drop_unit(self, unit, t.ordered);
                     t.pc += 1;
                 }
                 other => {

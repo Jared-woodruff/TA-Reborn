@@ -270,17 +270,29 @@ fn lifter_script() -> Vec<u8> {
     s.finish().to_bytes()
 }
 
-/// A transport with a boom: a second long in taking a unit aboard, and in setting one down.
-fn boom_script() -> Vec<u8> {
+/// A transport with a boom: a second long in taking a unit aboard, and in setting one down. With a
+/// `mate` it has scripts it starts do either, and waits for them.
+fn boom_script(mate: bool) -> Vec<u8> {
     let mut s = Assembler::new(vec!["base".into(), "arm".into()]);
-    let mut f = Function::new(1);
-    f.push(1000).op(op::SLEEP);
-    attach(&mut f, 0, 1);
-    f.ret(0);
-    s.define("TransportPickup", f);
-    let mut f = Function::new(2);
-    f.push(1000).op(op::SLEEP).push_local(0).op(op::DROP_UNIT).ret(0);
-    s.define("TransportDrop", f);
+    let mut take = Function::new(1);
+    take.push(1000).op(op::SLEEP);
+    attach(&mut take, 0, 1);
+    take.ret(0);
+    let mut drop = Function::new(2);
+    drop.push(1000).op(op::SLEEP).push_local(0).op(op::DROP_UNIT).ret(0);
+    for (name, work, args) in [("TransportPickup", take, 1), ("TransportDrop", drop, 2)] {
+        if !mate {
+            s.define(name, work);
+            continue;
+        }
+        let work = s.define(&format!("Mate{name}"), work);
+        let mut f = Function::new(args);
+        (0..args).for_each(|i| {
+            f.push_local(i);
+        });
+        f.start_script(work, args).push(3000).op(op::SLEEP).ret(0);
+        s.define(name, f);
+    }
     s.finish().to_bytes()
 }
 
@@ -379,6 +391,7 @@ impl Play {
             unit("HULK", "CanMove=1; CanHover=1; BMcode=1; CanLoad=1; OnOffable=1; ActivateWhenBuilt=1; TransportCapacity=20; TransportSize=5; StandingFireOrder=2; MaxVelocity=1.2; Acceleration=0.05; BrakeRate=0.2; TurnRate=300; FootprintX=7; FootprintZ=7; MaxSlope=20;"),
             unit("LIFTER", &format!("{FLIER} CanAttack=1; HoverAttack=1; TransportCapacity=12; TransportSize=5; Weapon1=HOOKS; Weapon3=GUN;")),
             unit("BOOM", "CanMove=1; BMcode=1; CanLoad=1; TransportCapacity=3; TransportSize=5; MaxVelocity=2; Acceleration=0.3; BrakeRate=1; TurnRate=900; FootprintX=3; FootprintZ=3; MaxSlope=20;"),
+            unit("WINCH", "CanMove=1; BMcode=1; CanLoad=1; TransportCapacity=3; TransportSize=5; MaxVelocity=2; Acceleration=0.3; BrakeRate=1; TurnRate=900; FootprintX=3; FootprintZ=3; MaxSlope=20;"),
             // The lifter's script on wheels: its gun reaches farther than its hooks.
             unit("CRANE", "CanMove=1; BMcode=1; CanAttack=1; TransportCapacity=12; TransportSize=5; MaxVelocity=2; Acceleration=0.3; BrakeRate=1; TurnRate=900; FootprintX=3; FootprintZ=3; MaxSlope=20; Weapon1=HOOKS; Weapon3=GUN;"),
             unit("GATE", "CanAttack=1; FootprintX=4; FootprintZ=4; Weapon1=LINK;"),
@@ -411,7 +424,8 @@ impl Play {
             ("scripts/hulk.cob", ferry_script(true, 0)),
             ("scripts/lifter.cob", lifter_script()),
             ("scripts/crane.cob", lifter_script()),
-            ("scripts/boom.cob", boom_script()),
+            ("scripts/boom.cob", boom_script(false)),
+            ("scripts/winch.cob", boom_script(true)),
             ("scripts/gate.cob", gate_script()),
             ("scripts/holder.cob", holder_script()),
             ("objects3d/ferry.3do", model(20, &["arm"])),
@@ -421,6 +435,7 @@ impl Play {
             ("objects3d/lifter.3do", model(20, &["hook", "link"])),
             ("objects3d/crane.3do", model(20, &["hook", "link"])),
             ("objects3d/boom.3do", model(20, &["arm"])),
+            ("objects3d/winch.3do", model(20, &["arm"])),
             ("objects3d/gate.3do", model(20, &["arm"])),
             ("objects3d/holder.3do", model(20, &["arm"])),
             ("objects3d/kbot.3do", model(20, &[])),
@@ -518,7 +533,7 @@ fn a_transports_script_tells_whether_it_loads_by_its_fire_orders() {
     let kinds = |f: &dyn Fn(&ta_sim::UnitType) -> bool| p.sim.types.types.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<std::collections::BTreeSet<_>>();
     assert_eq!(kinds(&|t| t.loads_by_fire_orders), ["FERRY", "HULK", "HULL", "SLOW"].map(String::from).into());
     assert_eq!(kinds(&|t| t.script_weapon), ["CRANE", "GATE", "LIFTER"].map(String::from).into(), "not a harmless gun fired at will, nor a gun fired on command");
-    assert_eq!(kinds(&|t| t.carries_passengers()), ["BOOM", "CRANE", "FERRY", "HULK", "HULL", "LIFTER", "SLOW"].map(String::from).into());
+    assert_eq!(kinds(&|t| t.carries_passengers()), ["BOOM", "CRANE", "FERRY", "HULK", "HULL", "LIFTER", "SLOW", "WINCH"].map(String::from).into());
 }
 
 /// The button: at LOAD the ferry takes on who stands near it, at CARRY it keeps them, at UNLOAD it sets
@@ -1083,22 +1098,24 @@ fn a_harmless_gun_is_no_command() {
     assert!(p.orders(dummy) == 1 && p.shots > 1, "it fires on until it is told otherwise: {} shots", p.shots);
 }
 
-/// The boom's loading called off by Stop takes nobody aboard, though its script goes on; an order of its
-/// own takes an enemy's unit too, on its hook.
+/// The boom's loading called off by Stop takes nobody aboard, though its script goes on, and whatever that
+/// has started; an order of its own takes an enemy's unit too, on its hook.
 #[test]
 fn a_boom_takes_whom_it_is_told_to_while_it_is_told_to() {
-    let mut p = Play::new();
-    let boom = p.put("BOOM", 0, 500, 500);
-    let (kbot, theirs) = (p.put("KBOT", 0, 560, 500), p.put("KBOT", 1, 440, 500));
-    p.order(boom, Order::Load(kbot), false);
-    p.ticks(15);
-    assert!(p.sim.unit(boom).unwrap().cob.as_ref().unwrap().is_running(ta_sim::cob::ThreadTag::Transport), "at it");
-    p.order(boom, Order::Stop, false);
-    p.run(4);
-    assert_eq!((p.aboard(boom, &[kbot]), p.loaded.len()), (0, 0));
-    p.order(boom, Order::Load(theirs), false);
-    assert!(p.until(20, |sim| sim.unit(theirs).unwrap().carried_by == Some(boom)));
-    assert_eq!(p.sim.unit(theirs).unwrap().carry_piece, Some(1), "on its arm, not in its hold");
+    for kind in ["BOOM", "WINCH"] {
+        let mut p = Play::new();
+        let boom = p.put(kind, 0, 500, 500);
+        let (kbot, theirs) = (p.put("KBOT", 0, 560, 500), p.put("KBOT", 1, 440, 500));
+        p.order(boom, Order::Load(kbot), false);
+        p.ticks(15);
+        assert!(p.sim.unit(boom).unwrap().cob.as_ref().unwrap().is_running(ta_sim::cob::ThreadTag::Transport), "at it");
+        p.order(boom, Order::Stop, false);
+        p.run(4);
+        assert_eq!((p.aboard(boom, &[kbot]), p.loaded.len()), (0, 0), "{kind}");
+        p.order(boom, Order::Load(theirs), false);
+        assert!(p.until(20, |sim| sim.unit(theirs).unwrap().carried_by == Some(boom)), "{kind}");
+        assert_eq!(p.sim.unit(theirs).unwrap().carry_piece, Some(1), "on its arm, not in its hold: {kind}");
+    }
 }
 
 /// A boom sent for a unit some way off, and to a place farther on, goes there first: then its own script
@@ -1119,22 +1136,29 @@ fn a_boom_works_its_arm_once_it_is_there() {
 }
 
 /// What an order set going is done only while that order stands: the boom's unloading called off by Stop
-/// keeps its passenger.
+/// keeps its passenger, whether its script lets go itself or one that it started.
 #[test]
 fn an_unloading_called_off_keeps_the_passenger_aboard() {
-    let mut p = Play::new();
-    let boom = p.put("BOOM", 0, 500, 500);
-    let kbot = p.put("KBOT", 0, 560, 500);
-    p.order(boom, Order::Load(kbot), false);
-    assert!(p.until(20, |sim| sim.unit(kbot).unwrap().carried_by == Some(boom)));
-    p.order(boom, Order::Unload(FxVec3::from_ints(560, LAND, 500)), false);
-    // (Its script is a second long in letting go.)
-    p.ticks(15);
-    let at_it = |p: &Play| p.sim.unit(boom).unwrap().cob.as_ref().unwrap().is_running(ta_sim::cob::ThreadTag::Transport);
-    assert!(p.aboard(boom, &[kbot]) == 1 && at_it(&p), "still at it");
-    p.order(boom, Order::Stop, false);
-    p.run(4);
-    assert_eq!((p.aboard(boom, &[kbot]), p.unloaded.len(), at_it(&p)), (1, 0, false));
-    p.order(boom, Order::Unload(FxVec3::from_ints(560, LAND, 500)), false);
-    assert!(p.until(20, |sim| sim.unit(kbot).unwrap().carried_by.is_none()));
+    for kind in ["BOOM", "WINCH"] {
+        let mut p = Play::new();
+        let boom = p.put(kind, 0, 500, 500);
+        let kbot = p.put("KBOT", 0, 560, 500);
+        let at_it = |p: &Play| p.sim.unit(boom).unwrap().cob.as_ref().unwrap().is_running(ta_sim::cob::ThreadTag::Transport);
+        p.order(boom, Order::Load(kbot), false);
+        assert!(p.until(20, |sim| sim.unit(kbot).unwrap().carried_by == Some(boom)));
+        p.run(4);
+        p.order(boom, Order::Unload(FxVec3::from_ints(560, LAND, 500)), false);
+        // (Its script is a second long in letting go.)
+        p.ticks(15);
+        assert!(p.aboard(boom, &[kbot]) == 1 && at_it(&p), "still at it: {kind}");
+        p.order(boom, Order::Stop, false);
+        p.run(4);
+        assert_eq!((p.aboard(boom, &[kbot]), p.unloaded.len(), at_it(&p)), (1, 0, false), "{kind}");
+        p.order(boom, Order::Unload(FxVec3::from_ints(560, LAND, 500)), false);
+        p.ticks(15);
+        assert!(p.aboard(boom, &[kbot]) == 1 && at_it(&p), "at it once more: {kind}");
+        // (Let go by the script, a second after it began, not by the game once that has ended.)
+        p.ticks(30);
+        assert_eq!((p.aboard(boom, &[kbot]), p.unloaded.len()), (0, 1), "{kind}");
+    }
 }

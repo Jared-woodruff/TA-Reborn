@@ -819,7 +819,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   where its way ends farther off than `SHORT`, the order fails and who is aboard stays aboard); a
   loading script that ends without taking its passenger fails the order at once, and an unloading
   one that ends without letting go (the spot is out of the boom's reach) has the passenger set down
-  on the spot directly (`ThreadTag::Transport` tells when the script is done). Passengers leave
+  on the spot directly (`ThreadTag::Transport` tells when the script is done). Neither such a script
+  nor one it started loads or unloads once the order is gone (`Thread::ordered`). Passengers leave
   collisions, targeting and orders, and die with their transport. An air transport with
   slots (`TransportSlots`, `sim/transport.rs`: compiled with each slot's piece, class and the
   slots it overlaps, the nearest of each larger class at rest) takes each passenger into the first
