@@ -79,9 +79,9 @@ impl Ways {
             }
             _ if self.scenario => ways.extend([Way::to(n("PLAY AGAIN"), Choice::Again), Way::to(n("SCENARIOS"), Choice::Scenarios)]),
             _ if let Some(label) = self.conquest => ways.push(Way::to(label, Choice::Conquest)),
-            (Some((campaign, index)), Outcome::Victory) => ways.push(Way::to(n("CONTINUE CAMPAIGN"), Choice::Campaign { campaign: campaign.clone(), mission: index + 1 })),
+            (Some((campaign, _)), Outcome::Victory) => ways.push(Way::to(n("CONTINUE CAMPAIGN"), Choice::Campaign { campaign: campaign.clone(), mission: None })),
             (Some((campaign, index)), Outcome::Defeat) => {
-                ways.extend([Way::to(n("RETRY MISSION"), Choice::Again), Way::to(n("BACK TO BRIEFING"), Choice::Campaign { campaign: campaign.clone(), mission: *index })]);
+                ways.extend([Way::to(n("RETRY MISSION"), Choice::Again), Way::to(n("BACK TO BRIEFING"), Choice::Campaign { campaign: campaign.clone(), mission: Some(*index) })]);
             }
             (None, _) => {
                 // (The battle goes on without us: watched through everyone's eyes.)
@@ -163,9 +163,9 @@ mod tests {
         assert_eq!(labels(&ways(|w| (w.skirmish, w.watch) = (true, true)), Victory), ["REMATCH", SETUP], "won, there is nothing to watch");
         let mission = ways(|w| (w.mission, w.highlights) = (Some(("arm".into(), 3)), Some(true)));
         assert_eq!(labels(&mission, Victory), ["CONTINUE CAMPAIGN", "WATCH HIGHLIGHTS", "MAIN MENU"]);
-        assert_eq!(mission.list(Victory, SETUP)[0].choice, Choice::Campaign { campaign: "arm".into(), mission: 4 }, "the next mission");
+        assert_eq!(mission.list(Victory, SETUP)[0].choice, Choice::Campaign { campaign: "arm".into(), mission: None }, "where it goes on");
         assert_eq!(labels(&mission, Defeat), ["RETRY MISSION", "BACK TO BRIEFING", "WATCH HIGHLIGHTS", "MAIN MENU"]);
-        assert_eq!(mission.list(Defeat, SETUP)[1].choice, Choice::Campaign { campaign: "arm".into(), mission: 3 }, "this one's briefing");
+        assert_eq!(mission.list(Defeat, SETUP)[1].choice, Choice::Campaign { campaign: "arm".into(), mission: Some(3) }, "this one's briefing");
         assert_eq!(labels(&ways(|w| w.scenario = true), Defeat), ["PLAY AGAIN", "SCENARIOS", "MAIN MENU"]);
         assert_eq!(labels(&ways(|w| w.conquest = Some("CONTINUE CONQUEST")), Victory), ["CONTINUE CONQUEST", "MAIN MENU"]);
         assert_eq!(labels(&ways(|_| ()), Victory), ["RETURN TO MAIN MENU"], "a replay's");

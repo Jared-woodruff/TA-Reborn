@@ -546,8 +546,8 @@ enum Transition {
     Rejoin(String),
     /// Return from the unit showroom without changing the selected menu page.
     RestoreMenuBackdrop,
-    /// Back to the campaign page with a mission selected (after a mission).
-    ToCampaign { campaign: String, mission: usize },
+    /// Back to the campaign page after a mission, at this one or (`None`) at the one it goes on with.
+    ToCampaign { campaign: String, mission: Option<usize> },
     /// Back to the galaxy map (after a Conquest battle).
     ToConquest,
     /// Back to the scenarios (after one).
@@ -3812,7 +3812,8 @@ impl State {
                 self.menu.easy_opponents();
             }
             Transition::ToCampaign { campaign, mission } => {
-                let (mission, difficulty) = campaign_return(&self.progress, self.game.setup.mission.as_ref(), &campaign, mission);
+                let missions = self.assets.campaigns.iter().find(|c| c.id == campaign).map_or(0, |c| c.missions.len());
+                let (mission, difficulty) = campaign_return(&self.progress, self.game.setup.mission.as_ref(), &campaign, missions, mission);
                 self.apply_transition(Transition::ToMenu, event_loop)?;
                 self.menu.campaign.select(&self.assets, &campaign, mission);
                 self.menu.campaign.set_difficulty(&difficulty);
@@ -8555,13 +8556,19 @@ fn shows_identity_card(page: crate::menu::Page, options_open: bool, film_watch: 
     page == crate::menu::Page::Title && !options_open && film_watch < 0.98
 }
 
-/// Where the campaign page opens after a mission (CONTINUE CAMPAIGN, BACK TO BRIEFING): at that
-/// mission, or, while it is locked (one lost that was loaded from another's save), at the campaign's
-/// next; and on the difficulty the mission was played at (the page may not have been open before: a
-/// mission loaded from a save, or started from the command line).
-fn campaign_return(progress: &ta_config::CampaignProgress, played: Option<&crate::setup::MissionStart>, campaign: &str, mission: usize) -> (usize, String) {
+/// Where the page of a campaign of so many `missions` opens after one of them: CONTINUE CAMPAIGN (`None`)
+/// at the mission it goes on with, or, with all of them won, at the one after that played; BACK TO
+/// BRIEFING at that mission, or, while it is locked (one lost that was loaded from another's save), at the
+/// campaign's next. And on the difficulty the mission was played at (the page may not have been open
+/// before: a mission loaded from a save, or started from the command line).
+fn campaign_return(progress: &ta_config::CampaignProgress, played: Option<&crate::setup::MissionStart>, campaign: &str, missions: usize, mission: Option<usize>) -> (usize, String) {
     let difficulty = played.map_or_else(|| progress.difficulty.clone(), |m| m.difficulty.clone());
-    let at = if progress.is_open(campaign, mission) { mission } else { progress.next(campaign, mission).unwrap_or(mission) };
+    let next = progress.next(campaign, missions);
+    let at = match mission {
+        Some(mission) if progress.is_open(campaign, mission) => mission,
+        Some(mission) => next.unwrap_or(mission),
+        None => next.or(played.map(|m| m.index + 1)).unwrap_or(0).min(missions.saturating_sub(1)),
+    };
     (at, difficulty)
 }
 
@@ -11726,17 +11733,27 @@ mod tests {
         let played = |index: usize| crate::setup::MissionStart { campaign: "arm campaign".into(), index, file: "AC20.ota".into(), difficulty: "Hard".into() };
         // 18 missions won; the 22nd (index 21, still locked), of another's saved game, lost: BACK TO
         // BRIEFING goes to the 19th, the one unlocked.
-        assert_eq!(campaign_return(&progress, Some(&played(21)), "arm campaign", 21), (18, "Hard".to_string()));
+        let back = |progress: &ta_config::CampaignProgress, index: usize, mission: Option<usize>| campaign_return(progress, Some(&played(index)), "arm campaign", 25, mission).0;
+        assert_eq!(campaign_return(&progress, Some(&played(21)), "arm campaign", 25, Some(21)), (18, "Hard".to_string()));
         // The 19th won (recorded as it ended): on to the 20th.
         progress.complete("arm campaign", 18);
-        assert_eq!(campaign_return(&progress, Some(&played(18)), "arm campaign", 19).0, 19);
+        assert_eq!(back(&progress, 18, None), 19);
         // That 22nd won after all: on from there.
         progress.complete("arm campaign", 21);
-        assert_eq!(campaign_return(&progress, Some(&played(21)), "arm campaign", 22).0, 22);
+        assert_eq!(back(&progress, 21, None), 22);
         // BACK TO BRIEFING after a defeat: that mission.
-        assert_eq!(campaign_return(&progress, Some(&played(5)), "arm campaign", 5).0, 5);
+        assert_eq!(back(&progress, 5, Some(5)), 5);
+        // The 21st won, before one that has been won already: on past it.
+        progress.complete("arm campaign", 20);
+        assert_eq!(back(&progress, 20, None), 22);
+        // The last one won before the others: back to those left out.
+        progress.complete("arm campaign", 24);
+        assert_eq!(back(&progress, 24, None), 19);
+        // All of them won, and played again: the one after it, the last after the last.
+        [19, 22, 23].into_iter().for_each(|mission| progress.complete("arm campaign", mission));
+        assert_eq!((back(&progress, 3, None), back(&progress, 24, None)), (4, 24));
         // No mission played this session: the difficulty last chosen.
-        assert_eq!(campaign_return(&progress, None, "core campaign", 3), (0, "Medium".to_string()));
+        assert_eq!(campaign_return(&progress, None, "core campaign", 25, Some(3)), (0, "Medium".to_string()));
     }
 
     #[test]
@@ -11910,7 +11927,7 @@ mod tests {
         // Leaving any menu destination must not keep a peer alive without polling it
         // throughout scene creation; ordinary game loading must retain its session.
         for transition in [Transition::ToMenu, Transition::ToConquest, Transition::ToScenarios,
-            Transition::ToCampaign { campaign: "arm campaign".into(), mission: 1 }, Transition::RestoreMenuBackdrop]
+            Transition::ToCampaign { campaign: "arm campaign".into(), mission: Some(1) }, Transition::RestoreMenuBackdrop]
         {
             let mut host = ta_net::Host::bind(0, 42).expect("loopback host");
             let address = ta_net::resolve(&format!("127.0.0.1:{}", host.port)).unwrap();
