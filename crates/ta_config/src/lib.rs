@@ -423,7 +423,8 @@ pub const RECORD_VERSION: u32 = 51;
 /// (`UnitType::script_weapon`); ships and hovercraft load and unload only where they get to
 /// (`Sim::draw_near`), and computer players keep the way of those free; a turret, or a missile launched
 /// upright, that its unit's script has no function to aim never fires (`UnitType::unaimed`).
-pub const SIMULATION_VERSION: u32 = 167;
+/// 168: shots that pass friends are not held back for them (`WeaponType::passes_friends`).
+pub const SIMULATION_VERSION: u32 = 168;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

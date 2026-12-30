@@ -1500,6 +1500,30 @@ impl WeaponType {
         if self.acceleration < Fx::ZERO { self.velocity.min(self.start_velocity) } else { self.velocity.max(self.start_velocity) }
     }
 
+    /// Whether its shots never touch their own side: lasers and other straight shots, and flames
+    /// (not the D-gun, which takes all it meets).
+    pub fn spares_friends(&self) -> bool {
+        self.trajectory == Trajectory::Straight && !self.no_explode || self.def.render_type == ta_data::RenderType::Flame
+    }
+
+    /// Whether its shots fly through their own side's units on their way to a target
+    /// ([`WeaponType::spares_friends`], or `collidefriendly=0`): they need no clear way to it.
+    pub fn passes_friends(&self) -> bool {
+        self.def.passes_friends || self.spares_friends()
+    }
+
+    /// How high a missile launched upright climbs before it turns towards its target (px).
+    pub fn climb(&self) -> Fx {
+        let rest = self.acceleration > Fx::ZERO || !self.start_velocity.is_zero();
+        let mut speed = if rest { self.start_velocity } else { self.velocity };
+        let mut up = Fx::ZERO;
+        for _ in 1..self.launch_ticks {
+            speed = self.speed_after(speed);
+            up += speed;
+        }
+        up.max(Fx::ZERO)
+    }
+
     /// Whether its shots go off on the rock they fly into ([`crate::spires`]): not those that run on
     /// through all they meet, interceptors, or what runs under the water.
     pub(crate) fn meets_rock(&self) -> bool {

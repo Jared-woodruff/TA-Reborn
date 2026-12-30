@@ -1370,8 +1370,9 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   (others near by still take them), as no weapon of Supreme Commander's hurts its own unit;
   `collidefriendly=0` lets its shots pass through the units of its side and its allies, meeting
   only enemies and what they were fired at (friends near where they burst still take their
-  blast), and its unit fires it with a friend in the way, minding only its blast; TA's own shells
-  burst on the first unit in their way. `firesfromland=0` keeps a weapon for its unit in the
+  blast), and its unit fires it with a friend in the way, minding only its blast, as lasers, other
+  straight shots and flames do without it; TA's own shells and missiles burst on the first unit in
+  their way. `firesfromland=0` keeps a weapon for its unit in the
   water: an amphibious unit or a hovercraft fires it there, on the sea bed or afloat, and not on
   dry land (the Supreme Commander factions' Fatboy keeps its torpedoes for the sea).
 - **Missile defences by class.** A weapon's `interceptor` and a missile's `targetable` are read
