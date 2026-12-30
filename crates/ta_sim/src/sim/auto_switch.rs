@@ -5,7 +5,9 @@
 //!
 //! It only undoes what it did itself ([`Unit::auto_off`]): a maker its owner switched off stays off.
 //! Its owner's switch ([`Command::SetActive`]) goes over it, and the setting taken back leaves the
-//! maker as its owner had it, on. Both fields are in the checksum.
+//! maker as its owner had it, on. One that changes hands is as a new one, without the setting: a
+//! computer player runs its makers by a rule of its own, and the two would switch them on and off
+//! by turns. Both fields are in the checksum.
 //!
 //! [`Command::SetAutoSwitch`]: super::Command::SetAutoSwitch
 //! [`Command::SetActive`]: super::Command::SetActive
@@ -51,11 +53,10 @@ impl Sim {
         }
     }
 
-    /// Once a tick, after the economy: the metal makers that mind the store switched off where it
-    /// is full, and on again where a tenth of it is free.
-    pub(super) fn mind_the_store(&mut self) {
-        // (Mostly none.)
-        let minding: Vec<UnitId> = self.units.iter().flatten().filter(|u| u.auto_switch && !u.dead && u.is_complete()).map(|u| u.id).collect();
+    /// Once a tick, as the economy closes: the metal makers that mind the store (`minding`, found by
+    /// [`Sim::economy_end`] as it goes over the units: finished, not stunned, mostly none) switched
+    /// off where it is full, and on again where a tenth of it is free.
+    pub(super) fn mind_the_store(&mut self, minding: Vec<UnitId>) {
         for id in minding {
             let Some(u) = self.unit(id) else { continue };
             let Some(e) = self.players.get(u.owner as usize).map(|p| &p.economy) else { continue };

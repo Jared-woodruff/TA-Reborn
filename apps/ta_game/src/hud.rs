@@ -2645,7 +2645,7 @@ pub(crate) fn power_words(power: crate::game::Power, keys: &crate::keys::Binding
 
 /// What a metal maker's automatic switch is called, and what it does.
 pub(crate) const AUTO_SWITCH: &str = n("AUTO STOP");
-pub(crate) const AUTO_SWITCH_TIP: &str = n("Switches itself off when Metal reserves are full");
+pub(crate) const AUTO_SWITCH_TIP: &str = n("Switches itself off while your metal store is full, and on again once there is room");
 
 /// "45 s", "2 min 5 s".
 pub(crate) fn duration(secs: f32) -> String {

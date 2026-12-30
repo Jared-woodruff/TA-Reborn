@@ -389,6 +389,9 @@ fn a_metal_maker_minds_the_store() {
     fill(&mut sim, 5);
     sim.step(&[]);
     assert!(on(&sim, maker), "room in the store");
+    fill(&mut sim, 9);
+    sim.step(&[]);
+    assert!(on(&sim, maker), "nearly full is not full");
     fill(&mut sim, 10);
     sim.step(&[]);
     assert!(!on(&sim, maker) && sim.unit(maker).unwrap().switched_on(), "the store is full: it waits");
@@ -424,6 +427,52 @@ fn a_metal_maker_minds_the_store() {
     fill(&mut sim, 10);
     sim.step(&[]);
     assert!(on(&sim, maker) && !sim.unit(maker).unwrap().auto_off);
+}
+
+/// What makes metal out of energy and has a switch minds the store: no extractor, whatever else it makes.
+#[test]
+fn only_metal_makers_with_a_switch_mind_the_store() {
+    let names = ["MAKER", "NOSWITCH", "EXTRACTOR", "BOTH", "RADAR"];
+    let keys = ["MakesMetal=1; EnergyUse=3; OnOffable=1;", "MakesMetal=1; EnergyUse=3;", "ExtractsMetal=0.001; EnergyUse=3; OnOffable=1;", "ExtractsMetal=0.001; MakesMetal=1; EnergyUse=3; OnOffable=1;", "EnergyUse=3; OnOffable=1;"];
+    let files: Vec<_> = names.iter().zip(keys).map(|(name, keys)| unit(name, keys)).collect();
+    let sim = sim_of(data_of(&files), 1);
+    let minding: Vec<&str> = names.into_iter().filter(|name| sim.types.get(sim.types.id(name).unwrap()).minds_the_store()).collect();
+    assert_eq!(minding, ["MAKER"]);
+}
+
+/// Each side's makers go by that side's store, and one that changes hands is as a new one: without
+/// the setting, and on if it only waited for room.
+#[test]
+fn a_metal_maker_minds_its_own_sides_store() {
+    let data = data_of(&[unit("MAKER", "MakesMetal=1; EnergyUse=3; ActivateWhenBuilt=1; OnOffable=1;")]);
+    let mut sim = sim_of(data, 2);
+    (0..2).for_each(|player| sim.set_team(player, 0));
+    let maker_type = sim.types.id("MAKER").unwrap();
+    let mut put = |owner, x| sim.spawn_unit(maker_type, owner, FxVec3::from_ints(x, 60, 300), 0, true).unwrap();
+    let (ours, given, off, theirs) = (put(0, 200), put(0, 400), put(0, 600), put(1, 800));
+    let fill = |sim: &mut Sim, player: usize, tenths: i64| {
+        let e = &mut sim.players[player].economy;
+        (e.metal, e.energy) = (e.metal_capacity * Fx::from_ratio(tenths, 10), e.energy_capacity);
+    };
+    let state = |sim: &Sim, id| { let u = sim.unit(id).unwrap(); (u.activated, u.auto_switch, u.auto_off) };
+    sim.step(&[
+        Command::SetAutoSwitch { player: 0, units: vec![ours, given, off], on: true },
+        Command::SetAutoSwitch { player: 1, units: vec![theirs], on: true },
+        Command::SetActive { player: 0, units: vec![off], on: false },
+    ]);
+    // Our store is full, theirs is not.
+    (fill(&mut sim, 0, 10), fill(&mut sim, 1, 5));
+    sim.step(&[]);
+    assert_eq!([ours, given, off, theirs].map(|id| state(&sim, id)), [(false, true, true), (false, true, true), (false, true, false), (true, true, false)]);
+    // Given away as they wait, or switched off.
+    (fill(&mut sim, 0, 10), fill(&mut sim, 1, 5));
+    sim.step(&[Command::GiveUnits { player: 0, units: vec![given, off], to: 1 }]);
+    assert_eq!(sim.unit(given).unwrap().owner, 1);
+    assert_eq!([ours, given, off].map(|id| state(&sim, id)), [(false, true, true), (true, false, false), (false, false, false)]);
+    // Without the setting it makes on, their store full or not.
+    (fill(&mut sim, 0, 10), fill(&mut sim, 1, 10));
+    sim.step(&[]);
+    assert_eq!([given, theirs].map(|id| state(&sim, id)), [(true, false, false), (false, true, true)]);
 }
 
 #[test]

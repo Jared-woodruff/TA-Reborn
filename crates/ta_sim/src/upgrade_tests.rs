@@ -188,6 +188,33 @@ fn a_generator_works_on_while_it_upgrades() {
     assert!((sim.players[0].economy.energy_income - Fx::from_int(10)).abs() < Fx::from_ratio(1, 100), "its 10 energy a second on");
 }
 
+/// A metal maker that minds the store does as what it becomes, and one that waited for room as it was
+/// upgraded waits on, its owner's switch still on.
+#[test]
+fn a_metal_maker_minds_the_store_once_it_is_upgraded() {
+    let data = data_of(&[
+        unit("MAKER1", "MakesMetal=1; EnergyUse=3; ActivateWhenBuilt=1; OnOffable=1; WorkerTime=30; UpgradesTo=MAKER2; BuildTime=100;"),
+        unit("MAKER2", "MakesMetal=2; EnergyUse=6; ActivateWhenBuilt=1; OnOffable=1; BuildTime=100; BuildCostEnergy=10;"),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let full = |sim: &mut Sim| {
+        let e = &mut sim.players[0].economy;
+        (e.metal, e.energy) = (e.metal_capacity, e.energy_capacity);
+    };
+    let (minds, plain) = (put(&mut sim, "MAKER1", 300, 300), put(&mut sim, "MAKER1", 500, 300));
+    full(&mut sim);
+    sim.step(&[Command::SetAutoSwitch { player: 0, units: vec![minds], on: true }]);
+    assert!(sim.unit(minds).unwrap().auto_off, "it waits for room");
+    let became = [minds, plain].map(|from| {
+        upgrade(&mut sim, from, "MAKER2", false);
+        (0..400).find_map(|_| { full(&mut sim); sim.step(&[]); let events = sim.take_events(); upgraded(&sim, &events, from) }).expect("upgraded")
+    });
+    full(&mut sim);
+    sim.step(&[]);
+    let state = |id| { let u = sim.unit(id).unwrap(); (u.activated, u.auto_switch, u.auto_off, u.switched_on()) };
+    assert_eq!(became.map(state), [(false, true, true, true), (true, false, false, true)]);
+}
+
 /// A factory makes nothing while it upgrades: the unit on its pad waits, its queue too; done, the
 /// new factory finishes that unit and goes on with the queue, its route kept.
 #[test]

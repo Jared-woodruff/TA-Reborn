@@ -2677,7 +2677,6 @@ impl Sim {
         self.check_mission();
         let t4 = std::time::Instant::now();
         self.economy_end();
-        self.mind_the_store();
         self.sample_stats();
         self.remove_dead();
         let t5 = std::time::Instant::now();
@@ -3360,6 +3359,9 @@ impl Sim {
             u.hover_alt = None;
             u.factory_queue.clear();
             u.rally.clear();
+            // (A metal maker that minded the store: as a new one, on if it only waited for room.)
+            u.auto_switch = false;
+            let waited = std::mem::take(&mut u.auto_off);
             u.self_destruct_at = None;
             u.self_destruct_manual = false;
             u.last_attacker = None;
@@ -3381,6 +3383,9 @@ impl Sim {
                 if let Some(p) = self.unit_mut(parent) {
                     p.drones.retain(|&d| d != id);
                 }
+            }
+            if waited {
+                self.set_active(id, true);
             }
             let Some(u) = self.unit(id) else { continue };
             let cargo = u.cargo.clone();
@@ -6556,6 +6561,8 @@ impl Sim {
         // Pass 2: upkeep payment (using the tick's energy income credited above), targeting
         // facilities, and metal production.
         let mut targeting = 0u64;
+        // (The metal makers that mind the store, found on the way: `sim/auto_switch.rs`.)
+        let mut minding = Vec::new();
         for (slot, u) in self.units.iter_mut().enumerate() {
             let Some(u) = u else { continue };
             if !u.is_complete() || u.dead || cargo.binary_search(&slot).is_ok() || self.tick < u.paralyzed_until {
@@ -6566,6 +6573,9 @@ impl Sim {
             let bonus = self.players[o].ai_bonus;
             let e = &mut self.players[o].economy;
             let active = u.activated || !t.def.on_offable && t.energy_use.is_zero();
+            if u.auto_switch {
+                minding.push(u.id);
+            }
             let mut upkeep = Fx::ZERO;
             if active && t.energy_use >= Fx::ZERO {
                 // (Less beside a building that cuts it: adjacency.)
@@ -6673,6 +6683,7 @@ impl Sim {
             e.tick_metal_wanted = Fx::ZERO;
             e.tick_energy_wanted = Fx::ZERO;
         }
+        self.mind_the_store(minding);
     }
 
     /// Every thirty seconds: income, army value and unit count per player, for the
