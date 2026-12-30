@@ -35,7 +35,8 @@ crates/
   ta_relief     a map read for the sand table (`ta_render::sand_table`), the trees and rocks on it told
                 by their paintings (`looks`): the game's pages' and the launcher's
   ta_audio      audio engine (own mixer on cpal, symphonia MP3, spatial, music moods)
-  ta_video      Smacker (.ZRB) cutscene decoder
+  ta_video      the films' decoders: Smacker (.ZRB, TA's cutscenes) and MPEG-1 (Supreme Commander's,
+                behind the menus in its theme and in the launcher's import)
   ta_mp4        MP4 films (H.264 and AAC) through Windows' Media Foundation: replays' export
   ta_ui         the shared look: palette, fonts, egui style, custom widgets, panel chrome
 installer/      NSIS script + build scripts (requires the GOG install at setup); `licenses/`
@@ -198,14 +199,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   weapons, cloak, air pads → every unit's COB animate+run at once (`Sim::run_scripts`, on all
   cores in big battles: a script changes only its own unit and reads the others from a
   snapshot taken before; what it asks of the sim (events, attach/drop) is applied after, in
-  slot order) → collision separation (`crowd.rs`: each unit pushed by the mean of its overlaps
-  with the others, so a packed crowd settles; summed, it went to and fro every tick) → shields
-  (`Sim::update_shields`) → projectiles → deaths → defeat check → economy end →
+  slot order, but whether and where a passenger is let go is settled as the script asks, so that
+  it can look whether it was) → collision separation (`crowd.rs`: each unit pushed by the mean of
+  its overlaps with the others, so a packed crowd settles; summed, it went to and fro every tick) →
+  shields (`Sim::update_shields`) → projectiles → deaths → defeat check → economy end →
   removal. Parallel phases give exactly what one core gives (`parallel` off proves it:
   `tests/stress.rs`).
 * **COB VM** (`cob.rs`): cooperative threads, signals, sleeps, wait-for-turn/move, query
   functions via parameters. `host.rs` answers `get`/`set` (PIECE_XZ, BUILD_PERCENT_LEFT,
-  INBUILDSTANCE, YARD_OPEN ...).
+  INBUILDSTANCE, YARD_OPEN ...). A highest id (`MAX_ID`) that a script keeps in a variable for good
+  is read afresh each time (`with_the_latest_id`, as the script is loaded).
 * **World** (`world.rs`): 16 px cells, slope = corner height range, per-movement-spec
   passability bitsets, **connected regions** (`u32` labels: unreachable goals resolve
   instantly to the nearest reachable cell), building occupancy, metal map.
@@ -237,8 +240,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   unit alone: the field to its goal if one is kept, a path cached for its 4×4 block of
   starts (serving another cell of it only if its first waypoint is in a clear line from
   there), else A* within the tick's allowance. A goal in the unit's own region that A* gives
-  up on (a long detour round a ridge from its foot floods more than its allowance) gets a
-  field over a wide window, then the whole map's, one build a tick. A waypoint counts as
+  up on (a long detour round a ridge from its foot floods more than its allowance) gets a field
+  over a wide window, then the whole map's, one build a tick. A way may also end near its goal
+  (`path::Ends`): in a square round it (a constructor's at its site), or on any cell within so many
+  of a place (a transport's alongside), which gets such a field too, to all those cells at once
+  (`FlowField::build_to`). A waypoint counts as
   passed only once the next leg is open from where the unit stands (in reach of it but a
   cell short, the line on can graze a tree the route goes round); one the unit has come past
   close by (on the far side of it from the next leg's point of view: a tank whose turning
@@ -357,6 +363,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   has moved (every half second at most, at once past 22°), and after a "no" every 0.2 s;
   older aims still running are `ThreadTag::OldAim`, their answers dropped. A yes holds
   until the next answer.
+  A turret, or a missile launched upright, that the script has no function to aim never fires
+  (`WeaponDef::needs_aim`): it is none of the unit's weapons, but kept aside (`UnitType::unaimed`),
+  since mods give one to what is unarmed so that it can be sent along with an attack. An attack
+  order brings such a unit as near as the weapon would reach (`Sim::comes_along_to`), or as near as
+  a gun beside it needs where that can hit the target. Any other weapon counts as aimed where no
+  function aims it.
   Command-fire weapons (D-gun, bombs) fire on `ManualFire` orders, and on attack orders
   when they are the first weapon (bombers; the Phoenix and Hurricane carry an anti-air
   laser beside their bombs, and used to fire only that) or nothing else the unit carries
@@ -801,11 +813,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `QueryTransport` names (`BeginTransport`/`EndTransport` scripts); ships and hovercraft
   run `TransportPickup`/`TransportDrop`, whose `attach-unit`/`drop-unit` calls reach the
   sim as host requests (piece -1 stows the passenger inside). Their booms reach only so
-  far, so a scripted transport comes alongside before it loads; a loading script that ends
-  without taking its passenger fails the order at once, and an unloading one that ends
-  without letting go (the spot is out of the boom's reach) has the passenger set down on
-  the spot directly (`ThreadTag::Transport` tells when the script is done). Passengers
-  leave collisions, targeting and orders, and die with their transport. An air transport with
+  far, so a scripted transport comes alongside before it loads or unloads (`Sim::draw_near`, in
+  `sim/ferry.rs`: to whichever cell in reach its way comes to first, so that a hovercraft on a lake
+  stays on it for a unit on the bank; anew, ten times at most, where a crowd held it off, `TRIES`;
+  where its way ends farther off than `SHORT`, the order fails and who is aboard stays aboard); a
+  loading script that ends without taking its passenger fails the order at once, and an unloading
+  one that ends without letting go (the spot is out of the boom's reach) has the passenger set down
+  on the spot directly (`ThreadTag::Transport` tells when the script is done). Neither such a script
+  nor one it started loads or unloads once the order is gone (`Thread::ordered`). Passengers leave
+  collisions, targeting and orders, and die with their transport. An air transport with
   slots (`TransportSlots`, `sim/transport.rs`: compiled with each slot's piece, class and the
   slots it overlaps, the nearest of each larger class at rest) takes each passenger into the first
   free slot of its `TransportClass` (else of the smallest larger class: `transport::slot_for`;
@@ -814,6 +830,27 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the place (`Sim::unload_slotted`: the slots' layout twice as wide, turned with it, each on the
   nearest ground clear of the others); its capacity is how many of the smallest class it takes.
   Without slots an air transport carries one, as TA's.
+* **Transports that load by their script** (TA: Escalation's; `sim/ferry.rs`, docs/FORMATS.md).
+  `UnitType::loads_by_fire_orders` is told by the script itself (it takes units on, lets them go and
+  compares the fire orders with 0 and with 1). To such a unit the fire orders say load, unload or
+  carry (`ferry::{LOAD, UNLOAD, CARRY}`; one with a capacity of its own, while it is switched on:
+  `ferry::by_script`): it fires at nobody, hovers rather than flies in passes, lands flat with its
+  passengers inside, and is told `Deactivate` as it begins to come down, once its `Activate` is
+  through. The ordinary orders go by the same script. `Order::Load` brings the transport beside the
+  unit (a ship or a hovercraft by `draw_near`, to within the script's reach), sets the fire orders to
+  LOAD and grants the script only the units its orders name (one it has no room for is left out, with
+  those waiting behind it that are as tall: the script reckons its room by their height);
+  `Order::Unload` flies it there and sets UNLOAD; then it carries. The button pressed meanwhile takes
+  over (`button_pressed`), and a script that gets nowhere for ten seconds fails the order. The
+  interface asks `orders::fire_orders` whose fire orders a selection shows (its guns', else its
+  transports', in words of their own, `LOADING`); the classic one draws the unit's own pictures.
+* **Commands to a script.** A first weapon that harms nothing, and that only an order fires
+  (`commandfire`) or none at all (`interceptor`), is no gun (`UnitType::script_weapon`): an attack
+  order aims it alone, at a unit of the player's own too (`takes_attack` in the game), and is over
+  with the script's answer or the shot. TA: Escalation's gates are linked so, and Total Mayhem's
+  lifters load. An air transport without slots whose script takes units on by itself is unloaded by
+  it as well: the engine sets down the one on `QueryTransport`'s piece, `EndTransport` the others,
+  while it runs.
 * **Modules** (the mods' upgrades, docs/FORMATS.md): a unit that carries none takes on its own
   player's finished, loose units its script attaches (a building the module it made on its pad).
   A module takes no ground and stands where it was made (`UnitDef::takes_no_ground`,
@@ -2344,7 +2381,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   cells round it, one leads nowhere and holds neither a unit of ours nor the front of a factory
   that makes one so wide), and of a factory whether all it makes gets away from it (`gets_out`: to
   2,000 places, or where the ground itself has fewer, there and round our start, to half of them,
-  followed along lanes and valleys for eight looks of 40 cells each). What stands or is to stand in
+  followed along lanes and valleys for eight looks of 40 cells each). Units of ours here are those
+  that fight or build on the ground, and where these cannot get at the enemy by themselves the
+  hovercraft that carry them (they stood in ponds of a few hundred cells, closed by the base's own
+  wind generators, extractors and plants, and set out for nowhere): `Ways::of_side`. A yard keeps
+  its front clear for such a hovercraft only where no aircraft carries our units (TA: Escalation's
+  do so by their scripts, which the computer players do not use), and none makes one that would not
+  get away from it (`floats_away`). What stands or is to stand in
   the way besides what the map shows (the factories' yards, the room kept for the advanced factory,
   the free deposits and vents, the sites given out) is noted as each think begins (`note_ground`,
   `plan_site`). A factory for which no such place is found goes on the first that would have done
@@ -2596,7 +2639,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   landing zone near it that the passengers can fight from, away from anti-aircraft cover
   on the way and at the spot (for a surface transport, a shore it can come close to). It
   goes in waves: the transports pick passengers up together (the most valuable first, or
-  the nearest for a hovercraft or ship), gather, go over together and set their loads down
+  the nearest for a hovercraft or ship; one that a hovercraft or a ship could not bring aboard is
+  left alone for a minute and a half, `MISSED`), gather, go over together and set their loads down
   around the zone, then come back for more; the units set down over there (where they cannot
   get back by themselves to where they were picked up) fight on, and those set down at home
   again (a lift over with them aboard) are home units again. A lift that loses too many
@@ -3175,7 +3219,10 @@ pings). The top bar's economy (`hud/economy.rs`) reads each store as a `Store` w
 `StoreState` (stalling from the economy's `build_factor`); `hud/deck.rs` shows a constructor's
 build menu by `Purpose` on tabs (`deck::MenuTabs`: each builder's opens at the
 economy the first time, then where it was left), each tab, and a factory's list, ordered by
-where the units go (`hud/domain.rs`, below).
+where the units go (`hud/domain.rs`, below). What a picture says is a card at the pointer
+(`hud/build_tip.rs`, `ta_ui::tooltip::TooltipExt::hover_card`), clear of the pointer however large
+the player has it (`cursor::clearance`): at once, after the other hints' wait, or never (BUILD
+TOOLTIPS), its words made for the picture pointed at alone.
 
 * **Version, logs and crashes**: both programs show the version with the commit they were
   built from ("1.0.0 (c752ef7fe)", `TA_BUILD_COMMIT` from the build script), in the main
@@ -3423,7 +3470,9 @@ where the units go (`hud/domain.rs`, below).
   (`tools/look/steel.py`, the wall's metal and both sides' signs by `wall.py`, packed by `pack.py` into
   `crates/ta_ui/steel/`), made for each display once, at its own pixels and at the few weights the
   interface uses, and put up one to one by `Works` in a single mesh: a conduit goes into its fitting
-  without a step at any scale. `hall` is the wall that all of it stands on, in the launcher and behind the
+  without a step at any scale. A menu theme may bring a make of its own (`Make`: a picture of the same
+  parts, and a table of where each is and how they are hung; docs/SUPCOM_MENUS.md, "The steelwork"): while
+  it is worn (`set_make`) everything is built of it, laid out as it was. `hall` is the wall that all of it stands on, in the launcher and behind the
   game's own pages: riveted plates, their sizes drawn by lot for the window's (the same each time), in the light
   of a few lamps, the signs cast in the same steel. It is made once for a window and drawn again as it is. No seam
   runs through words that stand straight on it: a page tells where it has some (`Stands`; the game's pages all
@@ -4197,18 +4246,27 @@ where the units go (`hud/domain.rs`, below).
 * **Menu theme** (`menu_theme.rs`, Options, INTERFACE: MENU THEME, `ta_config::MenuTheme`; the mod
   `supcom-menus`, docs/SUPCOM_MENUS.md): its list (`menus/supcom/theme.toml`) read at the start and
   when the setting changes (`App::apply_menu_theme`); the launcher sets the setting as the mod is
-  turned on or off (FORGED ALLIANCE, TA REBORN; `supcom::Followed`). While the menus are shown (not a unit on show,
-  nor the credits' film): its pictures are painted on egui's background layer
-  (`menu_theme::Pictures`: one decoded on a worker ahead of its turn, two held at most) and the
-  frame draws the interface alone (`Renderer::render_ui`), the film's captions and its watching
-  left out; the panels and strips are drawn in its border art (`ta_ui::panel::set_art`, set each
-  frame, none outside the menus); its sounds play for the interface's events
-  (`GameAudio::set_in_menus`); and the frame's meshes drawn in egui's own texture, its shapes and
-  text, are graded into its colours after tessellation (`menu_theme::Grade`: TA Reborn's palette
-  and metal colours as anchors onto the theme's palette made by `Palette::themed`, the players'
-  colours, black and white pinned, inverse-square weights fading out past `REACH`; pictures,
-  previews and portraits, in textures of their own, untouched). The menus' playlist is its music
-  whatever SOUNDTRACK plays (`GameAudio::set_menu_theme`).
+  turned on or off (FORGED ALLIANCE, TA REBORN; `supcom::Followed`). In use it is a `Look`.
+  *Behind the menus* (not behind a unit on show, nor the credits' film) it paints on egui's background
+  layer its film for the title page and its pictures for the others (`Look::paint`; `Pictures`: one
+  decoded on a worker ahead of its turn, two held at most, a film among them by its name), and the frame
+  draws the interface alone (`Renderer::render_ui`), the backdrop film's captions and its watching left
+  out. A film is `ta_ui::film::Film`: decoded on a thread of its own a few pictures ahead
+  (`ta_video::mpeg1`), shown at its own pace and over again, resting while nothing of it is shown; it can
+  be handed from one context to another (`carried`, a loading screen's to the menus').
+  *What it wears* is a `Suit`: a `Dress` put on before the interface is drawn and taken off after it (its
+  make of the steelwork, `ta_ui::steel::set_make`, or an older import's border art, `ta_ui::panel::set_art`;
+  its letters, `ta_ui::theme::set_letters`, which stand before the interface's own in the titles', names' and
+  buttons' cuts wherever they have the language's letters; the sand table's light; the glass wall's picture,
+  `ta_ui::hall::set_picture`), and a `Grade`. In a battle with the modern HUD it is the skin for the
+  player's side (`Look::suit`, `battle_in_look`). *Its colours*: the frame's meshes drawn in egui's own
+  texture, its shapes and text, the steelwork's (`steel::made_for`) and the orders' icons are graded after
+  tessellation (TA Reborn's palette and metal colours as anchors onto the theme's palette made by
+  `Palette::themed`, the players' colours, black and white pinned, inverse-square weights fading out past
+  `REACH`; lamps, what says that all is well and the stores' shades by rules of their own; pictures,
+  previews and portraits, in textures of their own, untouched, and so are faces a make has in colours of
+  its own, `Works::own`). Its sounds play for the interface's events (`GameAudio::set_in_menus`), and the
+  menus' playlist is its music whatever SOUNDTRACK plays (`GameAudio::set_menu_theme`).
 * **Audio transitions** (`audio.rs`, `ta_audio`): scene changes clear old effects, voices and
   combat intensity while keeping music running; loading frames service track sequencing and
   output recovery. Replaying the intro fades out both music decks before the movies. New
@@ -6219,9 +6277,11 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   camera comes down the last of the way), the intro's room or the battle's table; the title menu
   takes the name to its place, and input from its first frame. Out of a battle the eye climbs from the battlefield's last
   picture (`scene::copy`) through the same clouds. With reduced motion, and where the clouds'
-  pipeline is not made yet, one picture fades into the other.
-  *The bay* (`ta_ui::loading`) is the benchmark's, a menu theme's, and what a graphics card gets that
-  refuses the other two.
+  pipeline is not made yet, one picture fades into the other. In a menu theme with a film the start and
+  the way back have that film in the world's place (`world::Of::Film`): the name is built in its air, and
+  the title page goes on with it where it is (`World::give_film`, `Look::go_on_with`).
+  *The bay* (`ta_ui::loading`) is the benchmark's, a staged scene's, a menu theme's where no film plays,
+  and what a graphics card gets that refuses the other two.
   `steps.rs` tells how far a load is by the work done: the light creeps on through a step and waits at
   its end. A graphics driver that holds a start up, compiling every shader, is told of in the field
   note's place.

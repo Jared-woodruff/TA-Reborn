@@ -19,7 +19,7 @@ use egui::{
     Slider, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use ta_config::{
-    ArtStyle, Audio, CameraStyle, Config, Driving, Experience, Gameplay, Graphics, HealthBars, Keys, Launcher, MenuBackdrop, MenuTheme, Movement, OnPlay, OrderButton, Preset, Quality,
+    ArtStyle, Audio, BuildTooltips, CameraStyle, Config, Driving, Experience, Gameplay, Graphics, HealthBars, Keys, Launcher, MenuBackdrop, MenuTheme, Movement, OnPlay, OrderButton, Preset, Quality,
     RadialOpens, RangeOverlays, Reflections, SeasonalTheme, Soundtrack, TimeOfDay, UserMusic, WindowMode, limits,
 };
 
@@ -2090,6 +2090,9 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
     setting_row(ui, rows, "RANGES", "The reach shown round the selected units, the building being placed and the unit under the pointer, on the battlefield and the minimap: weapons, sight and sensors; radar, sonar and jammers only; or none. {range_overlays} switches in battle.", "range ranges rings circles radar sonar jammer weapons sight reach coverage overlay", |ui| {
         widgets::segmented_fill(ui, &mut p.range_overlays, &[(RangeOverlays::All, n("ALL")), (RangeOverlays::Sensors, n("SENSORS")), (RangeOverlays::Off, n("OFF"))]);
     });
+    setting_row(ui, rows, "BUILD TOOLTIPS", "How soon the card with a unit's cost shows over its picture in the build menu: as soon as the pointer is on it, or once it has rested there for 0.8 seconds, as for every other hint in battle. Off: never", "tooltip hint popup hover delay instant wait card build menu cost off hide disable", |ui| {
+        widgets::segmented_fill(ui, &mut p.build_tooltips, &[(BuildTooltips::Instant, n("INSTANT")), (BuildTooltips::Rested, n("0.8 SECONDS")), (BuildTooltips::Off, n("OFF"))]);
+    });
     toggle_row(ui, rows, "STRATEGIC ICONS", "Far out, where units are a few pixels across, each one shows as an icon in its owner's colour, its shape saying what it is. Off: the units themselves at every height.", "zoom out icons strategic overview symbols far units", &mut p.strategic_icons);
     toggle_row(ui, rows, "MINIMALIST FIRST-PERSON VIEW", "Riding in a unit: only its sight, its health and a radar, without the cockpit round them", "perspective cockpit hud first person unit eye minimal crosshair health", &mut p.minimalist_first_person);
     toggle_row(ui, rows, "CLASSIC INTERFACE", "TA's own 1997 side panel, resource bar and build menus in battle", "hud old original panel", &mut p.classic_interface);
@@ -2106,7 +2109,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
     // (Forged Alliance's look once its mod is installed; before, said where it comes from. Its
     // pictures take the backdrop's place behind the menus.)
     let fa_menus = host.fa_menus && p.menu_theme == MenuTheme::ForgedAlliance;
-    setting_row(ui, rows, "MENU THEME", "How the game's menus look: TA Reborn's own, or Supreme Commander: Forged Alliance's, with its colours, its pictures behind the menus, its panels' border art, its interface sounds and its menu music. The menus are laid out as they are.", "menu theme look skin style supreme commander forged alliance colours colors pictures background sounds music interface", |ui| {
+    setting_row(ui, rows, "MENU THEME", "How the game looks in its menus and battles: TA Reborn's own look, or Supreme Commander: Forged Alliance's, with its film and pictures behind the menus, its panels and buttons in the light of your side, its lettering, its interface sounds and its menu music. The menus and the battle keep their layout.", "menu theme look skin style supreme commander forged alliance colours colors pictures background sounds music interface", |ui| {
         ui.add_enabled_ui(host.fa_menus, |ui| {
             widgets::segmented_fill(ui, &mut p.menu_theme, &[(MenuTheme::Reborn, n("TA REBORN")), (MenuTheme::ForgedAlliance, n("FORGED ALLIANCE"))]);
         });
@@ -2119,7 +2122,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
             widgets::segmented_fill(ui, &mut p.menu_backdrop, &[(MenuBackdrop::Wall, n("WALL")), (MenuBackdrop::Film, n("FILM")), (MenuBackdrop::Battle, n("BATTLE"))]);
         });
         if fa_menus {
-            ui.add(Label::new(RichText::new(t("Forged Alliance's menus show its own pictures.")).font(body(12.0)).color(STEEL)).wrap());
+            ui.add(Label::new(RichText::new(t("Forged Alliance's menus have its own film and pictures.")).font(body(12.0)).color(STEEL)).wrap());
         }
     });
     // (The seasons are the launcher's settings, kept in its section, but they deck the game's
@@ -2528,6 +2531,7 @@ fn take(category: Category, config: &mut Config, d: Config) {
             let p = &mut config.gameplay;
             p.health_bars = d.gameplay.health_bars;
             p.range_overlays = d.gameplay.range_overlays;
+            p.build_tooltips = d.gameplay.build_tooltips;
             p.strategic_icons = d.gameplay.strategic_icons;
             p.classic_interface = d.gameplay.classic_interface;
             p.minimalist_first_person = d.gameplay.minimalist_first_person;
@@ -2934,6 +2938,19 @@ mod tests {
         assert!(config.gameplay.minimalist_first_person);
         restore(Category::Interface, &mut config);
         assert!(!config.gameplay.minimalist_first_person);
+    }
+
+    #[test]
+    fn build_tooltips_are_found_as_tooltips_and_reset_with_interface() {
+        let mut config = Config::default();
+        config.gameplay.build_tooltips = BuildTooltips::Rested;
+        let mut view = SettingsView { search: "tooltip".into(), ..Default::default() };
+        let (_, texts) = frame(&mut view, &mut config, &host());
+        for text in ["BUILD TOOLTIPS", "INSTANT", "0.8 SECONDS", "OFF"] {
+            assert!(texts.iter().any(|t| t == text), "{text}: {texts:?}");
+        }
+        restore(Category::Interface, &mut config);
+        assert_eq!(config.gameplay.build_tooltips, BuildTooltips::Instant);
     }
 
     /// The radial menu's two rows, in both hosts, found by searching; Controls' defaults put it

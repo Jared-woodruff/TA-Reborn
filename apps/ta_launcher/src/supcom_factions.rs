@@ -525,6 +525,9 @@ fn build(
         p.done = done;
         // (Once the units are made, their sounds.)
         p.current = if id == make::SOUNDS { t("the units' sounds").to_string() } else { names.get(id).cloned().unwrap_or_else(|| id.to_string()) };
+        if id != make::SOUNDS {
+            p.unit = id.to_string();
+        }
         !ending.stop.load(Ordering::Relaxed)
     })?;
     for (unit, _) in &mut made.skipped {

@@ -2291,6 +2291,36 @@ fn blocked_surface_unloading_reports_failure_and_continues_the_queue() {
     }
 }
 
+/// A crowd that never lets a transport by holds it off ten times, not for ever: then it sets down whom it
+/// carries from where it is, if that is near enough, and else keeps them aboard and says so.
+#[test]
+fn a_transport_held_off_for_good_makes_do_or_gives_up() {
+    for (away, near_enough) in [(300, true), (600, false)] {
+        let data = data_of(&[
+            unit("BARGE", "CanMove=1; CanHover=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; TransportCapacity=2; TransportSize=2; FootprintX=7; FootprintZ=7;"),
+            unit("KBOT", "CanMove=1; MaxVelocity=1; FootprintX=1; FootprintZ=1;"),
+        ]);
+        let mut sim = sim_of(data, 1);
+        let [barge, kbot] = ["BARGE", "KBOT"].map(|name| sim.types.id(name).unwrap());
+        let here = FxVec3::from_ints(200, 60, 500);
+        let barge = sim.spawn_unit(barge, 0, here, 0, true).unwrap();
+        let kbot = sim.spawn_unit(kbot, 0, FxVec3::from_ints(200, 60, 800), 0, true).unwrap();
+        sim.attach(barge, kbot, None);
+        let mut orders = vec![Command::Order { player: 0, units: vec![barge], order: Order::Unload(FxVec3::from_ints(200 + away, 60, 500)), queue: false }];
+        let (mut sent, mut failed) = (0, 0);
+        for _ in 0..30 * 40 {
+            sim.step(&std::mem::take(&mut orders));
+            failed += sim.take_events().iter().filter(|e| matches!(e, SimEvent::OrderFailed { reason: "out of reach", .. })).count();
+            let tick = sim.tick;
+            let u = sim.unit_mut(barge).unwrap();
+            sent = sent.max(u.transport_job.filter(|&(with, _)| with == barge).map_or(0, |(_, sent)| sent));
+            (u.pos, u.jostled_tick) = (here, tick);
+        }
+        assert_eq!((sent, sim.unit(barge).unwrap().orders.len()), (10, 0), "{away} px off");
+        assert_eq!((sim.unit(kbot).unwrap().carried_by.is_none(), failed), (near_enough, !near_enough as usize), "{away} px off");
+    }
+}
+
 
 /// A factory destroyed (shot, or blowing itself up) takes the unit it was building with it, lost by its
 /// player and a kill of nobody's; one it had finished, still leaving its yard, lives.
@@ -2374,20 +2404,13 @@ fn replacing_transport_orders_clears_the_old_job_and_ignores_late_script_request
     sim.apply(&Command::Order { player: 0, units: vec![carrier], order: Order::Load(second), queue: false });
     assert_eq!(sim.unit(carrier).unwrap().transport_job, None);
     assert_eq!(sim.unit(carrier).unwrap().hover_alt, None);
-    sim.host_requests.push(HostRequest::Attach { transport: carrier, unit: first.script_id(), piece: -1 });
+    sim.host_requests.push(HostRequest::Attach { transport: carrier, unit: first.script_id(), piece: -1, ordered: true });
     sim.apply_host_requests();
     assert_eq!(sim.unit(first).unwrap().carried_by, None, "a superseded script cannot pick up its old target");
-    sim.host_requests.push(HostRequest::Attach { transport: carrier, unit: second.script_id(), piece: -1 });
+    sim.host_requests.push(HostRequest::Attach { transport: carrier, unit: second.script_id(), piece: -1, ordered: true });
     sim.apply_host_requests();
     assert_eq!(sim.unit(second).unwrap().carried_by, Some(carrier), "the current pickup remains valid");
-    sim.apply(&Command::Order { player: 0, units: vec![carrier], order: Order::Stop, queue: false });
-    sim.host_requests.push(HostRequest::Drop { transport: carrier, unit: second.script_id() });
-    sim.apply_host_requests();
-    assert_eq!(sim.unit(second).unwrap().carried_by, Some(carrier), "a cancelled unload keeps its passenger aboard");
-    sim.apply(&Command::Order { player: 0, units: vec![carrier], order: Order::Unload(FxVec3::from_ints(340, 60, 300)), queue: false });
-    sim.host_requests.push(HostRequest::Drop { transport: carrier, unit: second.script_id() });
-    sim.apply_host_requests();
-    assert_eq!(sim.unit(second).unwrap().carried_by, None, "the current unload remains valid");
+    // (An unloading's script after Stop: `tests/ferries.rs`.)
     assert!(sim.unit_by_script(i32::MIN).is_none());
 }
 
@@ -3040,7 +3063,7 @@ fn walker() -> (UnitType, World) {
 fn call(u: &mut Unit, t: &UnitType, world: &World, name: &str) {
     let mut cob = u.cob.take().expect("a script");
     let (mut requests, mut events) = (Vec::new(), Vec::new());
-    let mut host = UnitHost { unit: &mut *u, requests: &mut requests, unit_type: t, world, events: &mut events, now_ms: 0, lookup: &|_| None, max_id: 1, allies: 1 };
+    let mut host = UnitHost { unit: &mut *u, requests: &mut requests, unit_type: t, world, events: &mut events, now_ms: 0, lookup: &|_| None, max_id: 1, allies: 1, passenger: &|_| None, ground_for: &|_, _| None, let_go: Vec::new() };
     cob.call(&mut host, name, &[]).expect("the function runs");
     u.cob = Some(cob);
 }
@@ -3176,8 +3199,9 @@ fn no_auto_fire_units_are_set_to_hold_fire_when_finished() {
 /// TA 3.1's questions about units by id, which the mods made for the patched engines ask (TA:
 /// Escalation in most of its scripts; TA's own never): the range of ids, the unit's own, and
 /// another unit's player, how much of it is left to build, whether it is an ally and whether
-/// this computer has it, answered from the battle (every unit is this computer's: each plays the
-/// whole battle). A unit asked about that is not there is 0 to every question.
+/// this computer has it, answered from the battle (a player's own units are on its computer, as
+/// they were in TA; an ally's and an enemy's are on theirs). A unit asked about that is not there
+/// is 0 to every question.
 #[test]
 fn scripts_ask_about_units_by_id_as_ta_31_answered() {
     use crate::cob::CobProgram;
@@ -3190,8 +3214,8 @@ fn scripts_ask_about_units_by_id_as_ta_31_answered() {
     let questions = [
         (MY_ID, 0), (MIN_ID, 0), (MAX_ID, 0),
         (UNIT_TEAM, 2), (UNIT_TEAM, 3), (UNIT_ALLIED, 2), (UNIT_ALLIED, 3), (UNIT_ALLIED, 1),
-        (UNIT_BUILD_PERCENT_LEFT, 3), (UNIT_BUILD_PERCENT_LEFT, 1), (UNIT_IS_ON_THIS_COMP, 3), (UNIT_IS_ON_THIS_COMP, 99),
-        (UNIT_TEAM, 99),
+        (UNIT_BUILD_PERCENT_LEFT, 3), (UNIT_BUILD_PERCENT_LEFT, 1), (UNIT_IS_ON_THIS_COMP, 0), (UNIT_IS_ON_THIS_COMP, 1),
+        (UNIT_IS_ON_THIS_COMP, 2), (UNIT_IS_ON_THIS_COMP, 3), (UNIT_IS_ON_THIS_COMP, 99), (UNIT_TEAM, 99),
     ];
     let mut script = CobScript { static_var_count: questions.len() as u32, ..Default::default() };
     script.functions.push(CobFunction { name: "Ask".into(), offset: 0 });
@@ -3215,8 +3239,9 @@ fn scripts_ask_about_units_by_id_as_ta_31_answered() {
     assert_eq!(&s[3..5], [1, 2], "the ally's player, the enemy's");
     assert_eq!(&s[5..8], [1, 0, 1], "the ally is, the enemy is not, the unit is its own");
     assert_eq!(&s[8..10], [100, 0], "the enemy's frame is all to build, the unit is finished");
-    assert_eq!(&s[10..12], [1, 0], "a unit there is this computer's; none at all is not");
-    assert_eq!(s[12], 0);
+    assert_eq!(&s[10..12], [1, 1], "the unit is on its own computer");
+    assert_eq!(&s[12..15], [0, 0, 0], "the ally is not, nor the enemy, nor a unit that is not there");
+    assert_eq!(s[15], 0);
 }
 
 /// A script as a mod's upgradeable building has it. Readied to build: Total Mayhem's geothermal

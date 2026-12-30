@@ -119,13 +119,18 @@ pub fn pretty_label(ui: &mut Ui, text: RichText) -> Response {
 /// `text(size)` on one line no wider than `width`: smaller when it would be wider (down to
 /// `min_scale` of `size`), then cut short with "…" (translations run longer than English).
 pub fn fitted_galley(ui: &Ui, text: impl Fn(f32) -> RichText, size: f32, width: f32, min_scale: f32) -> Arc<Galley> {
+    shrunk_galley(ui, text, size, width, size * min_scale)
+}
+
+/// [`fitted_galley`], down to letters of `least`.
+fn shrunk_galley(ui: &Ui, text: impl Fn(f32) -> RichText, size: f32, width: f32, least: f32) -> Arc<Galley> {
     let full = galley(ui, text(size));
     if full.size().x <= width {
         return full;
     }
     // (By its measure again while it is too wide still: the space between spaced letters does not
     // shrink with them.)
-    let (least, mut size, mut wide) = (size * min_scale, size, full.size().x);
+    let (mut size, mut wide) = (size, full.size().x);
     while size > least {
         size = (size * width / wide - 0.25).max(least);
         let smaller = galley(ui, text(size));
@@ -506,6 +511,8 @@ pub struct ActionButton<'a> {
     height: f32,
     /// No wider than this ([`ActionButton::within`]).
     most: f32,
+    /// Its words no larger than this ([`ActionButton::letters`]).
+    letters: f32,
     /// What it is for, said after its label ([`ActionButton::about`]).
     about: Option<&'a str>,
     /// What it answers, and whether that has only just come up ([`ActionButton::answers`]).
@@ -516,7 +523,7 @@ pub struct ActionButton<'a> {
 
 impl<'a> ActionButton<'a> {
     fn new(tone: Tone, label: &'a str) -> Self {
-        ActionButton { tone, label, width: None, min_width: 72.0, height: 32.0, most: f32::INFINITY, about: None, answers: None, great: None }
+        ActionButton { tone, label, width: None, min_width: 72.0, height: 32.0, most: f32::INFINITY, letters: f32::INFINITY, about: None, answers: None, great: None }
     }
 
     pub fn primary(label: &'a str) -> Self {
@@ -557,6 +564,13 @@ impl<'a> ActionButton<'a> {
         self
     }
 
+    /// Its words no larger than `size`: buttons side by side are set alike, in the size that has room for the longest
+    /// of their words ([`ActionButton::letters_in`]).
+    pub fn letters(mut self, size: f32) -> Self {
+        self.letters = size;
+        self
+    }
+
     /// What it is for, said after its label by a screen reader and not shown ("DELETE, Cinder"): for
     /// the buttons of a list's rows, which sound alike without it.
     pub fn about(mut self, what: &'a str) -> Self {
@@ -585,12 +599,25 @@ impl<'a> ActionButton<'a> {
         self.width_for(&self.label_galley(ui))
     }
 
+    /// How large its words are set in `ui`, in the room it has.
+    pub fn letters_in(&self, ui: &Ui) -> f32 {
+        self.label_galley(ui).job.sections.first().map_or(self.letters, |words| words.format.font_id.size)
+    }
+
     /// Its label, laid out in its lettering.
     fn label_galley(&self, ui: &Ui) -> Arc<Galley> {
-        let most = self.width.map_or(self.most, |width| width.min(self.most));
-        if self.great.is_some() { return great_words(ui, t(self.label), self.height, GREAT_LETTERS, most - self.around()); }
+        let room = self.width.map_or(self.most, |width| width.min(self.most)) - self.around();
+        if self.great.is_some() { return great_words(ui, t(self.label), self.height, GREAT_LETTERS, room); }
         let label = |size: f32| RichText::new(t(self.label)).font(strong(size));
-        fitted_galley(ui, label, if self.height >= 36.0 { 15.5 } else if self.height >= 26.0 { 14.0 } else { 12.5 }, most - self.around(), 0.72)
+        let usual: f32 = if self.height >= 36.0 { 15.5 } else if self.height >= 26.0 { 14.0 } else { LABEL_BELOW };
+        let (size, least) = (usual.min(self.letters), usual * 0.72);
+        // (In a button's own letters as long as there is room for them: smaller ones are a label's, of another cut, and in
+        // a menu theme of another make.)
+        if size > LABEL_BELOW {
+            let words = shrunk_galley(ui, label, size, room, LABEL_BELOW);
+            if !words.elided { return words; }
+        }
+        shrunk_galley(ui, label, size, room, least)
     }
 
     /// What there is of it beside its label: its two ends and a little air.
@@ -2243,6 +2270,29 @@ mod tests {
             assert!(!button().within(room).label_galley(ui).elided, "whole in {room} of {whole}");
             let wide = ui.add(button().within(room)).rect.width();
             assert!(wide <= room + 0.1 && wide > room * 0.9, "{wide} in {room}");
+        })
+        .drop_without_applying_deltas();
+    }
+
+    /// Words that have to be smaller stay in a button's own letters while there is room for those, and only then are a
+    /// label's; and two buttons side by side can be set alike, in the size that has room for both.
+    #[test]
+    fn buttons_side_by_side_are_set_alike() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let button = |label, width: f32| ActionButton::secondary(label).size(width, 28.0);
+            let font = |button: &ActionButton| button.label_galley(ui).job.sections[0].format.font_id.clone();
+            let (long, short) = ("CHANGER DE CARTE", "AU HASARD");
+            let least = ActionButton::secondary(long).height(28.0).letters(LABEL_BELOW).width_in(ui);
+            for (width, own) in [(least + 0.5, true), (least - 3.0, false)] {
+                let (one, other) = (button(long, width), button(short, width));
+                assert_eq!(font(&one).family, if own { strong(LABEL_BELOW) } else { strong(LABEL_BELOW - 1.0) }.family, "{width}");
+                assert!(!one.label_galley(ui).elided && one.letters_in(ui) == font(&one).size);
+                assert_eq!(other.letters_in(ui), 14.0, "there is room for the short one");
+                let letters = one.letters_in(ui).min(other.letters_in(ui));
+                assert_eq!(font(&one.letters(letters)), font(&other.letters(letters)), "{width}");
+            }
         })
         .drop_without_applying_deltas();
     }

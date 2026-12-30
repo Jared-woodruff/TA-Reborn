@@ -555,6 +555,7 @@ pub struct Unit {
     /// Transports: units aboard, in loading order.
     pub cargo: Vec<UnitId>,
     /// Transports: the unit being loaded/unloaded by script and since when.
+    /// (Itself while it is on its way there, and how often it has been sent: `sim/ferry.rs`.)
     pub transport_job: Option<(UnitId, u64)>,
     /// Aircraft: altitude to hold instead of cruising height (transports picking up).
     pub hover_alt: Option<Fx>,

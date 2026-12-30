@@ -15,111 +15,8 @@
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-/// How colours go to OKLab and back. [`Exact`] uses the platform's own powers and roots (TA
-/// Reborn's own maps were made with it); [`Portable`] only arithmetic whose results IEEE fixes
-/// to the bit, so a map made from the same picture is the same, byte for byte, on every
-/// platform (players compare their maps' bytes before a battle).
-pub trait Colour: Copy + Send + Sync + 'static {
-    fn oklab(c: [f32; 3]) -> [f32; 3];
-    fn srgb(lab: [f32; 3]) -> [f32; 3];
-}
-
-/// [`oklab`] and [`srgb`] as they are.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Exact;
-
-impl Colour for Exact {
-    fn oklab(c: [f32; 3]) -> [f32; 3] {
-        oklab(c)
-    }
-    fn srgb(lab: [f32; 3]) -> [f32; 3] {
-        srgb(lab)
-    }
-}
-
-/// [`oklab`] and [`srgb`] with every power and root taken by Newton's method, in f64, a fixed
-/// number of steps: within a unit in the last place of the exact values, and the same on every
-/// platform.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Portable;
-
-impl Colour for Portable {
-    fn oklab(c: [f32; 3]) -> [f32; 3] {
-        let lin = |v: f32| {
-            let v = v as f64;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                // a^2.4 = a² · (a²)^(1/5)
-                let a = (v + 0.055) / 1.055;
-                let a2 = a * a;
-                a2 * root(a2, 5)
-            }
-        };
-        let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
-        let l = root(0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b, 3);
-        let m = root(0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b, 3);
-        let s = root(0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b, 3);
-        [
-            (0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s) as f32,
-            (1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s) as f32,
-            (0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s) as f32,
-        ]
-    }
-
-    fn srgb(lab: [f32; 3]) -> [f32; 3] {
-        let (a, b, c) = (lab[0] as f64, lab[1] as f64, lab[2] as f64);
-        let l = a + 0.396_337_777_4 * b + 0.215_803_757_3 * c;
-        let m = a - 0.105_561_345_8 * b - 0.063_854_172_8 * c;
-        let s = a - 0.089_484_177_5 * b - 1.291_485_548_0 * c;
-        let (l, m, s) = (l * l * l, m * m * m, s * s * s);
-        let lin = [
-            4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
-            -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
-            -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701_0 * s,
-        ];
-        lin.map(|v| {
-            let v = v.clamp(0.0, 1.0);
-            // v^(1/2.4) = (v^(1/12))^5, and v^(1/12) = √√∛v.
-            let out = if v <= 0.003_130_8 { v * 12.92 } else {
-                let t = root(v, 3).sqrt().sqrt();
-                1.055 * (t * t * t * t * t) - 0.055
-            };
-            out as f32
-        })
-    }
-}
-
-/// `x`'s `n`th root (n 3 or 5; a negative `x`'s is negative) by Newton's method from a guess its
-/// exponent gives: the same bits on every platform.
-fn root(x: f64, n: i32) -> f64 {
-    if x == 0.0 || !x.is_finite() {
-        return if x.is_finite() { 0.0 } else { x };
-    }
-    let (sign, a) = if x < 0.0 { (-1.0, -x) } else { (1.0, x) };
-    // a = f·2^e with f in [1, 2): the guess 2^(e/n) is within a factor of 2.
-    let e = ((a.to_bits() >> 52) & 0x7ff) as i64 - 1023;
-    let mut y = f64::from_bits(((e.div_euclid(n as i64) + 1023) as u64) << 52);
-    let k = n as f64;
-    for _ in 0..12 {
-        let mut p = 1.0;
-        for _ in 0..n - 1 {
-            p *= y;
-        }
-        y = ((k - 1.0) * y + a / p) / k;
-    }
-    sign * y
-}
-
-/// sRGB (0 to 1) to OKLab.
-pub fn oklab(c: [f32; 3]) -> [f32; 3] {
-    let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-    let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
-    let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_99 * b).cbrt();
-    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
-    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-    [0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s, 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s, 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s]
-}
+pub use crate::colour::{Colour, Exact, Portable, oklab, srgb};
+use crate::wide;
 
 /// A tile's description: its mean colour (OKLab); its layout, the colour of 4 x 4 blocks of
 /// 8 x 8 pixels less that mean (the grain averaged out); its edges, the colour of the 4 pixels
@@ -148,7 +45,8 @@ pub fn describe(pixels: &[[f32; 3]]) -> Desc {
 
 /// [`describe`] with the colours taken to OKLab as `C` takes them.
 pub fn describe_in<C: Colour>(pixels: &[[f32; 3]]) -> Desc {
-    let lab: Vec<[f32; 3]> = pixels.iter().map(|&c| C::oklab(c)).collect();
+    let mut lab = pixels.to_vec();
+    C::oklab_all(&mut lab);
     describe_lab(&lab)
 }
 
@@ -247,9 +145,157 @@ impl Tolerance {
         Some(s / self.layout + light + color)
     }
 
-    fn key(&self, d: &Desc) -> (u16, i32, i32, i32) {
+    /// [`Tolerance::alike_within`] of `a` (its marks `marks`) and each of the tiles of `b`, side by
+    /// side: how unlike each is, or infinite; none where not one of them is alike within `worst`.
+    /// (The same terms added in the same order for each, so the same numbers, to the bit. Their
+    /// phases are the caller's to look at.)
+    #[inline(always)]
+    fn alike_eight(&self, a: &Desc, marks: &Marks, b: &Eight, worst: f32) -> Option<[f32; LANES]> {
+        // Most are told by their marks.
+        let reach = reach(worst);
+        let (mut apart, mut colour) = ([0.0f32; LANES], [0.0f32; LANES]);
+        for (k, (x, y)) in marks.iter().zip(&b.marks).enumerate() {
+            for i in 0..LANES {
+                let d = (x - y[i]).abs();
+                if k == 1 {
+                    colour[i] = d;
+                } else {
+                    let d = if k == 2 { d + colour[i] } else { d };
+                    apart[i] += d * d;
+                }
+            }
+        }
+        if apart.iter().fold(true, |out, &d| out & (d > reach)) {
+            return None;
+        }
+        let (mut light, mut color, mut s) = ([0.0f32; LANES], [0.0f32; LANES], [0.0f32; LANES]);
+        for i in 0..LANES {
+            let dl = (a.mean[0] - b.mean[0][i]).abs();
+            let da = (a.mean[1] - b.mean[1][i]).abs();
+            let db = (a.mean[2] - b.mean[2][i]).abs();
+            let (l, c) = (dl / self.light, (da + db) / self.color);
+            (light[i], color[i]) = (l * l, c * c);
+            // (One that is not alike starts, and so stays, infinitely unlike.)
+            let out = (dl > self.light) | (da > self.color) | (db > self.color) | (light[i] + color[i] > worst);
+            s[i] = if out { f32::INFINITY } else { 0.0 };
+        }
+        for (x, y) in a.layout.chunks_exact(12).zip(b.layout.chunks_exact(12)) {
+            for (x, y) in x.iter().zip(y) {
+                for i in 0..LANES {
+                    let d = x - y[i];
+                    s[i] += d * d;
+                }
+            }
+            let mut any = false;
+            for i in 0..LANES {
+                any |= (s[i] <= self.layout) & (s[i] / self.layout + light[i] + color[i] <= worst);
+            }
+            if !any {
+                return None;
+            }
+        }
+        Some(std::array::from_fn(|i| if s[i] > self.layout { f32::INFINITY } else { s[i] / self.layout + light[i] + color[i] }))
+    }
+
+    /// `d`'s [`Marks`].
+    fn marks(&self, d: &Desc) -> Marks {
+        // How the lightness runs over the tile's 4 x 4 blocks: down it, across it, both, and from
+        // its middle to its sides, each pattern a unit long and square to the others (so the
+        // squares of the parts along them never come to more than the whole's).
+        const LEVEL: [f32; 4] = [0.5; 4];
+        const RISING: [f32; 4] = [-0.670_820_4, -0.223_606_8, 0.223_606_8, 0.670_820_4];
+        const BENT: [f32; 4] = [0.5, -0.5, -0.5, 0.5];
+        let part = |down: [f32; 4], across: [f32; 4]| -> f32 { (0..16).map(|i| d.layout[i * 3] * down[i / 4] * across[i % 4]).sum() };
+        let step = self.layout.sqrt();
+        [
+            d.mean[0] / self.light,
+            d.mean[1] / self.color,
+            d.mean[2] / self.color,
+            part(RISING, LEVEL) / step,
+            part(LEVEL, RISING) / step,
+            part(RISING, RISING) / step,
+            part(BENT, LEVEL) / step,
+            part(LEVEL, BENT) / step,
+        ]
+    }
+
+    fn key(&self, d: &Desc) -> Key {
         let m = d.mean;
         (d.phase, (m[0] / self.light).floor() as i32, (m[1] / self.color).floor() as i32, (m[2] / self.color).floor() as i32)
+    }
+}
+
+/// How many tiles are compared with one at once.
+const LANES: usize = 8;
+
+/// What tells most tiles apart at a glance: a tile's mean colour and the broadest of its layout, in
+/// steps of a tolerance ([`Tolerance::marks`]). The sum of the squares of what two tiles' marks
+/// are apart (the two of colour taken together first) is never more than how unlike the tiles
+/// are, but for how numbers are rounded: see [`reach`].
+type Marks = [f32; 8];
+
+/// How far apart marks may be (squared, summed) of tiles no more unlike than `worst`: a little
+/// further, for how marks are rounded (some 0.00003 of a step: marks are some hundreds of steps
+/// at most).
+#[inline(always)]
+fn reach(worst: f32) -> f32 {
+    worst * 1.001 + 0.0005
+}
+
+/// Up to [`LANES`] tiles, their descriptions side by side (the marks first: often all that is
+/// looked at).
+#[repr(C, align(64))]
+struct Eight {
+    marks: [[f32; LANES]; 8],
+    mean: [[f32; LANES]; 3],
+    layout: [[f32; LANES]; 48],
+    /// How much of each is rock in strata.
+    rock: [f32; LANES],
+    /// Their numbers, and how many there are (the places left are infinitely far from any tile).
+    who: [u32; LANES],
+    count: usize,
+}
+
+impl Eight {
+    const EMPTY: Eight = Eight { marks: [[f32::INFINITY; LANES]; 8], mean: [[f32::INFINITY; LANES]; 3], layout: [[0.0; LANES]; 48], rock: [f32::INFINITY; LANES], who: [u32::MAX; LANES], count: 0 };
+
+    /// Puts tile `who` (`d`, its marks `marks`, showing `rock` of rock in strata) after those there.
+    fn put(&mut self, d: &Desc, marks: &Marks, who: u32, rock: f32) {
+        let i = self.count;
+        for (lanes, v) in self.marks.iter_mut().zip(marks) {
+            lanes[i] = *v;
+        }
+        for (lanes, v) in self.mean.iter_mut().zip(d.mean) {
+            lanes[i] = v;
+        }
+        for (lanes, v) in self.layout.iter_mut().zip(d.layout) {
+            lanes[i] = v;
+        }
+        (self.rock[i], self.who[i], self.count) = (rock, who, i + 1);
+    }
+}
+
+/// Puts group `who`, begun by tile `d`, after those in `list`.
+fn put(list: &mut Vec<Eight>, d: &Desc, marks: &Marks, who: u32) {
+    if list.last().is_none_or(|last| last.count == LANES) {
+        list.push(Eight::EMPTY);
+    }
+    list.last_mut().expect("one was put there").put(d, marks, who, 0.0);
+}
+
+/// Where a tile stands among others by its mean colour within a tolerance ([`Tolerance::key`]):
+/// its phase, and its steps in lightness and colour. Tiles alike are at most a step apart in each.
+type Key = (u16, i32, i32, i32);
+
+/// Groups by where they stand, eight beside each other, in the order they were started.
+#[derive(Default)]
+struct Buckets(FxHashMap<Key, Vec<Eight>>);
+
+impl Buckets {
+    /// The groups `(dx, dy, dz)` steps from `key`.
+    #[inline(always)]
+    fn at(&self, key: Key, (dx, dy, dz): (i32, i32, i32)) -> &[Eight] {
+        self.0.get(&(key.0, key.1 + dx, key.2 + dy, key.3 + dz)).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -394,78 +440,345 @@ impl PartialEq for Candidate {
 
 impl Eq for Candidate {}
 
-/// The 27 buckets round a place's own (a step either way in lightness and each colour channel,
-/// [`Tolerance::key`]): its own first, then those a step off in one, two, then three channels.
-const NEAREST_FIRST: [(i32, i32, i32); 27] = {
-    let mut out = [(0, 0, 0); 27];
-    let mut n = 0;
-    let mut off = 0;
-    while off <= 3 {
-        let mut dx = -1;
-        while dx <= 1 {
-            let mut dy = -1;
-            while dy <= 1 {
-                let mut dz = -1;
-                while dz <= 1 {
-                    if dx * dx + dy * dy + dz * dz == off {
-                        out[n] = (dx, dy, dz);
-                        n += 1;
-                    }
-                    dz += 1;
-                }
-                dy += 1;
-            }
-            dx += 1;
-        }
-        off += 1;
-    }
-    out
-};
-
 /// How much more rock in strata than its own painting a place's tile may show (see [`stitch`]).
 const STRATA_MARGIN: f32 = 0.25;
 
-/// The tiles kept that look like them, by their mean colour within a tolerance ([`Tolerance::key`]).
-type Buckets = FxHashMap<(u16, i32, i32, i32), Vec<u32>>;
+/// The tiles kept of one phase, so laid out that those like a place are found without looking at
+/// the rest: in eights of tiles whose marks are near each other, under a tree of the boxes round
+/// their marks.
+struct Tree {
+    /// The boxes, eight side by side: one eight of them round all there are, then the eights of
+    /// boxes in each of those, and so on down to the boxes round the eights of tiles.
+    rows: Vec<Vec<Boxes>>,
+    eights: Vec<Eight>,
+}
 
-/// The tiles a place (`d`, showing `rock` of rock in strata, and tile `own` now) may take, with
-/// their likeness: the [`CANDIDATES`] most alike of the tiles `shown` within `tol` (by likeness,
-/// then by number), then its own tile if it is not among them (in the last one's place). They
-/// are kept as they are found, the least alike on top to give way, so that a place's list never
-/// holds more (lists of every alike tile, sorted, then cut, held thousands each and gigabytes in
-/// all on the largest maps); the buckets nearest the place's own first, so that the list fills
-/// with the most alike early and the rest are told apart sooner. Which are kept does not depend
-/// on that order.
-fn place_candidates(d: &Desc, rock: f32, own: u32, shown: &[Desc], rock_shown: &[f32], tol: &Tolerance, buckets: &Buckets) -> Vec<(u32, f32)> {
-    let key = tol.key(d);
-    let mut best: std::collections::BinaryHeap<Candidate> = std::collections::BinaryHeap::with_capacity(CANDIDATES + 1);
-    for &(dx, dy, dz) in &NEAREST_FIRST {
-        let Some(gs) = buckets.get(&(key.0, key.1 + dx, key.2 + dy, key.3 + dz)) else { continue };
-        for &g in gs {
-            let strata = rock_shown[g as usize] <= rock + STRATA_MARGIN;
-            if !strata {
+/// The box round some tiles' marks, and the least rock in strata any of them shows.
+#[derive(Clone, Copy)]
+struct Bounds {
+    low: Marks,
+    high: Marks,
+    rock: f32,
+}
+
+impl Bounds {
+    const NONE: Bounds = Bounds { low: [f32::INFINITY; 8], high: [f32::NEG_INFINITY; 8], rock: f32::INFINITY };
+
+    /// The box round some tiles (each its marks and its number).
+    fn round(who: &[(Marks, u32)], rock: &[f32]) -> Bounds {
+        who.iter().fold(Bounds::NONE, |b, (marks, g)| b.and(&Bounds { low: *marks, high: *marks, rock: rock[*g as usize] }))
+    }
+
+    /// The box round both.
+    fn and(&self, other: &Bounds) -> Bounds {
+        Bounds { low: std::array::from_fn(|k| self.low[k].min(other.low[k])), high: std::array::from_fn(|k| self.high[k].max(other.high[k])), rock: self.rock.min(other.rock) }
+    }
+}
+
+/// Eight [`Bounds`] side by side (those there are none for infinitely far from everything).
+struct Boxes {
+    low: [[f32; LANES]; 8],
+    high: [[f32; LANES]; 8],
+    rock: [f32; LANES],
+}
+
+impl Boxes {
+    fn of(them: &[Bounds]) -> Boxes {
+        let at = |i: usize| them.get(i).unwrap_or(&Bounds::NONE);
+        Boxes {
+            low: std::array::from_fn(|k| std::array::from_fn(|i| at(i).low[k])),
+            high: std::array::from_fn(|k| std::array::from_fn(|i| at(i).high[k])),
+            rock: std::array::from_fn(|i| at(i).rock),
+        }
+    }
+
+    /// How far `marks` are from each box, as marks are apart (see [`Marks`]); infinite where no
+    /// tile in it is alike whatever.
+    #[inline(always)]
+    fn apart(&self, marks: &Marks) -> [f32; LANES] {
+        let mut d = [[0.0f32; LANES]; 8];
+        for k in 0..8 {
+            for i in 0..LANES {
+                let (below, above) = (self.low[k][i] - marks[k], marks[k] - self.high[k][i]);
+                let past = if below > above { below } else { above };
+                d[k][i] = if past > 0.0 { past } else { 0.0 };
+            }
+        }
+        let mut out = [0.0f32; LANES];
+        for i in 0..LANES {
+            let layout = d[3][i] * d[3][i] + d[4][i] * d[4][i] + (d[5][i] * d[5][i] + d[6][i] * d[6][i]) + d[7][i] * d[7][i];
+            let colour = d[1][i] + d[2][i];
+            let far = (d[0][i] > ALIKE) | (d[1][i] > ALIKE) | (d[2][i] > ALIKE) | (layout > ALIKE);
+            out[i] = if far { f32::INFINITY } else { layout + d[0][i] * d[0][i] + colour * colour };
+        }
+        out
+    }
+}
+
+/// How far apart alike tiles' marks may be, a mark of colour and those of the layout (squared,
+/// summed): a step, and a little for how they are rounded; and what no two alike tiles are ever
+/// more unlike than.
+const ALIKE: f32 = 1.001;
+const MOST_UNLIKE: f32 = 6.5;
+
+impl Tree {
+    /// The tree of tiles `who` (each its marks and its number among `shown`), if there are any.
+    fn of(mut who: Vec<(Marks, u32)>, shown: &[Desc], rock: &[f32]) -> Tree {
+        // Halved over and over where their marks are furthest apart, the first half of each
+        // filled whole.
+        let mut size = who.len().next_power_of_two().max(LANES);
+        while size > LANES {
+            let half = size / 2;
+            who.par_chunks_mut(size).for_each(|who| {
+                if who.len() > half {
+                    let b = Bounds::round(who, rock);
+                    let widest = (0..8).max_by(|&i, &j| (b.high[i] - b.low[i]).total_cmp(&(b.high[j] - b.low[j]))).unwrap_or(0);
+                    who.select_nth_unstable_by(half, |a, b| a.0[widest].total_cmp(&b.0[widest]).then(a.1.cmp(&b.1)));
+                }
+            });
+            size = half;
+        }
+        let eights = who.par_chunks(LANES).with_min_len(64).map(|who| {
+            let mut eight = Eight::EMPTY;
+            for (marks, g) in who {
+                eight.put(&shown[*g as usize], marks, *g, rock[*g as usize]);
+            }
+            eight
+        }).collect();
+        let mut boxes: Vec<Bounds> = who.par_chunks(LANES).with_min_len(64).map(|who| Bounds::round(who, rock)).collect();
+        let mut rows = Vec::new();
+        while rows.is_empty() || boxes.len() > 1 {
+            rows.push(boxes.chunks(LANES).map(Boxes::of).collect());
+            boxes = boxes.chunks(LANES).map(|b| b.iter().fold(Bounds::NONE, |a, b| a.and(b))).collect();
+        }
+        rows.reverse();
+        Tree { rows, eights }
+    }
+}
+
+/// The [`CANDIDATES`] most alike of the tiles met so far, more of them kept than that, to be cut
+/// back once there are twice as many.
+struct Best {
+    found: [Candidate; 2 * CANDIDATES],
+    count: usize,
+    /// None less alike than this can be among them any more.
+    worst: f32,
+}
+
+impl Best {
+    #[inline(always)]
+    fn meet(&mut self, c: Candidate) {
+        self.found[self.count] = c;
+        self.count += 1;
+        if self.count == self.found.len() {
+            self.cut();
+        }
+    }
+
+    /// Keeps the most alike.
+    fn cut(&mut self) {
+        if self.count > CANDIDATES {
+            let (_, last, _) = self.found[..self.count].select_nth_unstable(CANDIDATES - 1);
+            self.worst = self.worst.min(last.e);
+            self.count = CANDIDATES;
+        }
+    }
+}
+
+/// The tiles the places choose from in a round of the stitching.
+struct Kept<'a> {
+    shown: &'a [Desc],
+    tol: Tolerance,
+    /// Where each stands ([`Tolerance::key`]).
+    keys: Vec<Key>,
+    /// Those of each phase.
+    trees: FxHashMap<u16, Tree>,
+}
+
+impl<'a> Kept<'a> {
+    fn new(shown: &'a [Desc], rock: &[f32], tol: Tolerance) -> Kept<'a> {
+        let mut of_phase: FxHashMap<u16, Vec<(Marks, u32)>> = FxHashMap::default();
+        for (g, d) in shown.iter().enumerate() {
+            of_phase.entry(d.phase).or_default().push((tol.marks(d), g as u32));
+        }
+        let trees = of_phase.into_par_iter().map(|(phase, who)| (phase, Tree::of(who, shown, rock))).collect();
+        Kept { shown, tol, keys: shown.iter().map(|d| tol.key(d)).collect(), trees }
+    }
+}
+
+wide! {
+    /// The most alike to `d` (showing `rock` of rock in strata) of `kept`, none less alike than
+    /// `within`.
+    fn most_alike(kept: &Kept<'_>, d: &Desc, rock: f32, within: f32) -> Best {
+        let mut best = Best { found: [Candidate { e: 0.0, g: 0 }; 2 * CANDIDATES], count: 0, worst: within.min(MOST_UNLIKE) };
+        let Some(tree) = kept.trees.get(&d.phase) else { return best };
+        let (marks, key) = (kept.tol.marks(d), kept.tol.key(d));
+        // Into the nearest box first, so that the most alike are met early and the rest told apart
+        // sooner; the others of its eight wait. (Which are found does not depend on the way there.)
+        // Each that waits: how far it is, its row and its number there.
+        let mut waiting = [(0.0f32, 0u32, 0u32); LANES * 11];
+        let mut left = 1;
+        while left > 0 {
+            left -= 1;
+            let (apart, row, n) = waiting[left];
+            if apart > reach(best.worst) {
                 continue;
             }
-            let worst = if best.len() == CANDIDATES { best.peek().map_or(f32::INFINITY, |c| c.e) } else { f32::INFINITY };
-            let Some(e) = tol.alike_within(d, &shown[g as usize], worst) else { continue };
-            let c = Candidate { e, g };
-            if best.len() < CANDIDATES {
-                best.push(c);
-            } else if best.peek().is_some_and(|top| c < *top) {
-                best.pop();
-                best.push(c);
+            if let Some(boxes) = tree.rows.get(row as usize) {
+                let boxes = &boxes[n as usize];
+                let apart = boxes.apart(&marks);
+                let first = left;
+                for i in 0..LANES {
+                    if apart[i] <= reach(best.worst) && boxes.rock[i] <= rock + STRATA_MARGIN {
+                        // (The nearest last, to be taken first.)
+                        let mut at = left;
+                        while at > first && waiting[at - 1].0 < apart[i] {
+                            waiting[at] = waiting[at - 1];
+                            at -= 1;
+                        }
+                        waiting[at] = (apart[i], row + 1, n * LANES as u32 + i as u32);
+                        left += 1;
+                    }
+                }
+                continue;
+            }
+            let eight = &tree.eights[n as usize];
+            if let Some(e) = kept.tol.alike_eight(d, &marks, eight, best.worst) {
+                for i in 0..LANES {
+                    // (No tile of strata where there is none; and only those a step away at most in
+                    // each of the key's.)
+                    if e[i] <= best.worst && eight.rock[i] <= rock + STRATA_MARGIN && near(kept.keys[eight.who[i] as usize], key) {
+                        best.meet(Candidate { e: e[i], g: eight.who[i] });
+                    }
+                }
             }
         }
+        best.cut();
+        best
     }
-    let mut list: Vec<(u32, f32)> = best.into_sorted_vec().into_iter().map(|c| (c.g, c.e)).collect();
-    if !list.iter().any(|c| c.0 == own) {
-        let e = tol.alike(d, &shown[own as usize]).unwrap_or(4.0);
-        if list.len() == CANDIDATES {
-            list.pop();
+}
+
+/// Whether two tiles stand a step apart at most.
+#[inline(always)]
+fn near(a: Key, b: Key) -> bool {
+    a.0 == b.0 && (a.1 - b.1).abs() <= 1 && (a.2 - b.2).abs() <= 1 && (a.3 - b.3).abs() <= 1
+}
+
+/// The tiles a place (`d`, showing `rock` of rock in strata, and tile `own` now) may take, with
+/// their likeness: the [`CANDIDATES`] most alike of the tiles `kept` (by likeness, then by
+/// number), then its own tile if it is not among them (in the last one's place). Written to
+/// `out`, the most alike first; how many, and how unlike the last that was found is (infinite
+/// where all there are were taken). They are found sooner where about how unlike the last of
+/// them is is known (`about`: a guess, no more; which they are does not depend on it).
+fn place_candidates(kept: &Kept<'_>, d: &Desc, rock: f32, own: u32, about: f32, out: &mut [Candidate; CANDIDATES]) -> (usize, f32) {
+    let mut best = most_alike(kept, d, rock, about);
+    if best.count < CANDIDATES && about < MOST_UNLIKE {
+        // (Too few within what was guessed: there may be more past it.)
+        best = most_alike(kept, d, rock, f32::INFINITY);
+    }
+    let mut count = best.count;
+    out[..count].copy_from_slice(&best.found[..count]);
+    out[..count].sort_unstable();
+    let last = if count == CANDIDATES { out[count - 1].e } else { f32::INFINITY };
+    if !out[..count].iter().any(|c| c.g == own) {
+        let e = kept.tol.alike(d, &kept.shown[own as usize]).unwrap_or(4.0);
+        count = (count + 1).min(CANDIDATES);
+        out[count - 1] = Candidate { e, g: own };
+        out[..count].sort_unstable();
+    }
+    (count, last)
+}
+
+/// A tile's edges as the stitching reads them: the same place of each of the four sides together.
+type Edges = [[f32; 4]; 12];
+
+/// The side of a neighbour that meets each side of a tile: north's meets south's, west's east's.
+const OPPOSITE: [usize; 4] = [SOUTH, NORTH, EAST, WEST];
+
+/// What the places choose by, in a round of the stitching.
+struct Choice<'a> {
+    descs: &'a [Desc],
+    width: usize,
+    /// The edges of the tiles kept.
+    edges: &'a [Edges],
+    /// Each place's candidates, [`CANDIDATES`] to a place, and how many it has, the most alike
+    /// first.
+    candidates: &'a [Candidate],
+    counts: &'a [u8],
+}
+
+impl Choice<'_> {
+    /// The places north, south, west and east of place `i`, where there are any.
+    #[inline(always)]
+    fn round(&self, i: usize) -> [Option<usize>; 4] {
+        let (x, z, rows) = (i % self.width, i / self.width, self.descs.len() / self.width);
+        [(z > 0 && z - 1 < rows).then(|| i - self.width), (z + 1 < rows).then(|| i + self.width), (x > 0 && z < rows).then(|| i - 1), (x + 1 < self.width && z < rows).then(|| i + 1)]
+    }
+}
+
+wide! {
+    /// The places of row `z` on the colour `parity` of the checkerboard that take another tile
+    /// than theirs (`assign`), and which: all of them looked at, or only those (`moved`) one of
+    /// whose neighbours has taken another since (with the same neighbours a place chooses the
+    /// same again).
+    fn choose_row(by: &Choice<'_>, z: usize, parity: usize, assign: &[u32], moved: Option<&[bool]>) -> Vec<(u32, u32)> {
+        let mut picks = Vec::new();
+        let row = z * by.width;
+        for i in (row + (z + parity) % 2..(row + by.width).min(by.descs.len())).step_by(2) {
+            let round = by.round(i);
+            if moved.is_some_and(|moved| !round.iter().flatten().any(|&j| moved[j])) {
+                continue;
+            }
+            // Of each side: the neighbour's tile, its edge there, and the painting's step across.
+            let painted = &by.descs[i];
+            let (mut theirs, mut met, mut steps) = ([u32::MAX; 4], [[0.0f32; 4]; 12], [[0.0f32; 4]; 12]);
+            for (side, j) in round.into_iter().enumerate() {
+                let Some(j) = j else { continue };
+                theirs[side] = assign[j];
+                let (tile, beyond) = (&by.edges[assign[j] as usize], &by.descs[j]);
+                for at in 0..12 {
+                    met[at][side] = tile[at][OPPOSITE[side]];
+                    steps[at][side] = painted.edge[side * 12 + at] - beyond.edge[OPPOSITE[side] * 12 + at];
+                }
+            }
+            let there = round.map(|j| j.is_some());
+            let mut best = (f32::INFINITY, assign[i]);
+            for c in &by.candidates[i * CANDIDATES..][..by.counts[i] as usize] {
+                // (The rest are less alike, and no seam makes up for that.)
+                if c.e > best.0 {
+                    break;
+                }
+                // The steps across the four edges, from the painting's; a little for a tile that
+                // repeats a neighbour's.
+                let tile = &by.edges[c.g as usize];
+                let mut e = [0.0f32; 4];
+                for at in 0..12 {
+                    let w = SEAM_WEIGHT[at % 3];
+                    for side in 0..4 {
+                        let step = (tile[at][side] - met[at][side]) - steps[at][side];
+                        e[side] += w * step * step;
+                    }
+                }
+                let mut cost = 0.0;
+                for side in 0..4 {
+                    if there[side] {
+                        if theirs[side] == c.g {
+                            cost += REPEAT;
+                        }
+                        cost += e[side] / (12.0 * SEAM_SIGMA * SEAM_SIGMA);
+                    }
+                }
+                let cost = c.e + cost;
+                if cost.total_cmp(&best.0).then(c.g.cmp(&best.1)).is_lt() || best.0 == f32::INFINITY {
+                    best = (cost, c.g);
+                }
+            }
+            if best.1 != assign[i] {
+                picks.push((i as u32, best.1));
+            }
         }
-        list.push((own, e));
+        picks
     }
-    list
 }
 
 /// Picks the tile every place shows (`assign`, indices into `shown`, the tiles kept as they
@@ -483,61 +796,69 @@ fn place_candidates(d: &Desc, rock: f32, own: u32, shown: &[Desc], rock_shown: &
 /// plain ground of its colour, and stood as a striped square on the flat. Returns how many
 /// places changed their tile.
 pub fn stitch(descs: &[Desc], shown: &[Desc], rock: &[f32], rock_shown: &[f32], assign: &mut [u32], width: usize, k: f32) -> usize {
-    let width = width.max(1);
-    let tol = Tolerance::at(k * WIDER);
-    let mut buckets: Buckets = FxHashMap::default();
-    for (g, d) in shown.iter().enumerate() {
-        buckets.entry(tol.key(d)).or_default().push(g as u32);
-    }
-    // Each place's candidates (its present tile always among them), with their likeness.
-    let candidates: Vec<Vec<(u32, f32)>> = (0..descs.len())
-        .into_par_iter()
-        .map(|i| place_candidates(&descs[i], rock[i], assign[i], shown, rock_shown, &tol, &buckets))
-        .collect();
-    let before = assign.to_vec();
-    let rows = descs.len() / width;
-    // The cost of the seams and repeats of tile `g` at place `i`, given the others' tiles.
-    let seams = |i: usize, g: u32, assign: &[u32]| -> f32 {
-        let (x, z) = ((i % width) as i64, (i / width) as i64);
-        let (tile, painted) = (&shown[g as usize], &descs[i]);
-        let mut cost = 0.0;
-        for (side, opp, nx, nz) in [(NORTH, SOUTH, x, z - 1), (SOUTH, NORTH, x, z + 1), (WEST, EAST, x - 1, z), (EAST, WEST, x + 1, z)] {
-            if nx < 0 || nz < 0 || nx >= width as i64 || nz >= rows as i64 {
-                continue;
-            }
-            let j = nz as usize * width + nx as usize;
-            if assign[j] == g {
-                cost += REPEAT;
-            }
-            let (tile_n, painted_n) = (&shown[assign[j] as usize], &descs[j]);
-            let mut e = 0.0;
-            for stretch in 0..4 {
-                for (ch, w) in SEAM_WEIGHT.iter().enumerate() {
-                    let (a, b) = ((side * 4 + stretch) * 3 + ch, (opp * 4 + stretch) * 3 + ch);
-                    let step = (tile.edge[a] - tile_n.edge[b]) - (painted.edge[a] - painted_n.edge[b]);
-                    e += w * step * step;
-                }
-            }
-            cost += e / (12.0 * SEAM_SIGMA * SEAM_SIGMA);
-        }
-        cost
-    };
-    for _ in 0..SWEEPS {
-        for parity in 0..2 {
-            let picks: Vec<(usize, u32)> = (0..descs.len())
-                .into_par_iter()
-                .filter(|&i| (i % width + i / width) % 2 == parity)
-                .map(|i| {
-                    let best = candidates[i].iter().map(|&(g, e)| (e + seams(i, g, assign), g)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-                    (i, best.map_or(assign[i], |b| b.1))
-                })
-                .collect();
-            for (i, g) in picks {
-                assign[i] = g;
-            }
+    Stitcher::new(descs, rock, width, k).stitch(shown, rock_shown, assign)
+}
+
+/// [`stitch`], round after round over the same places: what one round found of how alike the
+/// tiles are lets the next one find its own sooner (they change little).
+pub struct Stitcher<'a> {
+    descs: &'a [Desc],
+    rock: &'a [f32],
+    width: usize,
+    tol: Tolerance,
+    /// Each place's candidates and how many it has (see [`Choice`]), and how unlike the last of
+    /// them was.
+    candidates: Vec<Candidate>,
+    counts: Vec<u8>,
+    last: Vec<f32>,
+}
+
+impl<'a> Stitcher<'a> {
+    pub fn new(descs: &'a [Desc], rock: &'a [f32], width: usize, k: f32) -> Stitcher<'a> {
+        Stitcher {
+            descs,
+            rock,
+            width: width.max(1),
+            tol: Tolerance::at(k * WIDER),
+            candidates: vec![Candidate { e: 0.0, g: 0 }; descs.len() * CANDIDATES],
+            counts: vec![0; descs.len()],
+            last: vec![f32::INFINITY; descs.len()],
         }
     }
-    assign.iter().zip(&before).filter(|(a, b)| a != b).count()
+
+    /// A round: [`stitch`].
+    pub fn stitch(&mut self, shown: &[Desc], rock_shown: &[f32], assign: &mut [u32]) -> usize {
+        let (descs, rock) = (self.descs, self.rock);
+        let kept = Kept::new(shown, rock_shown, self.tol);
+        // Each place's candidates (its present tile always among them), with their likeness.
+        let places = self.candidates.as_chunks_mut::<CANDIDATES>().0.par_iter_mut().zip(&mut self.counts).zip(&mut self.last);
+        places.enumerate().with_min_len(64).for_each(|(i, ((out, count), last))| {
+            // (A little past where the last one was: enough for most, and soon told where not.)
+            let (n, end) = place_candidates(&kept, &descs[i], rock[i], assign[i], *last * 1.1 + 0.01, out);
+            (*count, *last) = (n as u8, end);
+        });
+        let edges: Vec<Edges> = shown.iter().map(|d| std::array::from_fn(|at| std::array::from_fn(|side| d.edge[side * 12 + at]))).collect();
+        let by = Choice { descs, width: self.width, edges: &edges, candidates: &self.candidates, counts: &self.counts };
+        let before = assign.to_vec();
+        let rows = descs.len().div_ceil(self.width);
+        let mut moved = vec![false; descs.len()];
+        for half in 0..2 * SWEEPS {
+            let since = (half >= 2).then_some(moved.as_slice());
+            let picks: Vec<Vec<(u32, u32)>> = (0..rows).into_par_iter().map(|z| choose_row(&by, z, half % 2, assign, since)).collect();
+            moved.fill(false);
+            let mut any = false;
+            for (i, g) in picks.into_iter().flatten() {
+                assign[i as usize] = g;
+                moved[i as usize] = true;
+                any = true;
+            }
+            // (Neither colour of the checkerboard would move any more.)
+            if !any && half > 0 {
+                break;
+            }
+        }
+        assign.iter().zip(&before).filter(|(a, b)| a != b).count()
+    }
 }
 
 /// For every tile kept (`shown`), how far its edges are from those of the places showing it
@@ -546,18 +867,36 @@ pub fn stitch(descs: &[Desc], shown: &[Desc], rock: &[f32], rock_shown: &[f32], 
 /// and broad colour stay its own: pulled to the places' average, the middle of a tile shared
 /// by unlike places would lose its contrast.
 pub fn settle(descs: &[Desc], shown: &[Desc], assign: &[u32]) -> Vec<[f32; 48]> {
-    let mut sums = vec![[0.0f64; 48]; shown.len()];
-    let mut counts = vec![0.0f64; shown.len()];
-    for (d, &g) in descs.iter().zip(assign) {
-        for (s, v) in sums[g as usize].iter_mut().zip(&d.edge) {
-            *s += *v as f64;
-        }
-        counts[g as usize] += 1.0;
+    // The places showing each tile, in their order (their edges are added up in it).
+    let mut ends = vec![0usize; shown.len()];
+    for &g in assign {
+        ends[g as usize] += 1;
     }
-    sums.iter()
-        .zip(&counts)
-        .zip(shown)
-        .map(|((s, &c), own)| if c == 0.0 { [0.0; 48] } else { std::array::from_fn(|k| (s[k] / c) as f32 - own.edge[k]) })
+    let mut end = 0;
+    for e in &mut ends {
+        end += *e;
+        *e = end;
+    }
+    let mut places = vec![0u32; assign.len()];
+    let mut next = ends.clone();
+    for (i, &g) in assign.iter().enumerate().rev() {
+        next[g as usize] -= 1;
+        places[next[g as usize]] = i as u32;
+    }
+    shown
+        .par_iter()
+        .enumerate()
+        .with_min_len(64)
+        .map(|(g, own)| {
+            let places = &places[next[g]..ends[g]];
+            let mut sum = [0.0f64; 48];
+            for &i in places {
+                for (s, v) in sum.iter_mut().zip(&descs[i as usize].edge) {
+                    *s += *v as f64;
+                }
+            }
+            if places.is_empty() { [0.0; 48] } else { std::array::from_fn(|k| (sum[k] / places.len() as f64) as f32 - own.edge[k]) }
+        })
         .collect()
 }
 
@@ -570,58 +909,52 @@ pub fn shift(pixels: &mut [[f32; 3]], delta: &[f32; 48]) {
 
 /// [`shift`] with the colours taken to OKLab and back as `C` takes them.
 pub fn shift_in<C: Colour>(pixels: &mut [[f32; 3]], delta: &[f32; 48]) {
-    for y in 0..32 {
+    C::oklab_all(pixels);
+    shift_lab(pixels, delta);
+    C::srgb_all(pixels);
+}
+
+wide! {
+    /// [`shift`] of a tile whose colours are in OKLab (32 x 32, row by row), kept so: a tile
+    /// settled round after round is taken to OKLab and back once, not every round.
+    pub fn shift_lab(lab: &mut [[f32; 3]], delta: &[f32; 48]) {
+        // The change at each pixel along each side, and how much of it is left so many pixels in
+        // from the side (its first pixel's middle half a pixel in).
+        let (mut along, mut left) = ([[[0.0f32; 3]; 32]; 4], [0.0f32; 32]);
+        for i in 0..32 {
+            let at = i as f32 + 0.5;
+            left[i] = 1.0 - ((at - 4.0) / 4.0).clamp(0.0, 1.0);
+            let s = ((at - 4.0) / 8.0).clamp(0.0, 3.0);
+            let s0 = (s.floor() as usize).min(2);
+            let f = s - s0 as f32;
+            for side in 0..4 {
+                for k in 0..3 {
+                    let (p, q) = (delta[(side * 4 + s0) * 3 + k], delta[(side * 4 + s0 + 1) * 3 + k]);
+                    along[side][i][k] = p + (q - p) * f;
+                }
+            }
+        }
+        // (A row's 96 numbers side by side: what is left of the west's and the east's change at
+        // each of them.)
+        let (mut from_west, mut from_east) = ([0.0f32; 96], [0.0f32; 96]);
         for x in 0..32 {
-            let mut lab = C::oklab(pixels[y * 32 + x]);
-            shift_pixel(&mut lab, delta, x, y);
-            pixels[y * 32 + x] = C::srgb(lab);
+            for k in 0..3 {
+                (from_west[x * 3 + k], from_east[x * 3 + k]) = (left[x], left[31 - x]);
+            }
+        }
+        let (north, south) = (along[NORTH].as_flattened(), along[SOUTH].as_flattened());
+        for (y, row) in lab.as_chunks_mut::<32>().0.iter_mut().enumerate() {
+            let row = row.as_flattened_mut();
+            let (mut west, mut east) = ([[0.0f32; 3]; 32], [[0.0f32; 3]; 32]);
+            west.fill(along[WEST][y]);
+            east.fill(along[EAST][y]);
+            let (west, east) = (west.as_flattened(), east.as_flattened());
+            // The four sides', added in turn.
+            for i in 0..96 {
+                row[i] = row[i] + north[i] * left[y] + south[i] * left[31 - y] + west[i] * from_west[i] + east[i] * from_east[i];
+            }
         }
     }
-}
-
-/// [`shift`] of a tile whose colours are in OKLab (32 x 32, row by row), kept so: a tile settled
-/// round after round is taken to OKLab and back once, not every round.
-pub fn shift_lab(lab: &mut [[f32; 3]], delta: &[f32; 48]) {
-    for y in 0..32 {
-        for x in 0..32 {
-            shift_pixel(&mut lab[y * 32 + x], delta, x, y);
-        }
-    }
-}
-
-/// The shift of pixel (x, y)'s colour (OKLab): the change near each side (`delta`), `a` pixels
-/// along it and `d` in from it, added in turn.
-#[inline]
-fn shift_pixel(lab: &mut [f32; 3], delta: &[f32; 48], x: usize, y: usize) {
-    let edge = |side: usize, a: f32, d: f32| -> [f32; 3] {
-        let w = 1.0 - ((d - 4.0) / 4.0).clamp(0.0, 1.0);
-        let s = ((a - 4.0) / 8.0).clamp(0.0, 3.0);
-        let s0 = (s.floor() as usize).min(2);
-        let f = s - s0 as f32;
-        std::array::from_fn(|k| {
-            let (p, q) = (delta[(side * 4 + s0) * 3 + k], delta[(side * 4 + s0 + 1) * 3 + k]);
-            (p + (q - p) * f) * w
-        })
-    };
-    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-    for c in [edge(NORTH, px, py), edge(SOUTH, px, 32.0 - py), edge(WEST, py, px), edge(EAST, py, 32.0 - px)] {
-        for k in 0..3 {
-            lab[k] += c[k];
-        }
-    }
-}
-
-/// OKLab to sRGB (0 to 1, clamped).
-pub fn srgb(lab: [f32; 3]) -> [f32; 3] {
-    let l = lab[0] + 0.396_337_78 * lab[1] + 0.215_803_76 * lab[2];
-    let m = lab[0] - 0.105_561_35 * lab[1] - 0.063_854_17 * lab[2];
-    let s = lab[0] - 0.089_484_18 * lab[1] - 1.291_485_5 * lab[2];
-    let (l, m, s) = (l * l * l, m * m * m, s * s * s);
-    let lin = [4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s, -1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s, -0.004_196_086 * l - 0.703_418_6 * m + 1.707_614_7 * s];
-    lin.map(|v| {
-        let v = v.clamp(0.0, 1.0);
-        if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
-    })
 }
 
 /// Drops the tiles no place shows (of `count`), renumbering the places' choices (`assign`).
@@ -687,7 +1020,6 @@ pub fn blockiness(tile_map: &[u16], tiles: &[Box<[u8; 1024]>], colors: &[[u8; 3]
     }
     std::array::from_fn(|ch| (edge[ch] / within[ch].max(1e-12)) as f32)
 }
-
 
 /// How different two tiles look, for picking versions (layout and mean, squared).
 fn apart(a: &Desc, b: &Desc) -> f32 {
@@ -761,44 +1093,117 @@ fn versions(descs: &[Desc], assign: Vec<u32>, reps: Vec<u32>, budget: usize) -> 
     (assign, reps)
 }
 
-/// Tiles in order, each joining the most alike group within `tol` of it (looked for among groups
-/// of a similar mean colour), or starting one. Gives up past `cap` groups.
-fn greedy(descs: &[Desc], tol: Tolerance, cap: usize) -> (Vec<u32>, Vec<u32>) {
-    let mut buckets: FxHashMap<(u16, i32, i32, i32), Vec<u32>> = FxHashMap::default();
-    let mut reps: Vec<u32> = Vec::new();
-    let mut assign = vec![0u32; descs.len()];
-    for (i, d) in descs.iter().enumerate() {
-        let k = tol.key(d);
-        let mut found = None;
-        let mut best = f32::MAX;
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(list) = buckets.get(&(k.0, k.1 + dx, k.2 + dy, k.3 + dz)) {
-                        for &g in list {
-                            if let Some(e) = tol.alike(d, &descs[reps[g as usize] as usize])
-                                && e < best
-                            {
-                                best = e;
-                                found = Some(g);
-                            }
-                        }
+/// The group a tile joins, as far as it has been looked for: how unlike it is, which of the 27
+/// buckets round the tile's own holds it ([`IN_TURN`]), and its number. Of two equally unlike the
+/// one in the earlier bucket is taken, of one bucket's the one started first.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Joined {
+    e: f32,
+    step: usize,
+    g: u32,
+}
+
+/// The 27 buckets round a tile's own in the order the grouping looks in them.
+const IN_TURN: [(i32, i32, i32); 27] = {
+    let mut out = [(0, 0, 0); 27];
+    let mut n = 0;
+    while n < 27 {
+        out[n] = (n as i32 / 9 - 1, n as i32 / 3 % 3 - 1, n as i32 % 3 - 1);
+        n += 1;
+    }
+    out
+};
+
+impl Joined {
+    const NONE: Joined = Joined { e: f32::MAX, step: usize::MAX, g: u32::MAX };
+}
+
+wide! {
+    /// The group in `buckets` tile `d` would join.
+    fn joined(d: &Desc, tol: &Tolerance, buckets: &Buckets) -> Joined {
+        let (key, marks) = (tol.key(d), tol.marks(d));
+        let mut best = Joined::NONE;
+        for (step, at) in IN_TURN.into_iter().enumerate() {
+            for eight in buckets.at(key, at) {
+                let Some(e) = tol.alike_eight(d, &marks, eight, best.e) else { continue };
+                for i in 0..LANES {
+                    if e[i] < best.e {
+                        best = Joined { e: e[i], step, g: eight.who[i] };
                     }
                 }
             }
         }
-        assign[i] = match found {
-            Some(g) => g,
-            None => {
-                let g = reps.len() as u32;
-                reps.push(i as u32);
-                buckets.entry(k).or_default().push(g);
-                if reps.len() > cap {
-                    return (assign, reps);
+        best
+    }
+}
+
+wide! {
+    /// The group tile `d` joins, `best` so far, now that the groups `fresh` (their keys `keys`,
+    /// their numbers from `first` on) have been started.
+    fn joined_fresh(d: &Desc, tol: &Tolerance, fresh: &[Eight], keys: &[Key], first: u32, best: Joined) -> Joined {
+        if fresh.is_empty() {
+            return best;
+        }
+        let (key, marks) = (tol.key(d), tol.marks(d));
+        let mut best = best;
+        for eight in fresh {
+            let Some(e) = tol.alike_eight(d, &marks, eight, best.e) else { continue };
+            for i in 0..eight.count {
+                if e[i] > best.e || e[i] >= f32::MAX {
+                    continue;
                 }
-                g
+                // (Only the buckets round the tile's own are looked in, of its phase.)
+                let other = keys[(eight.who[i] - first) as usize];
+                if near(other, key) {
+                    let (dx, dy, dz) = (other.1 - key.1, other.2 - key.2, other.3 - key.3);
+                    let this = Joined { e: e[i], step: ((dx + 1) * 9 + (dy + 1) * 3 + dz + 1) as usize, g: eight.who[i] };
+                    if this < best {
+                        best = this;
+                    }
+                }
             }
-        };
+        }
+        best
+    }
+}
+
+/// Tiles in order, each joining the most alike group within `tol` of it (looked for among groups
+/// of a similar mean colour), or starting one. Gives up past `cap` groups. A stretch of tiles at a
+/// time: every tile of it finds the group it would join among those there were before, all at
+/// once, then, one after another, among the few started since: the same groups, one after another
+/// from the start.
+fn greedy(descs: &[Desc], tol: Tolerance, cap: usize) -> (Vec<u32>, Vec<u32>) {
+    const STRETCH: usize = 2048;
+    let mut buckets = Buckets::default();
+    let mut reps: Vec<u32> = Vec::new();
+    let mut assign = vec![0u32; descs.len()];
+    let mut fresh: Vec<Eight> = Vec::new();
+    let mut keys: Vec<Key> = Vec::new();
+    for (n, stretch) in descs.chunks(STRETCH).enumerate() {
+        let from = n * STRETCH;
+        let found: Vec<Joined> = stretch.par_iter().with_min_len(16).map(|d| joined(d, &tol, &buckets)).collect();
+        let first = reps.len() as u32;
+        fresh.clear();
+        keys.clear();
+        for (i, (d, found)) in stretch.iter().zip(found).enumerate() {
+            let to = joined_fresh(d, &tol, &fresh, &keys, first, found);
+            if to.g != u32::MAX {
+                assign[from + i] = to.g;
+                continue;
+            }
+            let g = reps.len() as u32;
+            reps.push((from + i) as u32);
+            if reps.len() > cap {
+                return (assign, reps);
+            }
+            put(&mut fresh, d, &tol.marks(d), g);
+            keys.push(tol.key(d));
+            assign[from + i] = g;
+        }
+        for (key, &r) in keys.iter().zip(&reps[first as usize..]) {
+            let d = &descs[r as usize];
+            put(buckets.0.entry(*key).or_default(), d, &tol.marks(d), assign[r as usize]);
+        }
     }
     (assign, reps)
 }
@@ -811,6 +1216,10 @@ pub const BAYER: [usize; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 1
 pub struct PaletteLut {
     lut: Vec<u8>,
     pub colors: [[u8; 3]; 256],
+    /// Each entry's colour from 0 to 1, and its place among them all by lightness (those as light
+    /// as each other share one).
+    shares: [[f32; 3]; 256],
+    place: [u8; 256],
 }
 
 impl PaletteLut {
@@ -836,7 +1245,11 @@ impl PaletteLut {
                 best.1 as u8
             })
             .collect();
-        PaletteLut { lut, colors }
+        let light = colors.map(|c| 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32);
+        let mut lights = light.to_vec();
+        lights.sort_unstable_by(f32::total_cmp);
+        lights.dedup();
+        PaletteLut { lut, colors, shares: colors.map(|c| c.map(|v| v as f32 / 255.0)), place: light.map(|l| lights.partition_point(|&other| other < l) as u8) }
     }
 
     #[inline]
@@ -870,23 +1283,21 @@ impl PaletteLut {
 
     /// Entry `n` (0..16, by lightness) of the mix of sixteen palette entries that makes colour `c`.
     pub fn pick(&self, c: [f32; 3], n: usize) -> u8 {
-        let lightness = |i: u8| {
-            let c = self.colors[i as usize];
-            0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
-        };
-        let mut mix = [0u8; 16];
+        // (Each with its place by lightness, then its turn: those as light as each other stay in
+        // the order they came.)
+        let mut mix = [0u32; 16];
         let mut error = [0.0f32; 3];
-        for slot in &mut mix {
+        for (turn, slot) in mix.iter_mut().enumerate() {
             let attempt = [c[0] + error[0] * 0.75, c[1] + error[1] * 0.75, c[2] + error[2] * 0.75];
-            let idx = self.nearest(attempt);
-            *slot = idx;
-            let p = self.colors[idx as usize];
+            let entry = self.nearest(attempt) as usize;
+            *slot = (self.place[entry] as u32) << 16 | (turn as u32) << 8 | entry as u32;
+            let p = self.shares[entry];
             for k in 0..3 {
-                error[k] += c[k] - p[k] as f32 / 255.0;
+                error[k] += c[k] - p[k];
             }
         }
-        mix.sort_by(|&a, &b| lightness(a).total_cmp(&lightness(b)));
-        mix[n]
+        mix.sort_unstable();
+        mix[n] as u8
     }
 }
 
@@ -1013,61 +1424,6 @@ mod tests {
         assert!(assign.iter().all(|&g| (g as usize) < order.len()));
     }
 
-    /// A place's candidates, found keeping only the best as they come, are exactly those the
-    /// stitching took before: every alike tile, sorted by likeness then number, cut to
-    /// [`CANDIDATES`], its own tile put in the last one's place when not among them. On tiles
-    /// whose likenesses tie (copies of one tile), in many buckets.
-    #[test]
-    fn a_places_candidates_are_the_most_alike_ties_and_all() {
-        // A field of tiles of a few colours, each colour many times over (so likenesses tie),
-        // some showing rock in strata.
-        let colour = |i: u32| [0.30 + (i % 7) as f32 * 0.004, 0.32 + (i % 5) as f32 * 0.003, 0.28 + (i % 3) as f32 * 0.003];
-        let shown: Vec<Desc> = (0..900u32).map(|i| {
-            let mut px = vec![colour(i); 1024];
-            // (A little layout to some, the same for many.)
-            for (j, p) in px.iter_mut().enumerate() {
-                if (j / 32 + i as usize % 4).is_multiple_of(8) {
-                    p[0] += 0.01;
-                }
-            }
-            describe(&px)
-        }).collect();
-        let rock_shown: Vec<f32> = (0..900).map(|i| if i % 11 == 0 { 0.9 } else { 0.0 }).collect();
-        for k in [4.0f32, 9.0, 20.0] {
-            let tol = Tolerance::at(k * WIDER);
-            let mut buckets: Buckets = FxHashMap::default();
-            for (g, d) in shown.iter().enumerate() {
-                buckets.entry(tol.key(d)).or_default().push(g as u32);
-            }
-            for (p, own) in [(3u32, 3u32), (17, 899), (250, 0), (601, 77)] {
-                let d = describe(&vec![colour(p); 1024]);
-                let got = place_candidates(&d, 0.1, own, &shown, &rock_shown, &tol, &buckets);
-                // As it was: every alike tile, sorted, cut.
-                let mut all: Vec<(u32, f32)> = Vec::new();
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            let key = tol.key(&d);
-                            if let Some(gs) = buckets.get(&(key.0, key.1 + dx, key.2 + dy, key.3 + dz)) {
-                                all.extend(gs.iter().filter(|&&g| rock_shown[g as usize] <= 0.1 + STRATA_MARGIN).filter_map(|&g| tol.alike(&d, &shown[g as usize]).map(|e| (g, e))));
-                            }
-                        }
-                    }
-                }
-                all.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-                assert!(all.len() > CANDIDATES, "the test wants more alike tiles than are kept: {}", all.len());
-                all.truncate(CANDIDATES);
-                if !all.iter().any(|c| c.0 == own) {
-                    let e = tol.alike(&d, &shown[own as usize]).unwrap_or(4.0);
-                    all.pop();
-                    all.push((own, e));
-                }
-                let bits = |l: &[(u32, f32)]| l.iter().map(|&(g, e)| (g, e.to_bits())).collect::<Vec<_>>();
-                assert_eq!(bits(&got), bits(&all), "k {k}, place {p}");
-            }
-        }
-    }
-
     #[test]
     fn plain_ground_takes_no_tile_of_strata() {
         // Plain places, and two tiles alike in their description (a cliff's, kept whole, its
@@ -1109,33 +1465,330 @@ mod tests {
         }
     }
 
-    #[test]
-    fn oklab_of_white_is_one() {
-        let w = oklab([1.0, 1.0, 1.0]);
-        assert!((w[0] - 1.0).abs() < 1e-3 && w[1].abs() < 1e-3 && w[2].abs() < 1e-3);
-    }
+    /// The grouping, the stitching and what goes with them written down plainly, one tile after
+    /// another, one number after another: what the quick ways must come to, to the bit.
+    mod plainly {
+        use super::*;
 
-    /// The portable colour maths agrees with the platform's to within its own rounding, and goes
-    /// there and back; its roots are exact on exact powers.
-    #[test]
-    fn portable_colours_agree_with_the_exact_ones() {
-        for r in 0..=16 {
-            for g in 0..=16 {
-                for b in 0..=16 {
-                    let c = [r as f32 / 16.0, g as f32 / 16.0, b as f32 / 16.0];
-                    let (e, p) = (Exact::oklab(c), Portable::oklab(c));
-                    assert!((0..3).all(|k| (e[k] - p[k]).abs() < 2e-6), "{c:?}: {e:?} against {p:?}");
-                    let back = Portable::srgb(p);
-                    assert!((0..3).all(|k| (back[k] - c[k]).abs() < 1e-4), "{c:?} -> {back:?}");
-                    let es = Exact::srgb(e);
-                    assert!((0..3).all(|k| (back[k] - es[k]).abs() < 2e-4), "{c:?}: {back:?} against {es:?}");
+        type Buckets = FxHashMap<Key, Vec<u32>>;
+
+        /// The buckets round one, in the order they are looked in.
+        fn round(key: Key) -> impl Iterator<Item = Key> {
+            (0..27).map(move |n| (key.0, key.1 + n / 9 - 1, key.2 + n / 3 % 3 - 1, key.3 + n % 3 - 1))
+        }
+
+        pub fn greedy(descs: &[Desc], tol: Tolerance, cap: usize) -> (Vec<u32>, Vec<u32>) {
+            let (mut buckets, mut reps, mut assign) = (Buckets::default(), Vec::<u32>::new(), vec![0u32; descs.len()]);
+            for (i, d) in descs.iter().enumerate() {
+                let mut best = (f32::MAX, None);
+                for g in round(tol.key(d)).filter_map(|key| buckets.get(&key)).flatten() {
+                    if let Some(e) = tol.alike(d, &descs[reps[*g as usize] as usize])
+                        && e < best.0
+                    {
+                        best = (e, Some(*g));
+                    }
+                }
+                assign[i] = match best.1 {
+                    Some(g) => g,
+                    None => {
+                        let g = reps.len() as u32;
+                        reps.push(i as u32);
+                        buckets.entry(tol.key(d)).or_default().push(g);
+                        if reps.len() > cap {
+                            return (assign, reps);
+                        }
+                        g
+                    }
+                };
+            }
+            (assign, reps)
+        }
+
+        pub fn buckets(shown: &[Desc], tol: &Tolerance) -> Buckets {
+            let mut buckets = Buckets::default();
+            for (g, d) in shown.iter().enumerate() {
+                buckets.entry(tol.key(d)).or_default().push(g as u32);
+            }
+            buckets
+        }
+
+        /// Every alike tile, sorted by likeness then number, cut to [`CANDIDATES`]; the place's
+        /// own put in the last one's place when not among them.
+        pub fn candidates(d: &Desc, rock: f32, own: u32, shown: &[Desc], rock_shown: &[f32], tol: &Tolerance, buckets: &Buckets) -> Vec<Candidate> {
+            let mut all: Vec<Candidate> = round(tol.key(d))
+                .filter_map(|key| buckets.get(&key))
+                .flatten()
+                .filter(|&&g| rock_shown[g as usize] <= rock + STRATA_MARGIN)
+                .filter_map(|&g| tol.alike(d, &shown[g as usize]).map(|e| Candidate { e, g }))
+                .collect();
+            all.sort();
+            all.truncate(CANDIDATES);
+            if !all.iter().any(|c| c.g == own) {
+                all.truncate(CANDIDATES - 1);
+                all.push(Candidate { e: tol.alike(d, &shown[own as usize]).unwrap_or(4.0), g: own });
+                all.sort();
+            }
+            all
+        }
+
+        pub fn stitch(descs: &[Desc], shown: &[Desc], rock: &[f32], rock_shown: &[f32], assign: &mut [u32], width: usize, k: f32) -> usize {
+            let tol = Tolerance::at(k * WIDER);
+            let buckets = buckets(shown, &tol);
+            let candidates: Vec<Vec<Candidate>> = (0..descs.len()).map(|i| candidates(&descs[i], rock[i], assign[i], shown, rock_shown, &tol, &buckets)).collect();
+            let (before, rows) = (assign.to_vec(), descs.len() / width);
+            let seams = |i: usize, g: u32, assign: &[u32]| -> f32 {
+                let (x, z) = ((i % width) as i64, (i / width) as i64);
+                let (tile, painted) = (&shown[g as usize], &descs[i]);
+                let mut cost = 0.0;
+                for (side, opp, nx, nz) in [(NORTH, SOUTH, x, z - 1), (SOUTH, NORTH, x, z + 1), (WEST, EAST, x - 1, z), (EAST, WEST, x + 1, z)] {
+                    if nx < 0 || nz < 0 || nx >= width as i64 || nz >= rows as i64 {
+                        continue;
+                    }
+                    let j = nz as usize * width + nx as usize;
+                    if assign[j] == g {
+                        cost += REPEAT;
+                    }
+                    let (tile_n, painted_n) = (&shown[assign[j] as usize], &descs[j]);
+                    let mut e = 0.0;
+                    for stretch in 0..4 {
+                        for (ch, w) in SEAM_WEIGHT.iter().enumerate() {
+                            let (a, b) = ((side * 4 + stretch) * 3 + ch, (opp * 4 + stretch) * 3 + ch);
+                            let step = (tile.edge[a] - tile_n.edge[b]) - (painted.edge[a] - painted_n.edge[b]);
+                            e += w * step * step;
+                        }
+                    }
+                    cost += e / (12.0 * SEAM_SIGMA * SEAM_SIGMA);
+                }
+                cost
+            };
+            for half in 0..2 * SWEEPS {
+                let picks: Vec<(usize, u32)> = (0..descs.len())
+                    .filter(|&i| (i % width + i / width) % 2 == half % 2)
+                    .filter_map(|i| candidates[i].iter().map(|c| (c.e + seams(i, c.g, assign), c.g)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|b| (i, b.1)))
+                    .collect();
+                for (i, g) in picks {
+                    assign[i] = g;
+                }
+            }
+            assign.iter().zip(&before).filter(|(a, b)| a != b).count()
+        }
+
+        pub fn settle(descs: &[Desc], shown: &[Desc], assign: &[u32]) -> Vec<[f32; 48]> {
+            let (mut sums, mut counts) = (vec![[0.0f64; 48]; shown.len()], vec![0.0f64; shown.len()]);
+            for (d, &g) in descs.iter().zip(assign) {
+                for (s, v) in sums[g as usize].iter_mut().zip(&d.edge) {
+                    *s += *v as f64;
+                }
+                counts[g as usize] += 1.0;
+            }
+            (0..shown.len()).map(|g| std::array::from_fn(|k| if counts[g] == 0.0 { 0.0 } else { (sums[g][k] / counts[g]) as f32 - shown[g].edge[k] })).collect()
+        }
+
+        /// The shift of pixel (x, y)'s colour (OKLab): the change near each side (`delta`), `a`
+        /// pixels along it and `d` in from it, added in turn.
+        pub fn shift(lab: &mut [f32; 3], delta: &[f32; 48], x: usize, y: usize) {
+            let edge = |side: usize, a: f32, d: f32| -> [f32; 3] {
+                let w = 1.0 - ((d - 4.0) / 4.0).clamp(0.0, 1.0);
+                let s = ((a - 4.0) / 8.0).clamp(0.0, 3.0);
+                let s0 = (s.floor() as usize).min(2);
+                let f = s - s0 as f32;
+                std::array::from_fn(|k| {
+                    let (p, q) = (delta[(side * 4 + s0) * 3 + k], delta[(side * 4 + s0 + 1) * 3 + k]);
+                    (p + (q - p) * f) * w
+                })
+            };
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            for c in [edge(NORTH, px, py), edge(SOUTH, px, 32.0 - py), edge(WEST, py, px), edge(EAST, py, 32.0 - px)] {
+                for k in 0..3 {
+                    lab[k] += c[k];
                 }
             }
         }
-        assert_eq!(root(27.0, 3), 3.0);
-        assert_eq!(root(-8.0, 3), -2.0);
-        assert_eq!(root(32.0, 5), 2.0);
-        assert_eq!(root(0.0, 3), 0.0);
-        assert!((root(1e-9, 3) - 1e-3).abs() < 1e-15);
+
+        pub fn mix(lut: &PaletteLut, c: [f32; 3]) -> [u8; 16] {
+            let lightness = |i: u8| {
+                let c = lut.colors[i as usize];
+                0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
+            };
+            let (mut mix, mut error) = ([0u8; 16], [0.0f32; 3]);
+            for slot in &mut mix {
+                let i = lut.nearest(std::array::from_fn(|k| c[k] + error[k] * 0.75));
+                *slot = i;
+                for k in 0..3 {
+                    error[k] += c[k] - lut.colors[i as usize][k] as f32 / 255.0;
+                }
+            }
+            mix.sort_by(|&a, &b| lightness(a).total_cmp(&lightness(b)));
+            mix
+        }
+    }
+
+    /// Numbers from 0 to 1, the same every time.
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> f32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 40) as f32 / (1u64 << 24) as f32
+        }
+    }
+
+    /// `n` tiles as a map has them: colours drifting from one to the next, a few layouts, a
+    /// little grain; every so many a copy of one before it (so that likenesses tie), of `phases`
+    /// phases.
+    fn ground(n: usize, phases: u16, dice: &mut Dice) -> Vec<Desc> {
+        let mut tiles: Vec<Desc> = Vec::with_capacity(n);
+        for i in 0..n {
+            if i > 0 && dice.next() < 0.2 {
+                tiles.push(tiles[(dice.next() * i as f32) as usize % i]);
+                continue;
+            }
+            let t = i as f32 / 97.0;
+            let mean = [0.42 + 0.05 * t.sin() + 0.004 * dice.next(), 0.01 * (t * 0.7).cos() + 0.002 * dice.next(), 0.02 + 0.01 * (t * 0.3).sin() + 0.002 * dice.next()];
+            let (kind, much) = ((dice.next() * 5.0) as usize, 0.03 * dice.next());
+            let layout = std::array::from_fn(|k| {
+                let (x, y, light) = ((k / 3 % 4) as f32 - 1.5, (k / 12) as f32 - 1.5, if k % 3 == 0 { 1.0 } else { 0.15 });
+                much * light * [0.0, x, y, x * y, x - y][kind] * 0.4 + 0.002 * (dice.next() - 0.5)
+            });
+            let edge = std::array::from_fn(|k| mean[k % 3] + 0.02 * (dice.next() - 0.5));
+            tiles.push(Desc { mean, layout, edge, phase: (dice.next() * phases as f32) as u16 });
+        }
+        tiles
+    }
+
+    fn bits(d: &[[f32; 48]]) -> Vec<[u32; 48]> {
+        d.iter().map(|d| d.map(f32::to_bits)).collect()
+    }
+
+    /// Tiles group as they do one after another, however few or many groups that makes: also
+    /// where it gives up.
+    #[test]
+    fn tiles_group_as_they_do_one_after_another() {
+        let mut dice = Dice(0x51ed_270b);
+        for phases in [1, 3] {
+            let descs = ground(7_000, phases, &mut dice);
+            for (k, cap) in [(0.6, usize::MAX), (2.0, usize::MAX), (6.0, usize::MAX), (20.0, usize::MAX), (2.0, 300)] {
+                let (quick, plain) = (greedy(&descs, Tolerance::at(k), cap), plainly::greedy(&descs, Tolerance::at(k), cap));
+                assert!(quick == plain, "{phases} phases at {k}: {} groups, {} one after another", quick.1.len(), plain.1.len());
+                assert!(cap == usize::MAX || quick.1.len() == cap + 1, "it gives up: {}", quick.1.len());
+            }
+        }
+        // Plain tiles whose colours stand on a grid: most lie as far from one group as from others.
+        let plain = Desc { mean: [0.0; 3], layout: [0.0; 48], edge: [0.0; 48], phase: 0 };
+        let grid: Vec<Desc> = (0..6_000)
+            .map(|_| {
+                let mut at = |step: f32| (dice.next() * 12.0).floor() * step;
+                Desc { mean: [0.25 + at(1.0 / 512.0), at(1.0 / 1024.0), at(1.0 / 1024.0)], ..plain }
+            })
+            .collect();
+        for k in [1.0, 2.0] {
+            assert!(greedy(&grid, Tolerance::at(k), usize::MAX) == plainly::greedy(&grid, Tolerance::at(k), usize::MAX), "at {k}");
+        }
+    }
+
+    /// A place's candidates are the most alike of the tiles there are, ties and all, whatever was
+    /// guessed of how unlike the last of them is.
+    #[test]
+    fn a_places_candidates_are_the_most_alike_ties_and_all() {
+        let mut dice = Dice(0x2f6e_2b1d);
+        let places = ground(60, 2, &mut dice);
+        let many = ground(3_000, 2, &mut dice);
+        // (Forty tiles over and over: the last of the most alike are always as alike as others.)
+        let over: Vec<Desc> = (0..3_000).map(|_| many[(dice.next() * 40.0) as usize * 70]).collect();
+        let rock_shown: Vec<f32> = (0..3_000).map(|i| if i % 11 == 0 { 0.9 } else { 0.0 }).collect();
+        let (mut whole, mut few) = (0, 0);
+        for (shown, k) in [(&many, 1.0f32), (&many, 3.0), (&many, 9.0), (&over, 3.0), (&over, 9.0)] {
+            let tol = Tolerance::at(k * WIDER);
+            let (kept, buckets) = (Kept::new(shown, &rock_shown, tol), plainly::buckets(shown, &tol));
+            for (i, d) in places.iter().enumerate() {
+                let (rock, own) = ([0.1, 0.8][i % 2], (dice.next() * shown.len() as f32) as u32);
+                let plain = plainly::candidates(d, rock, own, shown, &rock_shown, &tol, &buckets);
+                let last = plain.last().unwrap().e;
+                for about in [f32::INFINITY, 0.0, last * 0.5, last, last * 1.1 + 0.01] {
+                    let mut out = [Candidate { e: 0.0, g: 0 }; CANDIDATES];
+                    let (n, _) = place_candidates(&kept, d, rock, own, about, &mut out);
+                    let same = n == plain.len() && out[..n].iter().zip(&plain).all(|(a, b)| a.g == b.g && a.e.to_bits() == b.e.to_bits());
+                    assert!(same, "at {k}, place {i}, guessed {about}: {:?} for {plain:?}", &out[..n]);
+                }
+                if plain.len() == CANDIDATES { whole += 1 } else { few += 1 }
+            }
+        }
+        assert!(whole > 20 && few > 20, "places with more alike tiles than are kept, and with fewer: {whole}, {few}");
+    }
+
+    /// Round after round, the places take the tiles they would were every place to look at every
+    /// tile, and every half of every sweep at every place.
+    #[test]
+    fn rounds_of_stitching_come_to_what_they_do_plainly() {
+        let mut dice = Dice(0x7a3c_9f05);
+        // (Its last row not whole.)
+        let (width, n, k) = (61, 2_500, 1.5);
+        let descs = ground(n, 1, &mut dice);
+        let (mut assign, reps) = greedy(&descs, Tolerance::at(k), usize::MAX);
+        assert!((150..2_000).contains(&reps.len()), "{} tiles", reps.len());
+        let rock: Vec<f32> = (0..n).map(|_| if dice.next() < 0.2 { 0.6 } else { 0.0 }).collect();
+        let rock_shown: Vec<f32> = reps.iter().map(|&r| rock[r as usize]).collect();
+        let mut shown: Vec<Desc> = reps.iter().map(|&r| descs[r as usize]).collect();
+        let mut stitcher = Stitcher::new(&descs, &rock, width, k);
+        for round in 0..5 {
+            let mut plain = assign.clone();
+            let changed = plainly::stitch(&descs, &shown, &rock, &rock_shown, &mut plain, width, k);
+            let once = &mut assign.clone();
+            assert_eq!(stitch(&descs, &shown, &rock, &rock_shown, once, width, k), changed);
+            assert_eq!(stitcher.stitch(&shown, &rock_shown, &mut assign), changed);
+            assert!(changed > if round == 0 { 200 } else { 0 }, "round {round} moves {changed}");
+            assert!(*once == plain, "round {round}, on its own");
+            assert!(assign == plain, "round {round}, after those before it");
+            let deltas = settle(&descs, &shown, &assign);
+            assert!(bits(&deltas) == bits(&plainly::settle(&descs, &shown, &assign)), "round {round}: the edges' changes");
+            for (d, delta) in shown.iter_mut().zip(&deltas) {
+                for i in 0..48 {
+                    d.edge[i] += delta[i];
+                    d.layout[i] += delta[i] * 0.1;
+                }
+                for i in 0..3 {
+                    d.mean[i] += delta[i] * 0.1;
+                }
+            }
+        }
+    }
+
+    /// A tile's rows shifted whole are its pixels shifted one by one; and a colour's mix is
+    /// sorted as its entries' lightness has it, those as light as each other as they came.
+    #[test]
+    fn rows_shift_as_pixels_do_and_mixes_sort_as_they_did() {
+        let mut dice = Dice(0x0c4d_11e7);
+        for _ in 0..40 {
+            let mut lab: Vec<[f32; 3]> = (0..1024).map(|_| [dice.next(), dice.next() - 0.5, dice.next() - 0.5]).collect();
+            let delta: [f32; 48] = std::array::from_fn(|_| (dice.next() - 0.5) * 0.1);
+            let mut plain = lab.clone();
+            for (i, c) in plain.iter_mut().enumerate() {
+                plainly::shift(c, &delta, i % 32, i / 32);
+            }
+            shift_lab(&mut lab, &delta);
+            assert!(lab.iter().zip(&plain).all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits)));
+        }
+        // (A palette with greys twice over.)
+        let mut colors: [[u8; 3]; 256] = std::array::from_fn(|_| std::array::from_fn(|_| (dice.next() * 256.0) as u8));
+        for i in 0..64 {
+            (colors[i], colors[i + 64]) = ([i as u8 * 4; 3], [i as u8 * 4; 3]);
+        }
+        for lut in [PaletteLut::new(colors, |_| true), PaletteLut::new_in::<Portable>(colors, |i| i >= 32)] {
+            for _ in 0..3_000 {
+                let c = std::array::from_fn(|_| dice.next() * 1.1);
+                let plain = plainly::mix(&lut, c);
+                assert_eq!(std::array::from_fn(|n| lut.pick(c, n)), plain, "{c:?}");
+            }
+        }
+        // (Two colours exactly as light as each other, and one between them.)
+        (colors[100], colors[200]) = ([20, 27, 92], [68, 20, 20]);
+        let lut = PaletteLut::new(colors, |i| i == 100 || i == 200);
+        assert_eq!(lut.place[100], lut.place[200]);
+        let c = [44.0 / 255.0, 23.5 / 255.0, 56.0 / 255.0];
+        let plain = plainly::mix(&lut, c);
+        assert!(plain.contains(&100) && plain.contains(&200), "{plain:?}");
+        assert_eq!(std::array::from_fn(|n| lut.pick(c, n)), plain);
     }
 }

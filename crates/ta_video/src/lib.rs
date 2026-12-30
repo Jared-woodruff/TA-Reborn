@@ -1,4 +1,5 @@
-//! Clean-room decoder for the Smacker video format used by Total Annihilation's movies.
+//! Clean-room decoders of the films the game plays: the Smacker video of Total Annihilation's own
+//! movies, and MPEG-1 ([`mpeg1`]), as Supreme Commander's are.
 //!
 //! TA's intro and campaign cutscenes are Smacker v2 (`SMK2`) files stored loose in the
 //! install's `Data` directory under a `.zrb` extension (`1.zrb` … `5.zrb`). [`SmackerVideo`]
@@ -38,6 +39,7 @@
 mod audio;
 mod bits;
 mod huffman;
+pub mod mpeg1;
 mod palette;
 mod smacker;
 mod video;

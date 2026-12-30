@@ -12,7 +12,8 @@
 //! - [`unit`]: their blueprints, with their weapons' [`projectile`]s and what their scripts say
 //!   ([`behaviour`]; what they move as the units work, [`motions`]);
 //! - [`adjacency`]: what their structures give the structures beside them;
-//! - [`scm`], [`sca`]: their meshes and animations.
+//! - [`scm`], [`sca`]: their meshes and animations;
+//! - [`portrait`]: pictures of them as the game has them, for the launcher to show.
 //!
 //! Its soundtrack too ([`soundtrack`], read from its sound banks: [`xact`]), made into TA Reborn's
 //! music; and its interface's look ([`menus`]: its colours, pictures, panel art, sounds and menu
@@ -34,6 +35,7 @@ pub mod lua;
 pub mod map;
 pub mod menus;
 pub mod motions;
+pub mod portrait;
 pub mod projectile;
 pub mod sca;
 pub mod scd;

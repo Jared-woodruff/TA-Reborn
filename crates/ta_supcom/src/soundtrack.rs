@@ -208,15 +208,30 @@ pub fn flac(pcm: &[u8], channels: u16, rate: u32, bits: u16) -> Result<Vec<u8>> 
     Ok(sink.as_slice().to_vec())
 }
 
-/// The menu theme's loudness in [`banner::BARS`](crate::banner::BARS) stretches, as the music's
-/// banner shows it, read from the copy whose `sounds` folder is `sounds`: none where it has no
-/// menu theme.
-pub fn menu_loudness(sounds: &Path) -> Result<Option<Vec<u16>>> {
+/// A track's sound as its wave bank holds it: samples of 16 bits (signed, little-endian) or 8
+/// (unsigned), its channels' by turns, `rate` times a second.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sound {
+    pub pcm: Vec<u8>,
+    pub bits: u16,
+    pub channels: u16,
+    pub rate: u32,
+}
+
+/// The menu theme's sound, read from the copy whose `sounds` folder is `sounds`: none where it has
+/// no menu theme.
+pub fn menu_theme(sounds: &Path) -> Result<Option<Sound>> {
     let Some(track) = tracks(sounds)?.into_iter().find(|t| t.part == Part::Menu) else { return Ok(None) };
     let bank = bank_head(sounds, track.bank)?;
     let pcm = wave_data(sounds, track.bank, &bank, track.wave)?;
     let wave = &bank.waves[track.wave];
-    Ok(Some(crate::banner::loudness(&pcm, wave.bits, wave.channels, wave.rate, crate::banner::BARS)))
+    Ok(Some(Sound { pcm, bits: wave.bits, channels: wave.channels, rate: wave.rate }))
+}
+
+/// The menu theme's loudness in [`banner::BARS`](crate::banner::BARS) stretches, as the music's
+/// banner shows it: none where the copy has no menu theme.
+pub fn menu_loudness(sounds: &Path) -> Result<Option<Vec<u16>>> {
+    Ok(menu_theme(sounds)?.map(|theme| crate::banner::loudness(&theme.pcm, theme.bits, theme.channels, theme.rate, crate::banner::BARS)))
 }
 
 /// Makes the music mod of the copy whose `sounds` folder is `sounds`, for TA Reborn `reborn` and
@@ -306,6 +321,13 @@ mod tests {
         ]);
         assert!((tracks[0].seconds - 300.0 / 32_000.0).abs() < 1e-9);
         assert_eq!(tracks[1].file(), "music/supcom/building_1.flac");
+        // The menu theme by itself, as its bank has it, and its loudness for the banner.
+        let theme = menu_theme(&dir.0).unwrap().expect("the menu theme");
+        assert_eq!((theme.rate, theme.channels, theme.bits, theme.pcm.len()), (32_000, 1, 16, 600));
+        assert_eq!(menu_loudness(&dir.0).unwrap().map(|bars| bars.len()), Some(crate::banner::BARS));
+        // (A copy whose menu has no theme.)
+        std::fs::write(dir.0.join("Music.xsb"), sound_bank(&[("Base_Building", vec![1, 0], true)])).unwrap();
+        assert!(menu_theme(&dir.0).unwrap().is_none() && menu_loudness(&dir.0).unwrap().is_none());
     }
 
     /// The mod made: its manifest naming its banner, a FLAC file a track, the list naming each

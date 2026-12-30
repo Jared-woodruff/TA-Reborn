@@ -74,17 +74,21 @@ pub enum Glyph {
     /// A switch's two places, as every machine's are marked: off, a ring; on, a bar.
     SwitchOff,
     SwitchOn,
+    /// A transport told neither to load nor to unload: a crate, shut. And transports told different
+    /// things: one shut and one open.
+    Carry,
+    MixedLoad,
 }
 
 #[cfg(test)]
 impl Glyph {
     /// Every glyph, in the atlas's order.
-    pub const ALL: [Glyph; 41] = [
+    pub const ALL: [Glyph; 43] = [
         Glyph::Stop, Glyph::Move, Glyph::Attack, Glyph::Fight, Glyph::Patrol, Glyph::Guard, Glyph::Capture, Glyph::Repair, Glyph::Load, Glyph::Unload,
         Glyph::Resurrect, Glyph::Reclaim, Glyph::DGun, Glyph::HoldFire, Glyph::ReturnFire, Glyph::FireAtWill, Glyph::HoldPosition, Glyph::Maneuver,
         Glyph::Roam, Glyph::Cloaked, Glyph::Visible, Glyph::Power, Glyph::SelfDestruct, Glyph::AreaMex, Glyph::Perspective,
         Glyph::Build, Glyph::Info, Glyph::Back, Glyph::More, Glyph::Cancel, Glyph::Duty, Glyph::Queue, Glyph::Upgrade, Glyph::Teleport, Glyph::MixedFire,
-        Glyph::Formation, Glyph::FreeMovement, Glyph::MixedMove, Glyph::MixedFormation, Glyph::SwitchOff, Glyph::SwitchOn,
+        Glyph::Formation, Glyph::FreeMovement, Glyph::MixedMove, Glyph::MixedFormation, Glyph::SwitchOff, Glyph::SwitchOn, Glyph::Carry, Glyph::MixedLoad,
     ];
 }
 
@@ -105,6 +109,11 @@ fn atlas(ctx: &Context) -> Option<TextureHandle> {
     });
     ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
     texture
+}
+
+/// The atlas's texture, once a glyph has been drawn in `ctx`.
+pub fn texture(ctx: &Context) -> Option<egui::TextureId> {
+    ctx.data(|d| d.get_temp::<Option<TextureHandle>>(Id::new("hud_icons::atlas"))).flatten().map(|texture| texture.id())
 }
 
 /// Where a glyph of `size` pixels lies in the atlas (its row's top left).
@@ -473,6 +482,18 @@ mod tests {
         })
         .drop_without_applying_deltas();
         set_battle_palette(Palette::REBORN);
+    }
+
+    /// The glyphs' texture is known once one of them has been drawn, for a menu theme to have them in its colours.
+    #[test]
+    fn the_glyphs_texture_is_known_once_one_is_drawn() {
+        let ctx = Context::default();
+        assert!(texture(&ctx).is_none());
+        let input = egui::RawInput { max_texture_side: Some(8192), ..Default::default() };
+        let output = ctx.run_ui(input, |ui| paint(ui.painter(), Rect::from_min_size(pos2(10.0, 10.0), Vec2::splat(24.0)), Glyph::ALL[0], Color32::WHITE));
+        let drawn = output.shapes.iter().find_map(|shape| match &shape.shape { egui::Shape::Mesh(mesh) => Some(mesh.texture_id), _ => None });
+        output.drop_without_applying_deltas();
+        assert!(drawn.is_some() && texture(&ctx) == drawn);
     }
 
     /// An order's key is never shown as another: without room for its modifiers they are smaller,

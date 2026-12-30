@@ -59,6 +59,7 @@ mod skins;
 mod skin_editor;
 mod supcom;
 mod supcom_made;
+pub(crate) mod supcom_stage;
 mod supcom_wizard;
 mod yard;
 

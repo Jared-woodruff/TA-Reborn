@@ -12,12 +12,17 @@
 //!
 //! What draws it is made once ([`Making`]), beside everything else that loads: until it is there the
 //! screen has the dark of the sky, and the words. A graphics card that refuses it has the bay.
+//!
+//! In a menu theme with a film (MENU THEME, `menu_theme.rs`) it is that which stands behind the words
+//! ([`Of::Film`]), and goes on behind the title page without a cut ([`World::give_film`]): nothing falls
+//! there, the screen's words go from over it and the menu's plates come.
 
 use std::sync::{Arc, mpsc};
 
 use anyhow::Result;
 use egui::{Color32, Id, LayerId, Order, Rect, TextureId, pos2};
 use ta_render::orbit::{self, Orbit, Pictures, Shot, Under, View};
+use ta_ui::film::Film;
 use ta_ui::loading::opening::Sky;
 use ta_ui::motion::{clamp01, in_out_cubic, lerp, out_cubic, smooth};
 
@@ -113,6 +118,16 @@ pub struct Left {
     pub light: Under,
 }
 
+/// What the screen is of.
+pub enum Of {
+    Orbit(Making),
+    /// A menu theme's film.
+    Film(Film),
+}
+
+/// Where the sun is while the name stands before a film, which has a light of its own: nowhere near it.
+const NO_SUN: (f32, f32) = (-8.0, -8.0);
+
 /// Which way the player is going.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Way {
@@ -123,7 +138,7 @@ enum Way {
 }
 
 pub struct World {
-    orbit: Making,
+    of: Of,
     way: Way,
     /// Reduced motion: only the sun moves. Reduced flashes: nothing flashes.
     plain: bool,
@@ -166,21 +181,21 @@ pub struct World {
 
 impl World {
     /// The screen the game starts with. `plain`: with reduced motion; `gentle`: with reduced flashes.
-    pub fn start(orbit: Making, plain: bool, gentle: bool) -> World {
-        Self::new(orbit, Way::In, Left::default(), plain, gentle)
+    pub fn start(of: Of, plain: bool, gentle: bool) -> World {
+        Self::new(of, Way::In, Left::default(), plain, gentle)
     }
 
     /// The screen on the way back to the menus, from what the player `left`.
-    pub fn back(orbit: Making, left: Left, plain: bool, gentle: bool) -> World {
-        Self::new(orbit, Way::Back, left, plain, gentle)
+    pub fn back(of: Of, left: Left, plain: bool, gentle: bool) -> World {
+        Self::new(of, Way::Back, left, plain, gentle)
     }
 
-    fn new(orbit: Making, way: Way, left: Left, plain: bool, gentle: bool) -> World {
+    fn new(of: Of, way: Way, left: Left, plain: bool, gentle: bool) -> World {
         let [page, field] = [left.page, left.field].map(|picture| picture.filter(|_| !plain).map(Page::of));
-        let cloudy = matches!(&orbit, Making::There(orbit) if orbit.has_clouds());
+        let cloudy = matches!(&of, Of::Orbit(Making::There(orbit)) if orbit.has_clouds());
         let climbs = page.is_some() && cloudy;
         let words_from = if climbs { CLIMB * 0.3 } else if page.is_some() { AFTER_PAGE } else { 0.0 };
-        World { orbit, way, plain, gentle, pictures: None, page, field, clock: 0.0, words_from, came: None, cloudy, climbs, light: left.light, lands: Under::NIGHT, come: 0.0, whole: 1.0, over: None, falls: false, waits: false, taken: false, rail: 0.0, handed: false, frames: 0 }
+        World { of, way, plain, gentle, pictures: None, page, field, clock: 0.0, words_from, came: None, cloudy, climbs, light: left.light, lands: Under::NIGHT, come: 0.0, whole: 1.0, over: None, falls: false, waits: false, taken: false, rail: 0.0, handed: false, frames: 0 }
     }
 
     /// Only the first `share` of the loading is this screen's: a battle's own takes the rest.
@@ -190,8 +205,23 @@ impl World {
 
     /// It goes on on another loading screen, that of the battle loaded next: as it stands, its picture
     /// drawn again there, and the rail filled on from where it is (`rail`).
-    pub fn carried(self, rail: f32) -> World {
+    pub fn carried(mut self, rail: f32) -> World {
+        // (A film's pictures are the other screen's own.)
+        if let Of::Film(film) = &mut self.of { *film = film.carried(); }
         World { pictures: None, page: None, field: None, climbs: false, lands: Under::TABLE, rail, handed: true, ..self }
+    }
+
+    /// The film it is of, for the menus to go on with, once: it keeps the picture shown last while it goes.
+    pub fn give_film(&mut self) -> Option<Film> {
+        let Of::Film(film) = &mut self.of else { return None };
+        (film.ready() && film.goes_on()).then(|| film.carried())
+    }
+
+    /// The film it is of goes on to where it is by now, for `ctx` to show; `wait`: a capture does, however long that takes.
+    pub fn play(&mut self, ctx: &egui::Context, wait: bool) {
+        let Of::Film(film) = &mut self.of else { return };
+        film.at(ctx, self.clock.into(), wait);
+        if film.ready() { self.came.get_or_insert(self.clock); }
     }
 
     pub fn rail(&self) -> f32 {
@@ -211,9 +241,9 @@ impl World {
 
     /// What draws it, for the next time.
     pub fn orbit(&self) -> Option<Arc<Orbit>> {
-        match &self.orbit {
-            Making::There(orbit) => Some(orbit.clone()),
-            Making::Coming(_) => None,
+        match &self.of {
+            Of::Orbit(Making::There(orbit)) => Some(orbit.clone()),
+            Of::Orbit(Making::Coming(_)) | Of::Film(_) => None,
         }
     }
 
@@ -332,10 +362,10 @@ impl World {
 
     /// How much of the picture has come up out of the dark (0..1).
     fn shown(&self) -> f32 {
-        match (self.came, &self.pictures) {
-            (Some(_), Some(_)) if self.plain || self.climbs => 1.0,
-            (Some(came), Some(_)) => smooth((self.clock - came) / DAWN),
-            _ => 0.0,
+        match self.came.filter(|_| self.pictures.is_some() || matches!(self.of, Of::Film(_))) {
+            Some(_) if self.plain || self.climbs => 1.0,
+            Some(came) => smooth((self.clock - came) / DAWN),
+            None => 0.0,
         }
     }
 
@@ -351,8 +381,12 @@ impl World {
 
     /// The sky the name stands in, in a window `aspect` times as wide as it is tall.
     pub fn sky(&self, aspect: f32) -> Sky {
-        let view = self.view(aspect);
         let built = if self.plain || self.way == Way::Back { 1.0 } else { self.come };
+        if let Of::Film(_) = self.of {
+            // (As it stands on the title page: in no light but its own.)
+            return Sky { sun: NO_SUN, dawn: 1.0, built, taken: self.taken };
+        }
+        let view = self.view(aspect);
         Sky { sun: view.sun_at(aspect), dawn: smooth(view.sun_seen().x) * self.shown(), built, taken: self.taken }
     }
 
@@ -368,7 +402,8 @@ impl World {
                 page.forget(interface);
             }
         }
-        let Some(orbit) = self.orbit.there()? else { return Ok(()) };
+        let Of::Orbit(making) = &mut self.of else { return Ok(()) };
+        let Some(orbit) = making.there()? else { return Ok(()) };
         self.cloudy = orbit.has_clouds();
         let pixels = pixels(size, shared);
         if self.pictures.as_ref().is_none_or(|(_, p)| p.size() != pixels) {
@@ -417,6 +452,9 @@ impl World {
                 }
             }
         }
+        if let Of::Film(film) = &self.of && let Some(picture) = film.picture() {
+            crate::menu_theme::behind_the_menus(&painter, screen, picture, 1.0, here * shown);
+        }
         if let Some(([world, clouds], _)) = &self.pictures {
             // (What the clouds have parted on shows through their own picture, which is clear there.)
             let there = if self.falls { shown } else { here * shown };
@@ -443,7 +481,77 @@ mod tests {
     fn world(way: Way, plain: bool) -> World {
         let (_, coming) = mpsc::channel();
         // (As with a picture of it there from the first, and the clouds.)
-        World { came: Some(0.0), cloudy: true, ..World::new(Making::Coming(coming), way, Left::default(), plain, false) }
+        World { came: Some(0.0), cloudy: true, ..World::new(Of::Orbit(Making::Coming(coming)), way, Left::default(), plain, false) }
+    }
+
+    fn film() -> Film {
+        Film::new("disc.m1v", || Ok(crate::menu_theme::tests::FILM.to_vec()))
+    }
+
+    /// In a menu theme with a film that stands behind the words: it comes up out of the dark as soon as there is a picture
+    /// of it, its name in no light but its own; once all has loaded nothing falls, it goes from over the menus, and those go on with
+    /// it from where it is.
+    #[test]
+    fn a_themes_film_stands_in_the_worlds_place() {
+        let ctx = egui::Context::default();
+        for way in [Way::In, Way::Back] {
+            let mut w = if way == Way::In { World::start(Of::Film(film()), false, false) } else { World::back(Of::Film(film()), Left::default(), false, false) };
+            assert!(w.shown() == 0.0 && w.give_film().is_none() && w.orbit().is_none(), "nothing before there is a picture of it");
+            let (mut last, mut frames) = (0.0, 0);
+            while w.shown() < 1.0 {
+                w.step(1.0 / 30.0, frames as f32 / 30.0, false);
+                w.play(&ctx, true);
+                let sky = w.sky(1.6);
+                assert!(w.shown() >= last && sky.sun == NO_SUN && sky.dawn == 1.0 && sky.built == if way == Way::Back { 1.0 } else { w.come });
+                (last, frames) = (w.shown(), frames + 1);
+            }
+            assert!((10..20).contains(&frames), "up within {DAWN} s: {frames} frames");
+            assert!(w.covers_for() == 0.0 && w.clouds() == 0.0);
+            let mut given = w.give_film().expect("a film to go on with");
+            assert!(given.ready() && given.goes_on() && given.at(&ctx, 0.0, true).is_some());
+            assert!(w.give_film().is_none(), "once: a second would have no more to come, and stand still behind the menus");
+            let Of::Film(kept) = &w.of else { panic!("a film") };
+            assert!(kept.picture().is_some(), "it keeps its picture while it goes");
+            w.step(1.0 / 30.0, 1.0, false);
+            let (mut last, mut frames) = (0.0, 0);
+            while !w.gone() {
+                w.step(1.0 / 30.0, 1.0, true);
+                w.play(&ctx, true);
+                assert!(!w.falls && w.going() >= last && w.clouds() == 0.0);
+                (last, frames) = (w.going(), frames + 1);
+                assert!(frames < 60, "it goes");
+            }
+            assert!(last > 0.99);
+        }
+        // (It plays by the screen's clock. Carried to the next loading screen it is the same film, further on, not one begun
+        // again: with its picture, but in none of the other window's textures.)
+        let mut w = World::start(Of::Film(film()), false, false);
+        let played = |w: &mut World| {
+            crate::menu_theme::tests::written(&ctx);
+            w.step(0.2, 1.0, false);
+            w.play(&ctx, true);
+            crate::menu_theme::tests::written(&ctx)
+        };
+        assert!(played(&mut w) && played(&mut w) && played(&mut w));
+        let mut w = w.carried(0.4);
+        let Of::Film(film) = &w.of else { panic!("a film") };
+        assert!(film.ready() && film.picture().is_none());
+        assert!(w.rail() == 0.4 && played(&mut w) && w.give_film().is_some_and(|film| film.ready()));
+        // (One slow to be read: the dark is kept until there is a picture of it, however long that takes, and it comes up from there.)
+        let (read, reading) = std::sync::mpsc::channel::<()>();
+        let slow = Film::new("slow", move || {
+            let _ = reading.recv();
+            Ok(crate::menu_theme::tests::FILM.to_vec())
+        });
+        let mut w = World::start(Of::Film(slow), false, false);
+        let mut on = |wait: bool| {
+            w.step(1.0 / 30.0, 0.5, false);
+            w.play(&ctx, wait);
+            w.shown()
+        };
+        assert!((0..60).all(|_| on(false) == 0.0), "nothing of it yet");
+        read.send(()).unwrap();
+        assert!(on(true) == 0.0 && (0.0..0.5).contains(&on(true)));
     }
 
     /// The game's start: the sun and the name come with the loading and never go back; all of both are

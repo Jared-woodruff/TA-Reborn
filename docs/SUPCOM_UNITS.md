@@ -24,8 +24,9 @@ as they work, how their weapons look, and their sounds.
 
 - **Players:** the launcher's Mods page, **SUPREME COMMANDER…** (or the Maps page's, its
   FACTIONS tab). The dialog finds the game (as for its maps: GOG's or Steam's copy, or a folder
-  chosen, kept for the next start), counts each faction's units by kind, with its commander's
-  build picture, and makes the factions chosen into the mod **Supreme Commander factions**
+  chosen, kept for the next start), shows each faction by its commander before its quantum gate (what
+  does not read of the two by the commander's build picture and the faction's colour), with its units
+  counted by kind, and makes the factions chosen into the mod **Supreme Commander factions**
   (`supcom-factions`), turned on, a side each in skirmish. All four take about 796 MB (5,359
   files: their sounds 63 MB of it, their weapons' effects and projectiles' models 25 MB) and, on a
   fast computer, about half a minute, most of it writing and installing their files; the room on
@@ -297,6 +298,22 @@ Each unit's first level of detail becomes `objects3d/<id>.3do` with its surface
 The 367 units' models come to 66 MB and their paint to 681 MB (375 MB before version 10, every
 texture at 512; 27 MB of it the far models' own since version 27), made with their sounds in about
 twenty seconds.
+
+## Portraits
+
+The import shows the units before any is made (the wizard's stage and the FACTIONS tab's cards;
+docs/SUPCOM_MAPS.md, "The wizard, and UPDATE ALL"): pictures of them made in the launcher from the
+player's own copy, kept nowhere (`ta_supcom::portrait`). A `Sitter` is a unit's mesh at rest in its own
+paint; `sit` pictures it as high as asked, or as wide as it may be, from any side: a small painter on
+the processor's cores, nine samples a texel, with a worn yard's light from the front, the light of its
+faction's gate behind it, its own shadow on it, what it mirrors, how glossy it is and what of it glows
+read off its paint as above, and the player's colour where that has it. The ground is clear but for the
+light of what glows; `foot` tells where the unit stands in the picture and `cell` how large one of the
+game's cells is there, so that units can be stood beside each other in their sizes. Some tens of
+milliseconds each. To look at some: `TA_PORTRAIT_OUT=<dir> TA_PORTRAIT_UNITS=UEL0001,URL0402
+[TA_PORTRAIT_HEIGHT=480] [TA_PORTRAIT_VIEW=<yaw>,<pitch>] cargo test --release -p ta_supcom --lib
+portraits_of_the_installed_copy -- --ignored` (raw RGBA, its size in the file's name; pictures of the
+game's art, for this computer only).
 
 ## Gameplay
 

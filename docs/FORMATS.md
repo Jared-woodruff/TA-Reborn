@@ -659,8 +659,14 @@ take up to all 32 bits of a texel.
   height, at their own position, finished) and take it on, but only `if get
   UNIT_IS_ON_THIS_COMP(...)`, as TA ran each player's units on that player's computer and the
   change was made there alone; TA: Escalation asks them in 326 of its 550 scripts. Every
-  computer plays the whole battle here, so every unit is each one's own: the change is made in
-  every copy alike. Spring's engine took the same numbers up to 74; its 75 is `MAX_SPEED`.
+  computer plays the whole battle here, so a unit's script is told in every copy alike that its own
+  player's units are on its computer and others' are not. (The mods ask it before they take a unit
+  on or let it go.) `MAX_ID` was a fixed number in TA, the most units a battle could have, and 266 of
+  TA: Escalation's scripts and 8 of Total Mayhem's ask for it once and keep it. Here a battle has as
+  many ids as it has had units at once so far, so a variable that a script sets to `MAX_ID` once, and
+  to nothing else, reads as the latest (`cob.rs`, `with_the_latest_id`): kept as it was, a transport
+  loaded no unit built after itself, and a tower stayed bare beside an Aegis put up after it.
+  Spring's engine took the same numbers up to 74; its 75 is `MAX_SPEED`.
 * The mods' upgrades (Total Mayhem 11.3, TA: Escalation 10.2), as their files and scripts have
   them; none of TA's own units is built so:
   * A building makes its own upgrade module, as a factory makes a unit: TM's geothermal plants
@@ -710,6 +716,38 @@ take up to all 32 bits of a texel.
   * TM's mines cloak themselves (`UNIT_CLOAKED` 111, from a later patch; free, their files
     giving no `CloakCost`). TA's own mines (Core Contingency's) start cloaked from
     `init_cloaked=1`, as TA spells it.
+* Transports that load by their script, and commands to a script, as TA: Escalation (ESC) and Total
+  Mayhem (TM) have them; none of TA's own units has either:
+  * ESC's air transports (`ARMATLAS`, `CORVALK`, `ARMMUAT`, `CORMUAT`, `ARMLIFT`, `CORLIFT`) are
+    `canload=1` without a `transportcapacity`, with a first weapon that does nothing (`NULL_WEAPON`)
+    and `StandingFireOrder=0`. Each has a page of its own, `guis/<unit>1.gui`, whose button for the
+    fire orders (`ARMFIREORD`, `CORFIREORD`) has pictures of its own in `anims/<unit>1.gaf`: LOAD,
+    UNLOAD, NO ORDERS, mixed, pressed and, but for `CORVALK`'s, greyed.
+  * Twice a second, standing still, their scripts read the fire orders (`STANDING_FIRE_ORDERS`, 3).
+    At 0 they go through every id for allied units within 100 px (the Atlas and the Valkyrie), 150
+    (the Sky Crane and the Emissary) or 200 (the Hercules and the Dragonfly) and more than 2.5, and
+    take their own player's aboard one after another (`attach-unit` to piece -1), looking a tick
+    later whether the unit is there; how many there is room for goes by their heights. At 1 they set
+    them all down on rings round the transport, the first 150 px ahead of its nose: `attach-unit` to
+    an arm moved there, `drop-unit` a tick later, and where the unit still hangs there then, the next
+    place, up to 450 px out. At 2 they do neither. So a refused `drop-unit` shows in the unit's place
+    alone, and a script that looks at it at once has to find it there.
+  * `ARMTHOVR`, `CORTHOVR`, `ARMTSHIP`, `CORTSHIP`, `ARMTSUB` and `CORKPAD` have a capacity and the
+    scripts of ordinary transports, and do the same beside it while they are switched on
+    (`ACTIVATION`), within 150 px (the hovercraft) or 200.
+  * In flight ESC's aircraft look every three seconds whether they are over the map
+    (`OffScreenCheck`, begun a second and a half into `Activate`, ended by `Deactivate`). A transport
+    that does so less than 12.5 px over the ground takes itself to be off it, and neither loads nor
+    unloads until it has flown again.
+  * ESC's Galactic Gates (`ARMGATE`, `CORGATE`) are linked by an attack order: their first weapon is
+    an `interceptor` without damage, and their `AimPrimary` looks for a finished gate of the same
+    player within 100 px of the point aimed at, brings that player's units within 150 px of it over
+    to itself (`attach-unit`, `drop-unit`) and answers 0.
+  * TM's multi-lifters (`ARMHERC`, `CORMAT`) load by an attack order: their first weapon
+    (`TRANSPORT_NULL`, `commandfire=1`, range 120) does no damage, and their `FirePrimary` hangs every
+    unit within 237 px on pieces of the transport's, as many as it can lift. Told to unload,
+    `EndTransport` sets them down in rows ahead of it, those pieces moved there with the units still
+    on them.
 * Aiming, as the shipped `Aim*` scripts expect it (`crates/ta_sim/src/combat.rs`;
   `tests/play_review.rs` plays the units named here):
   * A script ends an aim it no longer needs itself: every `Aim*` starts `signal SIG_AIM;
@@ -728,6 +766,17 @@ take up to all 32 bits of a texel.
     (TA Reborn asks after every shot), else its turret rests between shots.
   * Only the Commanders' `AimPrimary` answers "no" (0: while building); the others answer 1
     once on target.
+  * A fixed gun needs no aim function: 29 of TA's weapons have none, all of them aircraft's guns,
+    missiles, bombs and torpedoes, submarines' torpedoes and the Crusader's depth charges, none a turret
+    (`turret=1`) or a missile launched upright (`vlaunch=1`). Those fire on the function's answer: where
+    the script has none, they never do. Mods rely on it to give what is unarmed a weapon, so that it can
+    be sent along with an attack: ESC's `NULL_WEAPON` (a turret, range 750, no damage) on 35 of its
+    scouts, radars, jammers, flak and transports, 31 of them without a function to aim it, and in TM
+    real weapons on units whose category says `NOWEAPON` (a rocket of 720 damage on its jammers and
+    radars, a sniper's of 1,420 on its Truck). Such a weapon is none of the unit's in TA Reborn
+    (`UnitType::unaimed`): an attack order brings the unit as near as it would reach, and its reload
+    counts for `SetMaxReloadTime`. (Of weapons with an `ID`, which TA's all have. One without is TA
+    Reborn's own: always aimed where no function aims it.)
 * **Firing**: the engine asks the weapon's `Query` function which piece the shot leaves from,
   then starts its `Fire` function, and the shot leaves from where that piece is once the fire
   function has run as far as its first wait (a flash shown, a barrel kicked back; `Sim::fire`).
@@ -1269,6 +1318,17 @@ take up to all 32 bits of a texel.
   words after the code pointer's and the zero after it, at bytes 44 and 48: where the table of
   pointers to the sounds' names is, and how many; the names nul-ended). TA's own scripts (version
   4) have none; TA Reborn writes a script with sounds as version 6 (`ta_formats::cob`).
+
+## Supreme Commander's films (`.sfd`)
+
+Loose files in Forged Alliance's `movies/` (1,004 in GOG's copy): MPEG-1 system streams (ISO/IEC
+11172-1) of one video (11172-2), all but one of them without sound: theirs is in the sound banks. Most
+are the officers' faces, 192×192 at 30 pictures a second; the menus' are 1824×1024: the main menu's
+(`main_menu.sfd`), 2,336 pictures of it, and the factions' hall (`menu_background.sfd`). Decoder:
+`crates/ta_video/src/mpeg1.rs`, written from the standard, for the video alone: `video` takes it out of
+its packs, `Decoder` gives its pictures in the order they are shown (I, P and B pictures; not D pictures).
+What is broken in a slice stays as the picture before had it. Checked against another decoder over the
+main menu's first 300 pictures: never more than 3 of 255 apart.
 
 ## Supreme Commander's sound banks (XACT 3, version 43)
 

@@ -10,6 +10,15 @@ use ta_vfs::Vfs;
 
 /// Cursor animation speed (frames per second).
 const FPS: f64 = 12.0;
+/// How far TA's pointer reaches under its hot spot over the interface, at its own size.
+const REACH: f32 = 20.0;
+
+/// How far under the pointer a hint that stands at it begins: clear of the pointer, as large as the player has it. TA's
+/// is drawn in battle (`playing`), the system's elsewhere.
+pub fn clearance(gameplay: &ta_config::Gameplay, playing: bool) -> f32 {
+    let scale = if playing && gameplay.ta_cursors { gameplay.cursor_scale.clamp(1.0, 2.5) } else { 1.0 };
+    REACH * scale + 4.0
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CursorKind {
@@ -177,6 +186,19 @@ mod tests {
         }
     }
 
+    /// A hint at the pointer keeps clear of TA's in battle, as large as the player has it; elsewhere, and with TA's
+    /// turned off, of the system's.
+    #[test]
+    fn a_hint_keeps_clear_of_the_pointer_at_any_size() {
+        let with = |ta_cursors, cursor_scale| ta_config::Gameplay { ta_cursors, cursor_scale, ..Default::default() };
+        for scale in [1.0, 1.5, 2.5] {
+            assert!(clearance(&with(true, scale), true) > REACH * scale);
+            assert_eq!(clearance(&with(true, scale), false), clearance(&with(true, 1.0), true), "in the menus");
+            assert_eq!(clearance(&with(false, scale), true), clearance(&with(true, 1.0), true), "the system's");
+        }
+        assert_eq!(clearance(&with(true, 9.0), true), clearance(&with(true, 2.5), true), "no larger than it is drawn");
+    }
+
     /// A mod's cursors with a frame of no pixels load, that frame drawn as nothing (it stopped
     /// the game: egui refuses a picture its pixels do not fill).
     #[test]
@@ -216,6 +238,10 @@ mod tests {
                 // The hot spot lies on (or at the edge of) the image.
                 assert!(f.origin.x >= 0.0 && f.origin.y >= 0.0 && f.origin.x <= f.size.x && f.origin.y <= f.size.y, "{kind:?} hot spot {:?} in {:?}", f.origin, f.size);
             }
+        }
+        // A hint at the pointer begins under the arrow, the pointer over the interface.
+        for f in &cursors.anims[&CursorKind::Normal] {
+            assert!(f.size.y - f.origin.y <= REACH, "{:?}", f.size);
         }
         // The arrow points from its top-left corner; the attack sight from its centre.
         assert_eq!(cursors.anims[&CursorKind::Normal][0].origin, vec2(0.0, 0.0));

@@ -417,8 +417,14 @@ pub const RECORD_VERSION: u32 = 51;
 /// `defs::goes_ashore`); a ship that does not float is a submarine, and what floats is none, whatever
 /// its `WaterLine` (`defs::dives_to`); scripts are told when their unit is wholly under the water, carried
 /// or in the air (`Sim::occupies`), and work out more in a tick (`cob::INSTRUCTION_BUDGET`).
-/// 167: shots that pass friends are not held back for them (`WeaponType::passes_friends`).
-pub const SIMULATION_VERSION: u32 = 167;
+/// 167: units load and unload by their fire orders where their script says so (`sim/ferry.rs`), a script
+/// that keeps the highest unit id reads the latest (`cob::with_the_latest_id`) and lets go of whom it means
+/// to, and an attack order runs the script of a unit whose first weapon harms nothing
+/// (`UnitType::script_weapon`); ships and hovercraft load and unload only where they get to
+/// (`Sim::draw_near`), and computer players keep the way of those free; a turret, or a missile launched
+/// upright, that its unit's script has no function to aim never fires (`UnitType::unaimed`).
+/// 168: shots that pass friends are not held back for them (`WeaponType::passes_friends`).
+pub const SIMULATION_VERSION: u32 = 168;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
@@ -823,6 +829,18 @@ pub enum Coach {
     #[default]
     FirstBattles,
     Always,
+    Off,
+}
+
+/// Whether the cards over the build menu's pictures show, and how soon.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum BuildTooltips {
+    /// As soon as the pointer is on a picture.
+    #[default]
+    Instant,
+    /// Once it has rested there for as long as every other hint in battle waits (0.8 s).
+    Rested,
+    /// Never.
     Off,
 }
 
@@ -1693,6 +1711,8 @@ pub struct Gameplay {
     pub health_bars: HealthBars,
     /// Which ranges the selected units (the building being placed, the unit pointed at) show.
     pub range_overlays: RangeOverlays,
+    /// Whether the cards over the build menu's pictures show, and how soon.
+    pub build_tooltips: BuildTooltips,
     /// Far out, each unit also shows as an icon in its owner's colour (strategic zoom); off: the
     /// units alone at every height.
     pub strategic_icons: bool,
@@ -1817,6 +1837,7 @@ impl Default for Gameplay {
             autosave: true,
             health_bars: HealthBars::Auto,
             range_overlays: RangeOverlays::All,
+            build_tooltips: BuildTooltips::Instant,
             strategic_icons: true,
             ta_cursors: true,
             classic_interface: false,
@@ -3054,6 +3075,7 @@ mod tests {
         assert!(classic.gameplay.classic_interface && !classic.gameplay.classic_pixels);
         assert_eq!(older.gameplay.order_button, OrderButton::Right);
         assert!(!older.gameplay.reduced_motion && !older.gameplay.reduced_flashes && !older.gameplay.high_contrast_cursor);
+        assert_eq!(older.gameplay.build_tooltips, BuildTooltips::Instant);
         assert_eq!(older.gameplay.cursor_scale, 1.0);
         assert_eq!(older.gameplay.message_duration, 1.0);
         assert!(!older.gameplay.team_markers && !older.gameplay.keyboard_pointer);

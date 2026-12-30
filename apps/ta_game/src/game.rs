@@ -3212,8 +3212,11 @@ impl Game {
         let ally = clicks::allied_target(&self.sim, self.local_player, self.hovered);
         let ground = self.cursor_ground.map(fx_vec);
         let target = enemy.map(ta_sim::Target::Unit).or(self.cursor_mark().map(|p| ta_sim::Target::Ground(fx_vec(p))));
+        // (An attack order that is a command to the unit's script goes to a unit of ours as well, as in TA: a gate
+        // of TA: Escalation's is linked with another so.)
+        let commands = self.selection.iter().any(|&id| self.sim.unit(id).is_some_and(|u| self.sim.unit_type(u).script_weapon));
         let order = match mode {
-            CommandMode::Attack => target.map(Order::Attack),
+            CommandMode::Attack => friend.filter(|h| commands && !self.selection.contains(h)).map(ta_sim::Target::Unit).or(target).map(Order::Attack),
             CommandMode::DGun => target.map(Order::ManualFire),
             CommandMode::Fight => ground.map(Order::Fight),
             CommandMode::Patrol => ground.map(Order::Patrol),
@@ -3261,11 +3264,11 @@ impl Game {
                 Order::Guard(id) | Order::Repair(id) | Order::Load(id) | Order::ReclaimUnit(id) => Some(*id),
                 _ => None,
             };
-            let mut units = self.units_for(&order, exclude);
-            // One transport is enough to pick a unit up.
-            if matches!(order, Order::Load(_)) {
-                units.truncate(1);
-            }
+            // (One transport is enough to pick a unit up.)
+            let units = match order {
+                Order::Load(cargo) => clicks::carrier_for(&self.sim, self.local_player, &self.selection, cargo).into_iter().collect(),
+                _ => self.units_for(&order, exclude),
+            };
             if !units.is_empty() {
                 self.mark_order(&order, false);
                 self.group_order(units, order, shift);
@@ -3570,14 +3573,15 @@ impl Game {
         Some(self.cursor_water.filter(|(bed, _)| *bed == ground).map_or(ground, |(_, surface)| surface))
     }
 
-    /// TA's F: the selection's fire orders one step on (hold fire, return fire, fire at will),
-    /// from the first armed unit's.
+    /// TA's F: the selection's fire orders one step on (hold fire, return fire, fire at will; of transports
+    /// that load by them, load, unload, carry), from the first unit's that has any (`orders::fire_orders`).
     pub fn cycle_fire_orders(&mut self) {
         self.ui_sounds.push("SETFIREORDERS");
-        let Some(fire) = self.selection.iter().filter_map(|&id| self.sim.unit(id)).find(|u| self.sim.unit_type(u).weapons.iter().any(|w| w.is_some())).map(|u| u.fire_state) else { return };
-        let next = (fire + 1) % 3;
+        let Some(fire) = crate::orders::fire_orders(&self.sim, &self.selection) else { return };
+        let next = (fire.first() + 1) % 3;
+        let said = if fire.loading { crate::orders::LOADING.map(|setting| setting.2) } else { [ta_ui::i18n::n("Fire orders: hold fire"), ta_ui::i18n::n("Fire orders: return fire"), ta_ui::i18n::n("Fire orders: fire at will")] };
         self.set_states(Some(next), None);
-        self.message(ta_ui::i18n::t([ta_ui::i18n::n("Fire orders: hold fire"), ta_ui::i18n::n("Fire orders: return fire"), ta_ui::i18n::n("Fire orders: fire at will")][usize::from(next)]));
+        self.message(ta_ui::i18n::t(said[usize::from(next)]));
     }
 
     /// TA's V: the selection's move orders one step on (hold position, maneuver, roam), from
@@ -4300,9 +4304,17 @@ impl Game {
         self.issue(Command::SelfDestruct { player: self.local_player, units: self.selection.clone() });
     }
 
-    /// Sets standing fire and/or movement orders for the selection.
+    /// Sets standing fire and/or movement orders for the selection. (Fire orders meant for its guns are not for
+    /// its transports that load by theirs: `orders::fire_orders`.)
     pub fn set_states(&mut self, fire: Option<u8>, movement: Option<u8>) {
-        self.issue(Command::SetStates { player: self.local_player, units: self.selection.clone(), fire, movement });
+        if fire.is_some() {
+            let loading = crate::orders::fire_orders(&self.sim, &self.selection).is_some_and(|orders| orders.loading);
+            let units = self.selection.iter().copied().filter(|&id| loading || self.sim.unit(id).is_none_or(|u| !self.sim.unit_type(u).loads_by_fire_orders)).collect();
+            self.issue(Command::SetStates { player: self.local_player, units, fire, movement: None });
+        }
+        if movement.is_some() {
+            self.issue(Command::SetStates { player: self.local_player, units: self.selection.clone(), fire: None, movement });
+        }
     }
 
     /// Turns the selected units on or off, with the first one's acknowledgement.
@@ -4453,14 +4465,10 @@ impl Game {
                 Order::Repair(_) => can(id, &|_, t| t.is_builder && !t.is_factory),
                 // An attack goes to the armed units (a constructor keeps its queue), the D-gun's
                 // shot to the units that have one.
-                Order::Attack(_) => can(id, &|_, t| self.fires_on_attack(t)),
+                Order::Attack(target) => can(id, &|_, t| takes_attack(&self.sim, self.local_player, t, *target)),
                 Order::ManualFire(_) => can(id, &|_, t| has_dgun(&self.sim, t)),
                 Order::Guard(_) => can(id, &|_, t| type_supports_mode(&self.sim, t, CommandMode::Guard)),
                 Order::Move(_) | Order::Fight(_) | Order::Patrol(_) => can(id, &|_, t| type_supports_mode(&self.sim, t, CommandMode::Move)),
-                Order::Load(target) => {
-                    let cargo = self.sim.unit(*target).map(|x| self.sim.unit_type(x));
-                    can(id, &|u, t| cargo.is_some_and(|c| t.can_carry(c)) && (u.cargo.len() as u32) < t.transport_capacity)
-                }
                 _ => true,
             })
             .collect()
@@ -5741,12 +5749,24 @@ pub(crate) fn has_category(category: &str, word: &str) -> bool {
     category.split_whitespace().any(|w| w.trim_end_matches(';').eq_ignore_ascii_case(word))
 }
 
+/// Whether player `me`'s order to attack `target` is for units of type `t`: those that fire on it, but on a
+/// unit of theirs only those to whose script it is a command (a gate's, to link it with that one).
+fn takes_attack(sim: &Sim, me: u8, t: &ta_sim::UnitType, target: ta_sim::Target) -> bool {
+    match target {
+        ta_sim::Target::Unit(at) if sim.unit(at).is_some_and(|u| u.owner == me) => t.script_weapon,
+        _ => fires_on_attack(sim, t),
+    }
+}
+
 /// Whether units of type `t` fire on a plain attack order (see [`Game::fires_on_attack`]).
 fn fires_on_attack(sim: &Sim, t: &ta_sim::UnitType) -> bool {
-    t.weapons.iter().flatten().any(|&w| {
+    // (A gate's: the order is a command to its script. A transport's that loads by its fire orders fires at
+    // nobody: it is there for its button alone. One with a weapon that never fires, a mod's scout, radar or
+    // jammer, is sent along: `UnitType::unaimed`.)
+    t.script_weapon || !t.loads_by_fire_orders && (t.def.can_attack && !t.unaimed.is_empty() || t.weapons.iter().flatten().any(|&w| {
         let w = sim.weapon_types.get(w);
         !w.def.interceptor && (!t.is_factory || !w.command_fire || w.def.stockpile)
-    })
+    }))
 }
 
 /// Whether units of type `t` have TA's D-gun button (`CanDgun`): a weapon the order fires
@@ -5766,7 +5786,7 @@ fn type_supports_mode(sim: &Sim, t: &ta_sim::UnitType, mode: CommandMode) -> boo
         CommandMode::Fight | CommandMode::Patrol | CommandMode::Move => t.locomotion != ta_sim::Locomotion::Static || t.is_factory,
         CommandMode::Guard => t.locomotion != ta_sim::Locomotion::Static || t.is_builder,
         CommandMode::Repair => t.is_builder && !t.is_factory,
-        CommandMode::Load | CommandMode::Unload => t.transport_capacity > 0,
+        CommandMode::Load | CommandMode::Unload => t.carries_passengers(),
         CommandMode::Capture => t.def.can_capture,
         CommandMode::Resurrect => t.def.can_resurrect,
         CommandMode::Reclaim => t.def.can_reclaim,

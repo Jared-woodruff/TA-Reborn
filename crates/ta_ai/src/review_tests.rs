@@ -549,6 +549,55 @@ fn what_is_remembered_of_a_defeated_enemy_is_forgotten() {
     assert!(ai.deposits.iter().all(|d| d.owner != Some(1)), "its metal is free");
 }
 
+/// A passenger a hovercraft did not get to, or had no room for, is left alone for a while: it was called
+/// on again twice a second, each time in vain.
+#[test]
+fn a_passenger_called_on_in_vain_is_left_alone_for_a_while() {
+    let called = calls_on_a_passenger(false, false);
+    assert!((2..=3).contains(&called.len()) && called[0] == 0 && called.windows(2).all(|c| c[1] - c[0] >= 90), "called on at the seconds {called:?}");
+    // One a hovercraft has just missed is left alone by the next, but not by an aircraft.
+    assert!(calls_on_a_passenger(false, true)[0] >= 90 && calls_on_a_passenger(true, true)[0] == 0);
+}
+
+/// When a transport with nothing to do is told to load a tank, in seconds from the start, over four minutes:
+/// an aircraft (`flies`) or a hovercraft; the tank one that a hovercraft has just `missed`, or not.
+fn calls_on_a_passenger(flies: bool, missed: bool) -> Vec<u64> {
+    let mut sim = fixture_edit(|d| {
+        let ferry = d.unit_id("BOMBER").unwrap();
+        d.units[ferry].can_fly = flies;
+        d.units[ferry].can_hover = !flies;
+        d.units[ferry].weapons = Default::default();
+        d.units[ferry].transport_capacity = 5;
+        d.units[ferry].can_load = true;
+    });
+    let ferry = put(&mut sim, "BOMBER", 0, 300, 300);
+    let tank = put(&mut sim, "TANK", 0, 330, 300);
+    let theirs = put(&mut sim, "EXTRACTOR", 1, 900, 900);
+    let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+    let (kind, target) = (sim.unit(tank).unwrap().type_id, sim.unit(theirs).unwrap().pos);
+    ai.crosses[kind] = false;
+    ai.enemy_buildings.push((theirs, target, sim.unit(theirs).unwrap().type_id, 1));
+    // (A lift under way whose landing place is known.)
+    let spec = ai.info[kind].spec.unwrap();
+    let way = {
+        let (s, sim) = (ai.survey(&w(&sim)), w(&sim));
+        assert_eq!(s.transports.len(), 1);
+        ai.way(&sim, s.transports[0])
+    };
+    ai.lift = Some(crate::transport::Lift { target, zones: vec![(spec, way, Some(target))], since: 0, air: flies, flown: Vec::new(), losses: 0, delivered: 0, wave: Vec::new(), wave_since: 0, launched: false });
+    ai.missed.extend(missed.then_some((tank, sim.tick + 90 * SECOND)));
+    // Every half second for four minutes, the ferry standing there with no orders: each of its loads
+    // has ended at once.
+    let (start, mut called) = (sim.tick, Vec::new());
+    for _ in 0..4 * 60 * 2 {
+        let mut out = Vec::new();
+        ai.run_transports(&w(&sim), &ai.survey(&w(&sim)), &mut out);
+        called.extend(out.iter().filter(|c| matches!(c, ta_ai_api::Command::Order { units, order: Order::Load(u), .. } if *u == tank && units[..] == [ferry])).map(|_| (sim.tick - start) / SECOND));
+        sim.tick += 15;
+    }
+    called
+}
+
 /// Riders set down on the ground they were picked up from are home again (a lift over, its load
 /// set down at the rally point however far that is from their post), not units landed across,
 /// which fight on over there and never come home; across is other ground, however near (up a

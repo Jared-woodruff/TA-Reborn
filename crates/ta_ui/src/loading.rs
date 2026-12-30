@@ -170,8 +170,8 @@ impl LoadingScreen {
         let below = words + gap(17.0) + bar.y + under;
         let room = screen.height() - below - 2.0 * size(24.0, 8.0);
         let great = (room * 0.915 / logo::plate_height(1.0)).min(screen.width() * 0.72);
-        let flat = (room / logo::flat_height(1.0)).min(if self.picture.is_some() { 420.0 * s } else { 240.0 }).min(width);
-        let great = (self.picture.is_none() && great >= LEAST_GREAT).then(|| vec2(great, logo::plate_height(great)));
+        let flat = (room / logo::flat_height(1.0)).min(240.0).min(width);
+        let great = (great >= LEAST_GREAT).then(|| vec2(great, logo::plate_height(great)));
         let flat = (great.is_none() && flat >= LEAST_FLAT).then(|| vec2(flat, logo::flat_height(flat)));
         let tall = great.or(flat).map_or(0.0, |size| size.y);
         let top = screen.min.y + ((screen.height() - tall - below) * 0.5).max(size(20.0, 4.0));
@@ -410,7 +410,7 @@ fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egu
         let uv = Rect::from_min_max(pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0), pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0));
         painter.rect_filled(screen, 0.0, Color32::BLACK);
         painter.image(picture.id(), screen, uv, Color32::WHITE);
-        painter.rect_filled(screen, 0.0, Color32::from_black_alpha(PICTURE_SHADE));
+        painter.add(over_a_picture(screen));
         return;
     }
     let s = scale_of(screen);
@@ -435,8 +435,29 @@ fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egu
     painter.add(works.done());
 }
 
-/// How dark a menu theme's picture is laid behind the bay (of 255).
-const PICTURE_SHADE: u8 = 150;
+/// How dark a menu theme's picture is made behind the bay, by how far down the window: at its sides, and in the middle,
+/// where the words are.
+const PICTURE_SHADE: [(f32, f32, f32); 5] = [(0.0, 0.34, 0.30), (0.34, 0.16, 0.24), (0.52, 0.20, 0.62), (0.80, 0.34, 0.74), (1.0, 0.62, 0.80)];
+
+/// That, over the whole `screen`.
+fn over_a_picture(screen: Rect) -> egui::Shape {
+    // (As dark as the middle so far across the window.)
+    const ACROSS: [(f32, f32); 6] = [(0.0, 0.0), (0.14, 0.12), (0.30, 0.88), (0.70, 0.88), (0.86, 0.12), (1.0, 0.0)];
+    let mut mesh = egui::Mesh::default();
+    let wide = ACROSS.len() as u32;
+    for (row, (down, sides, middle)) in PICTURE_SHADE.into_iter().enumerate() {
+        for (column, (across, much)) in ACROSS.into_iter().enumerate() {
+            let dark = egui::lerp(sides..=middle, much);
+            mesh.colored_vertex(screen.lerp_inside(vec2(across, down)), Color32::from_black_alpha((dark * 255.0) as u8));
+            if row > 0 && column > 0 {
+                let at = row as u32 * wide + column as u32;
+                mesh.add_triangle(at - wide - 1, at - wide, at - 1);
+                mesh.add_triangle(at - wide, at - 1, at);
+            }
+        }
+    }
+    egui::Shape::mesh(mesh)
+}
 
 /// Text whose lines are centred on where it is painted, its letters `spacing` apart.
 fn centered(painter: &Painter, text: &str, font: FontId, colour: Color32, spacing: f32, width: f32) -> Arc<Galley> {
@@ -599,8 +620,8 @@ mod tests {
     }
 
     /// The great logo is rebuilt as the loading comes: none of it stands before that has begun, some of it is still to come
-    /// until it is done, and none then. Held still it stands whatever is said; in a window too small for its letters, and
-    /// over a theme's picture, there is its flat cut in its place.
+    /// until it is done, and none then. Held still it stands whatever is said, and over a theme's picture it is the same; in a
+    /// window too small for its letters there is its flat cut in its place.
     #[test]
     fn the_logo_is_rebuilt_as_the_loading_comes() {
         let ctx = Context::default();
@@ -623,6 +644,12 @@ mod tests {
         assert_eq!(drawn(Some(0.5), 5.0, vec2(320.0, 240.0)), [false, false]);
         crate::motion::set_reduced(&ctx, true);
         assert_eq!(drawn(Some(0.2), 6.0, size), [true, false]);
+        let mut themed = LoadingScreen::new(LoadingKind::Game);
+        themed.set_picture(Some(ctx.load_texture("theme picture", egui::ColorImage::filled([8, 6], Color32::from_rgb(200, 40, 20)), egui::TextureOptions::LINEAR)));
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(7.0), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| themed.show_leaving(ui.ctx(), "Preparing graphics", "", Some(0.2), 7.0, 0.0));
+        out.textures_delta.clear();
+        assert_eq!(logo::drawn(&ctx, &out.shapes), [true, false]);
     }
 
     /// The curtain paints the wall over the window, and nothing when it has lifted.

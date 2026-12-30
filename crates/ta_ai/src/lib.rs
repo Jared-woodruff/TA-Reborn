@@ -848,6 +848,9 @@ pub struct SkirmishAi {
     /// the water (they fight on over there) and when the last lift ended.
     lift: Option<transport::Lift>,
     riders: Vec<transport::Rider>,
+    /// Passengers a hovercraft or a ship has just called on in vain, each with the tick until which
+    /// none calls on it again.
+    missed: Vec<(UnitId, u64)>,
     landed: Vec<UnitId>,
     last_lift: u64,
     /// When a transport last flew over the enemy for a look, and when an air lift was last
@@ -1277,7 +1280,6 @@ impl SkirmishAi {
             (found, energy, seen)
         };
         let p = Params::for_difficulty(difficulty).with_persona(persona, difficulty);
-        let ways = ways::Ways::of_side(&info, &seen);
         log::debug!("P{player}: energy per metal of our army by tier {energy_per_metal:?}");
         // Which movement classes get from our start to the nearest enemy start.
         let enemy = enemy_bases.iter().copied().min_by_key(|p| ((*p - base).xz().length_sq_raw(), p.x.0, p.z.0));
@@ -1296,6 +1298,7 @@ impl SkirmishAi {
                 _ => true,
             })
             .collect();
+        let ways = ways::Ways::of_side(sim, &info, seen, &crosses);
         // An island war: no basic tank or kbot gets from our start to the nearest enemy start
         // (the Commanders walk under water; they don't count).
         let island = enemy.is_some() && !info.iter().enumerate().any(|(t, i)| i.role == Role::Combat && i.kind == Locomotion::Ground && i.tech == 1 && crosses[t]);
@@ -1425,6 +1428,7 @@ impl SkirmishAi {
             crosses,
             lift: None,
             riders: Vec::new(),
+            missed: Vec::new(),
             landed: Vec::new(),
             last_lift: 0,
             scouted: 0,
@@ -2607,6 +2611,7 @@ impl SkirmishAi {
             })
             .collect();
         self.island = !self.info.iter().enumerate().any(|(t, i)| i.role == Role::Combat && i.kind == Locomotion::Ground && i.tech == 1 && self.crosses[t]);
+        self.ways.replan(sim, &self.info, &self.crosses);
         self.reach.iter_mut().for_each(|r| *r = None);
         let fields = std::mem::take(&mut self.reaches);
         self.kept_reaches.extend(fields);

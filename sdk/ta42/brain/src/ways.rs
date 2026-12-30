@@ -16,7 +16,7 @@
 use std::cell::RefCell;
 
 use ta_ai_api::world::{MoveSpec, Occupant, Region, World};
-use ta_ai_api::{Battle, FxVec3, Locomotion, UnitType};
+use ta_ai_api::{Battle, FxVec3, Locomotion, Unit, UnitType};
 
 use super::info::{Role, TypeInfo};
 use super::map::region_at;
@@ -59,10 +59,14 @@ impl Search {
 /// Our side's units on the ground, and what they need of it.
 #[derive(Default)]
 pub(crate) struct Ways {
+    /// Our side's unit types (a flag a type).
+    tree: Vec<bool>,
     /// How they move, one class or another (each of its own footprint, slope and depth); and each
-    /// unit type's class (none for what does not go on the ground, or not for our side).
+    /// unit type's class (none for what does not go on the ground, or not for our side), and as one a
+    /// factory has to let out.
     classes: Vec<MoveSpec>,
     class_of: Vec<Option<usize>>,
+    let_out: Vec<Option<usize>>,
     /// What stands or is to stand in the way besides what the map shows
     /// ([`SkirmishAi::note_ground`]).
     taken: Vec<Bounds>,
@@ -85,7 +89,7 @@ struct Ground {
 impl Clone for Ways {
     /// (A copy reads the ground again.)
     fn clone(&self) -> Ways {
-        Ways { classes: self.classes.clone(), class_of: self.class_of.clone(), taken: self.taken.clone(), held: self.held.clone(), ground: Default::default() }
+        Ways { tree: self.tree.clone(), classes: self.classes.clone(), class_of: self.class_of.clone(), let_out: self.let_out.clone(), taken: self.taken.clone(), held: self.held.clone(), ground: Default::default() }
     }
 }
 
@@ -103,28 +107,46 @@ fn stretch(word: impl Fn(usize) -> u64, x: i32) -> u128 {
 }
 
 impl Ways {
-    /// Of the unit types in our side's tree (`tree`, a flag a type), those that fight or build on the
-    /// ground. (Not a transport: what it carries gets off it.)
-    pub(crate) fn of_side(info: &[TypeInfo], tree: &[bool]) -> Ways {
+    /// Of our side's unit types (`tree`, a flag a type), those that fight or build on the ground; and
+    /// where some of them cannot get at the enemy by themselves (`crosses`, likewise), the hovercraft
+    /// that carry them there ([`SkirmishAi::pick_transport`]). A factory keeps its front clear for one
+    /// where no aircraft of ours does that: with TA's, hovercraft are seldom made. (No other transport:
+    /// what one on the ground carries gets off it, and ships have the water to themselves.)
+    pub(crate) fn of_side(sim: &Battle, info: &[TypeInfo], tree: Vec<bool>, crosses: &[bool]) -> Ways {
+        let on_ground = |i: &TypeInfo| matches!(i.kind, Locomotion::Ground | Locomotion::Hover);
+        let stranded: Vec<usize> = (0..info.len()).filter(|&t| tree[t] && !crosses[t] && info[t].role == Role::Combat && on_ground(&info[t])).collect();
+        let carries = |t: usize, kind: Locomotion| info[t].transport > 0 && info[t].kind == kind && stranded.iter().any(|&c| sim.types.get(t).can_carry(sim.types.get(c)));
+        let works = |i: &TypeInfo| matches!(i.role, Role::Combat | Role::AntiAirUnit | Role::Builder) && on_ground(i);
+        let by_air = (0..info.len()).any(|t| tree[t] && carries(t, Locomotion::Air));
         let mut classes: Vec<MoveSpec> = Vec::new();
-        let class_of = info
+        let class_of: Vec<Option<usize>> = info
             .iter()
-            .zip(tree)
-            .map(|(i, &ours)| {
-                let ground = matches!(i.role, Role::Combat | Role::AntiAirUnit | Role::Builder) && matches!(i.kind, Locomotion::Ground | Locomotion::Hover);
-                let spec = i.spec.filter(|_| ours && ground)?;
+            .enumerate()
+            .map(|(t, i)| {
+                let spec = i.spec.filter(|_| tree[t] && (works(i) || crosses[t] && carries(t, Locomotion::Hover)))?;
                 Some(classes.iter().position(|c| *c == spec).unwrap_or_else(|| {
                     classes.push(spec);
                     classes.len() - 1
                 }))
             })
             .collect();
-        Ways { classes, class_of, ..Default::default() }
+        let let_out = class_of.iter().zip(info).map(|(&class, i)| class.filter(|_| works(i) || !by_air)).collect();
+        Ways { tree, classes, class_of, let_out, ..Default::default() }
     }
 
-    /// The classes of what a factory makes.
+    /// The same once more, the enemy being somewhere else than was thought.
+    pub(crate) fn replan(&mut self, sim: &Battle, info: &[TypeInfo], crosses: &[bool]) {
+        let ways = Ways::of_side(sim, info, std::mem::take(&mut self.tree), crosses);
+        if ways.class_of == self.class_of && ways.let_out == self.let_out {
+            self.tree = ways.tree;
+        } else {
+            *self = ways;
+        }
+    }
+
+    /// The classes of what a factory makes, and has to let out.
     fn made_by<'a>(&'a self, factory: &'a UnitType) -> impl Iterator<Item = usize> + 'a {
-        (0..self.classes.len()).filter(|&class| factory.ai_build_options.iter().any(|&o| self.class_of.get(o) == Some(&Some(class))))
+        (0..self.classes.len()).filter(|&class| factory.ai_build_options.iter().any(|&o| self.let_out.get(o) == Some(&Some(class))))
     }
 
     /// The cells nothing stands on of a stretch of the map 128 cells across at most.
@@ -480,6 +502,13 @@ impl SkirmishAi {
             }
             true
         })
+    }
+
+    /// Whether a hovercraft of type `t` that the factory `f` makes gets away from it, as things stand
+    /// there. (All else gets away.)
+    pub(crate) fn floats_away(&self, sim: &Battle, f: &Unit, t: usize) -> bool {
+        let front = |spec: &MoveSpec| in_front(bounds(f.pos, sim.unit_type(f).footprint), spec);
+        self.info[t].spec.filter(|_| self.info[t].kind == Locomotion::Hover).is_none_or(|spec| self.leads_out(sim, &spec, front(&spec), None).is_ok())
     }
 
     /// Whether a unit moving so that comes to stand at `from` gets out into the open. (`yard`: a

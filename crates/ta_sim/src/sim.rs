@@ -11,8 +11,8 @@ use crate::combat::{Projectile, UnitGrid};
 use crate::defs::{Locomotion, UnitType, UnitTypes, WeaponTypes};
 use crate::events::SimEvent;
 use crate::fixed::{FULL_TURN, Fx, FxVec3, QUARTER_TURN, atan2, cos, heading_of, heading_vector, rotate_y, sin, wrap_angle};
-use crate::host::{HostRequest, OtherUnit, UnitHost, script_angle};
-use crate::path::{FlowField, PathQuery, Pathfinder};
+use crate::host::{HostRequest, OtherUnit, Passenger, UnitHost, script_angle};
+use crate::path::{Ends, FlowField, PathQuery, Pathfinder};
 use crate::rng::Rng;
 use crate::unit::{BuildJob, Drift, Economy, MAX_PLAYERS, Order, Player, PlayerSetup, RollOff, Unit, UnitId, Way, piece_world_heading, piece_world_position, player_bit};
 use crate::vision::{self, Seen, Sensor, Vision};
@@ -24,6 +24,7 @@ mod air;
 pub(crate) use air::{BEYOND_EDGES, within_flight};
 pub mod aura;
 pub mod drones;
+pub mod ferry;
 mod mobile_factory;
 mod possession;
 mod blockers;
@@ -328,6 +329,25 @@ fn within_turns(d: Fx, speed: Fx, omega: Fx, radii: i64, min: i64, max: i64) -> 
     d <= Fx::from_int(min) || d <= Fx::from_int(max) && d * omega <= speed * radii
 }
 
+/// The nearest spot within a few cells of `at` where a unit of that footprint and movement can stand.
+fn ground_to_stand_on(world: &World, footprint: (u32, u32), spec: &MoveSpec, at: FxVec3) -> Option<FxVec3> {
+    let center = World::pos_to_anchor(at, footprint);
+    for r in 0..=6i32 {
+        for dz in -r..=r {
+            for dx in -r..=r {
+                if dx.abs().max(dz.abs()) != r {
+                    continue;
+                }
+                let c = (center.0 + dx, center.1 + dz);
+                if world.passable(spec, c, None) {
+                    return Some(world.anchor_to_pos(c, footprint));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// The middle of a footprint anchored at a cell (`World::anchor_to_pos` on the plane: where a
 /// waypoint is, without the ground's height under it).
 pub(crate) fn anchor_middle(c: (i32, i32), fp: (u32, u32)) -> FxVec3 {
@@ -403,8 +423,8 @@ fn wreckage(types: &UnitTypes, data: &GameData) -> Vec<bool> {
 
 /// A cell of the map's 16 px grid (x, z).
 type GridCell = (i32, i32);
-/// A shared route: movement class, start block (4 Ã— 4 cells), goal cell, arrival radius.
-type RouteKey = (MoveSpec, GridCell, GridCell, i32);
+/// A shared route: movement class, start block (4 Ã— 4 cells), goal cell, where it may end.
+type RouteKey = (MoveSpec, GridCell, GridCell, Ends);
 /// Cells a route's users start from: min x, min z, max x, max z.
 type CellBounds = (i32, i32, i32, i32);
 
@@ -1264,7 +1284,8 @@ impl Sim {
         // Then the longest reload of its weapons, in milliseconds (turrets rest after
         // twice that).
         if t.callins.set_max_reload_time {
-            let reload = t.weapons.iter().flatten().map(|&w| self.weapon_types.get(w).reload_ticks as i64).max().unwrap_or(0);
+            // (Of all its file names, one that never fires too: `UnitType::unaimed`.)
+            let reload = t.weapons.iter().flatten().chain(&t.unaimed).map(|&w| self.weapon_types.get(w).reload_ticks as i64).max().unwrap_or(0);
             self.call_script(id, "SetMaxReloadTime", &[(reload * 1000 / TICKS_PER_SECOND) as i32]);
         }
         if complete {
@@ -1313,7 +1334,7 @@ impl Sim {
             return;
         }
         let now_ms = self.now_ms();
-        let (ally_masks, max_id) = (self.ally_masks(), self.units.len() as i32);
+        let (ally_masks, max_id) = (self.ally_masks(), self.highest_id());
         // The unit, and the others its script may ask where they are (its own slot reads as no
         // one: a script knows its unit as itself).
         let (before, rest) = self.units.split_at_mut(slot);
@@ -1322,16 +1343,19 @@ impl Sim {
         let unit = me.as_mut().expect("the unit");
         if let Some(mut cob) = unit.cob.take() {
             let types = &self.types;
-            let lookup = |sid: i32| -> Option<OtherUnit> {
+            let other = |sid: i32| -> Option<&Unit> {
                 let i = usize::try_from(sid.checked_sub(1)?).ok()?;
-                let other = match i.cmp(&slot) {
+                match i.cmp(&slot) {
                     std::cmp::Ordering::Less => before.get(i),
                     std::cmp::Ordering::Greater => after.get(i - slot - 1),
                     std::cmp::Ordering::Equal => None,
-                };
-                let u = other?.as_ref()?;
-                Some(OtherUnit::of(u, types))
+                }?
+                .as_ref()
             };
+            let lookup = |sid: i32| other(sid).map(|u| OtherUnit::of(u, types));
+            let passenger = |sid: i32| other(sid).and_then(Passenger::of);
+            let (world, specs) = (&self.world, &self.move_specs);
+            let ground_for = |type_id: usize, at: FxVec3| ground_to_stand_on(world, types.get(type_id).footprint, &specs[type_id], at);
             let allies = ally_masks.get(unit.owner as usize).copied().unwrap_or(0);
             let mut host = UnitHost {
                 unit_type: types.get(unit.type_id),
@@ -1343,6 +1367,9 @@ impl Sim {
                 lookup: &lookup,
                 max_id,
                 allies,
+                passenger: &passenger,
+                ground_for: &ground_for,
+                let_go: Vec::new(),
             };
             f(&mut cob, &mut host);
             if let Some(u) = self.units[slot].as_mut() {
@@ -1361,10 +1388,17 @@ impl Sim {
         use rayon::prelude::*;
         let (now, tick) = (self.now_ms(), self.tick);
         // Where everyone is (and whose, and how far built), for scripts asking about another
-        // unit.
-        let others: Vec<Option<OtherUnit>> = self.units.iter().map(|u| u.as_ref().map(|u| OtherUnit::of(u, types))).collect();
-        let (ally_masks, max_id) = (self.ally_masks(), self.units.len() as i32);
-        let world = &self.world;
+        // unit, and who is aboard whom (by script id, in order).
+        let mut aboard: Vec<(i32, Passenger)> = Vec::new();
+        let mut others: Vec<Option<OtherUnit>> = Vec::with_capacity(self.units.len());
+        for u in &self.units {
+            others.push(u.as_ref().map(|u| OtherUnit::of(u, types)));
+            aboard.extend(u.as_ref().and_then(|u| Some((u.id.script_id(), Passenger::of(u)?))));
+        }
+        let passenger = |sid: i32| aboard.binary_search_by_key(&sid, |p| p.0).ok().map(|i| aboard[i].1);
+        let (ally_masks, max_id) = (self.ally_masks(), self.highest_id());
+        let (world, specs) = (&self.world, &self.move_specs);
+        let ground_for = |type_id: usize, at: FxVec3| ground_to_stand_on(world, types.get(type_id).footprint, &specs[type_id], at);
         let run = |(slot, u): (usize, &mut Option<Unit>)| -> Option<(Vec<SimEvent>, Vec<HostRequest>)> {
             let u = u.as_mut()?;
             // Paralyzed units are frozen (passengers' scripts run on).
@@ -1383,7 +1417,20 @@ impl Sim {
             let unit_type = types.get(u.type_id);
             let allies = ally_masks.get(u.owner as usize).copied().unwrap_or(0);
             {
-                let mut host = UnitHost { unit_type, requests: &mut requests, unit: &mut *u, world, events: &mut events, now_ms: now, lookup: &lookup, max_id, allies };
+                let mut host = UnitHost {
+                    unit_type,
+                    requests: &mut requests,
+                    unit: &mut *u,
+                    world,
+                    events: &mut events,
+                    now_ms: now,
+                    lookup: &lookup,
+                    max_id,
+                    allies,
+                    passenger: &passenger,
+                    ground_for: &ground_for,
+                    let_go: Vec::new(),
+                };
                 cob.run(&mut host);
             }
             u.cob = Some(cob);
@@ -1417,20 +1464,22 @@ impl Sim {
                             self.world.occupy_yard(unit.slot, origin, t.footprint, &t.blocking_cells, &t.open_yard_cells, open);
                         }
                     }
-                    HostRequest::Attach { transport, unit, piece } => {
+                    HostRequest::Attach { transport, unit, piece, ordered } => {
                         if let Some(u) = self.unit_by_script(unit) {
                             // A pickup animation may finish after Stop, a replacement order
                             // or capture. Its old request must not take that passenger anyway.
                             // Repositioning a passenger already aboard remains valid.
                             let allowed = self.unit(u).is_some_and(|cargo| cargo.carried_by == Some(transport))
                                 // (Of any side: a transport loads enemies too, `update_load_order`.)
-                                || self.unit(transport).is_some_and(|t| !t.dead && t.orders.front() == Some(&Order::Load(u))
+                                || ordered && self.unit(transport).is_some_and(|t| !t.dead && t.orders.front() == Some(&Order::Load(u))
                                     && self.unit(u).is_some_and(|cargo| !cargo.dead && cargo.carried_by.is_none()))
-                                // A unit that carries none takes on what its script attaches of its
-                                // own player's, finished and loose: an upgrade module onto the
-                                // building that made it (Total Mayhem's geothermal plants and moho
-                                // mines, TA: Escalation's fusion reactors and towers).
-                                || self.unit(transport).is_some_and(|t| !t.dead && self.types.get(t.type_id).transport_capacity == 0
+                                // Of its own accord a script takes on its own player's units,
+                                // finished and loose: an upgrade module onto the building that made
+                                // it (Total Mayhem's geothermal plants and moho mines, TA:
+                                // Escalation's fusion reactors and towers), whoever stands under a
+                                // transport that loads by itself (TA: Escalation's), a unit a gate
+                                // brings over.
+                                || !ordered && self.unit(transport).is_some_and(|t| !t.dead && self.wanted_aboard(t, u)
                                     && self.unit(u).is_some_and(|m| !m.dead && m.is_complete() && m.carried_by.is_none() && m.owner == t.owner));
                             if allowed {
                                 let model_piece = self.cob_to_model_piece(transport, piece);
@@ -1438,17 +1487,22 @@ impl Sim {
                             }
                         }
                     }
-                    HostRequest::Drop { transport, unit } => {
-                        if self.unit(transport).is_some_and(|t| !t.dead && matches!(t.orders.front(), Some(Order::Unload(_))))
-                            && let Some(u) = self.unit_by_script(unit)
-                        {
-                            let at = self.carried_position(u).unwrap_or(FxVec3::ZERO);
-                            self.detach(transport, u, at);
+                    // (Whether it may be let go was settled as the script asked: `UnitHost::drop_unit`.)
+                    HostRequest::Drop { transport, unit, stands } => {
+                        if let Some(u) = self.unit_by_script(unit) {
+                            self.detach(transport, u, stands);
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The highest id a unit may have by now, as scripts are told it (`MAX_ID`): one more than
+    /// there are places for units so far, so that a script going up to it finds everyone whether it
+    /// stops at it or just before. (A script that keeps it reads the latest: `cob`.)
+    pub(crate) fn highest_id(&self) -> i32 {
+        self.units.len() as i32 + 1
     }
 
     /// The unit a script refers to by its script id.
@@ -1521,6 +1575,7 @@ impl Sim {
             if let Some(t) = self.unit_mut(transport) {
                 t.cargo.push(unit);
             }
+            self.loading_gets_on(transport);
             self.events.push(SimEvent::UnitLoaded { transport, unit });
         }
     }
@@ -1556,29 +1611,14 @@ impl Sim {
         if let Some(t) = self.unit_mut(transport) {
             t.cargo.retain(|&c| c != unit);
         }
+        self.loading_gets_on(transport);
         self.events.push(SimEvent::UnitUnloaded { transport, unit });
         true
     }
 
     /// Nearest spot within a few cells of `at` where a unit of `type_id` can stand.
     fn drop_spot(&self, type_id: usize, at: FxVec3) -> Option<FxVec3> {
-        let t = self.types.get(type_id);
-        let spec = self.move_specs[type_id];
-        let center = World::pos_to_anchor(at, t.footprint);
-        for r in 0..=6i32 {
-            for dz in -r..=r {
-                for dx in -r..=r {
-                    if dx.abs().max(dz.abs()) != r {
-                        continue;
-                    }
-                    let c = (center.0 + dx, center.1 + dz);
-                    if self.world.passable(&spec, c, None) {
-                        return Some(self.world.anchor_to_pos(c, t.footprint));
-                    }
-                }
-            }
-        }
-        None
+        ground_to_stand_on(&self.world, self.types.get(type_id).footprint, &self.move_specs[type_id], at)
     }
 
     /// Carried units ride along with their transport (or die with it).
@@ -1608,6 +1648,10 @@ impl Sim {
 
     /// Transports: fly (or sail) to a unit and take it aboard.
     fn update_load_order(&mut self, id: UnitId, t: &UnitType, target: UnitId) {
+        if self.unit(id).is_some_and(|u| ferry::by_script(u, t)) {
+            self.update_script_load(id, t, target);
+            return;
+        }
         let done = |sim: &mut Sim| {
             sim.stop(id);
             if let Some(u) = sim.unit_mut(id) {
@@ -1682,19 +1726,16 @@ impl Sim {
         // chased for ever.
         let has_script = u.cob.as_ref().is_some_and(|c| c.has_function("TransportPickup"));
         let reach = if has_script { t.radius + tt.radius + Fx::from_int(BOOM_SLACK) } else { t.build_distance.max(Fx::from_int(48)) + t.radius + tt.radius };
-        // (Got as near as it can: its way ended where the unit was, or near it, the unit having
-        // moved a little since.)
-        let near_goal = |r: FxVec3| r.within_xz(target_pos, Fx::from_int(2 * CELL));
-        let arrived = u.path_goal.is_none() && u.move_request.is_some_and(near_goal);
-        if u.transport_job.is_none() && !u.pos.within_xz(target_pos, reach) && !arrived {
-            // On its way, it goes after the unit as it moves, twice a second at most.
-            let moved = u.move_request.is_some_and(|r| !near_goal(r)) && (self.tick + id.slot as u64).is_multiple_of(15);
-            if u.path_goal.is_none() || moved {
-                self.move_to(id, t, target_pos, (reach.to_int() / CELL).max(1) as i32);
+        match self.draw_near(id, t, target_pos, reach) {
+            None => return,
+            Some(true) => {}
+            Some(false) => {
+                self.events.push(SimEvent::OrderFailed { unit: id, reason: "out of reach" });
+                done(self);
+                return;
             }
-            return;
         }
-        let job = u.transport_job;
+        let job = self.unit(id).and_then(|u| u.transport_job).filter(|&(with, _)| with != id);
         self.stop(id);
         match (has_script, job) {
             (true, None) => {
@@ -1728,6 +1769,10 @@ impl Sim {
 
     /// Transports: take cargo to a point and set it down.
     fn update_unload_order(&mut self, id: UnitId, t: &UnitType, dest: FxVec3) {
+        if self.unit(id).is_some_and(|u| ferry::by_script(u, t)) {
+            self.update_script_unload(id, t, dest);
+            return;
+        }
         let done = |sim: &mut Sim| {
             sim.stop(id);
             if let Some(u) = sim.unit_mut(id) {
@@ -1759,6 +1804,45 @@ impl Sim {
                 done(self);
                 return;
             }
+            // Whom its script took aboard itself (Total Mayhem's multi-lifters, up to fifteen at
+            // once: `UnitType::script_weapon`) it sets down itself, told by `EndTransport`: in rows
+            // round it, counting each as it goes. Set down for it, they hung nowhere it looked, and it
+            // went on looking for good, and loaded nobody ever again. Whoever an order took, on the
+            // hook, is set down first, as ever.
+            if over && low && t.script_takes_units_on {
+                let hook = self.call_script(id, "QueryTransport", &[0]).and_then(|p| p.first().copied()).and_then(|p| self.cob_to_model_piece(id, p));
+                let Some(u) = self.unit(id) else { return };
+                let on_the_hook = u.cargo.iter().copied().find(|&c| self.unit(c).is_some_and(|c| c.carry_piece == hook));
+                let (job, tick) = (u.transport_job, self.tick);
+                match (on_the_hook, job) {
+                    (Some(c), None) => {
+                        if !self.detach(id, c, dest) {
+                            self.events.push(SimEvent::OrderFailed { unit: id, reason: "no room to unload" });
+                            done(self);
+                            return;
+                        }
+                        if self.unit(id).is_none_or(|u| !u.cargo.is_empty()) {
+                            return;
+                        }
+                        self.start_script(id, "EndTransport", &[]);
+                        done(self);
+                    }
+                    (None, None) => {
+                        self.start_tagged(id, "EndTransport", &[], ThreadTag::Transport);
+                        if let Some(u) = self.unit_mut(id) {
+                            u.transport_job = Some((cargo, tick));
+                        }
+                    }
+                    (_, Some((_, since))) if tick > since + 30 * 30 || !self.transport_script_running(id) => {
+                        if self.unit(id).is_some_and(|u| !u.cargo.is_empty()) {
+                            self.events.push(SimEvent::OrderFailed { unit: id, reason: "no room to unload" });
+                        }
+                        done(self);
+                    }
+                    _ => {}
+                }
+                return;
+            }
             if over && low {
                 if !self.detach(id, cargo, dest) {
                     self.events.push(SimEvent::OrderFailed { unit: id, reason: "no room to unload" });
@@ -1778,14 +1862,16 @@ impl Sim {
         }
         let has_script = u.cob.as_ref().is_some_and(|c| c.has_function("TransportDrop"));
         let reach = t.build_distance.max(Fx::from_int(48)) + t.radius + Fx::from_int(24);
-        let arrived = u.path_goal.is_none() && u.move_request == Some(dest);
-        if u.transport_job.is_none() && !u.pos.within_xz(dest, reach) && !arrived {
-            if u.path_goal.is_none() {
-                self.move_to(id, t, dest, (reach.to_int() / CELL).max(1) as i32);
+        match self.draw_near(id, t, dest, reach) {
+            None => return,
+            Some(true) => {}
+            Some(false) => {
+                self.events.push(SimEvent::OrderFailed { unit: id, reason: "out of reach" });
+                done(self);
+                return;
             }
-            return;
         }
-        let job = u.transport_job;
+        let job = self.unit(id).and_then(|u| u.transport_job).filter(|&(with, _)| with != id);
         self.stop(id);
         match (has_script, job) {
             (true, None) => {
@@ -1861,7 +1947,7 @@ impl Sim {
             (other.id != id).then(|| OtherUnit::of(other, types))
         };
         let allies = self.ally_masks().get(u.owner as usize).copied().unwrap_or(0);
-        let mut host = crate::host::TrialHost { unit: u, unit_type: types.get(u.type_id), world: &self.world, now_ms: self.now_ms(), lookup: &lookup, max_id: self.units.len() as i32, allies, rng: u.rng.clone() };
+        let mut host = crate::host::TrialHost { unit: u, unit_type: types.get(u.type_id), world: &self.world, now_ms: self.now_ms(), lookup: &lookup, max_id: self.highest_id(), allies, rng: u.rng.clone() };
         trial.call(&mut host, name, args);
         Some(trial)
     }
@@ -2055,6 +2141,7 @@ impl Sim {
             }
             return;
         }
+        let types = self.types.clone();
         let Some(u) = self.unit_mut(id) else { return };
         // (Work a building found itself, its only order, gives way to the player's: queued after
         // it, an order would wait on the building's own choice.)
@@ -2075,7 +2162,7 @@ impl Sim {
             u.path_goal = None;
             u.formations.clear();
             u.face = None;
-            u.transport_job = None;
+            u.leave_off_loading(types.get(type_id));
             u.hover_alt = None;
             // (A repair trip is called off. In the air it gives up its deck; landed on it, it
             // keeps it until the new order takes it off, as any order does.)
@@ -2282,6 +2369,9 @@ impl Sim {
             }
             Command::SetStates { player, units, fire, movement } => {
                 for &id in units {
+                    if fire.is_some() && self.unit(id).is_some_and(|u| u.owner == *player) {
+                        self.button_pressed(id);
+                    }
                     if let Some(u) = self.unit_mut(id).filter(|u| u.owner == *player) {
                         if let Some(f) = fire {
                             u.fire_state = (*f).min(2);
@@ -3166,12 +3256,13 @@ impl Sim {
 
     /// A unit just captured, and all that came over with it, fires as its captor `by` is told to: as
     /// its old side had left it, one told to hold its fire stood by among its new friends. (What fires
-    /// only when told to, a Big Bertha and its like (`noautofire`), keeps the order it had.)
+    /// only when told to, a Big Bertha and its like (`noautofire`), keeps the order it had; so does a
+    /// transport that loads by its fire orders.)
     fn take_fire_order(&mut self, captured: UnitId, by: UnitId) {
         let Some(fire) = self.unit(by).map(|u| u.fire_state) else { return };
         let types = self.types.clone();
         for id in self.side_group(captured) {
-            if let Some(u) = self.unit_mut(id) && !types.get(u.type_id).def.no_auto_fire {
+            if let Some(u) = self.unit_mut(id) && !types.get(u.type_id).def.no_auto_fire && !types.get(u.type_id).loads_by_fire_orders {
                 u.fire_state = fire;
             }
         }
@@ -3196,6 +3287,7 @@ impl Sim {
     fn change_owner(&mut self, id: UnitId, to: u8) {
         // Ground transports can themselves be carried: walk their contents without using
         // the call stack. Changing ownership before visiting children also breaks cycles.
+        let types = self.types.clone();
         let mut pending = vec![id];
         while let Some(id) = pending.pop() {
             let Some(u) = self.unit_mut(id).filter(|u| !u.dead) else { continue };
@@ -3221,7 +3313,7 @@ impl Sim {
             u.capture_progress = Fx::ZERO;
             u.capture_work = 0;
             u.capture_total = 0;
-            u.transport_job = None;
+            u.leave_off_loading(types.get(u.type_id));
             u.hover_alt = None;
             u.factory_queue.clear();
             u.rally.clear();
@@ -3555,7 +3647,7 @@ impl Sim {
             return;
         }
         let aim = self.aim(t, spec, unit_pos, unit_factory, dest, radius);
-        self.plan_way(id, t, spec, dest, radius, unit_factory, aim, true);
+        self.plan_way(id, t, spec, dest, Ends::Square(radius), unit_factory, aim, true);
     }
 
     /// Where a unit's way to `dest` runs: from its anchor cell to the goal's, or to the nearest
@@ -3720,15 +3812,15 @@ impl Sim {
     /// the one to its goal, or one to a place near it a group shares), a path planned from the
     /// same block, or a search.
     #[allow(clippy::too_many_arguments)]
-    fn plan_way(&mut self, id: UnitId, t: &UnitType, spec: MoveSpec, dest: FxVec3, radius: i32, unit_factory: Option<UnitId>, aim: Aim, use_flow: bool) {
+    fn plan_way(&mut self, id: UnitId, t: &UnitType, spec: MoveSpec, dest: FxVec3, ends: Ends, unit_factory: Option<UnitId>, aim: Aim, use_flow: bool) {
         let Aim { start, goal, mut goal_pos, region, max_expansions } = aim;
         let mut partial = false;
-        let key = (spec, (start.0 >> 2, start.1 >> 2), goal, radius);
+        let key = (spec, (start.0 >> 2, start.1 >> 2), goal, ends);
         // Cells opening up never invalidate a route; only new obstacles do.
         let version = self.world.blocking_version;
         // Big groups share one distance field to the destination.
         let mut flow_route = None;
-        if use_flow && radius == 0 && unit_factory.is_none() {
+        if use_flow && ends == Ends::THERE && unit_factory.is_none() {
             let fkey = (spec, goal);
             let (demand, starts) = {
                 let d = self.flow_demand.entry(fkey).or_insert((0, (start.0, start.1, start.0, start.1)));
@@ -3789,9 +3881,9 @@ impl Sim {
             return;
         } else {
             let max_expansions = max_expansions.min(self.path_budget as usize);
-            let q = PathQuery { spec, start, goal, goal_radius: radius, ignore: unit_factory.map(|f| f.slot), max_expansions };
+            let q = PathQuery { spec, start, goal, ends, ignore: unit_factory.map(|f| f.slot), max_expansions };
             let tp = std::time::Instant::now();
-            let (path, reached, expanded) = self.pathfinder.find(&self.world, &q);
+            let (mut path, mut reached, expanded) = self.pathfinder.find(&self.world, &q);
             self.path_budget = self.path_budget.saturating_sub(expanded as u32);
             self.stats.path_searches += 1;
             self.stats.path_us += tp.elapsed().as_micros() as u64;
@@ -3802,15 +3894,20 @@ impl Sim {
             // the others asking for the goal this tick and the goal, where most detours
             // lie (a fraction of a big map's cells, and of the work of keeping it up to date
             // as wrecks fall), and over the whole map when that one doesn't reach.
-            if !reached && expanded >= max_expansions && max_expansions == PATH_EXPANSIONS && radius == 0 && region != 0 && self.world.component(&spec, goal) == region && self.path_budget > 0 {
+            // (One that may end anywhere in reach of a place gets a field to all the places there, for
+            // itself alone. One to the square round a constructor's site, or round whom it guards, goes
+            // as near as the search got: the computer players choose their sites as the crow flies, and
+            // theirs would spend a third of their time on the way round ridges.)
+            let far = ends == Ends::THERE || matches!(ends, Ends::Round { .. });
+            if !reached && expanded >= max_expansions && max_expansions == PATH_EXPANSIONS && far && region != 0 && self.world.component(&spec, goal) == region && self.path_budget > 0 {
                 let tp = std::time::Instant::now();
                 let starts = self.flow_demand.get(&(spec, goal)).map_or((start.0, start.1, start.0, start.1), |d| d.1);
                 let (from, to) = detour_window(&self.world, goal, starts);
                 let footing = self.footing(spec);
-                let mut field = FlowField::build_on(&self.world, &spec, Some(&footing), goal, self.tick, from, to);
+                let mut field = FlowField::build_to(&self.world, &spec, Some(&footing), goal, ends, self.tick, from, to);
                 let mut route = field.route(start);
                 if route.is_none() {
-                    field = FlowField::build_on(&self.world, &spec, Some(&footing), goal, self.tick, (0, 0), (self.world.width as i32, self.world.height as i32));
+                    field = FlowField::build_to(&self.world, &spec, Some(&footing), goal, ends, self.tick, (0, 0), (self.world.width as i32, self.world.height as i32));
                     route = field.route(start);
                 }
                 self.path_budget = 0;
@@ -3818,10 +3915,15 @@ impl Sim {
                 let us = tp.elapsed().as_micros() as u64;
                 self.stats.path_us += us;
                 self.stats.flow_us += us;
-                self.keep_flow((spec, goal), Arc::new(field));
+                if ends == Ends::THERE {
+                    self.keep_flow((spec, goal), Arc::new(field));
+                }
                 if let Some(route) = route {
                     self.stats.flow_routes += 1;
-                    return self.set_path(id, route, dest, false);
+                    if ends == Ends::THERE {
+                        return self.set_path(id, route, dest, false);
+                    }
+                    (path, reached) = (route, true);
                 }
             }
             // Partial only when this tick's budget (not the normal search allowance)
@@ -3849,7 +3951,7 @@ impl Sim {
             self.path_cache.insert(key, CachedPath { path: path.clone(), goal_pos, tick: self.tick, occupancy_version, short });
             path
         };
-        if radius > 0 && let Some(&c) = path.last() {
+        if ends != Ends::THERE && let Some(&c) = path.last() {
             goal_pos = self.world.anchor_to_pos(c, t.footprint);
         }
         if let Some(u) = self.unit_mut(id) {
@@ -4074,9 +4176,9 @@ impl Sim {
                 }
                 // (No way off the group's field: cut off from it. A short search, for the nearest
                 // point it can get to.)
-                Some(None) => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, 0, None, Aim { max_expansions: aim.max_expansions.min(CUT_OFF_SEARCH), ..aim }, false),
-                None if solo => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, 0, None, Aim { max_expansions: aim.max_expansions.min(CUT_OFF_SEARCH), ..aim }, false),
-                None => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, 0, None, aim, true),
+                Some(None) => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, Aim { max_expansions: aim.max_expansions.min(CUT_OFF_SEARCH), ..aim }, false),
+                None if solo => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, Aim { max_expansions: aim.max_expansions.min(CUT_OFF_SEARCH), ..aim }, false),
+                None => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, aim, true),
             }
         }
     }
@@ -4314,7 +4416,7 @@ impl Sim {
         // still in the way, the work is out of its reach.
         if t.build_line_of_sight {
             let aim = self.aim(t, spec, from, factory, pos, 0);
-            self.plan_way(id, t, spec, pos, 0, factory, aim, false);
+            self.plan_way(id, t, spec, pos, Ends::THERE, factory, aim, false);
             return;
         }
         let mut aim = self.aim(t, spec, from, factory, pos, 1);
@@ -4328,7 +4430,7 @@ impl Sim {
                 Self::distance_to_footprint(centre + FxVec3::from_ints(x, 0, z), pos, footprint) <= reach
             })
         }).unwrap_or(0);
-        self.plan_way(id, t, spec, pos, radius, factory, aim, false);
+        self.plan_way(id, t, spec, pos, Ends::Square(radius), factory, aim, false);
     }
 
     fn update_build_order(&mut self, id: UnitId, t: &UnitType, type_id: usize, pos: FxVec3) {
@@ -4719,7 +4821,7 @@ impl Sim {
         };
         let owner = self.unit(id).map_or(0, |u| u.owner);
         // (Loaded: a transport with units aboard. A building's modules go with it, as ever.)
-        let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).transport_capacity > 0;
+        let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).carries_passengers();
         // Ours, or an enemy's in sight, as in TA (taken apart for its metal under fire); not an
         // ally's, nor one nothing harms (a mission's immune Gate to capture, a player's in god
         // mode): its hull would go where no weapon could touch it. Nor one a mission keeps in hand:
@@ -6360,7 +6462,7 @@ impl Sim {
             .units
             .iter()
             .enumerate()
-            .filter(|(_, u)| u.as_ref().and_then(|u| u.carried_by).is_some_and(|c| self.unit(c).is_none_or(|c| types.get(c.type_id).transport_capacity > 0)))
+            .filter(|(_, u)| u.as_ref().and_then(|u| u.carried_by).is_some_and(|c| self.unit(c).is_none_or(|c| types.get(c.type_id).carries_passengers())))
             .map(|(slot, _)| slot)
             .collect();
         // Pass 1: storage capacities and unconditional energy income so upkeep units in lower

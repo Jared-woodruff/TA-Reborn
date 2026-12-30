@@ -208,7 +208,7 @@ fn may_spend(sim: &ta_sim::Sim, u: &ta_sim::Unit, ty: &ta_sim::UnitType) -> bool
         || ty.energy_use > Fx::ZERO
         || u.boost.is_some()
         || ty.abilities.shield.is_some_and(|s| s.energy > Fx::ZERO)
-        || ty.transport_capacity == 0 && !u.cargo.is_empty()
+        || !ty.carries_passengers() && !u.cargo.is_empty()
         || u.cloak_on
         || u.remote_view.is_some()
         || ty.weapons.iter().flatten().any(|&w| sim.weapon_types.get(w).def.stockpile)

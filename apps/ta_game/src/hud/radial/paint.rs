@@ -1244,12 +1244,12 @@ mod tests {
     /// What the ring's plates of orders, settings and menus say, in the language in use.
     fn every_word() -> Vec<String> {
         use crate::game::CommandMode;
-        use crate::orders::{CLOAK, FIRE, MOVEMENT};
+        use crate::orders::{CLOAK, FIRE, LOADING, MOVEMENT};
         let t = ta_ui::i18n::t;
         let modes = [CommandMode::Move, CommandMode::Fight, CommandMode::Attack, CommandMode::Patrol, CommandMode::Guard, CommandMode::Repair, CommandMode::Reclaim, CommandMode::Capture, CommandMode::Resurrect, CommandMode::Load, CommandMode::Unload, CommandMode::DGun, CommandMode::AreaMex, CommandMode::RemoteView, CommandMode::Teleport];
         let mut words: Vec<String> = modes.iter().map(|mode| t(mode.label()).to_string()).collect();
         words.extend(["Stop", "Perspective", "Upgrade", "Repeat", "FOLLOW", "MORE", "BUILD", "QUEUE", "INFO", "CANCEL", "SELF-DESTRUCT", "DUTY", "DUTIES"].map(|word| t(word).to_string()));
-        words.extend(FIRE.iter().chain(&MOVEMENT).chain(&CLOAK).map(|setting| t(setting.1).to_string()));
+        words.extend(FIRE.iter().chain(&LOADING).chain(&MOVEMENT).chain(&CLOAK).map(|setting| t(setting.1).to_string()));
         words.extend(crate::hud::Purpose::ALL.iter().map(|p| t(p.short()).to_string()));
         words.extend([None].into_iter().chain(ta_ai::Duty::ALL.into_iter().map(Some)).map(|duty| t(crate::game::duty::choice_label(duty)).to_string()));
         words

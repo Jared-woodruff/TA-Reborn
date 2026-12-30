@@ -14,7 +14,7 @@ use egui::{Align2, Color32, Galley, Pos2, Rect, pos2, vec2};
 use ta_sim::{UnitId, UnitType};
 use ta_ui::i18n::{n, t, tf, upper};
 use ta_ui::metal;
-use ta_ui::steel::Works;
+use ta_ui::steel::{self, Works};
 use ta_vfs::Vfs;
 
 use super::card::on_duty;
@@ -39,7 +39,9 @@ impl Hud {
         let of = self.selection_now(&ctx, game);
         let glass = framed_glass(rect);
         let mut works = Works::new(&ctx, frame::FRAMES);
-        works.of(rect).lit_glass(glass, pal().panel_hi, pal().panel);
+        if !works.of(rect).own_pane(steel::frame_path(rect, frame::FRAMES)) {
+            works.lit_glass(glass, pal().panel_hi, pal().panel);
+        }
         ui.painter().add(works.done());
         let mut inside = ui.new_child(egui::UiBuilder::new().id_salt("chosen unit").max_rect(glass));
         inside.set_clip_rect(glass.intersect(ui.clip_rect()));
@@ -122,7 +124,7 @@ impl Hud {
         let &[(kind, many)] = &of.kinds[..] else { return false };
         let ty = game.sim.types.get(kind);
         let owner = game.selection.iter().find_map(|&id| game.sim.unit(id)).map(|u| u.owner);
-        owner.is_some_and(|owner| game.may_inspect(owner)) && (ty.is_factory || many == 1 && (ty.is_builder || ty.transport_capacity > 0))
+        owner.is_some_and(|owner| game.may_inspect(owner)) && (ty.is_factory || many == 1 && (ty.is_builder || ty.carries_passengers()))
     }
 
     /// What a factory or a constructor has still to build, or a transport carries, in a dark slot over `rect`; with nothing
@@ -145,7 +147,7 @@ impl Hud {
             let words = match (ty.is_factory, builds) {
                 (true, _) => t("QUEUE").to_string(),
                 (_, true) => t("BUILD QUEUE").to_string(),
-                _ => upper(&tf("Cargo: {n} of {room}", &[("n", &cargo.len()), ("room", &ty.transport_capacity)])),
+                _ => upper(&super::card::cargo_words(ty, cargo.len())),
             };
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, words, strong(10.5), pal().steel_dim.gamma_multiply(0.7));
         }

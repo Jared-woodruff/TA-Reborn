@@ -44,8 +44,11 @@
   again.
 - SEE IT IN BATTLE on the launcher's Skins page opens the game on a battle with your units in that
   skin. Esc or a click comes back.
-- The Supreme Commander import shows what it makes, each picture rising from the ground up as it is
-  made, with the time left.
+- The Supreme Commander import has a stage. It shows what each part brings, from your own copy of the
+  game: the four factions' commanders before their gates, the soundtrack's theme, with LISTEN to hear it
+  before you import anything, the command centre of the game's main menu, and the maps. While the import
+  runs, each faction's units come through its gate as they are made, and each map is painted before you,
+  with the time left.
 - Achievements are a case of medals in the launcher. One you are still earning is being built in
   green lattice, metal as far as you have come. Beside the case stands what each asks, how far you
   are and when you earned it.
@@ -74,6 +77,16 @@
   does, or to give it to the action waiting for one. A volume is heard as you set it.
 
 ### Changed
+- What a unit or building costs and does shows as soon as the pointer is on its picture in the build
+  menu, the classic interface's too. The pointer had to rest there for most of a second.
+- That hint is a card in a steel frame, at the pointer and moving with it: the unit's name, its cost in
+  metal's and energy's colours and how long it takes in large figures, what it is good for, and what the
+  clicks do. It was a few plain lines under the picture. What a building uses and makes is given a
+  second, a store of one kind no longer says that it stores 0 of the other, and nothing its name says
+  already is said again.
+- BUILD TOOLTIPS (Settings, INTERFACE) has the build menu's hints come at once, once the pointer has rested
+  on a picture for 0.8 seconds, as before, or never.
+- A unit's information page (F1) has the build time of its file beside how long that takes.
 - The benchmark's scenes are staged, lit and filmed anew: a landing under a fortress's guns at dawn, a
   thunderstorm at nightfall, a station high over a planet, a nuclear strike between two armies of
   thousands. While it runs, a panel of steel shows the frame rate and where the time goes. Scores stay
@@ -238,6 +251,16 @@
   one and said nothing of the others.
 - When a mod's install ends, the Mods page stays as you have it, and the notice has the button to
   press next: PLAY, TURN ON, ROLL BACK or SHOW.
+- MENU THEME's FORGED ALLIANCE is a look of its own. The film of that game's main menu plays behind the
+  title page, and the game starts under it and comes back to it from a battle without a cut. Panels,
+  plates and buttons are lines of light and dark glass, with that game's own clamps at their corners, and
+  titles and buttons are in its lettering. It was TA Reborn's pages in another colour. All of it is made
+  from your own copy: UPDATE the Supreme Commander menus on the launcher's Mods page.
+- In that look a battle has the light of your side, from the loading screen to the result: pale blue for
+  ARM and the UEF, red for CORE and the Cybran, green for the Aeon, gold for the Seraphim. VICTORY and
+  DEFEAT hang on a wall of your faction's glass.
+- Supreme Commander's maps import four times as fast, and come out the same to the byte: all 54 take
+  three minutes on our reference computer, where they took twelve.
 - The Supreme Commander import's maps are a wall of pictures, with a search and a filter for those
   not imported yet.
 - The launcher's Profile page is a service record: your insignia, the road to your next rank and
@@ -517,6 +540,26 @@
   window with the battle going on behind it.
 - The benchmark leaves your autosave alone. On a computer that ran short of memory in it, it saved
   its own battle over yours and stopped in the middle of the run.
+- TA: Escalation's transports load and unload (issue 369). The Atlas, the Valkyrie, the Sky Crane, the
+  Emissary, the Hercules and the Dragonfly do it by their fire orders, as the mod means them to: that
+  button now reads LOAD UNITS, UNLOAD UNITS and CARRY UNITS, in the classic interface with the mod's own
+  pictures. They knew no unit built after themselves, and never let go of the others. The mod's transport
+  ships and hovercraft, its Ark and its Courier do the same while they are switched on. The LOAD and
+  UNLOAD orders and a click on a unit work with all of them too.
+- TA: Escalation's Galactic Gates bring units over: choose ATTACK with one, then click on another of yours,
+  and the units standing round that one come through.
+- Total Mayhem's Hercules and Raven pick up all the units round the place they are told to ATTACK, set
+  every one of them down again and can then load anew. They fired their missiles at the place instead.
+- In TA: Escalation and Total Mayhem, scouts, radars, jammers and flak vehicles no longer fire weapons
+  their makers gave them only so that they could be sent along with an attack. In TA: Escalation they
+  shot glowing missiles that did nothing; in Total Mayhem jammers, radars, flak vehicles and the Truck
+  had heavy rockets, or a sniper's gun, for free. Sent to attack, they still go along and keep their
+  distance, and no longer run after the enemy by themselves.
+- TA: Escalation's towers notice an Aegis that is built after them, and are armoured by it. Its advanced
+  plants take on the Level 2 Unit Upgrade they make, which used to stand in their yard.
+- Ships and hovercraft go all the way to where you tell them to load or unload. On large maps their way
+  could end short, and their passengers were set down at the far place all the same, as far as a whole
+  map away. Where they can't get there, they now keep them aboard and say so.
 - TA: Escalation's Triton, Croc and Gimp drive on land and along the sea bed, as amphibious tanks do.
   They were taken for ships: they stayed in the water, and one made on dry land never left its plant,
   which made nothing more. So were its Ark and Courier transports, and Total Mayhem's Mammoth and
@@ -531,7 +574,8 @@
   of their factories makes, a way out of the base. With TA: Escalation their heavier tanks and
   experimentals, four cells across and more, stood walled in behind their own solar collectors, wind
   generators and metal makers, and on worlds of metal the extractors closed the base off, with the
-  original game's units too. Both Reborn AI and TA42 AI see to it.
+  original game's units too. Nor do they wall in the hovercraft that carry their units over the sea,
+  or make one that could not leave its yard. Both Reborn AI and TA42 AI see to it.
 
 ## 1.1.6 — 2026-12-23
 

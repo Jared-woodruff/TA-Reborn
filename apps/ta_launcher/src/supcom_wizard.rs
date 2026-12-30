@@ -79,9 +79,9 @@ pub enum Fate {
     Asking,
     /// Its import under way.
     Making,
-    /// Its import ended: how it went, in its own words, and what it could not make (each thing's
-    /// name, and why).
-    Ended { went: Went, words: String, failed: Vec<(String, String)> },
+    /// Its import ended: how it went, in its own words, what it made in few words (a line each),
+    /// and what it could not make (each thing's name, and why).
+    Ended { went: Went, words: String, short: Vec<String>, failed: Vec<(String, String)> },
     /// Not made: it could not start (why).
     Failed(String),
     /// Not made: STOP was pressed before its turn.
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!((wizard.in_hand(), wizard.next()), (Some(Tab::Factions), None));
         assert!(wizard.holds(Tab::Factions) && wizard.holds(Tab::Maps) && !wizard.holds(Tab::Music));
         wizard.stop();
-        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: "made".into(), failed: Vec::new() });
+        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: "made".into(), short: Vec::new(), failed: Vec::new() });
         wizard.leave_rest();
         assert!(!wizard.running() && wizard.fate(Tab::Maps) == Some(&Fate::Left));
         assert_eq!(wizard.went(), Went::Well);
@@ -439,7 +439,7 @@ mod tests {
         wizard.reckon(at(60));
         wizard.reckon(at(90));
         assert_eq!(wizard.took, Duration::from_secs(30));
-        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: String::new(), failed: Vec::new() });
+        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: String::new(), short: Vec::new(), failed: Vec::new() });
         wizard.reckon(at(200));
         wizard.set(Tab::Music, Fate::Making);
         wizard.reckon(at(500));
@@ -461,7 +461,7 @@ mod tests {
         wizard.set(Tab::Factions, Fate::Making);
         assert!(wizard.at_work());
         assert_eq!(wizard.part_number(), Some((1, 3)));
-        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: String::new(), failed: Vec::new() });
+        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: String::new(), short: Vec::new(), failed: Vec::new() });
         wizard.set(Tab::Music, Fate::Waiting(Some("Waiting for Supreme Commander: Forged Alliance to be found.".into())));
         assert!(wizard.running() && !wizard.at_work(), "waiting for the game: running, holding nothing up");
         assert_eq!(wizard.part_number(), None);
@@ -473,7 +473,7 @@ mod tests {
     /// (nothing made), or nothing (stopped before anything was made).
     #[test]
     fn the_import_is_told_as_it_went() {
-        let ended = |went| Fate::Ended { went, words: String::new(), failed: Vec::new() };
+        let ended = |went| Fate::Ended { went, words: String::new(), short: Vec::new(), failed: Vec::new() };
         let went = |fates: Vec<Fate>| {
             let mut wizard = Wizard::default();
             wizard.begin(ORDER.to_vec());

@@ -18,6 +18,7 @@ pub mod badges;
 pub mod benchmark;
 pub mod credits;
 pub mod faction;
+pub mod film;
 pub mod fresh;
 pub mod hall;
 pub mod i18n;

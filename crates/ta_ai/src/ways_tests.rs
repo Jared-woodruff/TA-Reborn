@@ -80,13 +80,20 @@ fn a_rectangle_is_shut_as_far_as_it_lies_in_the_window() {
     assert_eq!(round((3, 4, 5, 6)), [(2, 3), (3, 3), (4, 3), (5, 3), (5, 4), (5, 5), (5, 6), (4, 6), (3, 6), (2, 6), (2, 5), (2, 4)], "in turn from the north-west corner");
 }
 
-/// A made-up battle on ground 96 cells across, cliffs where `cliff` says: a constructor, a factory
+/// A made-up battle on ground 96 cells across, cliffs where `cliff` says (and with a `strait` the enemy
+/// is over the water, which runs from the south-west to the north-east): a constructor (which puts up a
+/// plant for aircraft that carry tanks too, if they are to be had `by_air`), a factory
 /// of tanks three cells wide (LAB) and one of tanks five cells wide too (WORKS), a power plant two
-/// cells wide and one of twelve, an extractor three cells wide and one of five. The ground holds
+/// cells wide and one of twelve, an extractor three cells wide and one of five; and a yard (DOCK) of
+/// transports four cells wide, a hovercraft (BARGE) and one on wheels (TRUCK). The ground holds
 /// `metal` (a cell).
 fn game(cliff: impl Fn(i32, i32) -> bool, metal: f64) -> Sim {
+    battle(cliff, metal, false, false)
+}
+
+fn battle(cliff: impl Fn(i32, i32) -> bool, metal: f64, strait: bool, by_air: bool) -> Sim {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    const UNITS: [(&str, &str); 9] = [
+    const UNITS: [(&str, &str); 14] = [
         ("BUILDER", "Builder=1; WorkerTime=300; BuildDistance=200; CanMove=1; FootprintX=2; FootprintZ=2;"),
         ("LAB", "Builder=1; WorkerTime=30; FootprintX=6; FootprintZ=6;"),
         ("WORKS", "Builder=1; WorkerTime=30; FootprintX=6; FootprintZ=6;"),
@@ -96,6 +103,11 @@ fn game(cliff: impl Fn(i32, i32) -> bool, metal: f64) -> Sim {
         ("BIGPOWER", "EnergyMake=200; FootprintX=12; FootprintZ=12;"),
         ("MINE", "ExtractsMetal=0.001; FootprintX=3; FootprintZ=3;"),
         ("MOHO", "ExtractsMetal=0.003; FootprintX=5; FootprintZ=5;"),
+        ("DOCK", "Builder=1; WorkerTime=30; FootprintX=6; FootprintZ=6;"),
+        ("BARGE", "CanMove=1; CanHover=1; CanLoad=1; TransportCapacity=5; TransportSize=3; FootprintX=4; FootprintZ=4;"),
+        ("TRUCK", "CanMove=1; CanLoad=1; TransportCapacity=5; TransportSize=3; FootprintX=4; FootprintZ=4;"),
+        ("AIRPORT", "Builder=1; WorkerTime=30; FootprintX=6; FootprintZ=6;"),
+        ("CRANE", "CanMove=1; CanFly=1; CanLoad=1; TransportCapacity=1; TransportSize=3; FootprintX=3; FootprintZ=3;"),
     ];
     let dir = std::env::temp_dir().join(format!("ta-ai-ways-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(dir.join("units")).unwrap();
@@ -108,21 +120,29 @@ fn game(cliff: impl Fn(i32, i32) -> bool, metal: f64) -> Sim {
     vfs.mount_mod_dir(&dir, "test").unwrap();
     let mut data = GameData::load(&vfs);
     std::fs::remove_dir_all(dir).unwrap();
-    for (name, options) in [("BUILDER", &["LAB", "WORKS", "POWER", "BIGPOWER", "MINE"][..]), ("LAB", &["TANK"]), ("WORKS", &["TANK", "HEAVY"])] {
+    for (name, options) in [("BUILDER", &["LAB", "WORKS", "POWER", "BIGPOWER", "MINE", "DOCK"][..]), ("LAB", &["TANK"]), ("WORKS", &["TANK", "HEAVY"]), ("DOCK", &["BARGE", "TRUCK"]), ("AIRPORT", &["CRANE"])] {
         let unit = data.unit_id(name).unwrap();
         data.units[unit].build_options = options.iter().map(|s| s.to_string()).collect();
+        if by_air && name == "BUILDER" {
+            data.units[unit].build_options.push("AIRPORT".into());
+        }
     }
     let data = Arc::new(data);
     let types = Arc::new(UnitTypes::compile(&data, &|_| None));
     let n = (CELLS * CELLS) as usize;
-    let heights = (0..n as i32).map(|i| if cliff(i % CELLS, i / CELLS) { 250 } else { 60 }).collect();
-    let map = TntMap { width: CELLS as u32, height: CELLS as u32, sea_level: 0, heights, features: vec![FEATURE_NONE; n], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
+    let height = |x: i32, z: i32| if cliff(x, z) { 250 } else if strait { (20 + 5 * (x + z - 136).abs()).min(60) as u8 } else { 60 };
+    let heights = (0..n as i32).map(|i| height(i % CELLS, i / CELLS)).collect();
+    let map = TntMap { width: CELLS as u32, height: CELLS as u32, sea_level: if strait { 50 } else { 0 }, heights, features: vec![FEATURE_NONE; n], tiles: vec![], tile_map: vec![], feature_names: vec![], minimap: Default::default(), flags: Vec::new() };
     let info = MapInfo { schemas: vec![MapSchema { surface_metal: metal, ..Default::default() }], ..Default::default() };
     let players: Vec<_> = (0..2).map(|color| PlayerSetup { side: "ARM".into(), color, start: FxVec3::ZERO, metal: fx(1000), energy: fx(1000), ai: false }).collect();
     let mut sim = Sim::new(types, data, &map, &info, 0, &players, 7);
     sim.start_spots = vec![FxVec3::from_ints(300, 0, 300), FxVec3::from_ints(1300, 0, 1300)];
     sim.players[0].start = sim.start_spots[0];
     sim.players[1].start = sim.start_spots[1];
+    if strait {
+        // (With no Commander there our own start would be taken for an enemy's.)
+        sim.start_spots.remove(0);
+    }
     sim.tick = 10 * MINUTE;
     sim
 }
@@ -192,6 +212,67 @@ fn a_building_shuts_none_of_our_units_in() {
     let ai = brain(&sim);
     assert!(keeps_ways(&ai, &sim, "POWER", (44, 59)));
     assert!(!keeps_ways(&ai, &sim, "LAB", (42, 57)) && keeps_ways(&ai, &sim, "LAB", (42, 48)));
+}
+
+/// A hovercraft that carries others over the sea keeps its way out, where it stands and from the yard
+/// that makes it (unless there are aircraft for it, when few hovercraft are made): it has to get there
+/// with them. One on wheels is let be, as what it carries gets off; and so is the hovercraft where the
+/// tanks get at the enemy by themselves, as they do once the enemy is found on this side of the water.
+#[test]
+fn a_hovercraft_that_carries_others_keeps_its_way_out() {
+    for (strait, by_air) in [(true, false), (true, true), (false, false)] {
+        let mut sim = battle(pocket, 0.0, strait, by_air);
+        put(&mut sim, "BUILDER", (20, 75));
+        for (name, minded) in [("BARGE", strait), ("TRUCK", false)] {
+            let mut sim = sim.clone();
+            put(&mut sim, name, (42, 42));
+            let ai = brain(&sim);
+            assert_eq!(keeps_ways(&ai, &sim, "POWER", (44, 59)), !minded, "{name}, {strait}: three cells left on either side");
+            assert!(keeps_ways(&ai, &sim, "POWER", (41, 59)), "{name}, {strait}: six on one");
+        }
+        put(&mut sim, "DOCK", (42, 36));
+        let mut ai = brain(&sim);
+        assert_eq!(keeps_ways(&ai, &sim, "POWER", (44, 59)), !strait || by_air, "what the yard makes, {strait}, {by_air}");
+        for (at, near) in [((1200, 300), true), ((1300, 1300), false)] {
+            ai.enemy_bases = vec![FxVec3::from_ints(at.0, 0, at.1)];
+            ai.replan(&w(&sim));
+            let s = ai.survey(&w(&sim));
+            ai.note_ground(&w(&sim), &s);
+            assert_eq!(keeps_ways(&ai, &sim, "POWER", (44, 59)), near || !strait || by_air, "the enemy found at {at:?}, {strait}, {by_air}");
+        }
+        // One that does not get across itself is of no use for that.
+        let barge = sim.types.id("BARGE").unwrap();
+        ai.crosses[barge] = false;
+        ai.ways.replan(&w(&sim), &ai.info, &ai.crosses);
+        let s = ai.survey(&w(&sim));
+        ai.note_ground(&w(&sim), &s);
+        assert!(keeps_ways(&ai, &sim, "POWER", (44, 59)), "{strait}, {by_air}");
+    }
+}
+
+/// A yard that a hovercraft would not get away from makes none; the same yard with room for it does.
+#[test]
+fn a_yard_makes_no_hovercraft_that_would_not_get_away() {
+    for shut in [false, true] {
+        let mut sim = battle(pocket, 0.0, true, false);
+        put(&mut sim, "BUILDER", (20, 75));
+        let dock = put(&mut sim, "DOCK", (42, 36));
+        if shut {
+            put(&mut sim, "POWER", (44, 59));
+        }
+        // (Whom it is to carry.)
+        for k in 0..4 {
+            put(&mut sim, "TANK", (10 + 4 * k, 66));
+        }
+        let mut ai = brain(&sim);
+        let [barge, heavy] = ["BARGE", "HEAVY"].map(|name| sim.types.id(name).unwrap());
+        assert_eq!(ai.floats_away(&w(&sim), w(&sim).unit(dock).unwrap(), barge), !shut);
+        assert!(ai.floats_away(&w(&sim), w(&sim).unit(dock).unwrap(), heavy), "not asked of what goes on the ground");
+        let (s, mut out) = (ai.survey(&w(&sim)), Vec::new());
+        ai.run_factories(&w(&sim), &s, &mut out);
+        let made = out.iter().any(|c| matches!(c, ta_ai_api::Command::Produce { factory, type_id, count, .. } if *factory == dock && *type_id == barge && *count > 0));
+        assert_eq!(made, !shut, "{out:?}");
+    }
 }
 
 /// What a factory makes, or will once it is built, keeps its way out from in front of the yard: from

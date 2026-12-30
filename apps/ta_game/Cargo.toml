@@ -28,7 +28,7 @@ ta_ai_host.workspace = true
 ta_net.workspace = true
 ta_ui.workspace = true
 ta_audio.workspace = true
-ta_video = { path = "../../crates/ta_video" }
+ta_video.workspace = true
 # A replay made into a film (MP4: H.264 and AAC through Media Foundation).
 ta_mp4.workspace = true
 anyhow.workspace = true
