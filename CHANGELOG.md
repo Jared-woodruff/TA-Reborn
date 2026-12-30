@@ -316,6 +316,8 @@
   ran on for more than three times as far, destroying all in its way.
 - Seen from a unit's own eyes, the ground in the middle distance is calm: streaks of red, green and
   violet ran across it, plainest on deserts and metal worlds.
+- WATCH HIGHLIGHTS shows no fight where nothing was lost: a unit or a building cancelled while it was
+  being built, reclaimed or replaced by its upgrade counted as destroyed, at its full price.
 - Rain and moonlight change the ground close to the camera as they do farther off. Zooming in on wet
   ground made it look dry, a fifth brighter than the ground round it, and at night gave it back the
   colours that moonlight takes away.
