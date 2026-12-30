@@ -5783,7 +5783,7 @@ impl State {
         let eye = cam.eye();
         // The eye's height over what it looks at, as at 1080 lines (at a given zoom a taller
         // window puts the eye higher, but shows the trees as many pixels big); each tree takes
-        // over at its own point of the way down (see `FeatureView::update`).
+        // over at its own point of the way down (see `ta_render::kept::HandOver`).
         let h = (eye.y - cam.focus.y) * 1080.0 / cam.viewport.y.max(1.0);
         let within = |(near, far): (f32, f32)| ((far - h) / (far - near)).clamp(0.0, 1.0);
         let (close, close_flat) = if cam.mode != ta_render::CameraMode::Perspective || !self.settings.graphics.trees_3d {
@@ -7902,7 +7902,11 @@ impl State {
         }
         // The ground levelled under the buildings put down since the last frame (before anything
         // is set on it).
-        self.renderer.add_ground_pads(&self.game.scene.take_pads());
+        let levelled = self.renderer.add_ground_pads(&self.game.scene.take_pads());
+        // What stands on it, as it is now (before anything asks for its lamps or its fireworks).
+        self.game.features.modern = self.camera.mode == ta_render::CameraMode::Perspective;
+        self.game.features.reborn = art_styles(&self.settings.graphics).1;
+        self.game.features.keep(&self.game.sim, &mut *self.renderer, levelled);
         let (view_min, view_max) = self.camera.ground_bounds(260.0);
         let alpha = self.game.alpha();
         // Game time in f64 (the time of day's cycle taken from it exactly); what keeps it for
@@ -8018,8 +8022,6 @@ impl State {
         if !racks.is_empty() || self.game.effects.shells_in_flight() {
             self.game.effects.fireworks(&racks, lamps, time, effect_dt);
         }
-        self.game.features.modern = self.camera.mode == ta_render::CameraMode::Perspective;
-        self.game.features.reborn = art_styles(&self.settings.graphics).1;
         let foliage = self.foliage_view();
         // Reflections and long shadows need objects beyond the visible ground. Keep this
         // expansion out of the HUD/effect bounds above, which describe the picture itself.
@@ -8032,7 +8034,7 @@ impl State {
         // it give way.
         // (So do they in the showroom, between the camera and the unit on show.)
         let showroom_sight = self.showroom.as_ref().filter(|_| self.screen == Screen::Menu).map(|r| (r.centre, r.radius() * 1.6 + 24.0));
-        renderer.prepare_foliage(self.game.features.foliage(), self.perspective.as_ref().filter(|p| p.chase).map(|p| (p.centre, SIGHT_RADIUS)).or(showroom_sight));
+        let foliage_sight = self.perspective.as_ref().filter(|p| p.chase).map(|p| (p.centre, SIGHT_RADIUS)).or(showroom_sight);
         renderer.prepare_ore(self.game.features.deposits());
         let (decals, billboards, lying) = self.game.features.sprites();
         // Map decals (metal patches, painted shadows) under the battle's scorch marks.
@@ -8040,6 +8042,7 @@ impl State {
         all_decals.extend_from_slice(decals);
         all_decals.extend_from_slice(&self.game.effects.decals);
         renderer.prepare_sprites(&all_decals, billboards, &self.game.effects.additive, &self.game.effects.smoke_sprites, lying);
+        renderer.prepare_features(&foliage, time, self.game.features.foliage(), foliage_sight);
         renderer.prepare_beams(&self.game.effects.beams);
         // (The selection's rings, and the effects': ripples on the water; under them the big
         // blasts' shock fronts.)

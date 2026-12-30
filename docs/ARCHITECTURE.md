@@ -1145,7 +1145,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   moves (gravity, drag, wind, swirl), bounces off the heightmap and compacts survivors
   into two alternating buffers. Draw indices for translucent particles are sorted back to
   front by camera depth, with stable ties independent of compaction order; the water's
-  reflected camera gets its own order. Pure additive light skips sorting. Each layer is
+  reflected camera gets its own order. (The smoke and the effects drawn as sprites likewise, by small
+  keys of depth and place: `sprites.rs`'s `BackToFront`.) Pure additive light skips sorting. Each layer is
   drawn in one indexed pass (and once more mirrored in the water's reflection). Pool 32k-262k by effects
   quality (176 bytes per capacity slot, allocated on first use; a particle 64 bytes: its colour and
   the colour it turns to as it ages, `ParticleBurst::end_color`); past half full new particles thin
@@ -1485,6 +1486,27 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     Catmull-Rom spline through their 4×4 texels mixed with a B-spline (`hd_sprite`), as the
     ground does, instead of bilinear blots; the palette dither's flecks of other hues keep
     their light but take most of the hue of the texels round them. Decals do too.
+* **Features kept on the card** (`kept.rs`; the game's `FeatureView::keep`): a map has up to a
+  hundred thousand trees, rocks and plants, half of them in view at once, and next to nothing happens
+  to them. They are handed over once (`Renderer::keep_features`), laid out by squares of the map 512
+  px across: their paintings and painted shadows, the ground cells those lie on, their 3D models and
+  their shade on the ground. A frame then draws the stretches of those buffers whose squares are in
+  view, in the water or in the ground's contact occlusion (`KeptFeatures::draws`), and picks the
+  models that show (`KeptFeatures::see`, on every core where there are many).
+  * **What changes from frame to frame** is worked out where it is drawn: the sprites' shader finds
+    how far a painting has handed over to its model (`handed_over`) and which of the pictures shown
+    in turn is due, `HandOver::shown` the same for the model, both in 256ths, so the two always
+    add up to one. A square whose features have all handed over leaves its paintings out.
+  * **What happens to a feature**: the simulation notes every one that catches fire, burns out, is
+    felled, cleared, reclaimed or raised (`Sim::feature_changes`, the last 4,096; no part of the
+    battle's checksum). Such a one is struck out on the card and drawn frame by frame from then on
+    (`FeatureView::loose`), as are what was made during the battle, wrecks with models, what burns
+    and the metal deposits as Reborn draws them. What stands on ground levelled since the last frame
+    is placed anew (`Renderer::place_features`).
+  * **All of them are handed over anew** when the camera or the world's art changes, after a jump in
+    the battle, and once 2,048 that were drawn frame by frame could be kept again (a forest burnt
+    down).
+  * `TA_KEEP_FEATURES=0` draws them all frame by frame, to compare: the pictures are the same.
 * **3D trees and rocks** (`foliage.rs`, `shaders/foliage.wgsl`; TA Reborn's own models and
   textures in `features/`, grown by `tools/features/build.py` and drawn by `textures.py`): with
   the perspective camera close enough (the eye's height over what it looks at, as at 1080

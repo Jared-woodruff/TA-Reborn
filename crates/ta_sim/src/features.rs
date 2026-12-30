@@ -7,6 +7,8 @@
 //! dead), so the squares are kept as one sorted list (each square's indices in order) plus the
 //! few added since it was sorted, which are sorted in once there are enough of them.
 
+use std::collections::VecDeque;
+
 use crate::fixed::{Fx, FxVec3};
 use crate::sim::Feature;
 use crate::world::{CELL, World};
@@ -15,6 +17,46 @@ use crate::world::{CELL, World};
 const SQUARE: i64 = 64;
 /// Features added before the squares are sorted out again.
 const LOOSE_MAX: usize = 256;
+
+/// The latest changes to the features kept (see [`FeatureChanges`]): one further behind looks at
+/// all of them again.
+const CHANGES_KEPT: usize = 4096;
+
+copied_in_place! {
+/// Which features changed in how they look since the battle began (caught fire, were put out, are
+/// gone), for whoever keeps pictures of them: the renderer has a map's tens of thousands on the
+/// graphics card, and asks each frame what to make anew. (One added is none of these: features are
+/// only ever added at the end.) No part of the battle itself: nothing in it looks here, nor does
+/// its checksum.
+#[derive(Default)]
+pub struct FeatureChanges {
+    count: u64,
+    latest: VecDeque<u32>,
+}
+}
+
+impl FeatureChanges {
+    pub(crate) fn note(&mut self, index: usize) {
+        if self.latest.len() >= CHANGES_KEPT {
+            self.latest.pop_front();
+        }
+        self.latest.push_back(index as u32);
+        self.count += 1;
+    }
+
+    /// How many changes there have been.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// The features changed after the first `seen` changes, in turn (one twice that changed twice);
+    /// None where they are no longer all known, or there never were that many (another battle, or
+    /// this one at an earlier time).
+    pub fn since(&self, seen: u64) -> Option<impl Iterator<Item = u32> + '_> {
+        let new = usize::try_from(self.count.checked_sub(seen)?).ok().filter(|&n| n <= self.latest.len())?;
+        Some(self.latest.iter().skip(self.latest.len() - new).copied())
+    }
+}
 
 copied_in_place! {
 #[derive(Default)]
@@ -116,6 +158,26 @@ impl FeatureGrid {
 mod tests {
     use super::*;
     use crate::world::tests::test_world;
+
+    /// Whoever has seen so many changes is told those since, in turn; and to look at everything
+    /// again when there are more than are kept, or fewer than it has seen.
+    #[test]
+    fn changes_are_told_to_whoever_kept_up() {
+        let mut changes = FeatureChanges::default();
+        let told = |c: &FeatureChanges, seen: u64| c.since(seen).map(|i| i.collect::<Vec<u32>>());
+        assert_eq!(told(&changes, 0), Some(vec![]));
+        for i in [7, 3, 7] {
+            changes.note(i);
+        }
+        assert_eq!((changes.count(), told(&changes, 0), told(&changes, 2), told(&changes, 3)), (3, Some(vec![7, 3, 7]), Some(vec![7]), Some(vec![])));
+        assert_eq!(told(&changes, 4), None, "a battle gone back, or another");
+        for i in 0..CHANGES_KEPT {
+            changes.note(i);
+        }
+        assert_eq!(told(&changes, 2), None, "more than are kept");
+        assert_eq!(told(&changes, 3).map(|c| (c.len(), c[0])), Some((CHANGES_KEPT, 0)));
+        assert_eq!(changes.latest.len(), CHANGES_KEPT);
+    }
 
     /// What the squares give is what a look at every feature finds, as features are added and
     /// destroyed.

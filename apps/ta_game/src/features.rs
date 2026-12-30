@@ -2,6 +2,7 @@
 //! up close TA Reborn's own 3D trees and rocks in place of the paintings (`ta_render::foliage`).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Mat4, Vec2, Vec3};
 use rayon::prelude::*;
@@ -12,13 +13,17 @@ use ta_formats::image::Palette;
 use ta_relief::looks::{Kind, kind_of};
 pub(crate) use ta_relief::looks::{Painting, painted_lying};
 use ta_render::foliage::{FoliageInstance, FoliageLibrary, FoliageModelId};
+use ta_render::kept::{Features, HandOver, Kept, Painted, foliage_detail};
+pub(crate) use ta_render::kept::{FoliageView, clip_planes};
 
 use crate::feature_strokes::{Junction, Stroke, Strokes, dist};
 use ta_render::ore::{Deposit, Lode};
 use ta_render::sprites::ReadyFrame;
 use ta_render::{DrawInstance, ModelId, Renderer, SpriteId, SpriteInstance};
-use ta_sim::Sim;
+use ta_sim::{Feature, Sim};
 use ta_vfs::Vfs;
+
+use crate::scene::Ground;
 
 /// How one feature type is drawn.
 #[derive(Clone, Default)]
@@ -51,6 +56,18 @@ struct FeatureVisual {
     light: Option<([f32; 3], f32, f32)>,
     /// It sends up fireworks by night (`rebornfireworks`).
     fireworks: bool,
+}
+
+impl FeatureVisual {
+    /// Whether there is anything to draw of it.
+    fn is_drawn(&self) -> bool {
+        self.model.is_some() || self.shadow.is_some() || self.stand_in.is_some() || !self.frames.is_empty()
+    }
+
+    /// Whether it shines or sends up fireworks by night.
+    fn is_lit(&self) -> bool {
+        self.light.is_some() || self.fireworks
+    }
 }
 
 /// Whether a feature stands up from the ground (a tree, a rock: drawn upright), rather than lying
@@ -220,67 +237,34 @@ fn fit_up(library: &FoliageLibrary, model: FoliageModelId, p: &Painting, across:
     (lo + hi) * 0.5
 }
 
-/// How the 3D trees and rocks are seen this frame: from where, how close the camera is to show
-/// them at all (0 only TA's paintings, 1 the models wherever they are big enough), and how many
-/// pixels on the screen a world unit is one unit away (at `d` units, `scale / d`).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FoliageView {
-    pub eye: Vec3,
-    pub close: f32,
-    /// As `close`, for the plants on the ground (see `StandIn::flat`).
-    pub close_flat: f32,
-    pub scale: f32,
-    /// The view's clip planes (x, y, z, w: inside where `xyz . p + w >= 0`), to skip the models
-    /// out of sight.
-    pub planes: [glam::Vec4; 6],
-    /// The sea level, when the water mirrors the world (a tree out of sight may show in it).
-    pub mirror: Option<f32>,
-    /// Direction towards this frame's sun or moon, when shadows are enabled.
-    pub light: Option<Vec3>,
+/// What keeps the features that stay as they are: the graphics card (in tests, a list of them).
+pub(crate) trait Keeper {
+    /// Whose it holds, and whether they lie on the ground as the perspective camera shows them; none: nobody's.
+    fn holds(&self) -> Option<(u64, bool)>;
+    fn take(&mut self, owner: u64, features: &Features, draped: bool);
+    /// Something happened to a feature: it is shown no more, if it was.
+    fn strike(&mut self, index: u32);
+    /// They stand at another height.
+    fn place(&mut self, features: &Features);
 }
 
-impl FoliageView {
-    /// Whether a sphere (`centre`, `radius`) may be in sight.
-    fn sees(&self, centre: Vec3, radius: f32) -> bool {
-        self.planes.iter().all(|p| p.truncate().dot(centre) + p.w >= -radius)
+impl Keeper for Renderer {
+    fn holds(&self) -> Option<(u64, bool)> {
+        self.kept_features()
     }
 
-    /// Whether a model (`centre`, `radius`, `height` tall) may show: itself, its shadow, or its
-    /// reflection in the water.
-    fn shows(&self, centre: Vec3, radius: f32, height: f32) -> bool {
-        if self.sees(centre, radius) || self.mirror.is_some_and(|sea| self.sees(Vec3::new(centre.x, 2.0 * sea - centre.y, centre.z), radius)) {
-            return true;
-        }
-        self.light.is_some_and(|light| {
-            // A long dawn/dusk shadow can enter the view while its tree is far outside it.
-            // Test the swept sphere along the shadow, conservatively down to height zero.
-            let end = centre - ta_render::camera::shadow_caster_offset(light, centre.y + height * 0.5);
-            self.planes.iter().all(|p| p.truncate().dot(centre).max(p.truncate().dot(end)) + p.w >= -radius)
-        })
+    fn take(&mut self, owner: u64, features: &Features, draped: bool) {
+        self.keep_features(owner, features, draped);
+    }
+
+    fn strike(&mut self, index: u32) {
+        self.strike_feature(index);
+    }
+
+    fn place(&mut self, features: &Features) {
+        self.place_features(features);
     }
 }
-
-/// The clip planes of a view-projection matrix (depth 0..1), normalised.
-pub fn clip_planes(m: glam::Mat4) -> [glam::Vec4; 6] {
-    let r = [m.row(0), m.row(1), m.row(2), m.row(3)];
-    [r[3] + r[0], r[3] - r[0], r[3] + r[1], r[3] - r[1], r[2], r[3] - r[2]].map(|p| p / p.truncate().length().max(1e-9))
-}
-
-/// On-screen heights (pixels) above which a model is drawn at its finer levels of detail, and
-/// between which it takes over from the painting.
-const LOD0_PIXELS: f32 = 240.0;
-const LOD1_PIXELS: f32 = 70.0;
-/// Blend adjacent meshes across a band of screen sizes rather than changing a tree's whole
-/// crown on one frame as the camera passes it. Outside the bands only one mesh is drawn.
-fn foliage_detail(pixels: f32) -> f32 {
-    2.0 - smoothstep(LOD1_PIXELS * 0.9, LOD1_PIXELS * 1.1, pixels)
-        - smoothstep(LOD0_PIXELS * 0.9, LOD0_PIXELS * 1.1, pixels)
-}
-const MODEL_PIXELS: (f32, f32) = (10.0, 16.0);
-/// Each model takes over from its painting at its own point of the camera's way down
-/// (`FoliageView::close`) and of its size on the screen, over this much of the way: the forest
-/// turns over tree by tree, never all of it half drawn at once.
-const HANDOVER_SPAN: f32 = 0.06;
 
 pub struct FeatureView {
     visuals: FxHashMap<usize, FeatureVisual>,
@@ -304,24 +288,29 @@ pub struct FeatureView {
     flames: Vec<(usize, Vec3)>,
     /// Each model's crown (centre and radius, in its own units).
     crowns: Vec<[f32; 4]>,
-    /// Where the parts of each feature laid along its painting's lines lie on the ground (see
-    /// `seat_part`), by feature (and its type), once it has been seen.
-    seats: rustc_hash::FxHashMap<usize, Seats>,
-    /// The features `update` found round the view (`features_in_view`'s), and the view and the
-    /// tick they were found for: `model_instances` takes them again.
-    near: Vec<u32>,
-    near_for: Option<(Vec2, Vec2, u64)>,
+    /// The features it draws itself, frame by frame, in index order (see `keep`): wrecks (their
+    /// models are the scene's), what burns, the metal deposits as Reborn draws them, what was made
+    /// during the battle. The others lie on the graphics card.
+    loose: Vec<u32>,
+    /// How many of them the card could keep as well, had it them all handed over again.
+    settled: usize,
+    /// Those that shine or send up fireworks by night, in index order.
+    lit: Vec<u32>,
+    /// What tells its features on the card from another battle's.
+    owner: u64,
+    /// How the card was given them (`modern` and `reborn`), how many features there were and how
+    /// many changes to them it has taken in since; none before the first time.
+    kept: Option<((bool, bool), usize, u64)>,
     /// Highest loaded feature/model above the maximum 255-unit terrain, including plant
     /// variety. Used for reflection and shadow source selection, not just visible ground.
     source_height: f32,
 }
 
-/// A feature's type and where each of its parts lies on the ground (its foot's height and the
-/// slope it follows, see `seat_part`).
-type Seats = (usize, Vec<(f32, [f32; 2])>);
-
 /// Seconds a fresh wreck takes to cool from glowing embers to soot.
 const COOLING: f32 = 24.0;
+
+/// See `FeatureView::owner`.
+static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
 impl FeatureView {
     /// Loads sprites/models for every feature type present on the map.
@@ -554,7 +543,12 @@ impl FeatureView {
         let foliage_height = visuals.values().filter_map(|v| v.stand_in.as_ref()).flat_map(|s| s.heights.iter()).copied().fold(0.0f32, f32::max) * 1.2;
         let model_height = renderer.models.as_ref().map_or(0.0, |models| models.library.models.iter().map(|m| m.height).fold(0.0f32, f32::max));
         let source_height = 260.0 + foliage_height.max(model_height);
-        FeatureView { visuals, matrices: Vec::new(), decals: Vec::new(), billboards: Vec::new(), lying: Vec::new(), deposits: Vec::new(), modern: false, reborn: false, born: Default::default(), foliage: Vec::new(), flames: Vec::new(), crowns, seats: Default::default(), near: Vec::new(), near_for: None, source_height }
+        FeatureView::of(visuals, crowns, source_height)
+    }
+
+    /// One that draws its features as `visuals` has them.
+    fn of(visuals: FxHashMap<usize, FeatureVisual>, crowns: Vec<[f32; 4]>, source_height: f32) -> FeatureView {
+        FeatureView { visuals, matrices: Vec::new(), decals: Vec::new(), billboards: Vec::new(), lying: Vec::new(), deposits: Vec::new(), modern: false, reborn: false, born: Default::default(), foliage: Vec::new(), flames: Vec::new(), crowns, loose: Vec::new(), settled: 0, lit: Vec::new(), owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed), kept: None, source_height }
     }
 
     pub fn source_height(&self) -> f32 {
@@ -580,10 +574,174 @@ impl FeatureView {
         self.visuals.get(&def).is_some_and(|v| v.burnt_out)
     }
 
-    /// Builds sprite instances for features inside the visible ground rectangle, and the 3D
-    /// stand-ins of those near enough to `view` (handing over from the paintings as they grow).
-    /// The wrecks in `waiting` are left out: what is left of their units is still coming to rest
-    /// over them (a hull sinking, an aircraft falling; see `Effects::unsettled_wrecks`).
+    /// Keeps up with the battle. Its features lie on the graphics card (see `ta_render::kept`) for as
+    /// long as nothing happens to them; what has happened to since the last frame is taken off it,
+    /// and drawn frame by frame from then on (`loose`), as is what was made meanwhile. `levelled`:
+    /// where the drawn ground is another height than in the last frame (world x and z, from and to):
+    /// what stands there stands on it anew.
+    pub(crate) fn keep(&mut self, sim: &Sim, card: &mut impl Keeper, levelled: Option<[f32; 4]>) {
+        let changes = sim.feature_changes();
+        let looks = (self.modern, self.reborn);
+        // (None the first time, once it is drawn another way, after a jump in the battle, or when
+        // more has happened than is told.)
+        let news: Option<Vec<u32>> = self
+            .kept
+            .filter(|&(how, known, _)| how == looks && known <= sim.features.len() && card.holds() == keeps_features().then_some((self.owner, self.modern)))
+            .and_then(|(_, known, seen)| Some(changes.since(seen)?.chain(known as u32..sim.features.len() as u32).collect()));
+        self.kept = Some((looks, sim.features.len(), changes.count()));
+        let Some(news) = news else { return self.keep_all(sim, card) };
+        for index in news {
+            card.strike(index);
+            let f = &sim.features[index as usize];
+            let visual = self.visuals.get(&f.def).filter(|v| f.alive && v.is_drawn());
+            self.settled += visual.is_some_and(|v| self.stays(sim, f, v)) as usize;
+            let (drawn, lit) = (visual.is_some(), visual.is_some_and(|v| v.is_lit()));
+            list(&mut self.loose, index, drawn);
+            list(&mut self.lit, index, lit);
+        }
+        // (A forest burnt down: its charred trees stand there for good.)
+        if self.settled > MOST_SETTLED && keeps_features() {
+            return self.keep_all(sim, card);
+        }
+        if let Some([x0, z0, x1, z1]) = levelled {
+            // (A rock or a pipe is set by the ground some way round it.)
+            let reach = Vec2::splat(200.0);
+            let ground = Ground::of(&sim.world);
+            let mut features = Features::default();
+            for index in features_in(sim, Vec2::new(x0, z0) - reach, Vec2::new(x1, z1) + reach) {
+                let f = &sim.features[index as usize];
+                if let Some(v) = self.visuals.get(&f.def).filter(|v| f.alive && v.is_drawn() && self.loose.binary_search(&index).is_err()) {
+                    self.hand_over(sim, &ground, index, v, &mut features);
+                }
+            }
+            card.place(&features);
+        }
+    }
+
+    /// The battle has gone back, or to another copy of itself: nothing is known of its features.
+    pub fn forget(&mut self) {
+        self.kept = None;
+        self.loose.clear();
+        self.lit.clear();
+    }
+
+    /// Hands every feature that stays as it is over to the card, the rest `loose`.
+    fn keep_all(&mut self, sim: &Sim, card: &mut impl Keeper) {
+        let started = std::time::Instant::now();
+        let ground = Ground::of(&sim.world);
+        let this = &*self;
+        let batches: Vec<(Features, Vec<u32>, Vec<u32>)> = sim
+            .features
+            .par_chunks(FEATURE_BATCH)
+            .enumerate()
+            .map(|(batch, chunk)| {
+                let (mut features, mut loose, mut lit) = <(Features, Vec<u32>, Vec<u32>)>::default();
+                for (i, f) in chunk.iter().enumerate() {
+                    let index = (batch * FEATURE_BATCH + i) as u32;
+                    let Some(v) = this.visuals.get(&f.def).filter(|v| f.alive && v.is_drawn()) else { continue };
+                    if keeps_features() && this.stays(sim, f, v) {
+                        this.hand_over(sim, &ground, index, v, &mut features);
+                    } else {
+                        loose.push(index);
+                    }
+                    if v.is_lit() {
+                        lit.push(index);
+                    }
+                }
+                (features, loose, lit)
+            })
+            .collect();
+        (self.loose, self.lit, self.settled) = Default::default();
+        let mut parts = Vec::with_capacity(batches.len());
+        for (some, loose, lit) in batches {
+            parts.push(some);
+            self.loose.extend(loose);
+            self.lit.extend(lit);
+        }
+        let features = Features::joined(parts);
+        if keeps_features() {
+            card.take(self.owner, &features, self.modern);
+        }
+        log::debug!("features: {} handed over to the graphics card, {} drawn frame by frame, in {:.1} ms", features.list.len(), self.loose.len(), started.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    /// Whether the feature `f` is drawn the same from frame to frame until something happens to it.
+    fn stays(&self, sim: &Sim, f: &Feature, v: &FeatureVisual) -> bool {
+        // (Pictures shown in turn the card shows by itself where they stand, one after another as
+        // they lie in the atlas.)
+        let in_turn = || v.upright && !(v.lies && self.modern) && v.frames.len() < 1 << 16 && v.frames.windows(2).all(|w| w[1].0 == w[0].0 + 1);
+        v.model.is_none() && f.burn_until == 0 && (v.frames.len() < 2 || in_turn()) && self.ore(sim, f, v).is_none()
+    }
+
+    /// The kind of deposit the feature `f` is drawn as (Reborn's world under the perspective camera:
+    /// a deposit richer than the plain ground is metal in the ground, see ore.rs. Its painting is
+    /// the classic camera's, and the world's as TA painted it).
+    fn ore(&self, sim: &Sim, f: &Feature, v: &FeatureVisual) -> Option<u32> {
+        let def = &sim.data.features[f.def];
+        v.lode.filter(|_| self.modern && self.reborn && sim.world.ore_under(f.origin, (def.footprint_x, def.footprint_z)))
+    }
+
+    /// Adds the feature `index` to `features` as the card keeps it: all there is of it to see from
+    /// anywhere, on the `ground` as it is drawn.
+    fn hand_over(&self, sim: &Sim, ground: &Ground, index: u32, v: &FeatureVisual, features: &mut Features) {
+        let f = &sim.features[index as usize];
+        let p = on_ground(ground, f);
+        let grown = Grown::of(v, f, p);
+        let (shadow, mut painting) = self.painted(sim, f, v, p, grown.as_ref(), 0.0);
+        let mut frames = (0, 0);
+        if let (Some((picture, _)), count @ 2..) = (&mut painting, v.frames.len()) {
+            picture.frame = v.frames[0].0;
+            frames = (count as u16, (f.origin.0 as usize % count) as u16);
+        }
+        let first = features.models.len() as u32;
+        if let Some(grown) = &grown {
+            grown.models(p, ground, |model, instance| features.models.push((model, instance)));
+        }
+        features.list.push(Kept {
+            index,
+            at: [p[0], p[2]],
+            shadow,
+            painting,
+            frames,
+            over: grown.as_ref().map(|g| g.over),
+            models: first..features.models.len() as u32,
+            radius: grown.as_ref().map_or(0.0, |g| g.radius),
+            height: grown.as_ref().map_or(0.0, |g| g.height),
+        });
+    }
+
+    /// The painted shadow and the painting of the feature `f` as they are drawn at `p`, whole,
+    /// `time` game seconds into the battle.
+    fn painted(&self, sim: &Sim, f: &Feature, v: &FeatureVisual, p: [f32; 3], grown: Option<&Grown>, time: f32) -> (Option<SpriteInstance>, Option<(SpriteInstance, Painted)>) {
+        let shadow = v.shadow.map(|shadow| SpriteInstance::new([p[0], p[1] + 0.3, p[2]], shadow).alpha(0.5));
+        // (A model's instances are `model_instances`'.)
+        if v.frames.is_empty() {
+            return (shadow, None);
+        }
+        let (frames, pace) = if f.burn_until != 0 && !v.burn_frames.is_empty() { (&v.burn_frames, 12.0) } else { (&v.frames, 10.0) };
+        let frame = frames[((time * pace) as usize + f.origin.0 as usize) % frames.len()];
+        let mut inst = SpriteInstance::new([p[0], p[1] + 0.2, p[2]], frame).alpha(if v.translucent { 0.6 } else { 1.0 });
+        if let Some(variety) = grown.and_then(|g| g.variety).filter(|_| self.modern) {
+            inst = inst.tint(variety.tint);
+        }
+        let def = &sim.data.features[f.def];
+        let painting = if v.lies && self.modern {
+            // (TA's camera showed it from high above: stood on end before a low camera, its
+            // painting would be a card twice its height. A vehicle's model takes over from it.)
+            (inst, Painted::Lying)
+        } else if v.upright {
+            (if v.sways { inst.sway(1.0) } else if is_rock(def) && !self.modern { inst.rock((def.footprint_x, def.footprint_z)) } else { inst }, Painted::Standing)
+        } else {
+            (inst, Painted::Flat)
+        };
+        (shadow, Some(painting))
+    }
+
+    /// Builds the sprites of the features it draws itself (`loose`) inside the visible ground
+    /// rectangle, and the 3D stand-ins of those near enough to `view` (handing over from the
+    /// paintings as they grow). The wrecks in `waiting` are left out: what is left of their units is
+    /// still coming to rest over them (a hull sinking, an aircraft falling; see
+    /// `Effects::unsettled_wrecks`).
     pub fn update(&mut self, sim: &Sim, time: f32, view_min: Vec2, view_max: Vec2, view: &FoliageView, waiting: &[usize]) {
         self.decals.clear();
         self.billboards.clear();
@@ -592,19 +750,15 @@ impl FeatureView {
         self.matrices.clear();
         self.foliage.clear();
         self.flames.clear();
-        // (Those in the squares round the view, in index order: a big map has tens of
-        // thousands, a forest's in view at once.)
-        self.near = features_in_view(sim, view_min, view_max, MARGIN);
-        self.near_for = Some((view_min, view_max, sim.tick));
-        let ground = crate::scene::Ground::of(&sim.world);
+        let ground = Ground::of(&sim.world);
         let look = Look { sim, ground: &ground, time, view_min, view_max, view, waiting };
         // (Weighed a batch to a core, the batches put back together in their order: what each
         // feature gives is its own.)
         let this = &*self;
-        let found: Vec<Found> = if this.near.len() > FEATURE_BATCH {
-            this.near.par_chunks(FEATURE_BATCH).map(|chunk| this.look_over(chunk, &look)).collect()
+        let found: Vec<Found> = if this.loose.len() > FEATURE_BATCH {
+            this.loose.par_chunks(FEATURE_BATCH).map(|chunk| this.look_over(chunk, &look)).collect()
         } else {
-            vec![this.look_over(&this.near, &look)]
+            vec![this.look_over(&this.loose, &look)]
         };
         for found in found {
             self.decals.extend_from_slice(&found.decals);
@@ -613,7 +767,6 @@ impl FeatureView {
             self.deposits.extend_from_slice(&found.deposits);
             self.foliage.extend_from_slice(&found.foliage);
             self.flames.extend_from_slice(&found.flames);
-            self.seats.extend(found.seats);
         }
     }
 
@@ -624,147 +777,58 @@ impl FeatureView {
         for &index in chunk {
             let index = index as usize;
             let f = &sim.features[index];
-            if !f.alive || look.waiting.contains(&index) {
+            let [x, _, z] = f.pos.to_f32();
+            if !f.alive || x < look.view_min.x - MARGIN || x > look.view_max.x + MARGIN || z < look.view_min.y - MARGIN || z > look.view_max.y + MARGIN || look.waiting.contains(&index) {
                 continue;
             }
-            let mut p = f.pos.to_f32();
-            if p[0] < look.view_min.x - MARGIN || p[0] > look.view_max.x + MARGIN || p[2] < look.view_min.y - MARGIN || p[2] > look.view_max.y + MARGIN {
-                continue;
-            }
-            p[1] += look.ground.offset(Vec3::from_array(p));
-            let Some(v) = self.visuals.get(&f.def) else { continue };
+            // (A wreck's model is `model_instances`'.)
+            let Some(v) = self.visuals.get(&f.def).filter(|v| v.shadow.is_some() || v.stand_in.is_some() || !v.frames.is_empty()) else { continue };
+            let p = on_ground(look.ground, f);
             // The 3D stand-in, as far as the camera is close and it is big enough on the screen.
+            let grown = Grown::of(v, f, p);
             let mut shown3d = 0.0;
-            let h = (f.origin.0 as u32).wrapping_mul(73_856_093) ^ (f.origin.1 as u32).wrapping_mul(19_349_663);
-            // A plant as it grows at its place (see `Variety`), its painting too.
-            let variety = v.stand_in.as_ref().filter(|si| si.varied).map(|_| Variety::at(h));
-            if let Some((si, close)) = v.stand_in.as_ref().map(|si| (si, if si.flat { look.view.close_flat } else { look.view.close })).filter(|&(_, close)| close > 0.0) {
-                let pick = (h >> 4) as usize % si.models.len();
-                let (model, scale) = si.models[pick];
-                let height = si.heights[pick];
-                let varied_height = height * variety.map_or(1.0, |v| v.up);
-                let centre = Vec3::new(p[0] + si.offset[0], p[1] + varied_height * 0.5, p[2] + si.offset[1]);
-                let d = centre.distance(look.view.eye).max(1.0);
-                let pixels = si.sizes[pick] * look.view.scale / d;
-                let at = 0.05 + 0.9 * ((h >> 16) & 255) as f32 / 255.0;
-                let size_at = MODEL_PIXELS.0 + (MODEL_PIXELS.1 - MODEL_PIXELS.0) * ((h >> 24) & 255) as f32 / 255.0;
-                let t = smoothstep(at - HANDOVER_SPAN * 0.5, at + HANDOVER_SPAN * 0.5, close) * smoothstep(size_at - 1.0, size_at + 1.0, pixels);
-                // (In 256ths: the painting's share, 1 - this, then gives back exactly this, and
-                // the two take complementary samples, see `handover_mask` in common.wgsl.)
-                shown3d = (t * 256.0).round() / 256.0;
-                // Include plant variety and wind at the edge of the view as well as the
-                // static shape. The model's nominal width omits its few farthest twigs.
-                let radius = si.sizes[pick] * variety.map_or(0.9, |v| 0.9 * v.across.max(v.up)) + varied_height * 0.1;
-                if shown3d > 0.0 && look.view.shows(centre, radius, varied_height) {
-                    let lod = foliage_detail(pixels);
-                    let def = &sim.data.features[f.def];
+            if let Some(grown) = &grown {
+                let pixels = grown.over.pixels(look.view);
+                shown3d = grown.over.shown(look.view, pixels);
+                if shown3d > 0.0 && look.view.shows(Vec3::from(grown.over.middle), grown.radius, grown.height) {
                     // On fire: charring as it burns, embers glowing.
-                    let yaw = si.yaw.unwrap_or((h % 6283) as f32 / 1000.0);
-                    let (scale, leaf, height) = match variety {
-                        Some(v) => ([scale[0] * v.across, scale[1] * v.up, scale[2] * v.across], [0, 1, 2].map(|i| si.leaf[i] * v.tint[i]), height * v.up),
-                        None => (scale, si.leaf, height),
-                    };
-                    let (mut foot, mut slope) = ([p[0] + si.offset[0], p[1], p[2] + si.offset[1]], [0.0; 2]);
-                    if si.seated {
-                        (foot[1], slope) = rock_seat(&sim.world, foot, si.reaches[pick]);
-                    }
                     let (char, glow) = if f.burn_until > sim.tick {
+                        let def = &sim.data.features[f.def];
                         let total = (((def.burn_min + def.burn_max) * 0.5).max(1.0) * 30.0) as f32;
                         let gone = (1.0 - (f.burn_until - sim.tick) as f32 / total).clamp(0.0, 1.0);
-                        if let Some(c) = self.crowns.get(model as usize) {
-                            let (sin, cos) = yaw.sin_cos();
-                            let l = Vec3::new(c[0] * scale[0], c[1] * scale[1], c[2] * scale[2]);
-                            found.flames.push((index, Vec3::from_array(p) + Vec3::new(l.x * cos + l.z * sin, l.y, -l.x * sin + l.z * cos)));
+                        if let Some(crown) = self.crowns.get(grown.model() as usize) {
+                            found.flames.push((index, Vec3::from_array(p) + grown.crown(crown)));
                         }
                         (gone * 0.85, 0.5 + 0.5 * gone)
                     } else {
                         (0.0, 0.0)
                     };
-                    if si.parts.is_empty() {
-                        found.foliage.push((
-                            model,
-                            lod,
-                            FoliageInstance {
-                                pos: foot,
-                                yaw,
-                                scale,
-                                fade: shown3d,
-                                leaf: [leaf[0], leaf[1], leaf[2], char],
-                                bark: [si.bark[0], si.bark[1], si.bark[2], glow],
-                                extra: [height, if si.lies { 1.0 } else { 0.0 }, slope[0], slope[1]],
-                                light: [si.light[0], si.light[1], si.light[2], if si.dark { 1.0 } else { 0.0 }],
-                                snow: si.snow,
-                            },
-                        ));
-                    } else {
-                        // Laid along its painting's lines: each part on the ground where it lies.
-                        // (Seated once: those seated now are kept by `update`.)
-                        let kept = self.seats.get(&index).filter(|seats| seats.0 == f.def && seats.1.len() == si.parts.len());
-                        let fresh = kept.is_none().then(|| si.parts.iter().map(|part| seat_part(&sim.world, [p[0], p[2]], part)).collect::<Vec<_>>());
-                        let seats = kept.map_or_else(|| fresh.as_deref().unwrap_or_default(), |seats| &seats.1[..]);
-                        for (part, &(foot, slope)) in si.parts.iter().zip(seats.iter()) {
-                            found.foliage.push((
-                                part.model,
-                                lod,
-                                FoliageInstance {
-                                    pos: [p[0] + part.at[0], foot, p[2] + part.at[1]],
-                                    yaw: (-part.way[1]).atan2(part.way[0]),
-                                    scale: part.scale,
-                                    fade: shown3d,
-                                    leaf: [leaf[0], leaf[1], leaf[2], char],
-                                    bark: [si.bark[0], si.bark[1], si.bark[2], glow],
-                                    extra: [height, 0.0, slope[0], slope[1]],
-                                    light: [0.0; 4],
-                                    snow: 0.0,
-                                },
-                            ));
-                        }
-                        if let Some(fresh) = fresh {
-                            found.seats.push((index, (f.def, fresh)));
-                        }
+                    let detail = foliage_detail(pixels);
+                    grown.models(p, look.ground, |model, mut instance| {
+                        instance.fade = shown3d;
+                        instance.leaf[3] = char;
+                        instance.bark[3] = glow;
+                        found.foliage.push((model, detail, instance));
+                    });
+                }
+            }
+            let left = 1.0 - shown3d;
+            let (shadow, painting) = self.painted(sim, f, v, p, grown.as_ref(), look.time);
+            if let Some(shadow) = shadow.filter(|_| left > 0.0) {
+                found.decals.push(shadow.alpha(shadow.params[0] * left));
+            }
+            match painting {
+                // (Still there when the model has taken over: it shades the ground at its foot.)
+                Some((picture, Painted::Standing)) => found.billboards.push(picture.shown(left)),
+                Some((picture, how)) if left > 0.0 => {
+                    if let Some(kind) = self.ore(sim, f, v).filter(|_| how == Painted::Flat) {
+                        found.deposits.push(crate::ore::seen(sim, f, kind, p, look.view));
+                        continue;
                     }
+                    let picture = picture.alpha(picture.params[0] * left);
+                    if how == Painted::Lying { found.lying.push(picture) } else { found.decals.push(picture) }
                 }
-            }
-            if let Some(shadow) = v.shadow
-                && shown3d < 1.0
-            {
-                found.decals.push(SpriteInstance::new([p[0], p[1] + 0.3, p[2]], shadow).alpha(0.5 * (1.0 - shown3d)));
-            }
-            // (A model's instances are `model_instances`'.)
-            if v.frames.is_empty() {
-                continue;
-            }
-            let frame = if f.burn_until != 0 && !v.burn_frames.is_empty() {
-                v.burn_frames[((look.time * 12.0) as usize + f.origin.0 as usize) % v.burn_frames.len()]
-            } else {
-                v.frames[((look.time * 10.0) as usize + f.origin.0 as usize) % v.frames.len()]
-            };
-            let mut inst = SpriteInstance::new([p[0], p[1] + 0.2, p[2]], frame).alpha(if v.translucent { 0.6 } else { 1.0 });
-            if let Some(variety) = variety.filter(|_| self.modern) {
-                inst = inst.tint(variety.tint);
-            }
-            if v.lies && self.modern {
-                // (TA's camera showed it from high above: stood on end before a low camera, its
-                // painting would be a card twice its height. A vehicle's model takes over from it.)
-                if shown3d < 1.0 {
-                    found.lying.push(inst.alpha(inst.params[0] * (1.0 - shown3d)));
-                }
-            } else if v.upright {
-                // (Still there when the model has taken over: it shades the ground at its foot
-                // and is mirrored in the water.)
-                let inst = inst.shown(1.0 - shown3d);
-                let def = &sim.data.features[f.def];
-                found.billboards.push(if v.sways { inst.sway(1.0) } else if is_rock(def) && !self.modern { inst.rock((def.footprint_x, def.footprint_z)) } else { inst });
-            } else if shown3d < 1.0 {
-                // (Reborn's world under the perspective camera: a deposit richer than the plain
-                // ground is metal in the ground, see ore.rs. Its painting is the classic camera's,
-                // and the world's as TA painted it.)
-                let def = &sim.data.features[f.def];
-                if let Some(kind) = v.lode.filter(|_| self.modern && self.reborn && sim.world.ore_under(f.origin, (def.footprint_x, def.footprint_z))) {
-                    found.deposits.push(crate::ore::seen(sim, f, kind, p, look.view));
-                    continue;
-                }
-                found.decals.push(if v.stand_in.is_some() { inst.alpha(inst.params[0] * (1.0 - shown3d)) } else { inst });
+                _ => {}
             }
         }
         found
@@ -774,13 +838,17 @@ impl FeatureView {
     /// game seconds): TA Reborn's own lanterns, lit windows and decorated firs (`rebornlight`),
     /// each flickering a little in its own rhythm.
     pub fn night_lights(&self, sim: &Sim, lamps: f32, time: f32, view: (Vec2, Vec2), out: &mut Vec<ta_render::PointLight>) {
-        if lamps <= 0.0 || !self.visuals.values().any(|v| v.light.is_some()) {
+        /// How far round the view a lantern may stand whose light falls into it.
+        const LIT: f32 = 120.0;
+        if lamps <= 0.0 {
             return;
         }
-        for index in features_in_view(sim, view.0, view.1, 120.0) {
-            let f = &sim.features[index as usize];
+        for f in self.lit.iter().filter_map(|&index| sim.features.get(index as usize)) {
             let Some((colour, reach, up)) = self.visuals.get(&f.def).and_then(|v| v.light).filter(|_| f.alive) else { continue };
             let mut p = f.pos.to_f32();
+            if p[0] < view.0.x - LIT || p[0] > view.1.x + LIT || p[2] < view.0.y - LIT || p[2] > view.1.y + LIT {
+                continue;
+            }
             p[1] += crate::scene::ground_offset(&sim.world, Vec3::from_array(p)) + up;
             let phase = (f.origin.0 as f32 * 0.37 + f.origin.1 as f32 * 0.61).fract() * std::f32::consts::TAU;
             let flicker = 0.92 + 0.08 * (time * 6.3 + phase).sin() * (time * 2.9 + phase * 1.7).sin();
@@ -789,18 +857,20 @@ impl FeatureView {
         }
     }
 
-    /// The racks of fireworks in view (`rebornfireworks`): each one's feature index and where its
+    /// The racks of fireworks (`rebornfireworks`) in the square round the middle of the view that its longer side
+    /// makes, and a little beyond (their shells burst high over its edges): each one's feature index and where its
     /// shells go up from.
     pub fn fireworks_in_view(&self, sim: &Sim, view: (Vec2, Vec2)) -> Vec<(usize, Vec3)> {
-        if !self.visuals.values().any(|v| v.fireworks) {
-            return Vec::new();
-        }
-        features_in_view(sim, view.0, view.1, 200.0)
-            .into_iter()
-            .filter_map(|index| {
-                let f = &sim.features[index as usize];
+        let (centre, reach) = ((view.0 + view.1) * 0.5, (view.1 - view.0).max_element() * 0.5 + 200.0);
+        self.lit
+            .iter()
+            .filter_map(|&index| {
+                let f = sim.features.get(index as usize)?;
                 self.visuals.get(&f.def).filter(|v| v.fireworks && f.alive)?;
                 let p = Vec3::from_array(f.pos.to_f32());
+                if (Vec2::new(p.x, p.z) - centre).abs().max_element() > reach {
+                    return None;
+                }
                 Some((index as usize, p + Vec3::Y * (crate::scene::ground_offset(&sim.world, p) + 10.0)))
             })
             .collect()
@@ -828,12 +898,9 @@ impl FeatureView {
         (&self.decals, &self.billboards, &self.lying)
     }
 
-    /// 3DO feature instances (rest pose; single-piece models get one matrix, others the
-    /// root transform applied to each piece's rest offset). The wrecks in `waiting` are left out,
-    /// as from the sprites (`update`): most wrecks are models.
-    /// The features' models in view as instances (`waiting`: wrecks not shown yet; `posed`: wrecks
-    /// lying as their unit's death left them, by feature: their pieces from where they stand,
-    /// facing their heading).
+    /// The features' models in view as instances, in their rest pose (`waiting`: wrecks not shown
+    /// yet, as in `update`; `posed`: wrecks lying as their unit's death left them, by feature: their
+    /// pieces from where they stand, facing their heading).
     pub fn model_instances<'a>(&'a mut self, sim: &Sim, renderer: &Renderer, view_min: Vec2, view_max: Vec2, waiting: &[usize], posed: &rustc_hash::FxHashMap<usize, Vec<Mat4>>) -> Vec<DrawInstance<'a>> {
         let Some(models) = renderer.models.as_ref() else { return Vec::new() };
         let margin = MARGIN;
@@ -843,14 +910,9 @@ impl FeatureView {
         let mut burnt = Vec::new();
         let mut keys = Vec::new();
         self.matrices.clear();
-        // (Those `update` found, unless it looked elsewhere.)
-        if self.near_for != Some((view_min, view_max, sim.tick)) {
-            self.near = features_in_view(sim, view_min, view_max, margin);
-            self.near_for = Some((view_min, view_max, sim.tick));
-        }
-        let near = std::mem::take(&mut self.near);
-        let ground = crate::scene::Ground::of(&sim.world);
-        for &i in &near {
+        let loose = std::mem::take(&mut self.loose);
+        let ground = Ground::of(&sim.world);
+        for &i in &loose {
             let (i, f) = (i as usize, &sim.features[i as usize]);
             if !f.alive || waiting.contains(&i) {
                 continue;
@@ -879,7 +941,7 @@ impl FeatureView {
             burnt.push(visual.burnt_out);
             keys.push(DrawInstance::feature_key(i));
         }
-        self.near = near;
+        self.loose = loose;
         ids.into_iter()
             .zip(heats)
             .zip(burnt)
@@ -1390,13 +1452,13 @@ fn own_stand_in(library: &FoliageLibrary, name: &str) -> Option<StandIn> {
 /// place `at` (east, south): its foot's height (between the ground's at its ends, or the ground's
 /// at its middle if it has no reach) and the slope it follows (its rise for a unit east and
 /// south).
-fn seat_part(world: &ta_sim::world::World, at: [f32; 2], part: &Part) -> (f32, [f32; 2]) {
+fn seat_part(ground: &Ground, at: [f32; 2], part: &Part) -> (f32, [f32; 2]) {
     let (x, z) = (at[0] + part.at[0], at[1] + part.at[1]);
     if part.reach <= 0.0 {
-        return (crate::scene::drawn_ground(world, x, z), [0.0; 2]);
+        return (ground.drawn(x, z), [0.0; 2]);
     }
     let (dx, dz) = (part.way[0] * part.reach, part.way[1] * part.reach);
-    let (h0, h1) = (crate::scene::drawn_ground(world, x - dx, z - dz), crate::scene::drawn_ground(world, x + dx, z + dz));
+    let (h0, h1) = (ground.drawn(x - dx, z - dz), ground.drawn(x + dx, z + dz));
     let rise = (h1 - h0) / (2.0 * part.reach);
     ((h0 + h1) * 0.5, [part.way[0] * rise, part.way[1] * rise])
 }
@@ -1430,27 +1492,150 @@ impl Variety {
 /// ground within `reach` of its foot falls away below that plane, so none of it hangs out over
 /// the drop with its underside in view above its shadow. Its foot's height, and the slope (the
 /// ground's rise for a unit east and south).
-fn rock_seat(world: &ta_sim::world::World, p: [f32; 3], reach: f32) -> (f32, [f32; 2]) {
+fn rock_seat(ground: &Ground, p: [f32; 3], reach: f32) -> (f32, [f32; 2]) {
     const FOLLOW: f32 = 0.75;
     const STEEPEST: f32 = 0.7;
-    let ground: [(f32, f32, f32); 8] = std::array::from_fn(|k| {
+    let round: [(f32, f32, f32); 8] = std::array::from_fn(|k| {
         let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-        (c, s, crate::scene::drawn_ground(world, p[0] + c * reach, p[2] + s * reach) - p[1])
+        (c, s, ground.drawn(p[0] + c * reach, p[2] + s * reach) - p[1])
     });
     // (The plane through the eight: over eight even directions the sum of cos² is 4.)
-    let mut slope = ground.iter().fold([0.0f32; 2], |g, &(c, s, h)| [g[0] + c * h, g[1] + s * h]).map(|g| g / (4.0 * reach.max(1.0)) * FOLLOW);
+    let mut slope = round.iter().fold([0.0f32; 2], |g, &(c, s, h)| [g[0] + c * h, g[1] + s * h]).map(|g| g / (4.0 * reach.max(1.0)) * FOLLOW);
     let steep = (slope[0] * slope[0] + slope[1] * slope[1]).sqrt();
     if steep > STEEPEST {
         slope = slope.map(|g| g * STEEPEST / steep);
     }
-    let below = ground.iter().map(|&(c, s, h)| h - (slope[0] * c + slope[1] * s) * reach).fold(0.0f32, f32::min);
+    let below = round.iter().map(|&(c, s, h)| h - (slope[0] * c + slope[1] * s) * reach).fold(0.0f32, f32::min);
     (p[1] + below, slope)
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+/// Where a feature stands, on the ground as it is drawn.
+fn on_ground(ground: &Ground, f: &Feature) -> [f32; 3] {
+    let mut p = f.pos.to_f32();
+    p[1] += ground.offset(Vec3::from_array(p));
+    p
 }
+
+/// A feature with its 3D stand-in, as it stands and grows at its place.
+struct Grown<'a> {
+    stand_in: &'a StandIn,
+    /// Which of the stand-in's models it is.
+    pick: usize,
+    /// Its place's hash.
+    place: u32,
+    /// A plant as it grows there; its painting too.
+    variety: Option<Variety>,
+    height: f32,
+    /// How far it reaches round its middle.
+    radius: f32,
+    /// How its painting hands over to it.
+    over: HandOver,
+}
+
+impl<'a> Grown<'a> {
+    /// The feature `f` standing at `p`, if there is a stand-in for its painting.
+    fn of(v: &'a FeatureVisual, f: &Feature, p: [f32; 3]) -> Option<Grown<'a>> {
+        let si = v.stand_in.as_ref()?;
+        let place = (f.origin.0 as u32).wrapping_mul(73_856_093) ^ (f.origin.1 as u32).wrapping_mul(19_349_663);
+        let variety = si.varied.then(|| Variety::at(place));
+        let pick = (place >> 4) as usize % si.models.len();
+        let height = si.heights[pick] * variety.map_or(1.0, |v| v.up);
+        let middle = Vec3::new(p[0] + si.offset[0], p[1] + height * 0.5, p[2] + si.offset[1]);
+        // Include plant variety and wind at the edge of the view as well as the
+        // static shape. The model's nominal width omits its few farthest twigs.
+        let radius = si.sizes[pick] * variety.map_or(0.9, |v| 0.9 * v.across.max(v.up)) + height * 0.1;
+        Some(Grown { stand_in: si, pick, place, variety, height, radius, over: HandOver::new(middle, si.sizes[pick], si.flat, place) })
+    }
+
+    fn model(&self) -> FoliageModelId {
+        self.stand_in.models[self.pick].0
+    }
+
+    fn yaw(&self) -> f32 {
+        self.stand_in.yaw.unwrap_or((self.place % 6283) as f32 / 1000.0)
+    }
+
+    fn scale(&self) -> [f32; 3] {
+        let [x, y, z] = self.stand_in.models[self.pick].1;
+        self.variety.map_or([x, y, z], |v| [x * v.across, y * v.up, z * v.across])
+    }
+
+    /// Where the middle of its `crown` (its model's) is from its foot.
+    fn crown(&self, crown: &[f32; 4]) -> Vec3 {
+        let (sin, cos) = self.yaw().sin_cos();
+        let l = Vec3::new(crown[0], crown[1], crown[2]) * Vec3::from(self.scale());
+        Vec3::new(l.x * cos + l.z * sin, l.y, -l.x * sin + l.z * cos)
+    }
+
+    /// Calls `each` with its models, whole, set on the `ground` at `p`: the one, or all those laid
+    /// along its painting's lines.
+    fn models(&self, p: [f32; 3], ground: &Ground, mut each: impl FnMut(FoliageModelId, FoliageInstance)) {
+        let si = self.stand_in;
+        let leaf = self.variety.map_or(si.leaf, |v| [0, 1, 2].map(|i| si.leaf[i] * v.tint[i]));
+        let (leaf, bark) = ([leaf[0], leaf[1], leaf[2], 0.0], [si.bark[0], si.bark[1], si.bark[2], 0.0]);
+        if si.parts.is_empty() {
+            let (mut foot, mut slope) = ([p[0] + si.offset[0], p[1], p[2] + si.offset[1]], [0.0; 2]);
+            if si.seated {
+                (foot[1], slope) = rock_seat(ground, foot, si.reaches[self.pick]);
+            }
+            each(
+                self.model(),
+                FoliageInstance {
+                    pos: foot,
+                    yaw: self.yaw(),
+                    scale: self.scale(),
+                    fade: 1.0,
+                    leaf,
+                    bark,
+                    extra: [self.height, if si.lies { 1.0 } else { 0.0 }, slope[0], slope[1]],
+                    light: [si.light[0], si.light[1], si.light[2], if si.dark { 1.0 } else { 0.0 }],
+                    snow: si.snow,
+                },
+            );
+            return;
+        }
+        // Laid along its painting's lines: each part on the ground where it lies.
+        for part in &si.parts {
+            let (foot, slope) = seat_part(ground, [p[0], p[2]], part);
+            each(
+                part.model,
+                FoliageInstance {
+                    pos: [p[0] + part.at[0], foot, p[2] + part.at[1]],
+                    yaw: (-part.way[1]).atan2(part.way[0]),
+                    scale: part.scale,
+                    fade: 1.0,
+                    leaf,
+                    bark,
+                    extra: [self.height, 0.0, slope[0], slope[1]],
+                    light: [0.0; 4],
+                    snow: 0.0,
+                },
+            );
+        }
+    }
+}
+
+/// Whether the features that stay as they are lie on the graphics card (`TA_KEEP_FEATURES=0`: every
+/// one drawn frame by frame, to compare: the pictures are the same).
+fn keeps_features() -> bool {
+    static KEEPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KEEPS.get_or_init(|| std::env::var("TA_KEEP_FEATURES").map_or(true, |v| v != "0"))
+}
+
+/// Has `index` in the list `on` it (in order), or not.
+fn list(of: &mut Vec<u32>, index: u32, on: bool) {
+    match (of.binary_search(&index), on) {
+        (Err(at), true) => of.insert(at, index),
+        (Ok(at), false) => {
+            of.remove(at);
+        }
+        _ => {}
+    }
+}
+
+/// How many features may be drawn frame by frame that the card could keep, before all are handed
+/// over again (which takes some milliseconds).
+const MOST_SETTLED: usize = 2048;
 
 /// How far round the view (world units) the features are looked over.
 const MARGIN: f32 = 96.0;
@@ -1461,7 +1646,7 @@ const FEATURE_BATCH: usize = 1024;
 /// What `FeatureView::update` weighs the features in view against.
 struct Look<'a> {
     sim: &'a Sim,
-    ground: &'a crate::scene::Ground<'a>,
+    ground: &'a Ground<'a>,
     time: f32,
     view_min: Vec2,
     view_max: Vec2,
@@ -1470,7 +1655,7 @@ struct Look<'a> {
 }
 
 /// A batch of features as `FeatureView::update` found them: what each list of the view's gains
-/// from them, and the parts newly seated (`FeatureView::seats`).
+/// from them.
 #[derive(Default)]
 struct Found {
     decals: Vec<SpriteInstance>,
@@ -1479,16 +1664,15 @@ struct Found {
     deposits: Vec<Deposit>,
     foliage: Vec<(FoliageModelId, f32, FoliageInstance)>,
     flames: Vec<(usize, Vec3)>,
-    seats: Vec<(usize, Seats)>,
 }
 
-/// The features (standing or not), in index order, that may lie in the ground rectangle
-/// `view_min`..`view_max` grown by `margin`: every one that does among them.
-fn features_in_view(sim: &Sim, view_min: Vec2, view_max: Vec2, margin: f32) -> Vec<u32> {
-    let (centre, half) = ((view_min + view_max) * 0.5, (view_max - view_min) * 0.5 + Vec2::splat(margin));
+/// The features (standing or not), in index order, that may lie in the ground rectangle `min`..`max`:
+/// every one that does among them.
+fn features_in(sim: &Sim, min: Vec2, max: Vec2) -> Vec<u32> {
+    let (centre, half) = ((min + max) * 0.5, (max - min) * 0.5);
     let at = ta_sim::FxVec3::new(ta_sim::Fx::from_f32(centre.x), ta_sim::Fx::ZERO, ta_sim::Fx::from_f32(centre.y));
     let mut near = Vec::new();
-    sim.features_near(at, ta_sim::Fx::from_f32(half.x.max(half.y).max(0.0) + 1.0), &mut near);
+    sim.features_near(at, ta_sim::Fx::from_f32(half.max_element().max(0.0) + 1.0), &mut near);
     near
 }
 
@@ -1504,6 +1688,231 @@ mod tests {
             rest.push(piece.parent.map_or(local, |p| rest[p] * local));
         }
         model_ground_sink(&rest, &crate::scene::PieceSurface::of(model))
+    }
+
+    /// A card that writes down what it is told.
+    #[derive(Default)]
+    struct Told {
+        holds: Option<(u64, bool)>,
+        /// The features it was given, time after time; those taken off it, and those placed anew with their heights.
+        taken: Vec<Vec<u32>>,
+        struck: Vec<u32>,
+        placed: Vec<(u32, f32)>,
+    }
+
+    impl Keeper for Told {
+        fn holds(&self) -> Option<(u64, bool)> {
+            self.holds
+        }
+
+        fn take(&mut self, owner: u64, features: &Features, draped: bool) {
+            self.holds = Some((owner, draped));
+            self.taken.push(features.list.iter().map(|f| f.index).collect());
+        }
+
+        fn strike(&mut self, index: u32) {
+            self.struck.push(index);
+        }
+
+        fn place(&mut self, features: &Features) {
+            self.placed.extend(features.list.iter().map(|f| (f.index, f.painting.as_ref().unwrap().0.pos[1])));
+        }
+    }
+
+    /// A battle on flat ground with trees that burn to stumps, a rock, a lantern, a wreck, a metal deposit and a
+    /// thing nothing is drawn of, and how they are drawn.
+    fn grounds() -> (Sim, FeatureView) {
+        let dir = std::env::temp_dir().join(format!("ta-features-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::create_dir_all(dir.join("features")).unwrap();
+        let kind = |name: &str, keys: &str| format!("[{name}]\n{{\nfootprintx=2;\nfootprintz=2;\n{keys}\n}}\n");
+        let kinds = [
+            kind("TREE", "flamable=1;burnmin=1;burnmax=1;sparktime=1000;featureburnt=STUMP;"),
+            kind("STUMP", ""),
+            kind("ROCK", ""),
+            kind("LANTERN", ""),
+            kind("RACK", ""),
+            kind("WRECK", ""),
+            kind("DEPOSIT", "metal=20;indestructible=1;"),
+            kind("NOTHING", ""),
+            kind("FLAG", ""),
+            kind("GEYSER", ""),
+            kind("WHEEL", ""),
+        ];
+        std::fs::write(dir.join("features").join("all.tdf"), kinds.concat()).unwrap();
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&dir, "test").unwrap();
+        let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
+        std::fs::remove_dir_all(&dir).ok();
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        const SIDE: usize = 256;
+        let map = ta_formats::tnt::TntMap {
+            width: SIDE as u32, height: SIDE as u32, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; SIDE * SIDE],
+            features: vec![ta_formats::tnt::FEATURE_NONE; SIDE * SIDE], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new(),
+        };
+        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: ta_sim::FxVec3::ZERO, metal: ta_sim::Fx::ZERO, energy: ta_sim::Fx::ZERO, ai: false };
+        let sim = Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &[player], 7);
+        let painted = |frame: u32, upright: bool| FeatureVisual { frames: vec![SpriteId(frame)], upright, ..Default::default() };
+        let visuals = [
+            ("TREE", FeatureVisual { sways: true, ..painted(1, true) }),
+            ("STUMP", painted(2, true)),
+            ("ROCK", painted(3, true)),
+            ("LANTERN", FeatureVisual { light: Some(([1.0; 3], 100.0, 30.0)), ..painted(4, true) }),
+            ("RACK", FeatureVisual { fireworks: true, ..painted(6, true) }),
+            ("WRECK", FeatureVisual { model: Some(0), ..Default::default() }),
+            ("DEPOSIT", FeatureVisual { lode: Some(0), ..painted(5, false) }),
+            ("NOTHING", FeatureVisual::default()),
+            // (Pictures shown in turn: three that stand, as they lie in the atlas and otherwise, and one that lies flat.)
+            ("FLAG", FeatureVisual { frames: [7, 8, 9].map(SpriteId).into(), ..painted(7, true) }),
+            ("GEYSER", FeatureVisual { frames: [10, 12, 11].map(SpriteId).into(), ..painted(10, true) }),
+            ("WHEEL", FeatureVisual { frames: [13, 14, 15].map(SpriteId).into(), ..painted(13, false) }),
+        ];
+        let visuals = visuals.into_iter().map(|(name, visual)| (sim.data.feature_id(name).expect(name), visual)).collect();
+        let mut view = FeatureView::of(visuals, Vec::new(), 260.0);
+        (view.modern, view.reborn) = (true, true);
+        (sim, view)
+    }
+
+    fn put(sim: &mut Sim, name: &str, x: i64, z: i64) -> u32 {
+        sim.place_feature(name, ta_sim::FxVec3::from_ints(x, 0, z), 0).expect(name) as u32
+    }
+
+    /// The card is given what stays as it is, once; what happens to a feature takes it off the card, and it is drawn
+    /// frame by frame from then on, for as long as there is anything of it; so is what is made during the battle.
+    #[test]
+    fn the_card_keeps_what_stays_as_it_is() {
+        let (mut sim, mut view) = grounds();
+        let mut card = Told::default();
+        let kinds = ["TREE", "ROCK", "WRECK", "TREE", "LANTERN", "NOTHING", "TREE"];
+        let made: Vec<u32> = kinds.iter().enumerate().map(|(k, name)| put(&mut sim, name, 200 + 300 * k as i64, 500)).collect();
+        assert_eq!(made, [0, 1, 2, 3, 4, 5, 6]);
+        view.keep(&sim, &mut card, None);
+        assert_eq!((&card.taken[..], &view.loose[..], &view.lit[..]), (&[vec![0, 1, 3, 4, 6]][..], &[2][..], &[4][..]), "a wreck's model is the scene's; of the sixth there is nothing");
+        // Nothing happens: nothing is told.
+        for _ in 0..3 {
+            sim.step(&[]);
+            view.keep(&sim, &mut card, None);
+        }
+        assert_eq!((card.taken.len(), card.struck.len(), card.placed.len()), (1, 0, 0));
+        // A tree catches fire; a rock is laid beside it, and a lantern.
+        assert_eq!(sim.ignite_around(ta_sim::FxVec3::from_ints(200, 0, 500), ta_sim::Fx::from_int(40)), 1);
+        let (rock, lantern) = (put(&mut sim, "ROCK", 900, 900), put(&mut sim, "LANTERN", 1200, 900));
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.len(), &card.struck[..], &view.loose[..], &view.lit[..]), (1, &[0, rock, lantern][..], &[0, 2, rock, lantern][..], &[4, lantern][..]));
+        // It burns down: its stump stands there in its place.
+        for _ in 0..60 {
+            sim.step(&[]);
+            view.keep(&sim, &mut card, None);
+        }
+        let stump = sim.features.len() as u32 - 1;
+        assert!(!sim.features[0].alive && sim.features[stump as usize].alive && stump == lantern + 1);
+        assert_eq!((card.taken.len(), &view.loose[..], view.settled), (1, &[2, rock, lantern, stump][..], 3), "the card could keep three of them now");
+        assert_eq!(card.struck.iter().filter(|&&index| index == 0).count(), 2, "afire, then gone");
+        // The whole of them given anew: seen another way; after a jump in the battle; when it holds another's.
+        view.reborn = false;
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.last().unwrap(), &view.loose[..], view.settled), (&vec![1, 3, 4, 6, rock, lantern, stump], &[2][..], 0));
+        view.forget();
+        assert!(view.loose.is_empty() && view.lit.is_empty());
+        view.keep(&sim, &mut card, None);
+        card.holds = Some((view.owner + 1, true));
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.len(), &view.lit[..]), (4, &[4, lantern][..]));
+        assert_eq!(card.holds, Some((view.owner, true)));
+        view.modern = false;
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.len(), card.holds), (5, Some((view.owner, false))), "from TA's camera");
+        view.keep(&sim, &mut card, None);
+        assert_eq!(card.taken.len(), 5);
+    }
+
+    /// The card shows pictures in turn by itself where they stand and lie one after another in the atlas; a deposit is metal in
+    /// the ground, and drawn anew in every picture (its painting where the ground is painted, and off the metal, stays as
+    /// it is).
+    #[test]
+    fn what_changes_from_picture_to_picture_is_not_kept() {
+        let (mut sim, mut view) = grounds();
+        let kinds = ["FLAG", "GEYSER", "WHEEL", "DEPOSIT", "DEPOSIT"];
+        for (k, name) in kinds.iter().enumerate() { put(&mut sim, name, 200 + 300 * k as i64, 500); }
+        let [flag, geyser, wheel, deposit, plain] = [0u32, 1, 2, 3, 4];
+        let (x, z) = sim.features[deposit as usize].origin;
+        sim.world.set_metal(x, z, 90);
+        let mut card = Told::default();
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.last().unwrap(), &view.loose[..]), (&vec![flag, plain], &[geyser, wheel, deposit][..]));
+        view.reborn = false;
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.last().unwrap(), &view.loose[..]), (&vec![flag, deposit, plain], &[geyser, wheel][..]), "TA's painted ground has it painted");
+        (view.reborn, view.modern) = (true, false);
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.last().unwrap(), &view.loose[..]), (&vec![flag, deposit, plain], &[geyser, wheel][..]), "and so has TA's camera");
+    }
+
+    /// Another copy of the battle, of a time when there were fewer features: what is known of the later one is not taken for
+    /// what is there now.
+    #[test]
+    fn a_battle_with_fewer_features_is_given_anew() {
+        let (mut sim, mut view) = grounds();
+        let mut card = Told::default();
+        for k in 0..3 { put(&mut sim, "ROCK", 300 + 300 * k, 500); }
+        view.keep(&sim, &mut card, None);
+        let (mut earlier, _) = grounds();
+        put(&mut earlier, "TREE", 300, 500);
+        assert_eq!(earlier.feature_changes().count(), sim.feature_changes().count(), "nothing else tells them apart");
+        view.keep(&earlier, &mut card, None);
+        assert_eq!(card.taken, [vec![0, 1, 2], vec![0]]);
+    }
+
+    /// Where the ground is levelled, what the card keeps there is told its new height, and nothing else is.
+    #[test]
+    fn what_stands_on_levelled_ground_stands_on_it_anew() {
+        let (mut sim, mut view) = grounds();
+        let mut card = Told::default();
+        let (near, wreck, far) = (put(&mut sim, "TREE", 1000, 1000), put(&mut sim, "WRECK", 1040, 1000), put(&mut sim, "ROCK", 3000, 3000));
+        view.keep(&sim, &mut card, None);
+        assert_eq!((&card.taken[0][..], &view.loose[..]), (&[near, far][..], &[wreck][..]));
+        view.keep(&sim, &mut card, Some([1040.0, 1040.0, 1100.0, 1100.0]));
+        assert_eq!(card.placed.iter().map(|&(index, _)| index).collect::<Vec<_>>(), [near], "a rock or a pipe is set by the ground some way round it");
+        assert!((card.placed[0].1 - 60.2).abs() < 0.01, "on the ground: {:?}", card.placed);
+        view.keep(&sim, &mut card, Some([2000.0, 2000.0, 2100.0, 2100.0]));
+        assert_eq!((card.placed.len(), card.taken.len(), card.struck.len()), (1, 1, 0));
+    }
+
+    /// Shells burst high over the view's edges: racks before and behind a wide view send theirs up too, as far as
+    /// the view is wide; those further off, and those that are gone, do not.
+    #[test]
+    fn racks_round_a_wide_view_send_up_their_shells() {
+        let (mut sim, mut view) = grounds();
+        let places = [(2000, 2000), (2000, 3150), (2000, 3250), (3150, 2000), (3250, 2000), (2100, 2000)];
+        let racks: Vec<u32> = places.iter().map(|&(x, z)| put(&mut sim, "RACK", x, z)).collect();
+        put(&mut sim, "LANTERN", 1900, 2000);
+        view.keep(&sim, &mut Told::default(), None);
+        let wide = (Vec2::new(1000.0, 1800.0), Vec2::new(3000.0, 2200.0));
+        let shown = |view: &FeatureView, sim: &Sim| view.fireworks_in_view(sim, wide).iter().map(|&(index, _)| index as u32).collect::<Vec<_>>();
+        assert_eq!(shown(&view, &sim), [racks[0], racks[1], racks[3], racks[5]]);
+        let at = view.fireworks_in_view(&sim, wide)[0].1;
+        assert_eq!(at, Vec3::new(2000.0, 70.0, 2000.0), "ten over the ground, which lies at sixty");
+        sim.features[racks[5] as usize].alive = false;
+        assert_eq!(shown(&view, &sim), [racks[0], racks[1], racks[3]]);
+    }
+
+    /// A forest burnt down stands there as stumps for good: once there are many the card takes them all.
+    #[test]
+    fn a_forest_of_stumps_goes_back_to_the_card() {
+        let (mut sim, mut view) = grounds();
+        let mut card = Told::default();
+        put(&mut sim, "ROCK", 100, 100);
+        view.keep(&sim, &mut card, None);
+        for k in 0..MOST_SETTLED as i64 {
+            put(&mut sim, "STUMP", 200 + 40 * (k % 80), 200 + 40 * (k / 80));
+        }
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.len(), view.loose.len(), view.settled), (1, MOST_SETTLED, MOST_SETTLED));
+        put(&mut sim, "WRECK", 3500, 3500);
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.len(), view.loose.len()), (1, MOST_SETTLED + 1), "a wreck is none the card could keep");
+        put(&mut sim, "STUMP", 3600, 3500);
+        view.keep(&sim, &mut card, None);
+        assert_eq!((card.taken.len(), card.taken[1].len(), view.loose.len(), view.settled), (2, MOST_SETTLED + 2, 1, 0));
     }
 
     #[test]
@@ -1564,43 +1973,6 @@ mod tests {
         assert!((sink - 9.0207).abs() < 0.01, "the Reaper's visible hull used to float nine units above its anchor: {sink}");
         let seated = grounded_model_y(40.0, 40.0, 40.0, sink);
         assert!((seated + sink - 40.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn foliage_detail_changes_continuously_with_camera_distance() {
-        assert_eq!(foliage_detail(10.0), 2.0);
-        assert_eq!(foliage_detail(120.0), 1.0);
-        assert_eq!(foliage_detail(400.0), 0.0);
-        for boundary in [LOD0_PIXELS, LOD1_PIXELS] {
-            assert!((foliage_detail(boundary - 0.01) - foliage_detail(boundary + 0.01)).abs() < 0.003,
-                "a small camera movement must not replace a whole mesh");
-        }
-        let mut previous = 2.0;
-        for tenths in 0..4000 {
-            let detail = foliage_detail(tenths as f32 * 0.1);
-            assert!(detail <= previous && previous - detail < 0.012);
-            previous = detail;
-        }
-    }
-
-    #[test]
-    fn offscreen_foliage_is_kept_for_reflections_and_long_shadows() {
-        let mut cam = ta_render::Camera::new(Vec2::new(1920.0, 1080.0));
-        cam.focus = Vec3::new(3000.0, 0.0, 3000.0);
-        cam.zoom = 4.0;
-        let light = Vec3::new(1.0, 0.1, 0.0).normalize();
-        let view = FoliageView { eye: cam.eye(), planes: clip_planes(cam.view_proj()), light: Some(light), ..Default::default() };
-        let caster = cam.focus + ta_render::camera::shadow_caster_offset(light, 150.0);
-        assert!(!view.sees(caster, 30.0), "the caster must be outside the picture");
-        assert!(view.shows(caster, 30.0, 100.0), "its shadow reaches the view");
-        assert!(!FoliageView { light: None, ..view }.shows(caster, 30.0, 100.0));
-
-        let (o, d) = cam.screen_ray(Vec2::new(960.0, 900.0));
-        let reflection = o + d * ((-400.0 - o.y) / d.y);
-        let source = Vec3::new(reflection.x, 400.0, reflection.z);
-        let view = FoliageView { mirror: Some(0.0), light: None, ..view };
-        assert!(!view.sees(source, 5.0));
-        assert!(view.shows(source, 5.0, 100.0), "its mirror image is visible");
     }
 
     fn install() -> Option<Vfs> {

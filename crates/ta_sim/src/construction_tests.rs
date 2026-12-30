@@ -78,6 +78,85 @@ fn the_use_shown_is_what_builders_ask_for_when_the_store_runs_dry() {
     assert!((e.metal_wanted.to_f64() - 10.0).abs() < 0.01, "still asking {}", e.metal_wanted.to_f64());
 }
 
+/// Whatever happens to a feature that shows is told (`Sim::feature_changes`), for whoever keeps pictures of them:
+/// one that catches fire, burns down, is put out, shot, reclaimed, raised from the dead, built over or taken off the
+/// map. (One added is seen by there being more.)
+#[test]
+fn whatever_happens_to_a_feature_is_told() {
+    let kind = |name: &str, keys: &str| format!("[{name}] {{ footprintx=1; footprintz=1; damage=1000; {keys} }}\n");
+    let kinds = [
+        kind("TREE", "blocking=1; flamable=1; burnmin=2; burnmax=2; sparktime=1; spreadchance=100; featureburnt=STUMP; featuredead=STUMP;"),
+        kind("STUMP", ""),
+        kind("FERN", ""),
+        kind("ROCK", "blocking=1; reclaimable=1; metal=1; energy=1; featurereclamate=STUMP; featuredead=STUMP;"),
+        "[FRAME_DEAD] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=50; damage=1000; }".into(),
+    ];
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=30000; CanMove=1; MaxVelocity=1; BuildDistance=200; CanReclamate=1; CanResurrect=1; FootprintX=1; FootprintZ=1;"),
+        unit("FRAME", "BuildTime=30; BuildCostMetal=100; BuildCostEnergy=30; FootprintX=2; FootprintZ=2; Corpse=FRAME_DEAD;"),
+        weapon_file("SHOT", "rendertype=3; areaofeffect=48; noexplode=1; commandfire=1;"),
+        ("features/all/kinds.tdf".into(), kinds.concat()),
+    ]);
+    let mut data = with_menu(data, "BUILDER", &["FRAME"]);
+    let shot = data.weapon_id("SHOT").unwrap();
+    data.weapons[shot].default_damage = 30000.0;
+    let mut sim = sim_of(data, 2);
+    for player in &mut sim.players { player.endless = true; }
+    sim.set_starting_resources(0, Fx::from_int(10000), Fx::from_int(10000));
+    let builder = put(&mut sim, "BUILDER", 0, 200, true);
+    let lay = |sim: &mut Sim, name: &str, x: i64, z: i64| sim.place_feature(name, FxVec3::from_ints(x, 60, z), 0).unwrap();
+    let tree = lay(&mut sim, "TREE", 600, 600);
+    let beside = lay(&mut sim, "TREE", 620, 600);
+    let (rock, shot) = (lay(&mut sim, "ROCK", 240, 340), lay(&mut sim, "ROCK", 700, 200));
+    let wreck = lay(&mut sim, "FRAME_DEAD", 280, 260);
+    let (fern, cleared) = (lay(&mut sim, "FERN", 296, 296), lay(&mut sim, "FERN", 900, 900));
+    let far = lay(&mut sim, "TREE", 900, 200);
+    let shows = |sim: &Sim| sim.features.iter().map(|f| (f.alive, f.burn_until != 0, f.def, f.origin, f.pos, f.heading)).collect::<Vec<_>>();
+    let mut seen = (shows(&sim), sim.feature_changes().count());
+    let mut told_of = std::collections::BTreeSet::new();
+    // What is told since the last look is what shows otherwise than it did then.
+    let mut look = |sim: &Sim, what: &str| {
+        let now = shows(sim);
+        let changed: std::collections::BTreeSet<u32> = seen.0.iter().zip(&now).zip(0..).filter(|((was, is), _)| was != is).map(|(_, i)| i).collect();
+        let told: std::collections::BTreeSet<u32> = sim.feature_changes().since(seen.1).unwrap().filter(|&i| (i as usize) < seen.0.len()).collect();
+        assert_eq!(told, changed, "{what}");
+        told_of.extend(told);
+        seen = (now, sim.feature_changes().count());
+    };
+    look(&sim, "nothing yet");
+    sim.ignite(tree);
+    look(&sim, "caught fire");
+    for tick in 0..130 {
+        sim.step(&[]);
+        look(&sim, &format!("the fire, tick {tick}"));
+    }
+    assert!(!sim.features[tree].alive && !sim.features[beside].alive, "both burnt down");
+    sim.ignite(far);
+    look(&sim, "caught fire too");
+    sim.extinguish_fires();
+    look(&sim, "put out");
+    let (weapon, pos) = (sim.data.weapon_id("SHOT").unwrap(), FxVec3::from_ints(660, 70, 200));
+    sim.projectiles.push(crate::Projectile {
+        id: 1, weapon, owner: builder, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(60, 0, 0),
+        target: None, target_pos: pos, age: 0, ttl: 5, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+    });
+    sim.step(&[]);
+    look(&sim, "shot");
+    for (order, what) in [(Order::Reclaim(rock), "reclaimed"), (Order::Resurrect(wreck), "raised")] {
+        sim.step(&[Command::Order { player: 0, units: vec![builder], order, queue: false }]);
+        look(&sim, what);
+        for _ in 0..60 {
+            sim.step(&[]);
+            look(&sim, what);
+        }
+    }
+    put(&mut sim, "FRAME", 0, 296, false);
+    look(&sim, "built over");
+    sim.clear_features(FxVec3::from_ints(900, 60, 900), Fx::from_int(20));
+    look(&sim, "cleared away");
+    assert_eq!(told_of.into_iter().filter(|&i| i <= far as u32).collect::<Vec<_>>(), [tree, beside, rock, shot, wreck, fern, cleared, far].map(|i| i as u32), "each of them in its turn");
+}
+
 #[test]
 fn resurrection_spends_partial_energy_instead_of_stalling_below_a_full_tick() {
     let mut sim = yard("300");

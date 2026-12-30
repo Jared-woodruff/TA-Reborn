@@ -433,7 +433,8 @@ impl Region {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct OcclusionUniform {
-    /// xy = world xz of the region's minimum corner, z = 1 / its size.
+    /// xy = world xz of the region's minimum corner, z = 1 / its size, w = how strong the
+    /// footprints are.
     region: [f32; 4],
 }
 
@@ -447,8 +448,10 @@ const ROCK_ROWS: usize = 3;
 pub(crate) struct OcclusionMap {
     pub target: Target,
     pipeline: wgpu::RenderPipeline,
-    uniform: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    /// The region, and how strong the footprints are: of the frame's own occluders, and of those
+    /// kept on the card ([`crate::kept`]), which lie there at full strength.
+    uniforms: [wgpu::Buffer; 2],
+    bind_groups: [wgpu::BindGroup; 2],
     instances: wgpu::Buffer,
     count: u32,
     /// The region drawn this frame.
@@ -499,11 +502,13 @@ impl OcclusionMap {
                 },
             ],
         });
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("contact occlusion"),
-            size: std::mem::size_of::<OcclusionUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let uniforms = [(); 2].map(|()| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("contact occlusion"),
+                size: std::mem::size_of::<OcclusionUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         });
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("footprint masks"),
@@ -521,14 +526,16 @@ impl OcclusionMap {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("contact occlusion"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
-            ],
+        let bind_groups = uniforms.each_ref().map(|uniform| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("contact occlusion"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas.create_view(&Default::default())) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
+                ],
+            })
         });
         let shader = crate::util::shader_standalone(device, "contact occlusion", crate::wgsl!("occlusion.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -571,8 +578,8 @@ impl OcclusionMap {
         OcclusionMap {
             target,
             pipeline,
-            uniform,
-            bind_group,
+            uniforms,
+            bind_groups,
             instances,
             count: 0,
             region: Region { origin: Vec2::ZERO, size: MIN_REGION },
@@ -645,11 +652,14 @@ impl OcclusionMap {
     }
 
     /// Uploads this frame's region and the occluders touching it; returns how many there are.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, region: Region, occluders: &mut Vec<Occluder>) -> u32 {
+    /// (`kept`: how strong those are drawn that lie on the card from frame to frame.)
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, region: Region, occluders: &mut Vec<Occluder>, kept: f32) -> u32 {
         occluders.retain(|o| region.touches(Vec2::from(o.center), o.reach()));
         self.region = region;
         self.count = occluders.len() as u32;
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&OcclusionUniform { region: [region.origin.x, region.origin.y, 1.0 / region.size, 0.0] }));
+        for (uniform, strength) in self.uniforms.iter().zip([1.0, kept]) {
+            queue.write_buffer(uniform, 0, bytemuck::bytes_of(&OcclusionUniform { region: [region.origin.x, region.origin.y, 1.0 / region.size, strength] }));
+        }
         if occluders.is_empty() {
             return 0;
         }
@@ -661,8 +671,9 @@ impl OcclusionMap {
         self.count
     }
 
-    /// Clears the map to open ground and draws the prepared occluders.
-    pub fn draw(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Clears the map to open ground and draws the prepared occluders, and of those that lie in the
+    /// buffer `kept` the stretches given.
+    pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, kept: Option<(&wgpu::Buffer, &[std::ops::Range<u32>])>) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("contact occlusion"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -676,13 +687,19 @@ impl OcclusionMap {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if self.count == 0 {
-            return;
-        }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..6, 0..self.count);
+        if self.count > 0 {
+            pass.set_bind_group(0, &self.bind_groups[0], &[]);
+            pass.set_vertex_buffer(0, self.instances.slice(..));
+            pass.draw(0..6, 0..self.count);
+        }
+        if let Some((occluders, stretches)) = kept.filter(|(_, stretches)| !stretches.is_empty()) {
+            pass.set_bind_group(0, &self.bind_groups[1], &[]);
+            pass.set_vertex_buffer(0, occluders.slice(..));
+            for stretch in stretches {
+                pass.draw(0..6, stretch.clone());
+            }
+        }
     }
 }
 
