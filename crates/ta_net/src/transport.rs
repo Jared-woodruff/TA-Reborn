@@ -463,9 +463,8 @@ impl Client {
     /// Whether the host has said nothing for so long that the connection is as good as failed (its
     /// computer without power, its network gone: nothing closes such a connection for us). In a
     /// battle it has begun, [`crate::HOST_SILENT`]; else [`crate::HOST_BUSY`], as it may well be
-    /// there: loading the battle, its menus after one, or a player picking a picture of theirs in a
-    /// dialog of the system's.
-    pub fn silent(&self) -> bool {
+    /// there: loading the battle, or its menus after one.
+    fn silent(&self) -> bool {
         self.quiet >= if self.in_game && self.talking { crate::HOST_SILENT } else { crate::HOST_BUSY }
     }
 
@@ -484,7 +483,12 @@ impl Client {
     /// Let that lobby receive it again, ahead of all of the next battle's live messages.
     pub(crate) fn defer_start(&mut self, start: crate::StartInfo) {
         self.in_game = false;
-        self.pending.push_front(Msg::Start(start));
+        self.defer(Msg::Start(start));
+    }
+
+    /// `msg`, read already, comes again, ahead of what has not been.
+    pub(crate) fn defer(&mut self, msg: Msg) {
+        self.pending.push_front(msg);
     }
 
     pub(crate) fn disconnect(&mut self) {
@@ -595,9 +599,14 @@ impl Client {
             }
             msgs.push(m);
         }
+        if self.conn.open && self.silent() {
+            log::warn!("no word from the host for {} s: the connection is taken as lost", self.quiet.as_secs());
+            self.disconnect();
+        }
         msgs
     }
 
+    /// Whether the host is there still (a connection it, or a long silence of its own, has ended is not).
     pub fn is_connected(&self) -> bool {
         self.conn.open || !self.pending.is_empty()
     }
@@ -1186,12 +1195,20 @@ mod tests {
         assert!(session.rematch);
         assert!(!quiet_for(&mut session, crate::HOST_SILENT));
         assert!(quiet_for(&mut session, crate::HOST_BUSY));
+        // In its lobby, no battle begun: the same.
+        let (mut client, _peer) = client_with(Vec::new());
+        (client.quiet, client.talking) = (crate::HOST_SILENT, true);
+        client.poll();
+        assert!(client.is_connected());
+        client.quiet = crate::HOST_BUSY;
+        client.poll();
+        assert!(!client.is_connected(), "a guest does not sit in a dead lobby for ever");
         // Our own computer asleep for ten minutes: a second of it, at most, is held against the host.
         let (mut client, _peer) = client_with(Vec::new());
         if let Some(before) = Instant::now().checked_sub(Duration::from_secs(600)) {
             client.looked = before;
             client.poll();
-            assert!(client.quiet <= Duration::from_secs(1));
+            assert!(client.quiet <= Duration::from_secs(1) && client.is_connected());
         }
     }
 

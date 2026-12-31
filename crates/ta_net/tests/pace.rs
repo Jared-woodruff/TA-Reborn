@@ -132,6 +132,31 @@ fn the_host_can_go_on_without_a_stuck_peer() {
     assert_eq!(commands, [ta_sim::Command::Abandon { player: 1 }]);
 }
 
+/// A player whose game stops while the battle loads has the whole of their time from its first tick:
+/// the host hears the others as its own loads, and nobody's time runs out behind a loading screen.
+#[test]
+fn the_time_to_come_back_begins_with_the_battle() {
+    let (mut host, client) = connected_pair();
+    host.abandon_after = Duration::from_millis(20);
+    drop(client);
+    until(|| {
+        host.poll();
+        !host.departed.is_empty()
+    });
+    let left = Instant::now();
+    while left.elapsed() < host.abandon_after * 5 {
+        host.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(host.away.len(), 1, "awaited still");
+    assert!(host.coming(1).is_empty(), "{:?}", host.coming(1));
+    host.produce_tick();
+    until(|| {
+        host.poll();
+        matches!(host.coming(2), [ta_sim::Command::Abandon { player: 1 }])
+    });
+}
+
 /// A player who drops out can come back: the host checks their secret, sends every tick's
 /// commands so far, and their army is still theirs; one who stays away is replaced.
 #[test]
@@ -223,6 +248,45 @@ fn after_a_battle_everyone_goes_back_to_the_lobby_and_can_start_again() {
         assert!(client.is_connected(), "a second battle starts on the same connection");
         client.poll().iter().any(|m| matches!(m, Msg::Start(s) if s.map == "Other"))
     });
+}
+
+/// Everyone's pictures go round the lobby as each comes back to it: they wait for a player who is
+/// still at the battle's result. (One without a picture of their own, whose coming sends none round
+/// again, saw nobody's for as long as the lobby stayed as it was.)
+#[test]
+fn the_lobbys_pictures_wait_for_a_player_still_at_the_result() {
+    let (host, mut client) = connected_pair();
+    let (mut host, _) = host.with_lobby(&ta_net::Lobby::default()).into_host().expect("the host's session");
+    host.broadcast(&Msg::Rematch(ta_net::Lobby::default()));
+    host.broadcast(&Msg::Portraits(vec![(0, vec![1])]));
+    host.broadcast(&Msg::Portraits(vec![(0, vec![1]), (2, vec![2])]));
+    host.broadcast(&Msg::Lobby(ta_net::Lobby { map: "Other".into(), ..Default::default() }));
+    until(|| {
+        host.poll();
+        client.poll();
+        client.lobby().is_some_and(|l| l.map == "Other")
+    });
+    let (mut client, _) = client.into_client().expect("a player follows the host back");
+    let seen = client.poll();
+    assert!(matches!(&seen[..], [Msg::Portraits(all)] if *all == [(0, vec![1]), (2, vec![2])]), "{seen:?}");
+}
+
+/// The host takes someone out of its lobby who is still at the last battle's result: that battle is
+/// over, not going on without them, with their army waiting for a minute.
+#[test]
+fn one_taken_out_of_the_lobby_from_the_result_is_dropped_from_no_battle() {
+    let (host, mut client) = connected_pair();
+    let (mut host, _) = host.with_lobby(&ta_net::Lobby::default()).into_host().expect("the host's session");
+    let peer = host.peers()[0].0;
+    host.broadcast(&Msg::Rematch(ta_net::Lobby::default()));
+    host.send_to(peer, &Msg::Removed);
+    host.kick(peer);
+    until(|| {
+        host.poll();
+        client.poll();
+        client.host_lost
+    });
+    assert!(client.removed_from_lobby() && !client.dropped && !client.link_failed);
 }
 
 #[test]
