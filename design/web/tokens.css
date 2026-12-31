@@ -1,0 +1,51 @@
+/* TA Reborn's design tokens. Written by tools/design/build.py from the interface's own code: do not change them here. */
+:root {
+  --ta-bg-deep: #0b0b0b; /* The deepest dark: behind everything, and what is empty. */
+  --ta-bg: #161615; /* The wall a page hangs on, as it was made. */
+  --ta-panel: #060b04; /* A screen's green-black glass: what words and pictures stand on. */
+  --ta-panel-hi: #101d0a; /* Glass with a light behind it: a row pointed at, the part of a screen that is chosen. */
+  --ta-inset: #0d0b05; /* Warm near-black glass: what is written into (fields, lists, notices). */
+  --ta-line: #262e22; /* Hairlines between what stands on glass. */
+  --ta-line-hi: #4a5454; /* Stronger edges: the cold steel round a small thing. */
+  --ta-steel: #9ea278; /* Secondary text: lichen. */
+  --ta-steel-dim: #767a56; /* Tertiary text, and what cannot be used now. */
+  --ta-text: #c9c9a2; /* Body text. */
+  --ta-text-bright: #e8e6be; /* Headings and emphasised words. */
+  --ta-cream: #dedbb2; /* The cream of what names, counts or ranks something: worn letters on a machine. */
+  --ta-cream-bright: #f6f4d4; /* The same, lit: pointed at, or the one that matters. */
+  --ta-cream-dim: #80845c; /* The same, worn away. */
+  --ta-live: #4be34f; /* Nanolathe green, for a state and nothing else: on, chosen, busy, the keyboard's. */
+  --ta-live-bright: #7dff6a; /* Its hottest: a lamp's middle, the edge of what has the focus. */
+  --ta-live-dim: #23781e; /* The foot of a green light, and its quieter edges. */
+  --ta-live-deep: #1c3a10; /* The glass behind what is chosen. */
+  --ta-on-live: #081404; /* Words on full green. */
+  --ta-warn: #e8aa3a; /* A warning: something to see to, nothing broken. */
+  --ta-warn-deep: #322208; /* Dark amber behind a warning's badge. */
+  --ta-green: #4be350; /* Success, "present". */
+  --ta-green-deep: #10280c; /* Dark green behind success badges. */
+  --ta-red: #f45a44; /* Errors, "missing": problems only. */
+  --ta-red-deep: #3a100a; /* Dark red behind error badges. */
+  --ta-sky: #7ea6ec; /* Information: replays, radar, allies, links (the blue of TA's METAL). */
+  --ta-on-glass: #c9f0b4; /* How a thing is set, in words on green glass: a pale green. */
+  --ta-lamp-green: linear-gradient(#7dff6a, #1fbf1a, #0f8a10);
+  --ta-lamp-red: linear-gradient(#ff8a70, #e22a16, #a8140a);
+  --ta-lamp-amber: linear-gradient(#ffd67a, #de961e, #a0600e);
+  --ta-font-text: "TA Text", "Sofia Sans Semi Condensed", sans-serif; /* Sentences */
+  --ta-font-value: "TA Value", "Sofia Sans Semi Condensed", sans-serif; /* Values: figures that change (all equally wide), names in small letters */
+  --ta-font-label: "TA Label", "Sofia Sans Extra Condensed", sans-serif; /* Captions and small labels, in capitals, up to 12 pixels or beside a value */
+  --ta-font-name: "TA Name", "Sofia Sans Extra Condensed", sans-serif; /* Names, headings and buttons, in capitals */
+  --ta-font-title: "TA Title", "Sofia Sans Extra Condensed", sans-serif; /* Titles and great figures, in capitals */
+  --ta-conduit: 8.8px; /* A conduit's thickness at full weight, pixels: a frame's sides */
+  --ta-bar: 7.2px; /* A bar's, between two bays of a frame */
+  --ta-slim: 5px; /* The rail round a field, a picture or a small button */
+  --ta-light: 6px; /* One light of a rail of lights; two pixels stand between them */
+  --ta-time-page-in: 260ms;
+  --ta-time-page-out: 160ms;
+  --ta-time-dialog-in: 200ms;
+  --ta-time-dialog-out: 130ms;
+  --ta-time-stagger: 30ms;
+  --ta-time-glide: 180ms;
+  --ta-curve-out: cubic-bezier(0.33, 1, 0.68, 1); /* What comes in: fast at first, settling */
+  --ta-curve-in: cubic-bezier(0.32, 0, 0.67, 0); /* What goes: slow at first, gathering */
+  --ta-curve-in-out: cubic-bezier(0.65, 0, 0.35, 1); /* What moves from one place to another */
+}

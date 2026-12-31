@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>End card: thanks, and what to see next (1920 × 1080)</title>
+<link rel="stylesheet" href="template.css">
+<style>
+  .left { position: absolute; left: 110px; top: 50%; translate: 0 -50%; width: 800px; display: grid; justify-items: center; gap: 34px; text-align: center; }
+  .left img { width: 800px; }
+  .left p { margin: 0; font-size: 34px; text-wrap: balance; }
+  .ta-button { --ta-w: 1.2; --high: 92px; padding: 0 44px; font-size: 44px; }
+  /* (Two places for the films YouTube lays over the last seconds: 640 by 360 pixels each.) */
+  .next { position: absolute; right: 120px; width: 660px; height: 380px; --pad: 0px; --ta-w: 1.1; }
+  .next + .ta-label { position: absolute; left: 1140px; font-size: 26px; }
+</style>
+<body class="ta hall">
+<div class="left">
+  <img src="../logo/logo.webp" alt="">
+  <p class="ta-value" data-word="words">Free, for Windows, macOS and Linux. Bring your own copy of Total Annihilation.</p>
+  <span class="ta-button ta-button--great"><span class="ta-metal" data-word="link">ta-reborn.com</span></span>
+</div>
+<div class="ta-frame next" style="top:124px"></div><p class="ta-label ta-label--bright" style="top:84px" data-word="one">Next</p>
+<div class="ta-frame next" style="top:598px"></div><p class="ta-label ta-label--bright" style="top:558px" data-word="two">The newest</p>
+<script src="template.js"></script>
+</html>

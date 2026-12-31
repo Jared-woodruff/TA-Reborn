@@ -17,5 +17,9 @@
 *.ttf binary
 *.otf binary
 *.wasm binary
+*.webp binary
+*.woff2 binary
+*.webm binary
+*.mp4 binary
 # TA's map descriptions keep the CRLF line endings TA writes (and the map generator).
 *.ota -text

@@ -52,6 +52,9 @@ so that every contribution is reviewed the same way.
 - **Every page works from the keyboard and from a gamepad alone.** Whatever can be clicked can be
   reached with Tab and the arrows and pressed with Enter, and says its name to a screen reader:
   the `ta_ui` widgets do all of it, so use them rather than bare `egui` ones.
+- **What is made to be looked at** (a page, a picture, a trailer) follows the [design system](design/README.md), and so
+  does the interface: its rules are the same. After changing the interface's colours or its steelwork, bring the folder up to
+  date with `python tools/design/build.py`; `cargo test -p ta_ui --test design` says when it is not.
 
 ### Versions
 

@@ -1,0 +1,101 @@
+# The design system's pictures of our own land (design/pictures/*.jpg): TA Reborn's maps on the war room's table, by TA
+# Reborn's own renderer, nothing of the original game's in them. `python tools/design/build.py --only pictures` draws them;
+# what each line says stands at the top of tools/launcher/posters.toml.
+
+[[table]]
+name = "highland"
+map = "Highland Rift"
+turn = 24
+tip = 24
+away = 2.2
+tall = 0.86
+shift = [0.0, -0.06]
+night = 0.0
+lit = 0.0
+columns = 0.0
+time = 3.0
+starts = []
+
+[[table]]
+name = "islands"
+map = "Sapphire Reach"
+turn = -20
+tip = 26
+away = 2.3
+tall = 0.92
+shift = [0.0, -0.04]
+night = 0.0
+lit = 0.0
+columns = 0.0
+time = 3.0
+starts = []
+
+[[table]]
+name = "desert"
+map = "Redstone Mesas"
+turn = 40
+tip = 19
+away = 2.1
+tall = 0.72
+shift = [0.0, -0.10]
+night = 0.0
+lit = 0.0
+columns = 0.0
+time = 3.0
+starts = []
+
+[[table]]
+name = "lava"
+map = "Furnace Caldera"
+turn = 20
+tip = 28
+away = 2.4
+tall = 0.92
+shift = [0.0, -0.05]
+night = 0.35
+lit = 0.0
+columns = 0.0
+time = 5.0
+starts = []
+
+[[table]]
+name = "ice"
+map = "First Light Peaks"
+turn = 32
+tip = 21
+away = 2.2
+tall = 0.80
+shift = [0.0, -0.08]
+night = 0.0
+lit = 0.0
+columns = 0.0
+time = 3.0
+starts = []
+
+[[table]]
+name = "metal"
+map = "Foundry Deck"
+turn = 30
+tip = 27
+away = 2.2
+tall = 0.86
+shift = [0.0, -0.05]
+night = 0.0
+lit = 0.0
+columns = 0.0
+time = 3.0
+starts = []
+
+[[table]]
+name = "front"
+map = "Greenmantle"
+turn = -30
+tip = 24
+away = 2.0
+tall = 0.72
+shift = [0.0, -0.07]
+night = 0.72
+lit = 0.30
+columns = 1.0
+time = 2.0
+starts = [[0.30, 0.66, "arm", 1.1], [0.74, 0.44, "core", 1.1]]

@@ -48,7 +48,13 @@ impl Textures {
 
 /// What `add` lays out on a page of `size` points at `scale` pixels a point in our look, a few frames on (what fades in
 /// is there), with the pointer at `pointer`.
-pub fn page(size: Vec2, scale: f32, pointer: Option<Pos2>, mut add: impl FnMut(&mut Ui)) -> ColorImage {
+pub fn page(size: Vec2, scale: f32, pointer: Option<Pos2>, add: impl FnMut(&mut Ui)) -> ColorImage {
+    page_over(Color32::BLACK, size, scale, pointer, add)
+}
+
+/// [`page`] over `under`: with nothing behind it ([`Color32::TRANSPARENT`]) a picture to be laid over something else, its
+/// colours multiplied by how much they cover (light that covers nothing: more of it than that).
+pub fn page_over(under: Color32, size: Vec2, scale: f32, pointer: Option<Pos2>, mut add: impl FnMut(&mut Ui)) -> ColorImage {
     let ctx = Context::default();
     crate::theme::install(&ctx);
     let mut textures = Textures::default();
@@ -62,7 +68,7 @@ pub fn page(size: Vec2, scale: f32, pointer: Option<Pos2>, mut add: impl FnMut(&
         textures.take(output.textures_delta);
         last = ctx.tessellate(output.shapes, output.pixels_per_point);
     }
-    draw([(size.x * scale).round() as usize, (size.y * scale).round() as usize], scale, &last, &mut textures, Color32::BLACK)
+    draw([(size.x * scale).round() as usize, (size.y * scale).round() as usize], scale, &last, &mut textures, under)
 }
 
 /// The picture of `shapes` (as `Context::tessellate` has them), `size` pixels large, `scale` of them a point,

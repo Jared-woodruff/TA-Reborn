@@ -3451,7 +3451,7 @@ TOOLTIPS), its words made for the picture pointed at alone.
   sea colours, spin), asteroids (one of the 3D rocks, cratered) and fields of them, the camera's
   keys (a curve through them, Catmull-Rom in time, eased at its ends or not; looking at a point
   or by yaw, pitch and roll) and fades. Its clock is the capture's (`TA_CAPTURE_FPS`), so
-  `--screenshot`, `TA_SHOTS` and `scratch/trailer/film.py` film it as a battle; by hand Escape
+  `--screenshot`, `TA_SHOTS` and `tools/film/film.py` film it as a battle; by hand Escape
   leaves, Space pauses, the arrow keys step and the file is read again when it changes.
 * **The Galactic War** (`timeline.rs`, `--open timeline`,
   `TA_TIMELINE=chronicle|archive|<campaign>,<n>`, shown whole): the story in three parts. The
@@ -3590,6 +3590,16 @@ TOOLTIPS), its words made for the picture pointed at alone.
   (records, multiplayer, options, `options-<category>`, `options-search` with
   `TA_SETTINGS_SEARCH`; in a battle pause, stats, controls, victory, defeat) opens one for
   captures.
+* **The design system** (`design/`; its guide is `design/README.md`): the same look for whatever is made outside the
+  interface. A web kit (`web/ta-reborn.css`, with the faces as WOFF2), the steelwork as pictures with a table of how each
+  may be cut, the logo in all its cuts, grounds for words, titles and captions that `design/video/render.py` makes into
+  pictures and films with one's own words, design tokens, and guides to the look, the words and to making trailers.
+  `tools/design/build.py` writes what comes from the code: the example `design_kit` has the interface paint its parts,
+  the hall and the logo being built (`raster::page_over`, no window), and the colours, the lamps' shades, the paces and
+  the faces are read from the sources. `tests/design.rs` holds the folder to them and to itself: after a change in
+  `theme`, `steel` or `motion` it says what of it to build again. `tools/film/film.py` films a staged scene, or anything
+  else the game can show, with its sound (`mix.py`, from the captures' sound log); `tools/film/example.toml` is a scene to
+  start from.
 * **The seasons** (`ta_ui::seasonal`, shared by the launcher, the loading screens and the game's menus): Christmas,
   New Year and Halloween, by the player's calendar or as SEASONAL THEME has it; none with SEASONAL EFFECTS off. The
   crew has dressed the hall with what it found: real things, modelled and lit in Blender in the steelwork's own scene

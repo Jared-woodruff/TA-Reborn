@@ -1,0 +1,37 @@
+/* What the templates of this folder share: a page the size of the picture, words set for a screen across the room, and how
+   things come and go. The look itself is the web kit's. */
+@import url("../web/ta-reborn.css");
+
+/* (Dark, as the page it may be shown in: else a browser paints a ground under it.) */
+:root { color-scheme: dark; }
+html, body.ta { width: 100vw; height: 100vh; min-height: 0; overflow: hidden; background: none; }
+body.ta { position: relative; font-size: 28px; line-height: 1.35; }
+body.ta:not(.hall)::before { display: none; }
+body.hall::before { background-image: url("../pictures/hall.jpg"); }
+body.hall.tall::before { background-image: url("../pictures/hall-upright.jpg"); }
+.ta-title { margin: 0; font-size: 64px; }
+.ta-name { margin: 0; font-size: 40px; }
+.ta-label { font-size: 24px; }
+.ta-value { font-size: 30px; }
+.ta-lamps { --cell: 13px; height: 32px;
+  background:
+    repeating-linear-gradient(90deg, #020602 0 1.5px, #0b2a0b 1.5px 3.5px, #0000 3.5px 9.5px, #0b2a0b 9.5px 11.5px, #020602 11.5px 13px),
+    linear-gradient(#0b2a0b 0 3px, #0000 3px calc(100% - 3px), #0b2a0b calc(100% - 3px)),
+    var(--lamp) 0 0 / calc(var(--lit) * var(--cell)) 100% no-repeat, #0a1e08; }
+.blank [data-word] { visibility: hidden; }
+/* A frame round what is to be seen through it. */
+.window { background: none; box-shadow: none; }
+/* A length of conduit, level, and upright. */
+.pipe { position: absolute; height: 26px; background: url("../web/steel/conduit-h.webp") 0 0 / auto 100% repeat-x; }
+.pipe.upright { height: auto; width: 26px; background: url("../web/steel/conduit-v.webp") 0 0 / 100% auto repeat-y; }
+
+/* How they move: steel rolls in from where its conduit comes from and settles; lamps light one after another; words are
+   there once the steel stands. It goes the way it came, faster. (--film: how long it is seen, all told.) */
+.rolls { --from: -110vw 0; animation: roll-in .62s var(--ta-curve-out) both, roll-out .38s var(--ta-curve-in) calc(var(--film, 86400s) - .38s) forwards; }
+.lights { animation: light .28s steps(var(--count), jump-start) .5s both; }
+.shows { animation: show .22s linear .42s both; }
+@keyframes roll-in { from { translate: var(--from); } }
+@keyframes roll-out { to { translate: var(--from); } }
+@keyframes light { from { --lit: 0; } }
+@keyframes show { from { opacity: 0; } }
+@property --lit { syntax: "<number>"; inherits: true; initial-value: 0; }

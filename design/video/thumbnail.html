@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Thumbnail: a picture and five words (1280 × 720)</title>
+<link rel="stylesheet" href="template.css">
+<style>
+  .picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .shade { position: absolute; inset: 0; background: linear-gradient(90deg, #050804f2, #050804b8 34%, #05080444 60%, #05080400 78%), linear-gradient(#05080400 60%, #050804c0); }
+  .ta-frame { --ta-w: 1.4; position: absolute; inset: 14px 26px 26px 14px; --pad: 0px; }
+  .says { position: absolute; left: 62px; bottom: 60px; width: 860px; display: grid; gap: 14px; }
+  .ta-title { font-size: 150px; line-height: .98; text-wrap: balance; }
+  .ta-value { margin: 0; font-size: 44px; color: var(--ta-cream-bright); text-shadow: 0 2px 3px #000, 0 0 12px #000; }
+  .logo { position: absolute; left: 58px; top: 50px; width: 250px; }
+</style>
+<body class="ta">
+<img class="picture" data-picture="picture" src="../pictures/front.jpg" alt=""><div class="shade"></div>
+<img class="logo" src="../logo/logo-flat.png" alt="">
+<div class="says"><h1 class="ta-title" data-word="title">One base left</h1><p class="ta-value" data-word="words">And the Core has a silo</p></div>
+<div class="ta-frame window"></div>
+<script src="template.js"></script>
+</html>

@@ -88,6 +88,10 @@
 - UNLOCK ALL MISSIONS, a switch among the CHEATS (or `+missions` on the chat line), opens every mission of
   every campaign (issue 341). What you have won stays as it is, a mission you win out of turn counts by
   itself, and the campaign goes on from there. Your battle keeps its XP, and you can switch it off again.
+- For those who make videos, pages and mods: TA Reborn's look lies in the repository for everyone to use, in
+  `design/`. The logo, the steelwork, titles and captions that take your words, pictures to set words on, a kit
+  for web pages, and guides to the look, the words and to filming a battle. `tools/film/film.py` films a scene
+  you write in a text file, with its sound.
 
 ### Changed
 - A campaign mission won with cheats opens the next one (issue 341). It counted for nothing, so the campaign

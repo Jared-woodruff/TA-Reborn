@@ -1,6 +1,6 @@
 //! Writes MP4 films: H.264 pictures and AAC sound in an MPEG-4 file, through Windows' own Media
 //! Foundation (its sink writer, which takes the graphics card's encoder where there is one), for
-//! the replays' export (`apps/ta_game/src/export.rs`).
+//! the replays' export (`apps/ta_game/src/film.rs`).
 //!
 //! The writing runs on a thread of its own. [`Mp4Writer::picture`] hands it a picture (RGBA, the
 //! top row first), which it turns into the encoder's NV12 there (BT.709, studio range: what

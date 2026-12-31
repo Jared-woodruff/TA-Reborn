@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Frame: steel round the picture, or round a smaller one laid over it (any size)</title>
+<link rel="stylesheet" href="template.css">
+<style>
+  /* (--room: how far from the picture's edges it stands. What is outside it is dark.) */
+  .ta-frame { --ta-w: 1.4; position: absolute; inset: var(--room, 18px 26px 26px 18px); --pad: 0px; box-shadow: 0 0 0 100vmax var(--ta-bg-deep); }
+  .sign { position: absolute; left: 60px; bottom: 58px; padding: 10px 24px 12px; }
+</style>
+<body class="ta">
+<div class="ta-frame window"></div>
+<div class="ta-rim sign" data-word="title"><span class="ta-name">Highland Rift</span></div>
+<script src="template.js"></script>
+</html>

@@ -2,7 +2,7 @@
 //! clicks, wheel turns, pages and mod downloads plays on a steady clock (`fps` frames a second,
 //! however long each takes to draw and save); every frame is saved as a PNG
 //! (`<out>/f_00000.png`...), the interface's sounds are written down in the game's sound log
-//! format (`<out>/sounds.jsonl`, which `scratch/fan/sfx/mix.py` mixes with `--with interface`),
+//! format (`<out>/sounds.jsonl`, which `tools/film/mix.py` mixes with `--with interface`),
 //! and the launcher closes. The real mouse and keyboard are left out; a pointer is drawn where the
 //! script has it. Nothing is launched or opened.
 //!

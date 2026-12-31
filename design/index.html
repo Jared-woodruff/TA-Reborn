@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TA Reborn: how it looks</title>
+<meta name="description" content="Every part of Total Annihilation Reborn's look, for pages, videos and pictures about it.">
+<link rel="icon" href="logo/emblem.svg">
+<link rel="stylesheet" href="web/ta-reborn.css">
+<style>
+  /* This page's own: where things stand. Everything that is seen is the kit's. */
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px 40px; padding: 26px 0 0; }
+  .top img { width: 176px; }
+  .hero { display: grid; justify-items: center; gap: 26px; padding: 48px 0 20px; text-align: center; }
+  .hero img { width: min(100%, 760px); }
+  .hero p { max-width: 60ch; font-size: 1.1875rem; color: var(--ta-text-bright); text-shadow: 0 1px 2px #000; }
+  section { padding-top: 64px; }
+  section > p { text-shadow: 0 1px 2px #000; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1px; }
+  .swatches > div { display: grid; grid-template-columns: 42px 1fr; align-items: center; gap: 0 12px; padding: 7px 0; }
+  .swatches i { grid-row: span 2; height: 42px; border: 1px solid #000; box-shadow: 0 0 0 1px #ffffff1c; }
+  .cuts { display: grid; gap: 14px; }
+  .cuts > div { display: grid; grid-template-columns: 120px 1fr; align-items: baseline; gap: 4px 18px; }
+  .stack { display: grid; gap: 18px; justify-items: start; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 40px 38px; }
+  .pair img, .wide img { width: 100%; }
+  .dark { background: #0b0b0b; } .pale { background: #c8c5b0; }
+  .wall { background: url("web/hall.webp") 50% 40% / 900px; }
+  .on { display: grid; place-items: center; padding: 26px; height: 216px; }
+  .on > * { width: auto; height: auto; max-width: 100%; max-height: 164px; }
+  .halves { grid-template-columns: 1fr 1fr; padding: 0; background: linear-gradient(90deg, #0b0b0b 50%, #c8c5b0 50%); }
+  .halves > * { max-width: 80%; }
+  .on:has(video) { padding: 0; }
+  .on video { width: 100%; height: 216px; max-height: none; object-fit: cover; }
+  .said { padding: 14px 18px 16px; }
+  .said p { margin: 4px 0 0; }
+  .said > h3 { margin: 0; }
+  .show { aspect-ratio: 16 / 9; padding: 0; overflow: hidden; background-size: cover; cursor: pointer; }
+  .show iframe { width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; transform: scale(var(--k, .2)); pointer-events: none; }
+  footer { padding: 80px 0 44px; }
+  @media (max-width: 560px) { .cuts > div { grid-template-columns: 1fr; } .top { justify-content: center; } }
+  @media print { .hero p, section > p { text-shadow: none; } }
+</style>
+</head>
+<body class="ta">
+<div class="ta-page">
+
+<header class="top">
+  <a href="#top" aria-label="TA Reborn"><img src="logo/logo-flat.png" width="1032" height="440" alt="Total Annihilation Reborn"></a>
+  <nav aria-label="Parts of the look">
+    <ul class="ta-tabs">
+      <li><a class="ta-button ta-button--small" href="#colours">Colours</a></li>
+      <li><a class="ta-button ta-button--small" href="#letters">Letters</a></li>
+      <li><a class="ta-button ta-button--small" href="#steel">Steel</a></li>
+      <li><a class="ta-button ta-button--small" href="#controls">Controls</a></li>
+      <li><a class="ta-button ta-button--small" href="#logo">Logo</a></li>
+      <li><a class="ta-button ta-button--small" href="#pictures">Pictures</a></li>
+      <li><a class="ta-button ta-button--small" href="#video">Video</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="top">
+
+<div class="hero">
+  <img src="logo/logo.webp" width="2048" height="1050" alt="The logo: Total Annihilation Reborn in letters of armour plate, the last of them still being built">
+  <p>A machine of 1997, built again. Cold bolted steel on a worn wall, dark green glass, lamps that say what is on, letters of cream metal. Heavy, plain and exact.</p>
+  <a class="ta-button ta-button--great" href="README.md"><span class="ta-metal">Read the guide</span></a>
+</div>
+
+<section id="colours">
+  <h1 class="ta-title">Colours</h1>
+  <p>Glass and letters are most of any page. Green is a lamp: something is on, chosen or under way. Red is a fault. There is no gold.</p>
+  <div class="ta-frame">
+    <div class="swatches">
+      <div><i style="background:var(--ta-bg-deep)"></i><span class="ta-label ta-label--bright">bg-deep</span><small>#0b0b0b</small></div>
+      <div><i style="background:var(--ta-bg)"></i><span class="ta-label ta-label--bright">bg</span><small>#161615</small></div>
+      <div><i style="background:var(--ta-panel)"></i><span class="ta-label ta-label--bright">panel</span><small>#060b04</small></div>
+      <div><i style="background:var(--ta-panel-hi)"></i><span class="ta-label ta-label--bright">panel-hi</span><small>#101d0a</small></div>
+      <div><i style="background:var(--ta-inset)"></i><span class="ta-label ta-label--bright">inset</span><small>#0d0b05</small></div>
+      <div><i style="background:var(--ta-line)"></i><span class="ta-label ta-label--bright">line</span><small>#262e22</small></div>
+      <div><i style="background:var(--ta-line-hi)"></i><span class="ta-label ta-label--bright">line-hi</span><small>#4a5454</small></div>
+    </div>
+    <hr class="ta-divider">
+    <div class="swatches">
+      <div><i style="background:var(--ta-cream-bright)"></i><span class="ta-label ta-label--bright">cream-bright</span><small>#f6f4d4</small></div>
+      <div><i style="background:var(--ta-cream)"></i><span class="ta-label ta-label--bright">cream</span><small>#dedbb2</small></div>
+      <div><i style="background:var(--ta-cream-dim)"></i><span class="ta-label ta-label--bright">cream-dim</span><small>#80845c</small></div>
+      <div><i style="background:var(--ta-text-bright)"></i><span class="ta-label ta-label--bright">text-bright</span><small>#e8e6be</small></div>
+      <div><i style="background:var(--ta-text)"></i><span class="ta-label ta-label--bright">text</span><small>#c9c9a2</small></div>
+      <div><i style="background:var(--ta-steel)"></i><span class="ta-label ta-label--bright">steel</span><small>#9ea278</small></div>
+      <div><i style="background:var(--ta-steel-dim)"></i><span class="ta-label ta-label--bright">steel-dim</span><small>#767a56</small></div>
+      <div><i style="background:var(--ta-on-glass)"></i><span class="ta-label ta-label--bright">on-glass</span><small>#c9f0b4</small></div>
+    </div>
+    <hr class="ta-divider">
+    <div class="swatches">
+      <div><i style="background:var(--ta-live-bright)"></i><span class="ta-label ta-label--bright">live-bright</span><small>#7dff6a</small></div>
+      <div><i style="background:var(--ta-live)"></i><span class="ta-label ta-label--bright">live</span><small>#4be34f</small></div>
+      <div><i style="background:var(--ta-live-dim)"></i><span class="ta-label ta-label--bright">live-dim</span><small>#23781e</small></div>
+      <div><i style="background:var(--ta-live-deep)"></i><span class="ta-label ta-label--bright">live-deep</span><small>#1c3a10</small></div>
+      <div><i style="background:var(--ta-on-live)"></i><span class="ta-label ta-label--bright">on-live</span><small>#081404</small></div>
+      <div><i style="background:var(--ta-green)"></i><span class="ta-label ta-label--bright">green</span><small>#4be350</small></div>
+      <div><i style="background:var(--ta-green-deep)"></i><span class="ta-label ta-label--bright">green-deep</span><small>#10280c</small></div>
+      <div><i style="background:var(--ta-warn)"></i><span class="ta-label ta-label--bright">warn</span><small>#e8aa3a</small></div>
+      <div><i style="background:var(--ta-warn-deep)"></i><span class="ta-label ta-label--bright">warn-deep</span><small>#322208</small></div>
+      <div><i style="background:var(--ta-red)"></i><span class="ta-label ta-label--bright">red</span><small>#f45a44</small></div>
+      <div><i style="background:var(--ta-red-deep)"></i><span class="ta-label ta-label--bright">red-deep</span><small>#3a100a</small></div>
+      <div><i style="background:var(--ta-sky)"></i><span class="ta-label ta-label--bright">sky</span><small>#7ea6ec</small></div>
+    </div>
+  </div>
+</section>
+
+<section id="letters">
+  <h1 class="ta-title">Letters</h1>
+  <p>One typeface, Sofia Sans, in five cuts. Names, buttons and titles stand in capitals; sentences never do.</p>
+  <div class="ta-frame cuts">
+    <div><span class="ta-label">Title, 1000</span><span class="ta-title" style="margin:0">Ready for deployment</span></div>
+    <div><span class="ta-label">Figure, 1000</span><span class="ta-figure">20,000</span></div>
+    <div><span class="ta-label">Name, 900</span><span class="ta-name" style="margin:0">Supreme headquarters 4 × 4</span></div>
+    <div><span class="ta-label">Label, 800</span><span class="ta-label ta-label--bright">Map of the day</span></div>
+    <div><span class="ta-label">Value, 660</span><span class="ta-value">1920 × 1080, windowed · 1,500 units</span></div>
+    <div><span class="ta-label">Text, 500</span><span>Your Commander arrives alone. Everything else you build: extractors on the metal, power, a lab, and then an army.</span></div>
+  </div>
+</section>
+
+<section id="steel">
+  <h1 class="ta-title">Steel</h1>
+  <p>A frame of bolted conduits round dark glass holds what belongs together. Bars part it. Never a frame within a frame: a rim, a bar or room does it.</p>
+  <div class="ta-grid" style="--least: 330px">
+    <div class="ta-frame" style="--ta-w:1">
+      <h2 class="ta-name">A great frame</h2>
+      <p>Its steel at full weight, for the one thing a page is about.</p>
+      <hr class="ta-divider" style="--ta-w:1">
+      <dl class="ta-facts">
+        <div><dt>Weight</dt><dd>1</dd></div>
+        <div><dt>Conduit</dt><dd>8.8 px</dd></div>
+      </dl>
+    </div>
+    <div class="ta-frame">
+      <h2 class="ta-name">A page's frame</h2>
+      <p>What nearly everything hangs in: lists, tables, words to be read.</p>
+      <hr class="ta-divider">
+      <dl class="ta-facts">
+        <div><dt>Weight</dt><dd>.74</dd></div>
+        <div><dt>Conduit</dt><dd>6.5 px</dd></div>
+      </dl>
+    </div>
+    <div class="ta-frame ta-frame--flush">
+      <img src="pictures/highland.jpg" width="1920" height="1080" alt="A green highland with a river, seen as a lit model on a table">
+      <hr class="ta-divider" style="margin-block:0">
+      <div style="padding:14px 18px 18px">
+        <h2 class="ta-name">A picture's frame</h2>
+        <p style="margin:0">The picture reaches the steel on every side.</p>
+      </div>
+    </div>
+  </div>
+  <h2 class="ta-label ta-label--bright" style="margin:44px 0 12px">Bays: one frame, parted by bars</h2>
+  <div class="ta-frame ta-frame--flush">
+    <div class="ta-bays">
+      <a class="ta-bay" href="#steel"><img src="pictures/skirmish.jpg" width="960" height="540" alt=""><h3 class="ta-name">Skirmish</h3></a>
+      <a class="ta-bay" href="#steel"><img src="pictures/campaign.jpg" width="960" height="540" alt=""><h3 class="ta-name">Campaign</h3></a>
+      <a class="ta-bay" href="#steel"><img src="pictures/scenarios.jpg" width="960" height="540" alt=""><h3 class="ta-name">Scenarios</h3></a>
+      <a class="ta-bay" href="#steel"><img src="pictures/conquest.jpg" width="960" height="540" alt=""><h3 class="ta-name">Conquest</h3></a>
+      <a class="ta-bay" href="#steel"><img src="pictures/multiplayer.jpg" width="960" height="540" alt=""><h3 class="ta-name">Multiplayer</h3></a>
+    </div>
+  </div>
+</section>
+
+<section id="controls">
+  <h1 class="ta-title">Controls</h1>
+  <p>One great button a page. What is chosen has a light behind its glass; what is on has a lamp and says so in words.</p>
+  <div class="ta-grid" style="--least: 380px">
+    <div class="stack">
+      <div class="ta-row"><button class="ta-button ta-button--great" type="button"><span class="ta-metal">Play</span> <span class="ta-lamps" style="--count:5"></span></button></div>
+      <ul class="ta-tabs">
+        <li><button class="ta-button" type="button" aria-pressed="true">Library</button></li>
+        <li><button class="ta-button" type="button">Load order</button></li>
+        <li><button class="ta-button" type="button">Details</button></li>
+      </ul>
+      <div class="ta-row">
+        <button class="ta-button" type="button" disabled>Not now</button>
+        <button class="ta-button ta-button--danger" type="button">Delete</button>
+        <button class="ta-button ta-button--small" type="button">Small</button>
+      </div>
+      <div class="ta-row">
+        <label class="ta-switch"><input type="checkbox" checked><span class="ta-plate" data-on="On" data-off="Off"></span> Autosave</label>
+        <label class="ta-switch"><input type="checkbox"><span class="ta-plate" data-on="On" data-off="Off"></span> Battle tips</label>
+        <kbd class="ta-plate ta-key">F1</kbd>
+      </div>
+      <fieldset class="ta-choice" aria-label="Experience">
+        <label><input type="radio" name="experience"><span class="ta-plate">Classic TA</span></label>
+        <label><input type="radio" name="experience" checked><span class="ta-plate">TA Reborn</span></label>
+        <label><input type="radio" name="experience"><span class="ta-plate">Custom</span></label>
+      </fieldset>
+    </div>
+    <div class="ta-frame">
+      <div class="ta-grid" style="gap:14px; --least:100%">
+        <label><span class="ta-label">Commander name</span><input class="ta-field" type="text" value="Kestrel" autocomplete="off"></label>
+        <label><span class="ta-label">Map</span><select class="ta-field"><option>Coast To Coast</option><option>Highland Rift</option></select></label>
+        <label><span class="ta-label">Search</span><input class="ta-field" type="search" placeholder="Search maps" autocomplete="off"></label>
+        <div><span class="ta-label">Installing, 62 %</span><progress class="ta-rail" value="62" max="100" aria-label="Installing">62 %</progress></div>
+      </div>
+    </div>
+  </div>
+  <div class="stack" style="margin-top:30px; justify-items:stretch">
+    <div class="ta-rim ta-note"><span class="ta-lamps"></span><p class="ta-label">Ready</p><p>All your mods are checked.</p></div>
+    <div class="ta-rim ta-note"><span class="ta-lamps ta-lamps--amber"></span><p class="ta-label">An update</p><p>Made by an older version: import it again when you like.</p></div>
+    <div class="ta-rim ta-note"><span class="ta-lamps ta-lamps--red" style="--lit:1"></span><p class="ta-label">A problem</p><p>One of its files is missing. The mod stays off until it is back.</p></div>
+  </div>
+  <div class="ta-frame" style="margin-top:36px">
+    <table class="ta-table">
+      <thead><tr><th scope="col">A frame's weight</th><th scope="col">For</th><th scope="col" class="ta-number">Its conduit</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>--ta-w: 1</code></th><td>The one thing a page is about</td><td class="ta-number">8.8 px</td></tr>
+        <tr><th scope="row"><code>--ta-w: .74</code></th><td>All the rest, as it comes</td><td class="ta-number">6.5 px</td></tr>
+        <tr><th scope="row"><code>--ta-w: .62</code></th><td>A phone, as it comes there</td><td class="ta-number">5.5 px</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <pre class="ta-rim ta-code" style="margin-top:36px">&lt;div class="ta-frame"&gt;
+  &lt;h2 class="ta-name"&gt;Highland Rift&lt;/h2&gt;
+  &lt;p&gt;Two plateaus and the river between them.&lt;/p&gt;
+  &lt;a class="ta-button" href="…"&gt;Fight here&lt;/a&gt;
+&lt;/div&gt;</pre>
+</section>
+
+<section id="logo">
+  <h1 class="ta-title">Logo</h1>
+  <p>Letters of our own, cut from armour plate. The original's title was a plate blown apart; ours is being put together again, and the nanolathe is still at the last letter.</p>
+  <div class="ta-frame ta-frame--flush">
+    <div class="ta-bays" style="--least: 300px">
+      <div class="ta-bay"><div class="on wall"><img src="logo/logo-1024.png" width="1024" height="525" alt="The great logo, on the hall's wall"></div>
+        <div class="said"><h3 class="ta-name">The great one</h3><p>Titles, covers, the end of a film. From 300 pixels wide.</p><p><a href="logo/logo.png">PNG</a> · <a href="logo/logo-1024.png">1024</a> · <a href="logo/logo-512.png">512</a> · <a href="logo/logo.webp">WebP</a></p></div></div>
+      <div class="ta-bay"><div class="on dark"><img src="logo/logo-flat.svg" width="258" height="110" alt="The flat logo on a dark ground"></div>
+        <div class="said"><h3 class="ta-name">The flat one</h3><p>Heads of pages, corners of pictures. From 120 pixels wide.</p><p><a href="logo/logo-flat.png">PNG, in metal</a> · <a href="logo/logo-flat.svg">SVG</a></p></div></div>
+      <div class="ta-bay"><div class="on pale"><img src="logo/logo-flat-light.svg" width="258" height="110" alt="The flat logo on a light ground"></div>
+        <div class="said"><h3 class="ta-name">On light grounds</h3><p>Paper, and pages that are not ours.</p><p><a href="logo/logo-flat-light.png">PNG</a> · <a href="logo/logo-flat-light.svg">SVG</a></p></div></div>
+      <div class="ta-bay"><div class="on halves"><img src="logo/logo-white.png" width="1032" height="440" alt="The logo in white"><img src="logo/logo-black.png" width="1032" height="440" alt="The logo in black"></div>
+        <div class="said"><h3 class="ta-name">In one colour</h3><p>Where there is only one: a stamp, a print, a stream's overlay.</p><p><a href="logo/logo-white.png">White</a> · <a href="logo/logo-black.png">Black</a> · <a href="logo/logo-one-colour.svg">SVG</a></p></div></div>
+      <div class="ta-bay"><div class="on dark"><img src="logo/emblem-512.png" width="512" height="512" style="height:150px" alt="The emblem: two chevrons on a six-sided steel plate"></div>
+        <div class="said"><h3 class="ta-name">The emblem</h3><p>Square places: an icon, an avatar. Under 96 pixels the plain cut.</p><p><a href="logo/emblem-512.png">PNG</a> · <a href="logo/emblem.svg">SVG</a> · <a href="logo/emblem-one-colour.svg">One colour</a></p></div></div>
+      <div class="ta-bay"><div class="on wall"><video src="video/ready/logo-rebuilt.webm" width="1920" height="1080" muted playsinline controls preload="metadata" aria-label="The logo being built, four and a half seconds"></video></div>
+        <div class="said"><h3 class="ta-name">Being built</h3><p>Four and a half seconds, for the start or the end of a film.</p><p><a href="video/ready/logo-rebuilt.webm">WebM, on nothing</a> · <a href="video/ready/logo-rebuilt.mp4">MP4, in the hall</a></p></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="pictures">
+  <h1 class="ta-title">Pictures</h1>
+  <p>Our own land, as the war room's table shows it, and the wall every page hangs on. Nothing in them is the original game's: take them for a page, a cover, the ground behind a title. The wall by itself: <a href="pictures/hall.jpg">wide</a>, <a href="pictures/hall-upright.jpg">upright</a>, <a href="pictures/logo-hall.jpg">with the logo</a>.</p>
+  <div class="ta-frame ta-frame--flush">
+    <div class="ta-bays" style="--least: 290px">
+      <a class="ta-bay" href="pictures/highland.jpg"><img src="pictures/highland.jpg" loading="lazy" width="1920" height="1080" alt=""><h3 class="ta-name">Highland Rift</h3></a>
+      <a class="ta-bay" href="pictures/islands.jpg"><img src="pictures/islands.jpg" loading="lazy" width="1920" height="1080" alt=""><h3 class="ta-name">Sapphire Reach</h3></a>
+      <a class="ta-bay" href="pictures/desert.jpg"><img src="pictures/desert.jpg" loading="lazy" width="1920" height="1080" alt=""><h3 class="ta-name">Redstone Mesas</h3></a>
+      <a class="ta-bay" href="pictures/lava.jpg"><img src="pictures/lava.jpg" loading="lazy" width="1920" height="1080" alt=""><h3 class="ta-name">Furnace Caldera</h3></a>
+      <a class="ta-bay" href="pictures/ice.jpg"><img src="pictures/ice.jpg" loading="lazy" width="1920" height="1080" alt=""><h3 class="ta-name">First Light Peaks</h3></a>
+      <a class="ta-bay" href="pictures/metal.jpg"><img src="pictures/metal.jpg" loading="lazy" width="1920" height="1080" alt=""><h3 class="ta-name">Foundry Deck</h3></a>
+      <a class="ta-bay" href="pictures/front.jpg"><img src="pictures/front.jpg" loading="lazy" width="1920" height="1080" alt=""><h3 class="ta-name">Greenmantle, by night</h3></a>
+      <a class="ta-bay" href="pictures/orbit.jpg"><img src="pictures/orbit.jpg" loading="lazy" width="1920" height="720" alt=""><h3 class="ta-name">From orbit</h3></a>
+    </div>
+  </div>
+</section>
+
+<section id="video">
+  <h1 class="ta-title">Video</h1>
+  <p>Steel rolls in along its conduit, lamps light one after another, and it goes the way it came. Click one to see it come again.</p>
+  <div class="ta-frame ta-frame--flush">
+    <div class="ta-bays" style="--least: 380px">
+      <div class="ta-bay"><div class="show" style="background-image:url(pictures/desert.jpg)"><iframe src="video/lower-third.html" title="Lower third" loading="lazy" tabindex="-1"></iframe></div>
+        <div class="said"><h3 class="ta-name">Lower third</h3><p>Who is speaking, what is seen</p></div></div>
+      <div class="ta-bay"><div class="show" style="background-image:url(pictures/ice.jpg)"><iframe src="video/chapter.html" title="Chapter" loading="lazy" tabindex="-1"></iframe></div>
+        <div class="said"><h3 class="ta-name">Chapter</h3><p>What comes next</p></div></div>
+      <div class="ta-bay"><div class="show" style="background-image:url(pictures/front.jpg)"><iframe src="video/versus.html" title="Versus" loading="lazy" tabindex="-1"></iframe></div>
+        <div class="said"><h3 class="ta-name">Versus</h3><p>Who plays whom, along the top of a cast</p></div></div>
+      <div class="ta-bay"><div class="show" style="background-image:url(pictures/islands.jpg)"><iframe src="video/caption.html" title="Caption" loading="lazy" tabindex="-1"></iframe></div>
+        <div class="said"><h3 class="ta-name">Caption</h3><p>A sentence under the picture</p></div></div>
+      <div class="ta-bay"><div class="show" style="background-image:url(pictures/highland.jpg)"><iframe src="video/frame.html" title="Frame" loading="lazy" tabindex="-1"></iframe></div>
+        <div class="said"><h3 class="ta-name">Frame</h3><p>Steel round the picture, at any size</p></div></div>
+      <div class="ta-bay"><div class="show" style="background-image:url(pictures/hall.jpg)"><iframe src="video/end-card.html" title="End card" loading="lazy" tabindex="-1"></iframe></div>
+        <div class="said"><h3 class="ta-name">End card</h3><p>Two places for the films to see next</p></div></div>
+    </div>
+  </div>
+  <pre class="ta-rim ta-code" style="margin-top:36px">python design/video/render.py lower-third --title "Kestrel" --words "Commander, Arm" --film 4 --out kestrel.webm
+python design/video/render.py thumbnail --picture my-battle.png --title "One base left" --words "And the Core has a silo"</pre>
+  <p>Each is a small page: open it, or have it rendered with your words. Without words they lie ready as pictures, for an editor that sets its own: <a href="video/ready/lower-third.png">lower third</a>, <a href="video/ready/caption.png">caption</a>, <a href="video/ready/chapter.png">chapter</a>, <a href="video/ready/versus.png">versus</a>, <a href="video/ready/end-card.jpg">end card</a>, <a href="video/ready/thumbnail.png">thumbnail</a>, <a href="video/ready/upright.png">upright</a>, and frames at <a href="video/ready/frame-16x9.png">16:9</a>, <a href="video/ready/frame-4x3.png">4:3</a>, <a href="video/ready/frame-1x1.png">1:1</a> and <a href="video/ready/frame-9x16.png">9:16</a>.</p>
+</section>
+
+</main>
+
+<footer>
+  <p><small>Total Annihilation Reborn is an unofficial, free reimplementation. Total Annihilation is © its respective owners. Nothing here is taken from the original game.</small></p>
+</footer>
+
+</div>
+<script>
+  // The templates are made for a picture 1920 pixels wide: each is shown as large as its bay is.
+  for (const show of document.querySelectorAll(".show")) {
+    new ResizeObserver(() => show.style.setProperty("--k", show.clientWidth / 1920)).observe(show);
+    show.addEventListener("click", () => { const film = show.firstElementChild; film.src = film.src; });
+  }
+</script>
+</body>
+</html>

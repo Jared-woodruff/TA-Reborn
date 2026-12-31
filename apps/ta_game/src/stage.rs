@@ -9,7 +9,7 @@
 //! range) until the scene orders it about.
 //!
 //! The scene starts at the battle's first frame; its clock (`t`, seconds) is the game's, which in
-//! a capture on a fixed clock (`TA_CAPTURE_FPS`, as `scratch/trailer/film.py` films) is the
+//! a capture on a fixed clock (`TA_CAPTURE_FPS`, as `tools/film/film.py` films) is the
 //! capture's own: an order at `t = 2` is carried out on the tick at 2 s, the frame the camera
 //! and the time of day call 2 s. Orders go in as a player's commands would; spawning (aircraft
 //! in the air too), clearing trees and rocks, taking units off the map, readying a silo's missile

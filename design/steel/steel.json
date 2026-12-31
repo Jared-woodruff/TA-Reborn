@@ -1,0 +1,126 @@
+{
+  "about": "TA Reborn's steelwork, four pixels to a pixel of the web kit. cut: how far in from the top, right, bottom and left a part may be cut, so that its corners stay as they are while the sides between them repeat. edge: how far in its own edge lies; beyond it are bolts and shade. Written by tools/design/build.py.",
+  "scale": 4,
+  "parts": {
+    "frame": {
+      "file": "frame.png",
+      "size": [2176, 2176],
+      "use": "The frame round one thing: conduits with a bolted fitting at each corner. Its glass is not in it",
+      "cut": [208, 208, 208, 208],
+      "edge": [70, 110, 110, 70]
+    },
+    "button": {
+      "file": "button.png",
+      "size": [808, 288],
+      "use": "A button: two sockets with rails between them, its glass dark. Drawn out sideways alone",
+      "cut": [92, 184, 140, 144],
+      "edge": [24, 64, 72, 24]
+    },
+    "slim": {
+      "file": "slim.png",
+      "size": [448, 296],
+      "use": "A thin rail: round a field, a picture, a small button",
+      "cut": [72, 104, 112, 72],
+      "edge": [24, 56, 64, 24]
+    },
+    "plate": {
+      "file": "plate.png",
+      "size": [1360, 288],
+      "use": "A weathered plate: an order, a notice, a caption",
+      "cut": [36, 80, 64, 36],
+      "edge": [24, 56, 40, 24]
+    },
+    "divider-h": {
+      "file": "divider-h.png",
+      "size": [1696, 128],
+      "use": "A bar between two bays, one over the other, with the fittings that hold it to the frame",
+      "cut": [0, 120, 0, 136]
+    },
+    "divider-v": {
+      "file": "divider-v.png",
+      "size": [128, 1696],
+      "use": "A bar between two bays side by side",
+      "cut": [136, 0, 120, 0]
+    },
+    "conduit-h": {
+      "file": "conduit-h.png",
+      "size": [1760, 104],
+      "use": "A length of conduit, level. It repeats without a seam"
+    },
+    "conduit-v": {
+      "file": "conduit-v.png",
+      "size": [104, 1760],
+      "use": "A length of conduit, upright. It repeats without a seam"
+    },
+    "ring-right": {
+      "file": "ring-right.png",
+      "size": [192, 160],
+      "use": "A rod that ends in an eye: a rule's right end"
+    },
+    "ring-left": {
+      "file": "ring-left.png",
+      "size": [192, 160],
+      "use": "A rod that ends in an eye: a rule's left end"
+    },
+    "ring-down": {
+      "file": "ring-down.png",
+      "size": [144, 288],
+      "use": "A rod with an eye at its foot: what hangs from a frame hangs on two of them"
+    },
+    "joint": {
+      "file": "joint.png",
+      "size": [128, 128],
+      "use": "A stud: where a bar meets a conduit"
+    },
+    "socket": {
+      "file": "socket.png",
+      "size": [160, 160],
+      "use": "A round seat: a knob, a switch's end, a medal's place"
+    },
+    "bolt": {
+      "file": "bolt.png",
+      "size": [88, 88],
+      "use": "A bolt"
+    },
+    "keeper": {
+      "file": "keeper.png",
+      "size": [104, 112],
+      "use": "A square clamp: every so often along a rail, or a slider's handle"
+    },
+    "collar-h": {
+      "file": "collar-h.png",
+      "size": [104, 104],
+      "use": "A collar round a level conduit: where it is held"
+    },
+    "collar-v": {
+      "file": "collar-v.png",
+      "size": [104, 108],
+      "use": "A collar round an upright one"
+    },
+    "grip-v": {
+      "file": "grip-v.png",
+      "size": [136, 480],
+      "use": "A scroll bar's grip"
+    },
+    "lamps-green": {
+      "file": "lamps-green.png",
+      "size": [140, 132],
+      "use": "Three lights that are on: what is on, chosen, under way"
+    },
+    "lamps-amber": {
+      "file": "lamps-amber.png",
+      "size": [140, 132],
+      "use": "Three lights: something to see to"
+    },
+    "lamps-red": {
+      "file": "lamps-red.png",
+      "size": [140, 132],
+      "use": "Three lights: a problem"
+    },
+    "lamps-out": {
+      "file": "lamps-out.png",
+      "size": [140, 132],
+      "use": "Three lights that are off"
+    }
+  }
+}
