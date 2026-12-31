@@ -175,6 +175,7 @@ Settings, saves, mods, skins and downloads live in `%APPDATA%\TA Reborn` on Wind
 | **A battlefield** | The [map editor](docs/tour/mods.md#the-map-editor), in EXTRAS: shape, paint, test, and it is a mod |
 | **A scenario** | A battle with goals and events, in one text file ([scenarios](docs/MODDING.md#scenarios)) |
 | **A skin** | Your army's paint, live in the launcher, shared as one file ([skins](docs/UNIT_SKINS.md)) |
+| **A video, a page, a post** | The [design system](design/README.md): the logo, titles and captions with your words, a web kit, and how to film a battle ([trailers](design/TRAILERS.md)) |
 
 <a id="faq"></a>
 

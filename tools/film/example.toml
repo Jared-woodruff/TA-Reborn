@@ -1,0 +1,76 @@
+# A shot to start from: late in the day the Arm's tanks roll out over a plain to meet the Core's. The camera goes
+# along beside them, close to the ground, and climbs as the lines meet.
+#
+#   python tools/film/film.py tools/film/example.toml --seconds 11 --sheet
+#
+# Everything a scene can say stands at the top of apps/ta_game/src/stage.rs. Places are the map's own pixels, x to the
+# east and z to the south; headings are degrees, 0 to the north and 90 to the east; `t` is in seconds.
+map = "Highland Rift"
+time = 17.45          # low, warm light from the side
+seed = 7
+
+[[clear]]             # no trees where they fight
+at = [6150, 9000]
+radius = 760
+
+[[unit]]
+type = "ARMSTUMP"     # the names are the game's own: ta-tools find units --ext fbi
+side = 0
+at = [5760, 9000]
+heading = 90
+label = "tanks"
+count = 10
+rows = 2
+spacing = [74, 86]
+
+[[unit]]
+type = "CORRAID"
+side = 1
+at = [6560, 9000]
+heading = 270
+label = "raiders"
+count = 10
+rows = 2
+spacing = [74, 86]
+
+[[order]]
+t = 0
+units = "tanks"
+do = "fight"          # they go on and shoot at what comes into reach
+by = [560, 0]
+
+[[order]]
+t = 0
+units = "raiders"
+do = "fight"
+by = [-560, 0]
+
+[[event]]             # a blast on cue: it is seen and heard, and harms nobody
+t = 7.2
+do = "explosion"
+at = [6190, 8900]
+size = 60
+
+[[camera.key]]
+t = 0
+eye = [5640, 9210]
+height = 22
+look = [5900, 9000]
+look_height = 16
+fov = 40
+
+[[camera.key]]
+t = 5
+eye = [5800, 9225]
+height = 26
+look = [6060, 9000]
+look_height = 16
+fov = 40
+
+[[camera.key]]
+t = 11
+eye = [5990, 9430]
+height = 150
+look = [6160, 9000]
+look_height = 0
+fov = 46

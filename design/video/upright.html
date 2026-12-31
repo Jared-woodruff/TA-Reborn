@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Upright: a phone's picture round a wide film (1080 × 1920)</title>
+<link rel="stylesheet" href="template.css">
+<style>
+  /* (The hall with a hole in it where the film is seen: 1000 by 562 pixels, 40 from the left, 640 from the top.) */
+  body.hall::before { -webkit-mask: linear-gradient(#000 0 0) no-repeat, linear-gradient(#000 0 0) 40px 640px / 1000px 562px no-repeat; mask: linear-gradient(#000 0 0) no-repeat, linear-gradient(#000 0 0) 40px 640px / 1000px 562px no-repeat; -webkit-mask-composite: xor; mask-composite: exclude; }
+  .logo { position: absolute; left: 160px; top: 130px; width: 760px; }
+  .ta-frame { --ta-w: 1.4; --pad: 0px; position: absolute; left: 28px; top: 628px; width: 1024px; height: 586px; }
+  .says { position: absolute; left: 60px; right: 60px; top: 1290px; display: grid; justify-items: center; gap: 22px; text-align: center; }
+  .ta-title { font-size: 104px; }
+  .says p { margin: 0; font-size: 44px; text-wrap: balance; }
+  .ta-button { --ta-w: 1.3; --high: 104px; position: absolute; left: 50%; translate: -50% 0; bottom: 150px; padding: 0 48px; font: 1000 50px/1 var(--ta-font-title); }
+</style>
+<body class="ta hall tall">
+<img class="logo" src="../logo/logo.webp" alt="">
+<div class="ta-frame window"></div>
+<div class="says"><h1 class="ta-title" data-word="title">Twenty thousand units</h1><p class="ta-value" data-word="words">One war, on one computer.</p></div>
+<span class="ta-button ta-button--great"><span class="ta-metal" data-word="link">ta-reborn.com</span></span>
+<script src="template.js"></script>
+</html>

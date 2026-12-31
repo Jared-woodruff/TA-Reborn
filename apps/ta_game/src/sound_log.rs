@@ -2,7 +2,7 @@
 //! (`--screenshot` on `TA_CAPTURE_FPS`'s fixed clock) saves pictures only; with this, each sound
 //! it starts is kept on the capture's clock, as the camera of that moment hears it, so a film's
 //! sound can be mixed again from the game's files in step with its frames
-//! (`scratch/fan/sfx/mix.py`).
+//! (`tools/film/mix.py`; `film.py` beside it films and mixes in one go).
 //!
 //! Logging, the game's audio is mixed offline on the frames' clock, never on the speakers: each
 //! frame mixes as much as it moves the game on, so sounds end, give up their voices and fade out
@@ -41,7 +41,7 @@
 //!   track it starts from and `fade` how long it comes in over, and a `stop` as it goes; a score
 //!   made of several spans of its track has such a pair for each, over their crossfades; at
 //!   their exact times, `frame` then fractional on a capture's fixed clock (`frame / fps` is `t`),
-//!   so `scratch/fan/sfx/mix.py --with music` joins the spans to the sample. Ids from 2^40.
+//!   so `tools/film/mix.py --with music` joins the spans to the sample. Ids from 2^40.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -297,7 +297,7 @@ impl SoundLog {
 /// written down as a sound of the kind "music" as it comes, the track from `at` seconds in, at
 /// its exact time, fading in over the crossfade before its join and out over the one before the
 /// next, as the game's own score stream plays it (`ta_audio`'s `stream::Arranged`), so
-/// `scratch/fan/sfx/mix.py --with music` mixes the film's music to the sample.
+/// `tools/film/mix.py --with music` mixes the film's music to the sample.
 pub struct ScoreLog {
     path: String,
     arrangement: std::sync::Arc<ta_audio::music::Arrangement>,

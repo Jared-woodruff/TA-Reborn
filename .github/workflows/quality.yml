@@ -86,6 +86,10 @@ jobs:
       - name: Test packaging scripts
         run: python -m unittest discover -s installer/tests -v
 
+      # (The sound's part needs numpy and skips without it.)
+      - name: Test the tools that film and make titles
+        run: python -m unittest discover -s tools/film/tests -v
+
       # Hosted runners have no TA installation. Shader validation, generated assets and
       # synthetic-data tests run here; tests requiring the player's game data skip.
       # The installed-game, GPU screenshot and AI soak checks in docs/ROADMAP.md remain

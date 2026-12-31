@@ -1,0 +1,431 @@
+/* TA Reborn's web kit: the launcher's look for a page. Copy this folder whole, link this one file, and give the page's
+   body the class "ta":
+
+     <link rel="stylesheet" href="ta-reborn.css">   <body class="ta">
+
+   index.html shows every part there is; ../README.md says what goes with what. Everything is in the layer "ta": any rule
+   of yours outside a layer wins over it.
+
+   --ta-w, on a frame or a button, is how heavy its steel is: 1 for the great ones, .86, .74, .62 for the small. */
+
+@import url("tokens.css") layer(ta);
+
+@layer ta {
+  @font-face { font-family: "TA Text"; src: url("fonts/ta-text.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: "TA Value"; src: url("fonts/ta-value.woff2") format("woff2"); font-weight: 660; font-display: swap; }
+  @font-face { font-family: "TA Label"; src: url("fonts/ta-label.woff2") format("woff2"); font-weight: 800; font-display: swap; }
+  @font-face { font-family: "TA Name"; src: url("fonts/ta-name.woff2") format("woff2"); font-weight: 900; font-display: swap; }
+  @font-face { font-family: "TA Title"; src: url("fonts/ta-title.woff2") format("woff2"); font-weight: 1000; font-display: swap; }
+
+  /* How far a button's glass is lit, 0 to 1. */
+  @property --ta-lit { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+
+  /* ---- The page: the hall everything hangs in, standing still behind what is scrolled ---- */
+
+  .ta {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ta-text);
+    background-color: var(--ta-bg-deep);
+    font: 500 1.0625rem/1.5 var(--ta-font-text);
+    color-scheme: dark;
+    accent-color: var(--ta-live);
+    -webkit-text-size-adjust: none;
+    text-size-adjust: none;
+  }
+  .ta::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: var(--ta-bg) url("hall.webp") 50% 0 / cover no-repeat;
+  }
+  .ta *, .ta *::before, .ta *::after { box-sizing: border-box; }
+  .ta :where(p, ul, ol, dl, pre, figure) { margin: 0 0 1em; }
+  .ta :where(p, li) { max-width: 68ch; text-wrap: pretty; }
+  .ta :where(img, video) { display: block; max-width: 100%; height: auto; }
+  .ta :where(a) { color: var(--ta-sky); text-decoration-thickness: 1px; text-underline-offset: .2em; }
+  .ta :where(a:hover) { color: var(--ta-cream-bright); }
+  .ta :where(strong, b) { color: var(--ta-text-bright); font-family: var(--ta-font-value); font-weight: 660; }
+  .ta :where(small) { color: var(--ta-steel); font-size: .875em; }
+  .ta ::selection { color: var(--ta-cream-bright); background: var(--ta-live-deep); }
+  .ta :focus-visible { outline: 2px solid var(--ta-live-bright); outline-offset: 3px; }
+
+  .ta-page { width: min(100% - 48px, 1200px); margin-inline: auto; padding-block: 40px 56px; }
+  /* What hangs on the wall one under the other has room between. */
+  .ta :where(.ta-page, main, section, article):where(:not(.ta-frame, .ta-rim, .ta-bay)) > :where(.ta-frame, .ta-rim, .ta-grid, .ta-row, .ta-note, .ta-tabs) { margin-block: 32px; }
+  .ta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+  .ta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--least, 300px)), 1fr)); gap: 40px 38px; }
+
+  /* ---- Letters ---- */
+
+  /* The largest words of a page, in letters of worn metal. Capitals; from 28 pixels up. A great button's words take
+     them too: <a class="ta-button ta-button--great"><span class="ta-metal">Play</span></a>. */
+  .ta-title {
+    width: fit-content;
+    margin: 0 0 .35em;
+    font: 1000 clamp(2.125rem, 1.4rem + 2.4vw, 3.25rem)/1.08 var(--ta-font-title);
+    text-transform: uppercase;
+    text-wrap: balance;
+  }
+  .ta-title, .ta-metal {
+    --ta-letters: var(--ta-text-bright);
+    color: transparent;
+    background: url("steel/worn.webp") 0 0 / 260px 130px, linear-gradient(var(--ta-letters), var(--ta-letters));
+    background-blend-mode: multiply;
+    -webkit-background-clip: text;
+    background-clip: text;
+    filter: drop-shadow(0 1px 0 #000c) drop-shadow(1px 0 0 #000b) drop-shadow(-1px 0 0 #000b) drop-shadow(1px 2px 0 #0008);
+  }
+  /* A heading, a card's name. */
+  .ta-name {
+    margin: 0 0 .3em;
+    font: 900 1.375rem/1.15 var(--ta-font-name);
+    text-transform: uppercase;
+    color: var(--ta-cream-bright);
+    text-shadow: 1px 1px 0 #000c, 0 2px 3px #0009;
+  }
+  /* A caption, beside a value or over a frame. */
+  .ta-label {
+    margin: 0;
+    font: 800 .875rem/1.25 var(--ta-font-label);
+    text-transform: uppercase;
+    color: var(--ta-steel);
+  }
+  .ta-label--bright { color: var(--ta-cream); text-shadow: 1px 1px 0 #000c, 0 2px 3px #0009; }
+  /* Figures and choices. */
+  .ta-value { font: 660 1.0625rem/1.3 var(--ta-font-value); color: var(--ta-text-bright); }
+  /* A great figure. */
+  .ta-figure { font: 1000 2.5rem/1 var(--ta-font-title); color: var(--ta-cream-bright); }
+
+  /* ---- Steel: a frame of bolted conduits round dark green glass ---- */
+
+  .ta-frame {
+    --ta-w: .74;
+    --pad: 20px;
+    position: relative;
+    z-index: 0;
+    border: calc(var(--ta-conduit) * var(--ta-w)) solid transparent;
+    padding: var(--pad);
+    background: linear-gradient(#0a1206, var(--ta-panel) 40%) padding-box;
+    box-shadow: inset 0 0 22px #000b;
+  }
+  .ta-frame::after {
+    content: "";
+    position: absolute;
+    inset: calc(var(--ta-conduit) * var(--ta-w) * -1);
+    z-index: 1;
+    border: 1px solid transparent;
+    border-image: url("steel/frame.webp") 104 / calc(52px * var(--ta-w)) / calc(17.6px * var(--ta-w)) calc(27.6px * var(--ta-w)) calc(27.6px * var(--ta-w)) calc(17.6px * var(--ta-w)) round;
+    pointer-events: none;
+  }
+  /* What reaches the steel on every side: a picture, bays. */
+  .ta-frame--flush { --pad: 0px; }
+  .ta-frame > :last-child { margin-bottom: 0; }
+
+  /* A steel bar across a frame, from side to side; between bays, upright. */
+  .ta-divider {
+    --ta-w: .74;
+    height: calc(var(--ta-bar) * var(--ta-w));
+    margin: 18px calc(var(--pad, 0px) * -1);
+    border: 0 solid transparent;
+    border-image: url("steel/divider-h.webp") 0 60 0 68 fill / 0 calc(30px * var(--ta-w)) 0 calc(34px * var(--ta-w)) / calc(8.4px * var(--ta-w)) calc(18px * var(--ta-w)) calc(16.4px * var(--ta-w)) calc(14px * var(--ta-w)) round;
+  }
+
+  /* Bays: a frame parted by bars, a picture and its name in each. They fall into as many rows as there is room for. */
+  .ta-bays {
+    --ta-w: .74;
+    --bar: calc(var(--ta-bar) * var(--ta-w));
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--least, 180px)), 1fr));
+    gap: var(--bar);
+    overflow: hidden;
+    overflow: clip;
+  }
+  .ta-bay { position: relative; padding: 0; color: inherit; text-decoration: none; background: var(--ta-panel); }
+  .ta-bay::before, .ta-bay::after { content: ""; position: absolute; z-index: 1; pointer-events: none; }
+  .ta-bay::before {
+    left: calc(var(--bar) * -1);
+    top: calc(var(--bar) * -1);
+    bottom: calc(var(--bar) * -1);
+    width: var(--bar);
+    border: 0 solid transparent;
+    border-image: url("steel/divider-v.webp") 68 0 60 0 fill / calc(34px * var(--ta-w)) 0 calc(30px * var(--ta-w)) 0 / calc(14px * var(--ta-w)) calc(16.4px * var(--ta-w)) calc(18px * var(--ta-w)) calc(8.4px * var(--ta-w)) round;
+  }
+  .ta-bay::after {
+    top: calc(var(--bar) * -1);
+    left: 0;
+    right: 0;
+    height: var(--bar);
+    border: 0 solid transparent;
+    border-image: url("steel/divider-h.webp") 0 60 0 68 fill / 0 calc(30px * var(--ta-w)) 0 calc(34px * var(--ta-w)) / calc(8.4px * var(--ta-w)) calc(18px * var(--ta-w)) calc(16.4px * var(--ta-w)) calc(14px * var(--ta-w)) round;
+  }
+  .ta-bay > img { width: 100%; aspect-ratio: var(--shape, 4 / 3); object-fit: cover; }
+  .ta-bay > :not(img) { margin: 0; padding: 0 14px 14px; }
+  .ta-bay > .ta-name { padding: 11px 14px; font-size: 1.1875rem; }
+  a.ta-bay { transition: background-color var(--ta-time-glide) var(--ta-curve-out); }
+  a.ta-bay:hover, a.ta-bay[aria-current]:not([aria-current="false"]) { background: linear-gradient(90deg, #1f4212, var(--ta-panel-hi)); }
+  a.ta-bay:focus-visible { outline-offset: -3px; }
+
+  /* A thin rail round a small thing: a picture, a field, a notice. */
+  .ta-rim {
+    --ta-w: .86;
+    border: calc(var(--ta-slim) * var(--ta-w)) solid transparent;
+    border-image: url("steel/slim.webp") 36 52 56 36 / calc(18px * var(--ta-w)) calc(26px * var(--ta-w)) calc(28px * var(--ta-w)) calc(18px * var(--ta-w)) / calc(6px * var(--ta-w)) calc(14px * var(--ta-w)) calc(16px * var(--ta-w)) calc(6px * var(--ta-w)) round;
+    background: var(--ta-inset) padding-box;
+  }
+
+  /* ---- Buttons ---- */
+
+  .ta-button {
+    --ta-w: .86;
+    --high: 42px;
+    --ta-lit: 0%;
+    --middle: #1c3a10;
+    --edge: #0a1a05;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .6em;
+    min-height: var(--high);
+    margin: 0;
+    border: solid transparent;
+    border-width: calc(6px * var(--ta-w)) calc(14px * var(--ta-w));
+    border-image: url("steel/button.webp") 46 92 70 72 / calc(23px * var(--ta-w)) calc(46px * var(--ta-w)) calc(35px * var(--ta-w)) calc(36px * var(--ta-w)) / calc(6px * var(--ta-w)) calc(16px * var(--ta-w)) calc(18px * var(--ta-w)) calc(6px * var(--ta-w)) round stretch;
+    padding: 0 18px;
+    background: radial-gradient(75% 130% at 50% 50%, color-mix(in srgb, var(--middle) var(--ta-lit), #060b03), color-mix(in srgb, var(--edge) var(--ta-lit), #050b02)) padding-box;
+    box-shadow: inset 0 0 9px #000c;
+    font: 900 1.125rem/1 var(--ta-font-name);
+    text-transform: uppercase;
+    text-decoration: none;
+    white-space: nowrap;
+    color: var(--ta-text);
+    text-shadow: 1px 1px 0 #000d, 0 2px 2px #000a;
+    cursor: pointer;
+    transition: --ta-lit var(--ta-time-glide) var(--ta-curve-out), color var(--ta-time-glide) var(--ta-curve-out);
+  }
+  .ta-button::before, .ta-button::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 11px * var(--ta-w));
+    width: calc(26px * var(--ta-w));
+    height: calc(28px * var(--ta-w));
+    background: url("steel/keeper.webp") 0 0 / 100% 100%;
+  }
+  .ta-button::before { left: calc(-16.5px * var(--ta-w)); }
+  .ta-button::after { right: calc(-22.5px * var(--ta-w)); }
+  .ta-button:hover { --ta-lit: 60%; color: var(--ta-cream-bright); }
+  .ta-button:is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-selected="true"]) { --ta-lit: 100%; color: var(--ta-cream-bright); }
+  .ta-button:active { --ta-lit: 100%; --middle: #5cbc3e; --edge: #225c18; color: var(--ta-on-live); text-shadow: none; }
+  /* The one thing a page is for. One a page. */
+  .ta-button--great {
+    --ta-w: 1;
+    --high: 66px;
+    padding: 0 34px;
+    font: 1000 2rem/1 var(--ta-font-title);
+    color: var(--ta-cream-bright);
+  }
+  .ta-button .ta-metal { text-shadow: none; }
+  .ta-button:hover .ta-metal { --ta-letters: #fff; }
+  .ta-button:active .ta-metal { color: inherit; background: none; filter: none; }
+  .ta-button--small { --ta-w: .74; --high: 34px; padding: 0 13px; font-size: 1rem; }
+  /* What cannot be undone. */
+  .ta-button--danger { color: #ffb3a4; }
+  .ta-button--danger:hover, .ta-button--danger:active { --middle: #70180c; --edge: #260804; color: #ffd9d0; }
+  .ta-button:is(:disabled, [aria-disabled="true"]) { --ta-lit: 0%; color: var(--ta-steel-dim); cursor: default; }
+  /* A row of them, a list, joined by a short length of conduit: <ul class="ta-tabs"><li><a class="ta-button">…</a></li>… */
+  .ta-tabs { display: flex; flex-wrap: wrap; gap: 14px 20px; margin: 0; padding: 0; list-style: none; clip-path: inset(-40px -40px -40px -1px); }
+  .ta-tabs > * { position: relative; display: flex; }
+  .ta-tabs > * + *::before {
+    content: "";
+    position: absolute;
+    left: -21px;
+    top: calc(50% - 6px);
+    width: 22px;
+    height: 19.2px;
+    background: url("steel/conduit-h.webp") 0 0 / auto 100%;
+  }
+
+  /* ---- Lamps ---- */
+
+  /* Lights in a row, --lit of --count on: a state, a count, never an ornament. Their words stand beside them. */
+  .ta-lamps {
+    --count: 3;
+    --lit: var(--count);
+    --cell: 9px;
+    --lamp: var(--ta-lamp-green);
+    --glow: 75 227 79;
+    display: inline-block;
+    flex: none;
+    width: calc(var(--count) * var(--cell));
+    height: 18px;
+    vertical-align: middle;
+    background:
+      repeating-linear-gradient(90deg, #020602 0 1px, #0b2a0b 1px 2.5px, #0000 2.5px 6.5px, #0b2a0b 6.5px 8px, #020602 8px 9px),
+      linear-gradient(#0b2a0b 0 2px, #0000 2px calc(100% - 2px), #0b2a0b calc(100% - 2px)),
+      var(--lamp) 0 0 / calc(var(--lit) * var(--cell)) 100% no-repeat,
+      #0a1e08;
+    filter: drop-shadow(0 0 calc(min(var(--lit), 1) * 5px) rgb(var(--glow) / .55));
+  }
+  .ta-lamps--amber { --lamp: var(--ta-lamp-amber); --glow: 232 160 40; }
+  .ta-lamps--red { --lamp: var(--ta-lamp-red); --glow: 244 70 48; }
+
+  /* How far something has got: a rail of lights. <progress class="ta-rail" value="31" max="100"> */
+  .ta-rail {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 26px;
+    padding: 1px 2px;
+    --ta-w: .86;
+    border: calc(var(--ta-slim) * var(--ta-w)) solid transparent;
+    border-image: url("steel/slim.webp") 36 52 56 36 / calc(18px * var(--ta-w)) calc(26px * var(--ta-w)) calc(28px * var(--ta-w)) calc(18px * var(--ta-w)) / calc(6px * var(--ta-w)) calc(14px * var(--ta-w)) calc(16px * var(--ta-w)) calc(6px * var(--ta-w)) round;
+    background: repeating-linear-gradient(90deg, #11200c 0 6px, #040802 6px 8px) content-box, var(--ta-panel) padding-box;
+  }
+  .ta-rail::-webkit-progress-bar { background: none; }
+  .ta-rail::-webkit-progress-value { background: repeating-linear-gradient(90deg, #0000 0 6px, #040802 6px 8px), var(--ta-lamp-green); }
+  .ta-rail::-moz-progress-bar { background: repeating-linear-gradient(90deg, #0000 0 6px, #040802 6px 8px), var(--ta-lamp-green); }
+
+  /* ---- Plates: brushed steel, for what is switched and for a key's cap ---- */
+
+  .ta-plate {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .7em;
+    min-height: 34px;
+    padding: 0 16px;
+    border: 0 solid transparent;
+    border-image: url("steel/plate-edge.webp") 18 40 32 18 / 9px 20px 16px 9px / 6px 14px 10px 6px;
+    background: url("steel/plate.webp") 0 0 / 622px 94px;
+    font: 900 1rem/1 var(--ta-font-name);
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--ta-cream-bright);
+    text-shadow: 0 1px 0 #000, 1px 0 0 #000b, -1px 0 0 #000b, 1px 2px 0 #0008;
+  }
+  .ta-key { min-height: 26px; padding: 0 9px; font: 800 .875rem/1 var(--ta-font-label); vertical-align: middle; }
+
+  /* On or off: <label class="ta-switch"><input type="checkbox"><span class="ta-plate" data-on="On" data-off="Off"></span> Autosave</label> */
+  .ta-switch { display: inline-flex; align-items: center; gap: 12px; cursor: pointer; }
+  .ta-switch input, .ta-choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .ta-switch .ta-plate { min-width: 88px; justify-content: space-between; }
+  .ta-switch .ta-plate::before { content: attr(data-off); }
+  .ta-switch input:checked + .ta-plate::before { content: attr(data-on); }
+  .ta-switch .ta-plate::after, .ta-choice .ta-plate::after {
+    content: "";
+    width: 9px;
+    height: 17px;
+    background:
+      linear-gradient(90deg, #020602 0 1px, #0b2a0b 1px 2.5px, #0000 2.5px 6.5px, #0b2a0b 6.5px 8px, #020602 8px),
+      linear-gradient(#0b2a0b 0 2px, #0000 2px calc(100% - 2px), #0b2a0b calc(100% - 2px)),
+      #0a1e08;
+  }
+  .ta-switch .ta-plate::after { width: 18px; background-size: 9px 100%, auto, auto; }
+  :is(.ta-switch, .ta-choice) input:checked + .ta-plate::after { background-image: linear-gradient(90deg, #020602 0 1px, #0b2a0b 1px 2.5px, #0000 2.5px 6.5px, #0b2a0b 6.5px 8px, #020602 8px), linear-gradient(#0b2a0b 0 2px, #0000 2px calc(100% - 2px), #0b2a0b calc(100% - 2px)), var(--ta-lamp-green); filter: drop-shadow(0 0 4px rgb(75 227 79 / .6)); }
+  :is(.ta-switch, .ta-choice) input:not(:checked) + .ta-plate { color: #b9b996; }
+  :is(.ta-switch, .ta-choice) input:focus-visible + .ta-plate { outline: 2px solid var(--ta-live-bright); outline-offset: 2px; }
+  :is(.ta-switch, .ta-choice) .ta-plate:hover { background-image: linear-gradient(#ffffff14, #ffffff14), url("steel/plate.webp"); background-size: auto, 622px 94px; }
+  /* One of a few: a fieldset of <label><input type="radio" name="…"><span class="ta-plate">…</span></label> */
+  .ta-choice { display: inline-flex; flex-wrap: wrap; gap: 1px; margin: 0; padding: 0; border: 0; background: #000; }
+  .ta-choice label { flex: 1 1 auto; display: flex; cursor: pointer; }
+  .ta-choice .ta-plate { flex: 1; padding: 0 12px 0 20px; }
+
+  /* ---- What is written into ---- */
+
+  .ta-field {
+    --ta-w: .86;
+    display: block;
+    width: 100%;
+    min-height: 40px;
+    margin: 0;
+    border: calc(var(--ta-slim) * var(--ta-w)) solid transparent;
+    border-image: url("steel/slim.webp") 36 52 56 36 / calc(18px * var(--ta-w)) calc(26px * var(--ta-w)) calc(28px * var(--ta-w)) calc(18px * var(--ta-w)) / calc(6px * var(--ta-w)) calc(14px * var(--ta-w)) calc(16px * var(--ta-w)) calc(6px * var(--ta-w)) round;
+    padding: 5px 10px;
+    background: var(--ta-inset) padding-box;
+    box-shadow: inset 0 0 10px #000c;
+    font: 660 1.0625rem/1.4 var(--ta-font-value);
+    color: var(--ta-text-bright);
+  }
+  .ta-field::placeholder { color: var(--ta-steel); opacity: 1; }
+  .ta-field:hover { background-color: #14110a; }
+  .ta-field:focus-visible { outline: 2px solid var(--ta-live-bright); outline-offset: 2px; }
+  .ta-field[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--ta-red), inset 0 0 10px #000c; }
+  select.ta-field {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 34px;
+    background:
+      linear-gradient(to top left, #0000 50%, var(--ta-cream) 53%) calc(100% - 11px) 54% / 6px 7px no-repeat padding-box,
+      linear-gradient(to top right, #0000 50%, var(--ta-cream) 53%) calc(100% - 17px) 54% / 6px 7px no-repeat padding-box,
+      var(--ta-inset) padding-box;
+  }
+
+  /* ---- Lists of things ---- */
+
+  /* What something has, line by line: <dl class="ta-facts"><div><dt>Players<dd>2 to 8</div>…</dl> */
+  .ta-facts { margin: 0; }
+  .ta-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 18px; padding: 7px 0; }
+  .ta-facts > div + div { border-top: 1px solid var(--ta-line); }
+  .ta-facts dt { font: 800 .875rem/1.3 var(--ta-font-label); text-transform: uppercase; color: var(--ta-steel); }
+  .ta-facts dd { margin: 0; font: 660 1.0625rem/1.3 var(--ta-font-value); color: var(--ta-text-bright); }
+
+  .ta-table { width: 100%; border-collapse: collapse; }
+  .ta-table :is(th, td) { padding: 9px 12px; border-bottom: 1px solid var(--ta-line); text-align: left; vertical-align: baseline; }
+  .ta-table thead th { font: 800 .875rem/1.3 var(--ta-font-label); text-transform: uppercase; color: var(--ta-steel); border-bottom-color: var(--ta-line-hi); }
+  .ta-table tbody th { font: 660 1.0625rem/1.4 var(--ta-font-value); color: var(--ta-cream-bright); }
+  .ta-table tbody tr:hover { background: var(--ta-panel-hi); }
+  .ta-table tbody tr:last-child > * { border-bottom: 0; }
+  .ta-table .ta-number { text-align: right; }
+  .ta-table code { white-space: nowrap; }
+  .ta-table tbody .ta-number { font: 660 1.0625rem/1.4 var(--ta-font-value); color: var(--ta-text-bright); }
+
+  /* A notice: its lamps, its name, what it has to say. */
+  .ta-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 9px 14px; }
+  .ta-note > * { margin: 0; }
+  .ta-note .ta-label { color: var(--ta-cream-bright); }
+
+  .ta-code { overflow-x: auto; padding: 12px 14px; font: 400 .875rem/1.5 ui-monospace, Consolas, Menlo, monospace; color: var(--ta-on-glass); tab-size: 2; }
+
+  /* ---- On request ---- */
+
+  @media (prefers-reduced-motion: reduce) {
+    .ta-button, a.ta-bay { transition: none; }
+  }
+  @media (orientation: portrait) {
+    .ta::before { background-image: url("hall-upright.webp"); }
+  }
+  @media (max-width: 560px) {
+    .ta-page { width: calc(100% - 34px); }
+    .ta-frame { --ta-w: .62; }
+    .ta-frame:not(.ta-frame--flush) { --pad: 15px; }
+    .ta-button--great { --high: 58px; padding: 0 22px; font-size: 1.625rem; }
+    .ta-table :is(th, td) { padding-inline: 5px; }
+    .ta-table :is(th, td):first-child { padding-left: 0; }
+    .ta-table :is(th, td):last-child { padding-right: 0; }
+  }
+  @media (forced-colors: active) {
+    .ta-title, .ta-metal { color: CanvasText; background: none; filter: none; }
+    .ta-frame, .ta-button, .ta-field, .ta-rim, .ta-plate { border: 1px solid ButtonBorder; border-image: none; }
+    .ta-plate { background: ButtonFace; }
+    .ta::before, .ta-frame::after, .ta-button::before, .ta-button::after, .ta-tabs > * + *::before { display: none; }
+    .ta-button:is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-selected="true"]),
+    :is(.ta-switch, .ta-choice) input:checked + .ta-plate { border: 3px solid Highlight; }
+    .ta-button:is(:disabled, [aria-disabled="true"]) { color: GrayText; }
+    /* Lamps keep their colours: which of them are lit is what they have to say. */
+    .ta-lamps, .ta-rail, :is(.ta-switch, .ta-choice) .ta-plate::after { forced-color-adjust: none; }
+  }
+  @media print {
+    .ta {
+      --ta-text: #000; --ta-text-bright: #000; --ta-cream: #000; --ta-cream-bright: #000; --ta-on-glass: #000;
+      --ta-steel: #333; --ta-steel-dim: #555; --ta-sky: #0a3d91;
+    }
+    .ta::before { display: none; }
+    .ta, .ta :is(.ta-frame, .ta-bay, .ta-rim, .ta-note, .ta-button, .ta-field, .ta-plate, .ta-choice) { background: none; box-shadow: none; }
+    .ta-title, .ta-metal { color: #000; background: none; filter: none; }
+    .ta *, .ta .ta-plate { text-shadow: none; }
+    .ta-button, .ta .ta-plate, .ta :is(.ta-switch, .ta-choice) input + .ta-plate { color: #000; }
+  }
+}
