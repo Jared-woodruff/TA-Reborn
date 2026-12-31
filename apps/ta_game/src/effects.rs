@@ -512,6 +512,8 @@ pub struct Effects {
     flake: SpriteId,
     /// Puffs of smoke: billows of four shapes (see `billow_pixels`), one picked for each.
     smoke: [SpriteId; 4],
+    /// The map's geothermal vents, which steam.
+    vents: crate::steam::Vents,
     /// The perspective camera draws the battle (its effects in 3D: fireballs and spray in place
     /// of TA's painted blasts and splashes); the classic camera keeps TA's.
     pub modern: bool,
@@ -773,6 +775,12 @@ fn scorch_pixels(size: u32) -> Vec<u8> {
     out
 }
 
+/// The four shapes of a puff of smoke, in `atlas`; none when it is full.
+pub(crate) fn smoke_shapes(atlas: &mut ta_render::sprites::SpriteAtlas) -> Option<[SpriteId; 4]> {
+    let mut shape = |n: u32| atlas.add_rgba(64, 64, &billow_pixels(64, n), 31.5, 31.5);
+    Some([shape(0)?, shape(1)?, shape(2)?, shape(3)?])
+}
+
 /// A puff of smoke `size` texels square, of shape `shape` (each its own lumps): a billow of
 /// fractal noise, denser inside and soft-edged, shading itself (its dense heart darker, its
 /// thin fringes lighter, as lit smoke is), and nothing at the square's border.
@@ -823,7 +831,7 @@ impl Effects {
                 [1.0, 1.0, 1.0, a]
             }), 31.5, 31.5)
             .expect("atlas");
-        let smoke = [0, 1, 2, 3].map(|shape| atlas.add_rgba(64, 64, &billow_pixels(64, shape), 31.5, 31.5).expect("atlas"));
+        let smoke = smoke_shapes(atlas).expect("atlas");
         let flake = atlas.add_rgba(16, 16, &radial(16, |d| [1.0, 1.0, 1.0, (1.0 - d * d).max(0.0).powi(2)]), 7.5, 7.5).expect("atlas");
         let scorch_middle = (SCORCH_TEXELS as f32 - 1.0) / 2.0;
         let scorch_sprite = atlas.add_rgba(SCORCH_TEXELS, SCORCH_TEXELS, &scorch_pixels(SCORCH_TEXELS), scorch_middle, scorch_middle).expect("atlas");
@@ -889,6 +897,7 @@ impl Effects {
             glow,
             flake,
             smoke,
+            vents: Default::default(),
             modern: false,
             directional_impacts: true,
             active: Vec::new(),
@@ -2203,6 +2212,13 @@ impl Effects {
         self.particles.retain(|p| now - p.start < p.life);
         let drift = Drift { now, dt, wind: self.wind(0.2) * SMOKE_WIND, view: self.view };
         drift.carry(&mut self.particles, &mut self.additive, &mut self.smoke_sprites);
+        // The steam over the vents in view (one just outside it reaches in).
+        if let Some((lo, hi)) = self.view {
+            let (margin, wind) = (Vec2::splat(120.0), self.wind(0.2));
+            for (mouth, left) in self.vents.open(sim, lo - margin, hi + margin) {
+                self.smoke_sprites.extend(crate::steam::over(mouth, now as f64, left, wind, self.smoke));
+            }
+        }
         if self.reduced_flashes {
             soften_flashes(&mut self.additive, &mut self.beams, &mut self.lights);
         }

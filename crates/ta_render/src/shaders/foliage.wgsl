@@ -253,13 +253,14 @@ fn shadow_faded_out(in: VOut) -> bool {
 }
 
 // Adjacent detail levels divide the samples already owned by the model. Their union is
-// exactly the model's old coverage, including while its painted sprite hands over to it.
+// exactly the model's old coverage, including while its painted sprite hands over to it. Of its
+// own samples a level takes the share `coverage`.
 fn detail_mask(in: VOut, coverage: f32) -> u32 {
     let start = in.fade * in.lod_range.x;
-    // With one sample there is no alpha-to-coverage: reduce coverage within this level's
-    // own interval. Scaling both endpoints would move the coarser mesh into the finer one's
-    // samples whenever their leaf alpha/facing differs, leaving gaps and double coverage.
-    let end = mix(start, in.fade * in.lod_range.y, select(1.0, coverage, SCENE_SAMPLES == 1u));
+    // (Reduced within this level's own interval. Scaling both endpoints would move the coarser
+    // mesh into the finer one's samples whenever their leaf alpha/facing differs, leaving gaps
+    // and double coverage.)
+    let end = mix(start, in.fade * in.lod_range.y, coverage);
     // A fully selected level, and the finer half of a transition, own a prefix already.
     // Avoid computing and rotating a second empty mask over most of a forest's fragments.
     if (start == 0.0) {
@@ -472,23 +473,30 @@ fn fs_cutout(in: VOut) -> Covered {
     // (Every derivative before any discard.)
     let texels = max(length(dpdx(in.uv)), length(dpdy(in.uv))) * LEAF_TEXELS;
     let across = cross(dpdx(in.world), dpdy(in.world));
-    // The leaves' outline as coverage (alpha to coverage anti-aliases it), less near the eye.
-    let sharp = clamp((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5, 0.0, 1.0);
+    // How much of the pixel lies inside the leaves' outline.
+    let slope = vec2<f32>(dpdx(t.a), dpdy(t.a));
+    let sharp = clamp((t.a - 0.5) / max(abs(slope.x) + abs(slope.y), 0.0001) + 0.5, 0.0, 1.0);
     // Twigs thinner than a pixel show as their mean coverage, a faint lattice.
     let soft = select(0.0, smoothstep(0.6, 1.5, texels / TWIG_STROKE), in.layer == TWIGS_LAYER && SCENE_SAMPLES > 1u);
     // A card turning edge-on fades out (its own plane's: the normals are bent to the crown's)
-    // rather than breaking into dashes along its sliver.
+    // rather than breaking into dashes along its sliver; and all of it near the eye.
     let facing = abs(dot(across, view_dir(in.world))) / max(length(across), 1e-12);
-    let coverage = mix(sharp, saturate(t.a), soft) * smoothstep(0.02, 0.1, facing) * near_fade(in.world);
-    // With MSAA off, neither alpha-to-coverage nor blending consumes the output alpha.
-    // Fold coverage into the ordered sample mask so leaves and the near-eye fade still
-    // cover their share of pixels instead of becoming opaque cards.
-    let mask = detail_mask(in, coverage);
+    let shown = smoothstep(0.02, 0.1, facing) * near_fade(in.world);
+    let coverage = mix(sharp, saturate(t.a), soft) * shown;
+    // The samples inside the outline, of those this level has. Where there is one a pixel, or no
+    // sharp outline, that share of them, dithered: leaves still cover their share of the pixels
+    // instead of becoming opaque cards.
+    var mask: u32;
+    if (SCENE_SAMPLES > 1u && soft == 0.0) {
+        mask = outline_mask(t.a - 0.5, slope) & detail_mask(in, shown);
+    } else {
+        mask = detail_mask(in, coverage);
+    }
     if (coverage < 0.04 || mask == 0u) {
         discard;
     }
     let albedo = snowed(charred(t.rgb * in.tint.rgb, char_of(in)), in, across);
-    return Covered(vec4<f32>(shade(in, albedo, normalize(in.normal), true), coverage), mask);
+    return Covered(vec4<f32>(shade(in, albedo, normalize(in.normal), true), 1.0), mask);
 }
 
 // ---- Mirrored in the water (the reflection pass, see reflection.rs) ----------------------------
@@ -524,12 +532,11 @@ fn fs_opaque_reflection(in: VOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_opaque(in: VOut) -> Covered {
-    let coverage = near_fade(in.world);
-    let mask = detail_mask(in, coverage);
+    let mask = detail_mask(in, near_fade(in.world));
     if (mask == 0u) {
         discard;
     }
-    return Covered(vec4<f32>(opaque_colour(in), coverage), mask);
+    return Covered(vec4<f32>(opaque_colour(in), 1.0), mask);
 }
 
 // Bark and rock lit: bark by its texture coordinates, rock laid on along the world's axes.

@@ -430,8 +430,7 @@ fn hd_sprite(uv: vec2<f32>, rect: vec4<f32>) -> vec3<f32> {
 
 // Opaque-ish billboards: alpha tested so they write depth and need no sorting. Their
 // alpha is the distance to the outline (0.5 on it; see `SpriteAtlas::add_gaf_outlined`):
-// a pixel wide ramp across it becomes the coverage, which with multisampling
-// (alpha to coverage) anti-aliases the edge.
+// each pixel's samples inside it are drawn (`outline_mask`), so multisampling smooths the edge.
 @fragment
 fn fs_cutout(in: VOut) -> Covered {
     return cutout(in);
@@ -446,28 +445,37 @@ fn cutout(in: VOut) -> Covered {
     if (taps.x * taps.y > 1.0) {
         t = footprint(in.uv, dx, dy, in.rect, taps);
     }
-    var coverage = clamp((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5, 0.0, 1.0);
+    let slope = vec2<f32>(dpdx(t.a), dpdy(t.a));
     // Magnified (see `hd_sprite`): how many of its texels a pixel spans.
     let texels = fwidth(in.uv * vec2<f32>(textureDimensions(atlas, 0)));
     let magnified = smoothstep(0.7, 0.3, max(texels.x, texels.y));
     // Right in front of the eye (a unit's own view among the trees), a painted sprite would
-    // fill the picture: it fades away within a couple of dozen units of the eye (through the
-    // coverage, smoothly where the picture is multisampled; else it goes at the last).
+    // fill the picture: it fades away within a couple of dozen units of the eye (sample by
+    // sample, smoothly where the picture is multisampled; else it goes at the last).
+    var near = 1.0;
     if (frame.camera_pos.w > 0.5) {
-        coverage *= smoothstep(12.0, 46.0, distance(in.world, frame.camera_pos.xyz));
+        near = smoothstep(12.0, 46.0, distance(in.world, frame.camera_pos.xyz));
     }
     // Handing over to the 3D tree or rock standing in for it (`SpriteInstance::shown`): the
     // samples the model has not taken (see `handover_mask`).
-    let mask = ((1u << SCENE_SAMPLES) - 1u) & ~handover_mask(in.clip.xy, 1.0 - in.params.z, SCENE_SAMPLES);
-    if (coverage <= 0.0 || mask == 0u) {
+    let taken = 1.0 - in.params.z;
+    var mask = ((1u << SCENE_SAMPLES) - 1u) & ~handover_mask(in.clip.xy, taken, SCENE_SAMPLES);
+    if (SCENE_SAMPLES > 1u) {
+        mask &= outline_mask(t.a - 0.5, slope);
+        if (near < 1.0) {
+            mask &= handover_mask(in.clip.xy, mix(taken, 1.0, near), SCENE_SAMPLES);
+        }
+    } else if (near <= 0.0 || t.a - 0.5 <= -0.5 * max(abs(slope.x) + abs(slope.y), 0.0001)) {
+        // (With one sample, every pixel the outline touches.)
+        mask = 0u;
+    }
+    if (mask == 0u) {
         discard;
     }
     if (magnified > 0.0) {
         t = vec4<f32>(mix(t.rgb, hd_sprite(in.uv, in.rect), magnified), t.a);
     }
-    var c = cutout_color(in, t);
-    c.a = coverage;
-    return Covered(c, mask);
+    return Covered(cutout_color(in, t), mask);
 }
 
 // A billboard's lit colour for its atlas texel `t`.

@@ -238,26 +238,42 @@ mod tests {
         drop(making());
     }
 
-    /// Every pipeline is made through here: one made with the device alone would meet a window being resized.
-    #[test]
-    fn no_pipeline_is_made_past_the_guard() {
-        fn look(folder: &std::path::Path, found: &mut Vec<String>) {
+    /// The lines of all that draws (but for this file) with one of `words` in them.
+    fn lines_with(words: &[&str]) -> Vec<String> {
+        fn look(folder: &std::path::Path, words: &[&str], found: &mut Vec<String>) {
             for entry in std::fs::read_dir(folder).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    look(&path, found);
+                    look(&path, words, found);
                 } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("compiling.rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
-                    let raw = |line: &&str| ["create_render_pipeline(", "create_compute_pipeline("].iter().any(|raw| line.contains(raw));
-                    found.extend(text.lines().filter(raw).map(|line| format!("{}: {}", path.display(), line.trim())));
+                    let lines = text.lines().filter(|line| words.iter().any(|word| line.contains(word)));
+                    found.extend(lines.map(|line| format!("{}: {}", path.display(), line.trim())));
                 }
             }
         }
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut found = Vec::new();
         for folder in [crates.join("ta_render/src"), crates.join("ta_relief/src"), crates.join("ta_ui/src"), crates.join("../apps/ta_game/src")] {
-            look(&folder, &mut found);
+            look(&folder, words, &mut found);
         }
+        found
+    }
+
+    /// Every pipeline is made through here: one made with the device alone would meet a window being resized.
+    #[test]
+    fn no_pipeline_is_made_past_the_guard() {
+        let found = lines_with(&["create_render_pipeline(", "create_compute_pipeline("]);
         assert!(found.is_empty(), "made past `compiling::Pipelines`: {found:#?}");
+    }
+
+    /// No pipeline has the card turn alpha into coverage: what is cut out along an outline picks its samples itself
+    /// (`outline_mask` in common.wgsl), and WebGPU forbids both in one. wgpu lets it pass, and trees and rocks drawn so
+    /// were missing on an AMD RX 9060 XT.
+    #[test]
+    fn no_pipeline_turns_alpha_into_coverage() {
+        assert!(!lines_with(&["fn make_render_pipeline", "make_render_pipeline(&wgpu::"]).is_empty(), "nothing is looked through");
+        let found = lines_with(&["alpha_to_coverage_enabled"]);
+        assert!(found.is_empty(), "alpha to coverage: {found:#?}");
     }
 }

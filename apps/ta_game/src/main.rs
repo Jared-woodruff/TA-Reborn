@@ -104,6 +104,7 @@ mod space;
 mod stage;
 mod steel_letters;
 mod stats;
+mod steam;
 mod strategic;
 mod team_markers;
 mod theme;

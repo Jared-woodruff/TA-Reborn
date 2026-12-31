@@ -11039,7 +11039,12 @@ impl State {
         }
         let t_prepare = Instant::now();
         // (The editor shows the map in TA's own light and dry weather, whatever a battle left,
-        // and no units.)
+        // and no units; sharp and as bright as it is, whatever the page it was opened from, or the
+        // pause page a test battle was left by, made of the picture behind it.)
+        self.renderer.post.settings.dof = None;
+        self.renderer.post.backdrop = 0.0;
+        (self.veil, self.veil_lens, self.menu_film_lens) = (0.0, false, false);
+        ta_ui::panel::set_modal_dim(&self.egui.ctx, ta_ui::panel::MODAL_DIM);
         self.renderer.lighting.time_of_day = None;
         self.renderer.lighting.overcast = 0.0;
         self.renderer.lighting.lightning = 0.0;

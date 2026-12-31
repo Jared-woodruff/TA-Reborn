@@ -541,6 +541,37 @@ fn handover_mask(px: vec2<f32>, share: f32, n: u32) -> u32 {
     return ((first << r) | (first >> (n - r))) & all;
 }
 
+// Where a pixel's samples lie, from its middle, in pixels (x to the right, y down): the places
+// graphics cards have them at, two, four and eight a pixel.
+const TWO_SAMPLES = array<vec2<f32>, 2>(vec2<f32>(0.25, 0.25), vec2<f32>(-0.25, -0.25));
+const FOUR_SAMPLES = array<vec2<f32>, 4>(vec2<f32>(-0.125, -0.375), vec2<f32>(0.375, -0.125), vec2<f32>(-0.375, 0.125), vec2<f32>(0.125, 0.375));
+const EIGHT_SAMPLES = array<vec2<f32>, 8>(
+    vec2<f32>(0.0625, -0.1875), vec2<f32>(-0.0625, 0.1875), vec2<f32>(0.3125, 0.0625), vec2<f32>(-0.1875, -0.3125),
+    vec2<f32>(-0.3125, 0.3125), vec2<f32>(-0.4375, -0.0625), vec2<f32>(0.1875, 0.4375), vec2<f32>(0.4375, -0.4375),
+);
+
+// The samples (bits, of SCENE_SAMPLES) of a pixel that lie inside a painted outline: `v` is 0 on
+// it and more inside, at the pixel's middle, and `slope` more for each pixel to the right and
+// down. The edge comes out as smooth as a triangle's.
+// (Not left to the card, as alpha to coverage: these fragments pick their samples, to share them
+// with a model, and WebGPU forbids the two in one pipeline. wgpu does not say so; what was drawn
+// with both was missing on an AMD RX 9060 XT.)
+fn outline_mask(v: f32, slope: vec2<f32>) -> u32 {
+    var mask = 0u;
+    for (var i = 0u; i < SCENE_SAMPLES; i++) {
+        var at = vec2<f32>(0.0);
+        if (SCENE_SAMPLES == 2u) {
+            at = TWO_SAMPLES[i & 1u];
+        } else if (SCENE_SAMPLES == 4u) {
+            at = FOUR_SAMPLES[i & 3u];
+        } else if (SCENE_SAMPLES == 8u) {
+            at = EIGHT_SAMPLES[i & 7u];
+        }
+        mask |= select(0u, 1u << i, v + dot(slope, at) > 0.0);
+    }
+    return mask;
+}
+
 // Points of a disc (radius 1) for the soft shadows' samples: sixteen on a golden-angle spiral,
 // spread evenly over it.
 const SHADOW_DISC = array<vec2<f32>, 16>(
