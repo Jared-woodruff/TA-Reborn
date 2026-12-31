@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+- The nanolathe sprays as it did in 1997: small green squares, opening in a cone from the builder's
+  nozzle over what it builds, mends or captures, and flying back into it from what it takes apart.
+
 ### Fixed
 - On Linux and macOS, a mod's download that had been broken off could start over instead of going on
   from where it was, if a program was being started at that very moment.

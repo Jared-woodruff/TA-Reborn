@@ -500,6 +500,8 @@ pub struct Effects {
     glow: SpriteId,
     /// A snowflake: a small soft white mote.
     flake: SpriteId,
+    /// A square (`SpriteInstance::solid`), one world unit a side at scale 1: the nanolathe's.
+    square: SpriteId,
     /// Puffs of smoke: billows of four shapes (see `billow_pixels`), one picked for each.
     smoke: [SpriteId; 4],
     /// The map's geothermal vents, which steam.
@@ -535,6 +537,8 @@ pub struct Effects {
     pub view: Option<(glam::Vec2, glam::Vec2)>,
     /// The perspective camera's eye (snowflakes passing close to it are kept to specks).
     pub eye: Option<Vec3>,
+    /// How many pixels of the screen a world unit takes, where the camera looks.
+    pub pixels: f32,
     /// Where the perspective camera looks, on the ground (the weather falls round it).
     pub focus: Option<glam::Vec2>,
     /// Effects quality from the settings.
@@ -583,7 +587,7 @@ pub struct Effects {
     /// ways' points and the wakes over them.
     pub wake_points: Vec<ta_render::WakePoint>,
     pub wake_trails: Vec<ta_render::WakeTrail>,
-    /// Nanolathe particles, and each unit type's nano emitter piece.
+    /// The nanolathes' squares in the air, and each unit type's nano emitter piece.
     nano: Vec<nano::Nano>,
     /// Where builders' nano streams land this frame (and how far they spread): each glows
     /// green on what it builds.
@@ -824,6 +828,7 @@ impl Effects {
             .expect("atlas");
         let smoke = smoke_shapes(atlas).expect("atlas");
         let flake = atlas.add_rgba(16, 16, &radial(16, |d| [1.0, 1.0, 1.0, (1.0 - d * d).max(0.0).powi(2)]), 7.5, 7.5).expect("atlas");
+        let square = atlas.add_rgba(1, 1, &[255; 4], 0.5, 0.5).expect("atlas");
         let scorch_middle = (SCORCH_TEXELS as f32 - 1.0) / 2.0;
         let scorch_sprite = atlas.add_rgba(SCORCH_TEXELS, SCORCH_TEXELS, &scorch_pixels(SCORCH_TEXELS), scorch_middle, scorch_middle).expect("atlas");
 
@@ -887,6 +892,7 @@ impl Effects {
             shots_shown: Default::default(),
             glow,
             flake,
+            square,
             smoke,
             vents: Default::default(),
             modern: false,
@@ -907,6 +913,7 @@ impl Effects {
             debris: Vec::new(),
             view: None,
             eye: None,
+            pixels: 1.0,
             focus: None,
             detail: Detail::default(),
             timed_lights: Vec::new(),
@@ -2324,7 +2331,8 @@ fn fade_drawn(sprites: &mut [SpriteInstance], beams: &mut [BeamInstance], shown:
 
 /// Apply at submission, so effects already alive also respond to the preference.
 fn soften_flashes(sprites: &mut [SpriteInstance], beams: &mut [BeamInstance], lights: &mut [ta_render::PointLight]) {
-    for s in sprites { s.params[2] *= 0.2; }
+    // (What is solid is no flash: dimmed, the nanolathe's squares would be black.)
+    for s in sprites.iter_mut().filter(|s| !s.is_solid()) { s.params[2] *= 0.2; }
     for b in beams { for c in &mut b.color[..3] { *c *= 0.25; } }
     for l in lights { l.color = l.color.map(|c| c * 0.15); }
 }

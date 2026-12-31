@@ -949,6 +949,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   turns, and their files make them builders, `Builder=1`, `WorkerTime=200`), until it is mended;
   one whose script names none sprays nothing (TA's carriers: no `QueryNanoPiece`, no nano
   pieces).
+* **The nanolathe's spray** (`effects_nano.rs`) is TA's: squares two of its pixels a side in four
+  greens, none of them glowing, straight out of the nozzle at one speed (four pixels a tick) in a
+  cone as wide at its end as the work, at most `CONE` of its length; back into the nozzle from what
+  is reclaimed. How many follows the builder's worker time (its square root: a Commander's spray
+  isn't a solid bar) and what of the work is paid for: none in a stall. From high above there are
+  fewer and as much larger, so that none is under `LEAST_PIXELS` of the screen; close to the eye none
+  is larger than `NEAR` of its distance; and all the builders in view share `NANO_MAX` squares (as
+  the effects' level has it). They are drawn as sprites that are things, not lights
+  (`SpriteInstance::solid`: a tint whose alpha is below 0), so they show on snow and sand, where
+  light added to the ground is lost; the glow on the work is a light of its own (`nano_lights`).
 * **Adjacency** (`sim/adjacency.rs`; a unit type's `[ADJACENCY]` bonuses and `AdjacencySize`,
   Supreme Commander's structures'): a finished building gives the finished buildings of its player
   whose footprints meet its own along an edge (`adjacency::contact`; through `World::building_at`,

@@ -1,30 +1,78 @@
-//! The nanolathe: a stream of glowing particles from a builder's nano emitter to whatever it
-//! is building, repairing, capturing or resurrecting (and back from what it reclaims), and from
-//! a repair pad to the aircraft it mends on its deck.
+//! The nanolathe, as TA's looks: small squares in a few greens spraying out of a builder's nozzle in
+//! a cone, straight and all as fast, into whatever it is building, repairing, capturing or
+//! resurrecting (and back into the nozzle from what it reclaims), and from a repair pad to the
+//! aircraft it mends on its deck.
 //!
 //! Presentation only; the emitter is found by piece name (TA models call it `nanospray`,
 //! `beam`, `nano1`...), so no unit script is run for it.
 
 use glam::Vec3;
-use ta_render::BeamInstance;
 use ta_render::sprites::SpriteInstance;
 use ta_sim::{Order, Sim, Unit, UnitId};
 
 use super::Effects;
 
-/// One nano particle, flying from `from` to `to`.
+/// One square of the spray, on its way from `from` to `to`.
 pub(super) struct Nano {
     from: Vec3,
     to: Vec3,
     born: f32,
     life: f32,
-    /// Sideways wobble.
-    swirl: Vec3,
+    /// Which of [`GREENS`] it is.
+    green: u8,
 }
 
-const NANO_MAX: usize = 4_000;
-/// Particles per second from a builder with TA's typical 100 worker time.
-const NANO_RATE: f32 = 24.0;
+/// The most squares in the air at once, with High effects: when the builders in view would have more,
+/// each thins its spray by as much.
+const NANO_MAX: f32 = 12_000.0;
+/// Squares a second from a builder of TA's typical 100 worker time.
+const NANO_RATE: f32 = 170.0;
+/// How far they fly in a second, world units: four a tick in TA. (Far work, a mod's nano turret's, takes
+/// them no longer than [`LONGEST`].)
+const NANO_SPEED: f32 = 120.0;
+const LONGEST: f32 = 1.3;
+/// A square's side, world units: two of TA's pixels.
+const SQUARE: f32 = 2.0;
+/// None is drawn smaller than so many of the screen's pixels: seen from high above there are fewer of
+/// them instead.
+const LEAST_PIXELS: f32 = 1.6;
+/// Nor larger than this share of how far it is from the eye (in the cockpit beside a nozzle).
+const NEAR: f32 = 0.016;
+/// How wide the cone opens at most: its end's radius for its length.
+const CONE: f32 = 0.36;
+/// The greens, as light: pale, bright, leaf and deep. Not the ground's nor the plants' own.
+const GREENS: [[f32; 3]; 4] = [[0.62, 1.1, 0.34], [0.26, 0.82, 0.1], [0.13, 0.5, 0.055], [0.055, 0.27, 0.03]];
+
+/// What a builder is at work on: the middle of it, how far it reaches to the sides and up and down, and
+/// whether the squares come back from it to the builder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Work {
+    at: Vec3,
+    reach: f32,
+    half: f32,
+    back: bool,
+}
+
+impl Work {
+    /// Where in it a square from (or back to) `nozzle` is bound, `by` three chances of 0 to 1: on a
+    /// disc across the way there, as wide as the work but for the cone's own width, and somewhat
+    /// before or beyond it.
+    fn spot(&self, nozzle: Vec3, by: [f32; 3]) -> Vec3 {
+        let way = self.at - nozzle;
+        let far = way.length();
+        let ahead = way.normalize_or(Vec3::Y);
+        let side = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+        let reach = self.reach.min(far * CONE);
+        let (sin, cos) = (by[0] * std::f32::consts::TAU).sin_cos();
+        let out = by[1].sqrt() * reach;
+        self.at + side * (cos * out) + side.cross(ahead) * (sin * out * (self.half / reach.max(0.01)).min(1.0)) + ahead * ((by[2] - 0.5) * reach)
+    }
+}
+
+/// How long a square flies `far`.
+fn flight(far: f32) -> f32 {
+    (far / NANO_SPEED).clamp(0.1, LONGEST)
+}
 
 /// Emitter pieces by preference.
 fn emitter_rank(name: &str) -> Option<u8> {
@@ -66,26 +114,30 @@ impl Effects {
         !u.dead && (u.in_build_stance || u.mending.is_some() && u.nano_piece.is_some())
     }
 
-    /// What a builder is working on: (point, radius, towards the builder?).
-    fn nano_target(sim: &Sim, u: &Unit) -> Option<(Vec3, f32, bool)> {
+    /// What a builder is working on.
+    fn nano_target(sim: &Sim, u: &Unit) -> Option<Work> {
         if u.dead { return None; }
+        let unit = |t: &Unit, back: bool| {
+            let kind = sim.unit_type(t);
+            Work { at: Self::unit_centre(sim, t), reach: kind.radius.to_f32() * 0.8, half: kind.model.height.to_f32() * 0.5, back }
+        };
         // A repair pad: the aircraft it mends.
         if let Some(patient) = u.mending {
-            return sim.unit(patient).filter(|p| !p.dead).map(|p| (Self::unit_centre(sim, p), sim.unit_type(p).radius.to_f32() * 0.8, false));
+            return sim.unit(patient).filter(|p| !p.dead).map(|p| unit(p, false));
         }
         // Scripts can leave IN_BUILD_STANCE set while a constructor travels to its
         // next job. A pose alone must never draw a beam across the map.
         if !u.in_build_stance { return None; }
-        let unit_target = |id: UnitId, reverse: bool| sim.unit(id)
+        let unit_target = |id: UnitId, back: bool| sim.unit(id)
             .filter(|t| !t.dead && (t.factory == Some(u.id) || sim.in_build_range(u, t.pos, sim.unit_type(t).footprint)))
-            .map(|t| (Self::unit_centre(sim, t), sim.unit_type(t).radius.to_f32() * 0.8, reverse));
-        let feature = |i: usize, reverse: bool| {
+            .map(|t| unit(t, back));
+        let feature = |i: usize, back: bool| {
             sim.features.get(i).filter(|f| f.alive && {
                 let def = &sim.data.features[f.def];
                 sim.in_build_range(u, f.pos, (def.footprint_x, def.footprint_z))
             }).map(|f| {
                 let def = &sim.data.features[f.def];
-                (Vec3::from_array(f.pos.to_f32()) + Vec3::Y * 6.0, def.footprint_x.max(def.footprint_z) as f32 * 6.0, reverse)
+                Work { at: Vec3::from_array(f.pos.to_f32()) + Vec3::Y * 6.0, reach: def.footprint_x.max(def.footprint_z) as f32 * 6.0, half: 5.0, back }
             })
         };
         match u.orders.front() {
@@ -112,10 +164,13 @@ impl Effects {
         sim.players.get(u.owner as usize).map_or(1.0, |p| p.economy.pace(t.cost_metal, t.cost_energy).to_f32().clamp(0.0, 1.0))
     }
 
-    /// Spawns and moves nano particles; draws the ones in view.
+    /// Sprays the squares due and moves those in the air; draws the ones in view.
     pub(super) fn update_nano(&mut self, sim: &Sim, about: &super::About, now: f32, dt: f32) {
         let view = self.view;
         let in_view = |p: Vec3| view.is_none_or(|(lo, hi)| p.x >= lo.x - 64.0 && p.x <= hi.x + 64.0 && p.z >= lo.y - 64.0 && p.z <= hi.y + 64.0);
+        // From high above, fewer squares as much larger as it takes to see one: as much green in all.
+        let shown = (SQUARE * self.pixels / LEAST_PIXELS).clamp(0.05, 1.0);
+        self.nano_lights.clear();
         let mut streams = Vec::new();
         for u in about.those(super::About::SPRAYING) {
             if !in_view(Vec3::from_array(u.pos.to_f32())) {
@@ -124,68 +179,69 @@ impl Effects {
             if self.viewer.is_some_and(|pl| sim.seen_by(u, pl) != ta_sim::Seen::Visible) {
                 continue;
             }
-            let Some(target) = Self::nano_target(sim, u) else { continue };
-            let t = sim.unit_type(u);
-            streams.push((u.id, u.type_id, target, t.worker_rate.to_f32() * 30.0, Self::paid_share(sim, u)));
-        }
-        self.nano_lights.clear();
-        for (id, type_id, (to, radius, reverse), worker, paid) in streams {
+            let Some(work) = Self::nano_target(sim, u) else { continue };
             // (Its glow on the work goes out with the spray.)
-            if paid > 0.0 {
-                self.nano_lights.push((to, radius));
+            let paid = Self::paid_share(sim, u);
+            if paid <= 0.0 {
+                continue;
             }
-            let Some(u) = sim.unit(id) else { continue };
+            self.nano_lights.push((work.at, work.reach));
             let t = sim.unit_type(u);
             // The piece the unit's script names (factories alternate between two), else one
             // named like an emitter.
             let scripted = u.nano_piece.and_then(|p| u.cob.as_ref()?.program.piece_map.get(p as usize).copied().flatten());
-            let from = match scripted.or_else(|| self.nano_piece(sim, type_id)) {
+            let nozzle = match scripted.or_else(|| self.nano_piece(sim, u.type_id)) {
                 Some(p) => Vec3::from_array(ta_sim::unit::piece_world_position(u, t, u.cob.as_ref(), p).to_f32()),
                 None => Vec3::from_array(u.pos.to_f32()) + Vec3::Y * t.model.height.to_f32(),
             };
-            // More workers, thicker stream (a Commander's 300 sprays three times a
-            // constructor's 100), as much of it as is paid for (none in a stall).
-            let rate = NANO_RATE * (worker / 100.0).clamp(0.5, 4.0) * paid;
-            let mut n = rate * dt + self.rand();
-            while n >= 1.0 && self.ambient_nano_len() < NANO_MAX {
-                n -= 1.0;
-                let spot = to + Vec3::new((self.rand() - 0.5) * 2.0, self.rand() * 0.3, (self.rand() - 0.5) * 2.0) * radius;
-                let (a, b) = if reverse { (spot, from) } else { (from, spot) };
-                let life = (a.distance(b) / 260.0).clamp(0.2, 1.4);
-                let swirl = (Vec3::new(self.rand(), self.rand(), self.rand()) - 0.5) * 18.0;
-                self.nano.push(Nano { from: a, to: b, born: now, life, swirl });
+            // More workers, a thicker spray (a Commander's 300 nearly twice a constructor's 100: three
+            // times as many squares would be a solid bar), as much of it as is paid for (none in a stall).
+            let worker = t.worker_rate.to_f32() * 30.0;
+            streams.push((nozzle, work, NANO_RATE * (worker / 100.0).sqrt().clamp(0.7, 2.2) * paid * shown * shown));
+        }
+        // As many in the air as there is room for, shared out among the builders in view.
+        let room = NANO_MAX * self.detail.budget.min(1.5);
+        let wanted: f32 = streams.iter().map(|(nozzle, work, rate)| rate * flight(nozzle.distance(work.at))).sum();
+        let share = (room / wanted.max(1.0)).min(1.0);
+        for (nozzle, work, rate) in streams {
+            let mut due = rate * share * dt + self.rand();
+            while due >= 1.0 && (self.nano.len() as f32) < room * 1.2 {
+                due -= 1.0;
+                let by = [self.rand(), self.rand(), self.rand()];
+                let spot = work.spot(nozzle, by);
+                let jet = nozzle + self.rand_dir();
+                let (from, to) = if work.back { (spot, jet) } else { (jet, spot) };
+                // (Not all of a frame's at once: slow frames would send them out in shells.)
+                let born = now - self.rand() * dt;
+                self.spray(from, to, born, flight(from.distance(to)));
             }
         }
         self.nano.retain(|p| now - p.born < p.life);
-        // Out along a gentle arc, the wobble fading as the particle arrives.
-        let path = |p: &Nano, k: f32| p.from.lerp(p.to, k) + p.swirl * (k * std::f32::consts::PI).sin() + Vec3::Y * (k * (1.0 - k) * 16.0);
+        let side = SQUARE / shown;
         for p in &self.nano {
             let k = ((now - p.born) / p.life).clamp(0.0, 1.0);
-            let pos = path(p, k);
+            let pos = p.from.lerp(p.to, k);
             if !in_view(pos) {
                 continue;
             }
-            // A fine streak of green light, a tenth of its way long, with a bright head that
-            // flares as it reaches the work: a stream of sparks. (Large soft glows stacked up
-            // where a Commander works close by into a white cloud hiding its arm.)
-            let fade = (k * 5.0).min(1.0) * (1.0 - k * k);
-            let arrive = ((k - 0.8) / 0.2).clamp(0.0, 1.0);
-            let spark = arrive * (1.0 - arrive) * 4.0;
-            let streak = BeamInstance::new(pos.to_array(), path(p, (k - 0.1).max(0.0)).to_array(), 2.4, [0.6 * fade, 2.4 * fade, 0.75 * fade], 1.0);
-            self.beams.push(streak.core(0.2).tapered(1.2, 1.0).cover(0.4));
-            self.additive.push(SpriteInstance::new(pos.to_array(), self.glow).scale(0.045 + 0.04 * spark).tint([0.35, 1.0, 0.45]).brightness(1.6 * fade + 2.2 * spark));
+            let near = self.eye.map_or(f32::MAX, |eye| eye.distance(pos) * NEAR);
+            // (Taken in by the work, or the nozzle, over the last tenth of its way.)
+            let left = ((1.0 - k) * 10.0).min(1.0);
+            self.additive.push(SpriteInstance::new(pos.to_array(), self.square).scale(side.min(near) * left).tint(GREENS[p.green as usize]).solid());
         }
     }
 
-    /// A mote on its way from `from` to `to` (the letters', `effects_letters.rs`).
-    pub(super) fn mote(&mut self, from: Vec3, to: Vec3, now: f32) {
-        if self.nano.len() >= NANO_MAX { return; }
-        let swirl = (Vec3::new(self.rand(), self.rand(), self.rand()) - 0.5) * 18.0;
-        self.nano.push(Nano { from, to, born: now, life: (from.distance(to) / 260.0).clamp(0.2, 1.4), swirl });
+    /// A square on its way from `from` to `to` for `life` seconds, in any of the greens.
+    fn spray(&mut self, from: Vec3, to: Vec3, born: f32, life: f32) {
+        let green = (self.rand() * GREENS.len() as f32) as u8;
+        self.nano.push(Nano { from, to, born, life, green });
     }
 
-    fn ambient_nano_len(&self) -> usize {
-        self.nano.len()
+    /// One of them for the letters (`effects_letters.rs`): twice as fast, for they are built in a second.
+    pub(super) fn mote(&mut self, from: Vec3, to: Vec3, now: f32) {
+        if (self.nano.len() as f32) < NANO_MAX {
+            self.spray(from, to, now, (from.distance(to) / (NANO_SPEED * 2.2)).clamp(0.2, 1.4));
+        }
     }
 }
 
@@ -267,6 +323,32 @@ mod tests {
         assert_eq!(Effects::paid_share(&sim, &taker), 1.0, "reclaiming pays: it runs on");
     }
 
+    /// The spray is a cone: from the nozzle it opens evenly to the work's width, never wider than its own, near work
+    /// or far, level or straight up, and no higher or lower than the work stands.
+    #[test]
+    fn the_spray_opens_in_a_cone_over_the_work() {
+        let nozzle = Vec3::new(100.0, 20.0, 100.0);
+        let chances = |n: usize| (0..n).flat_map(move |i| (0..n).flat_map(move |j| (0..3).map(move |k| [i as f32 / n as f32, (j as f32 + 0.5) / n as f32, k as f32 / 2.0])));
+        for (at, reach, half) in [([190.0, 10.0, 130.0], 30.0, 20.0), ([112.0, 24.0, 100.0], 40.0, 6.0), ([700.0, 40.0, 100.0], 60.0, 50.0), ([100.0, 90.0, 100.0], 20.0, 20.0)] {
+            let work = Work { at: Vec3::from_array(at), reach, half, back: false };
+            let (way, far) = ((work.at - nozzle).normalize(), nozzle.distance(work.at));
+            let widest = reach.min(far * CONE);
+            let mut seen = 0.0f32;
+            for by in chances(12) {
+                let to = work.spot(nozzle, by) - nozzle;
+                let along = to.dot(way);
+                let off = (to - way * along).length();
+                assert!(off <= widest + 0.01 && (along - far).abs() <= widest * 0.5 + 0.01, "{off} off its way at {along} of {far}, {widest} at most");
+                seen = seen.max(off);
+                if way.y.abs() < 0.3 {
+                    assert!((to.y + nozzle.y - work.at.y).abs() <= half + widest * 0.5, "no higher than the work");
+                }
+            }
+            assert!(seen > widest * 0.9, "as wide as the work, {seen} of {widest}");
+        }
+        assert!((flight(60.0) - 0.5).abs() < 0.001 && flight(5000.0) == LONGEST, "all as fast, far work's faster");
+    }
+
     #[test]
     fn a_repair_pad_sprays_the_aircraft_it_mends() {
         let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
@@ -288,8 +370,8 @@ mod tests {
         at_work.mending = Some(plane);
         assert!(!Effects::sprays(&at_work), "nor from a pad whose script names no piece to spray from (TA's carriers)");
         at_work.nano_piece = Some(1);
-        let (to, _, back) = Effects::nano_target(&sim, &at_work).expect("a spray to the aircraft it mends");
-        assert!(Effects::sprays(&at_work) && !back && (to - Effects::unit_centre(&sim, sim.unit(plane).unwrap())).length() < 0.01, "from the pad to the aircraft's middle");
+        let work = Effects::nano_target(&sim, &at_work).expect("a spray to the aircraft it mends");
+        assert!(Effects::sprays(&at_work) && !work.back && (work.at - Effects::unit_centre(&sim, sim.unit(plane).unwrap())).length() < 0.01, "from the pad to the aircraft's middle");
         sim.remove_unit(plane);
         assert!(Effects::nano_target(&sim, &at_work).is_none(), "no spray to an aircraft gone");
     }

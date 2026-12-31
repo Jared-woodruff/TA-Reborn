@@ -671,12 +671,23 @@ fn fs_lying(in: VOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_additive(in: VOut) -> @location(0) vec4<f32> {
     var t = textureSample(atlas, atlas_sampler, in.uv);
-    let texels = fwidth(in.uv * vec2<f32>(textureDimensions(atlas, 0)));
+    let slope = fwidth(in.uv);
+    if (in.tint.a < 0.0) {
+        return solid_color(in, within(in.uv, slope, in.rect));
+    }
+    let texels = slope * vec2<f32>(textureDimensions(atlas, 0));
     let magnified = smoothstep(0.7, 0.3, max(texels.x, texels.y));
     if (magnified > 0.0) {
         t = mix(t, hd_effect(in.uv, in.rect), magnified);
     }
     return additive_color(in, t);
+}
+
+// A square of one colour, no light (`SpriteInstance::solid`): it hides what lies behind it, its edges
+// as fine as the screen shows them. (Out of sight it dims as light does.)
+fn solid_color(in: VOut, edge: f32) -> vec4<f32> {
+    let a = in.params.x * los_light(in.world) * edge;
+    return vec4<f32>(in.tint.rgb * in.params.z * a, a);
 }
 
 fn additive_color(in: VOut, t: vec4<f32>) -> vec4<f32> {
@@ -740,6 +751,9 @@ fn fs_additive_reflection(in: VOut) -> @location(0) vec4<f32> {
     let t = textureSample(atlas, atlas_sampler, in.uv);
     if (!seen_in_water(in.world)) {
         discard;
+    }
+    if (in.tint.a < 0.0) {
+        return solid_color(in, 1.0);
     }
     return additive_color(in, t);
 }

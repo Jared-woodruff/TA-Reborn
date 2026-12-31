@@ -8007,6 +8007,7 @@ impl State {
         self.game.effects.modern = self.camera.mode == ta_render::CameraMode::Perspective;
         self.game.effects.eye = self.game.effects.modern.then(|| self.camera.eye());
         self.game.effects.focus = self.game.effects.modern.then(|| Vec2::new(self.camera.focus.x, self.camera.focus.z));
+        self.game.effects.pixels = self.camera.zoom;
         self.game.effects.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // (A matter of taste, outside the graphics levels: the benchmark has it, so that a player
         // who turned it off scores as everyone does.)
