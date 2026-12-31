@@ -142,11 +142,13 @@ def size_of(template):
     return (int(found[1]), int(found[2])) if found else (1920, 1080)
 
 
+def pictures_of(template):
+    """The pictures a template has a place for."""
+    return set(re.findall(r'data-picture="([^"]+)"', template.read_text(encoding="utf-8")))
+
+
 def address(template, words, film=None, blank=False):
-    asked = {}
-    for name, value in words.items():
-        # (A file beside whoever asks, not beside the template.)
-        asked[name] = pathlib.Path(value).resolve().as_uri() if name == "picture" and pathlib.Path(value).exists() else value
+    asked = dict(words)
     if film:
         asked["film"] = f"{film:g}"
     if blank:
@@ -159,9 +161,15 @@ def render(template, out, words=None, size=None, scale=1, film=None, fps=60, bla
     template = pathlib.Path(template).resolve() if str(template).endswith(".html") else HERE / f"{template}.html"
     out = pathlib.Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    pictures = pictures_of(template)
     page = Page(*(size or size_of(template)), scale)
     try:
-        page.open(address(template, words or {}, film, blank))
+        page.open(address(template, {name: value for name, value in (words or {}).items() if name not in pictures}, film, blank))
+        for name in pictures.intersection(words or {}):
+            # (A file beside whoever asks, not beside the template.)
+            file = pathlib.Path(words[name]).resolve().as_uri() if words[name] else ""
+            if not page.run(f"putPicture({json.dumps(name)}, {json.dumps(file)})"):
+                sys.exit(f"{words[name]} is no picture that can be shown")
         if not film:
             out.write_bytes(page.picture(60))
             return

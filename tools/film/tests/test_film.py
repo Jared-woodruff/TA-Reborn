@@ -90,6 +90,43 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(set(opened), {(ROOT / 'design/video/lower-third.html').as_uri()})
         self.assertEqual(len(opened), 3)
 
+    def test_a_picture_is_handed_over_and_never_named_in_the_address(self):
+        opened, told = [], []
+        shown = [True]
+
+        class Page:
+            def __init__(self, *size):
+                pass
+
+            def open(self, address):
+                opened.append(address)
+
+            def run(self, script):
+                told.append(script)
+                return shown[0]
+
+            def picture(self, at):
+                return b''
+
+            def close(self):
+                told.append('closed')
+
+        with tempfile.TemporaryDirectory() as out, patch.object(render, 'Page', Page):
+            mine, picture = Path(out) / 'my battle.png', Path(out) / 'picture.png'
+            mine.write_bytes(b'')
+            page = (ROOT / 'design/video/thumbnail.html').as_uri()
+            render.render('thumbnail', picture, {'picture': str(mine), 'title': 'One base left'})
+            self.assertEqual(opened, [page + '?title=One%20base%20left'])
+            self.assertEqual(told, [f'putPicture("picture", "{mine.resolve().as_uri()}")', 'closed'])
+            # Given empty, there is none; one that cannot be shown is said, not left out in silence.
+            told.clear()
+            render.render('thumbnail', picture, {'picture': ''})
+            self.assertEqual(told, ['putPicture("picture", "")', 'closed'])
+            shown[0] = False
+            with self.assertRaisesRegex(SystemExit, 'my battle.png is no picture'):
+                render.render('thumbnail', picture, {'picture': str(mine)})
+            self.assertEqual(told[-1], 'closed')
+
 
 @unittest.skipUnless(mix, 'numpy is not installed')
 class MixTests(unittest.TestCase):
