@@ -186,10 +186,18 @@ mod tests {
         let (swapping, playing) = (AtomicUsize::new(0), AtomicBool::new(false));
         let (swaps, games, refused) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
         let done = AtomicBool::new(false);
+        // (A computer gives the gate to whom it likes: a busy Mac let the six that swap have it a hundred
+        // times for every game. So whoever is far ahead waits for the other side to catch up.)
+        let ahead = |mine: &AtomicUsize, theirs: &AtomicUsize| {
+            let far = mine.load(Ordering::SeqCst) > 8 * (theirs.load(Ordering::SeqCst) + 1);
+            if far { std::thread::sleep(Duration::from_micros(100)); }
+            far
+        };
         std::thread::scope(|scope| {
             for n in 0..6 {
-                let (gate, swapping, playing, swaps, refused, done) = (&gate, &swapping, &playing, &swaps, &refused, &done);
+                let (gate, swapping, playing, swaps, games, refused, done) = (&gate, &swapping, &playing, &swaps, &games, &refused, &done);
                 scope.spawn(move || while !done.load(Ordering::SeqCst) {
+                    if ahead(swaps, games) { continue; }
                     // (Half of them wait for the game to close, as an update made while it ran does.)
                     let swap = if n % 2 == 0 {
                         match gate.swap(true) {
@@ -211,14 +219,14 @@ mod tests {
                     swapping.fetch_sub(1, Ordering::SeqCst);
                     swaps.fetch_add(1, Ordering::SeqCst);
                     drop(swap);
-                    // (Six of these on a computer of four cores: the games come to their turn too.)
-                    std::thread::yield_now();
                 });
             }
-            // (On a busy computer they may miss each other thousands of times: until they have met, too.)
-            let enough = || games.load(Ordering::SeqCst) >= 2000 && swaps.load(Ordering::SeqCst) >= 2000 && refused.load(Ordering::SeqCst) > 0;
-            let until = Instant::now() + crate::PATIENCE;
-            while !enough() && Instant::now() < until {
+            // (Until they have met, too. A slow computer gets ten seconds for its thousands: a hundred of
+            // each will do after that.)
+            let met = |times| games.load(Ordering::SeqCst) >= times && swaps.load(Ordering::SeqCst) >= times && refused.load(Ordering::SeqCst) > 0;
+            let began = Instant::now();
+            while !met(2000) && !(met(100) && began.elapsed() > Duration::from_secs(10)) && began.elapsed() < crate::PATIENCE {
+                if ahead(&games, &swaps) { continue; }
                 let Some(start) = gate.start() else { continue };
                 assert_eq!(swapping.load(Ordering::SeqCst), 0, "no start within a swap");
                 playing.store(true, Ordering::SeqCst);
@@ -236,7 +244,7 @@ mod tests {
             done.store(true, Ordering::SeqCst);
             gate.wake();
         });
-        assert!(games.load(Ordering::SeqCst) >= 2000 && swaps.load(Ordering::SeqCst) >= 2000, "{games:?} {swaps:?}");
+        assert!(games.load(Ordering::SeqCst) >= 100 && swaps.load(Ordering::SeqCst) >= 100, "{games:?} games, {swaps:?} swaps");
         assert!(refused.load(Ordering::SeqCst) > 0, "the two did come at the same time");
     }
 
