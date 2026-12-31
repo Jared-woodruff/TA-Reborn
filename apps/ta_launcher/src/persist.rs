@@ -695,6 +695,8 @@ mod tests {
         config.audio.effects = 0.5;
         store.tick(&mut config, &ctx);
         assert_eq!(store.status, SaveStatus::Pending);
+        // (Its own delay is not over before this has been looked at, however long the computer keeps this thread waiting.)
+        store.last_edit = Some(Instant::now() + crate::PATIENCE);
         drop(game_transaction);
         settle(&mut store, &mut config, &ctx);
         assert_eq!((config.audio.music, config.audio.effects, config.graphics.width), (0.25, 0.5, 1920), "nothing lost");
@@ -702,6 +704,7 @@ mod tests {
         let file = Config::load_from(&path);
         assert_eq!((file.audio.music, file.graphics.width), (0.25, 1920));
         assert_eq!(file.audio.effects, Audio::default().effects, "one save at a time");
+        store.last_edit = Some(Instant::now());
         past_the_delay(&mut store, &mut config, &ctx);
         settle(&mut store, &mut config, &ctx);
         assert!(matches!(store.status, SaveStatus::Saved(_)), "{:?}", store.status);

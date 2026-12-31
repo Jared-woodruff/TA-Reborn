@@ -507,6 +507,16 @@ mod tests {
         }
     }
 
+    /// TA Reborn has a page of its own among ModDB's mods: it is never offered to be installed by itself.
+    #[test]
+    fn the_game_does_not_offer_itself() {
+        for m in MODS {
+            let page = m.page().to_lowercase();
+            assert!(!page.contains("total-annihilation-reborn") && !page.contains("ta-reborn"), "{}: {page}", m.id);
+            assert!(!m.name.to_lowercase().contains("reborn"), "{}", m.name);
+        }
+    }
+
     /// The catalogue's mods are named for what they do to the game: not every one a total
     /// conversion (TA: Escalation reworks ARM and CORE; Talon brings an army; The Final Frontier
     /// leaves for space).

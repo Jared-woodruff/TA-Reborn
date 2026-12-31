@@ -889,6 +889,8 @@ fn prepare_package(path: &Path, source: &Source, terms: &Terms, work: &Work<'_>)
     if (work.cancelled)() {
         return Err(Failure::Cancelled);
     }
+    // (TA Reborn's own download, by its name: said at once. By any other name it is known once unpacked.)
+    if ta_vfs::package::reborn_download(&file_name(path)) { return Err(package_error(&ta_vfs::package::PackageError::Reborn).into()); }
     (work.send)(Stage::Unpacking);
     // (The id asked for is checked once the package is read: its own manifest may name it
     // otherwise, whatever its file is called.)
@@ -1080,6 +1082,7 @@ pub fn package_error(e: &ta_vfs::package::PackageError) -> String {
         E::NoUnpacker => t("No program to unpack archives was found: install 7-Zip from 7-zip.org.").to_string(),
         E::Incomplete { file } => tf("Only part of {file} could be unpacked: install 7-Zip (7-zip.org) and try again.", &[("file", file)]),
         E::NoContent => t("No Total Annihilation content was found in the package.").to_string(),
+        E::Reborn => t("This is Total Annihilation Reborn itself, not a mod for it: there is nothing in it to install.").to_string(),
         E::Manifest { path, message } => tf("The manifest {file} does not read: {error}", &[("file", path), ("error", &message.trim())]),
         E::Unpack { tool, file, message } => tf("{tool} could not unpack {file}: {message}", &[("tool", tool), ("file", file), ("message", message)]),
         // (What is unsafe about it in the words of the check that found it.)
@@ -2719,6 +2722,32 @@ mod tests {
         let frontier = catalogue::get("finalfrontier").expect("The Final Frontier is in the catalogue");
         assert!(frontier.file.is_some() && frontier.moddb().is_none());
         assert!(!catalogue::MODS.iter().filter(|e| e.file.is_some() && e.moddb().is_some()).any(|e| e.id == frontier.id));
+    }
+
+    /// TA Reborn has a page among ModDB's mods: its download, dropped on the launcher, is told for what
+    /// it is, by its name or by what is in it, and nothing is installed.
+    #[test]
+    fn ta_reborn_is_not_installed_in_itself() {
+        let dir = temp_dir("itself");
+        let mods = dir.join("mods");
+        let refused = |path: &Path| match install(&Source::package(path).unwrap(), &mods, &dir.join("cache"), &|_| {}, &|| false, &Mutex::new(None), &Mutex::default()) {
+            Err(Failure::Error(why)) => why,
+            other => panic!("{}: {other:?}", path.display()),
+        };
+        // (Not even a package: never opened.)
+        for name in ["TA-Reborn-1.2.0-windows-x64.zip", "TA-Reborn-1.2.0-setup.exe"] {
+            std::fs::write(dir.join(name), b"not read").unwrap();
+            assert!(refused(&dir.join(name)).contains("not a mod"), "{name}");
+        }
+        let unpacked = dir.join("Something/TA Reborn");
+        std::fs::create_dir_all(unpacked.join("assets/mods/ta42/ai")).unwrap();
+        std::fs::write(unpacked.join("assets/mods/ta42/mod.toml"), "id = \"ta42\"\nname = \"TA42 AI\"\n").unwrap();
+        for program in ["ta-launcher.exe", "ta-reborn.exe"] { std::fs::write(unpacked.join(program), b"program").unwrap(); }
+        for path in [dir.join("Something"), unpacked] { assert!(refused(&path).contains("not a mod"), "{}", path.display()); }
+        assert!(ta_vfs::mods::scan(&mods).0.is_empty());
+        // Unpacked into the mods folder by hand, it is not taken for one either.
+        assert!(ta_vfs::mods::scan(&dir).0.iter().all(|m| m.manifest.name != "Something"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

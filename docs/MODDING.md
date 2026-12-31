@@ -127,6 +127,10 @@ same (on the **MAPS** page a drop imports maps instead).
 | A mod's folder | Copied the same way; your folder is left as it was |
 | A TA archive: `.ufo`, `.hpi`, `.ccx`, `.gpf` or `.gp3` | Checked that it reads, then copied into your mods folder as it is |
 
+TA Reborn's own downloads (its setup, or the archive of a release) are no mod: the launcher says so
+and installs nothing of them. A mod packed together with the game, in its `mods` folder or beside
+it, is still found.
+
 What the installer does with a package or a folder:
 
 - It unpacks with 7-Zip when it is installed, else with the system's `tar` (Windows 10 and later
