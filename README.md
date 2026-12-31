@@ -127,17 +127,18 @@ and go on from card to card.
 [GOG](https://www.gog.com/game/total_annihilation_commander_pack) or
 [Steam](https://store.steampowered.com/app/298030/). Other copies work too.
 
-**2. Take the file for your computer.** Free, version 1.2.0:
+**2. Take the file for your computer.** Free. (Version 1.2.0 is being built right now: until its files are up,
+these links open the latest release there is.)
 
 | Your computer | Take this | Or |
 | --- | --- | --- |
-| **Windows** 10, 11 | [the setup](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-windows-x64-setup.exe) | [portable ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-windows-x64.zip) · [ARM64 setup](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-windows-arm64-setup.exe) |
-| **Mac**, Apple Silicon | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-arm64.dmg) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-arm64.zip) |
-| **Mac**, Intel | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-x64.dmg) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-x64.zip) |
-| **Steam Deck** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64.tar.gz) | [how to set it up](#steam-deck) |
-| **Ubuntu**, Debian | [the .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64-ubuntu.deb) | [ARM64 .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-arm64-ubuntu.deb) |
-| **Arch** | [the package](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64-arch.pkg.tar.zst) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-arm64-arch.pkg.tar.zst) |
-| **Other Linux** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64.tar.gz) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-arm64.tar.gz) |
+| **Windows** 10, 11 | [the setup](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) | [portable ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) · [ARM64 setup](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) |
+| **Mac**, Apple Silicon | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) |
+| **Mac**, Intel | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) |
+| **Steam Deck** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) | [how to set it up](#steam-deck) |
+| **Ubuntu**, Debian | [the .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) | [ARM64 .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) |
+| **Arch** | [the package](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) |
+| **Other Linux** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/latest) |
 
 **3. Press PLAY.** The launcher finds your copy by itself, checks it and sets the graphics up for your
 computer. New to TA, or rusty? The tutorial is five short lessons, spoken aloud. Want it the way it was?
