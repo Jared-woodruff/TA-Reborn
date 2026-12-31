@@ -11,11 +11,14 @@
 //!   shaders shape them further (`fog_state` in common.wgsl).
 //! * [`Memory`] remembers the enemy structures the viewer has seen: drawn as ghosts where they
 //!   were last seen, as they stood then, until the place is in sight again without them (what a
-//!   player would remember; nothing a player has not seen is ever shown).
+//!   player would remember; nothing a player has not seen is ever shown). What the ground shows of
+//!   a building over it (a vent's steam stopped, a deposit's metal cleared away) goes by the same:
+//!   [`Memory::standing_on`].
 
 use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
+use rustc_hash::FxHashMap;
 use ta_sim::vision::{EXPLORED, LOS, RADAR, SONAR};
 use ta_sim::{Fx, FxVec3, Locomotion, Seen, Sim, UnitId};
 
@@ -152,8 +155,32 @@ pub struct Remembered {
     pub color: u32,
     /// The world matrices of its pieces as it stood (its doors as the script had them).
     pub matrices: Vec<Mat4>,
+    /// The first of the cells it stands on.
+    corner: Option<(i32, i32)>,
     /// The tick it was last seen.
     seen: u64,
+}
+
+/// A building on the ground as the viewer knows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Standing {
+    /// The cells it stands on: from the first (x and z) to those past the last.
+    pub cells: [i32; 4],
+    /// How far it is built, 0 to 1.
+    pub built: f32,
+}
+
+impl Standing {
+    fn new(sim: &Sim, type_id: usize, (x, z): (i32, i32), built: f32) -> Standing {
+        let (across, down) = sim.types.get(type_id).footprint;
+        Standing { cells: [x, z, x + across as i32, z + down as i32], built: built.clamp(0.0, 1.0) }
+    }
+
+    /// The cells it stands on, one by one.
+    fn each(self) -> impl Iterator<Item = (i32, i32)> {
+        let [x0, z0, x1, z1] = self.cells;
+        (z0..z1).flat_map(move |z| (x0..x1).map(move |x| (x, z)))
+    }
 }
 
 /// Ticks between two looks at a structure that stays in sight (its doors and turrets move; its
@@ -164,6 +191,9 @@ const REFRESH: u64 = 10;
 #[derive(Default)]
 pub struct Memory {
     seen: BTreeMap<(u32, u32), Remembered>,
+    /// Which of them stands on each cell of the ground (the one seen last, where two were; one
+    /// forgotten since tells nothing any more).
+    ground: FxHashMap<(i32, i32), (u32, u32)>,
     viewer: Option<u8>,
     tick: u64,
     /// The viewer and tick the memory was last brought up to date at (once each is plenty).
@@ -209,14 +239,19 @@ impl Memory {
             if self.seen.get(&key).is_some_and(|r| sim.tick < r.seen + REFRESH) {
                 continue;
             }
-            let record = self.seen.entry(key).or_insert_with(|| Remembered {
-                type_id: u.type_id,
-                pos: Vec3::ZERO,
-                radius: t.radius.to_f32(),
-                build: 0.0,
-                color: 0,
-                matrices: Vec::new(),
-                seen: 0,
+            let record = self.seen.entry(key).or_insert_with(|| {
+                let on = u.occupied_origin.map(|corner| Standing::new(sim, u.type_id, corner, 0.0));
+                self.ground.extend(on.into_iter().flat_map(Standing::each).map(|cell| (cell, key)));
+                Remembered {
+                    type_id: u.type_id,
+                    pos: Vec3::ZERO,
+                    radius: t.radius.to_f32(),
+                    build: 0.0,
+                    color: 0,
+                    matrices: Vec::new(),
+                    corner: u.occupied_origin,
+                    seen: 0,
+                }
             });
             let mut pos = Vec3::from_array(u.pos.to_f32());
             pos.y += crate::scene::ground_offset(&sim.world, pos);
@@ -239,6 +274,19 @@ impl Memory {
         if self.seen.len() != before {
             self.version += 1;
         }
+    }
+
+    /// The building on the cell (`x`, `z`) as the viewer knows it: as it stands while they see it,
+    /// else as they last saw it. (What is built or lost out of their sight they do not know of.)
+    pub fn standing_on(&self, sim: &Sim, x: i32, z: i32) -> Option<Standing> {
+        let there = sim.world.building_at(x, z).and_then(|slot| sim.unit_slots().get(slot as usize)?.as_ref());
+        if let Some(u) = there.filter(|u| self.viewer.is_none_or(|player| sim.seen_by(u, player) == Seen::Visible))
+            && let Some(corner) = u.occupied_origin
+        {
+            return Some(Standing::new(sim, u.type_id, corner, u.build_progress.to_f32()));
+        }
+        let known = self.seen.get(self.ground.get(&(x, z))?)?;
+        Some(Standing::new(sim, known.type_id, known.corner?, known.build))
     }
 
     /// What the structure `id` was when the viewer last saw it; none for one they do not remember.
@@ -354,9 +402,15 @@ mod tests {
         let first = sim.spawn_unit(eye, 0, at(300), 0, true).unwrap();
         let structure = sim.spawn_unit(tower, 1, at(500), 0, true).unwrap();
         let mut memory = Memory::default();
+        // What is known to stand where the tower does, and that it is whole, or where it does not.
+        let (x, z) = sim.unit(structure).unwrap().occupied_origin.unwrap();
+        let ground = |memory: &Memory, sim: &Sim| memory.standing_on(sim, x + 1, z + 1).map(|s| (s.cells, s.built));
+        let whole = Some(([x, z, x + 2, z + 2], 1.0));
+        assert_eq!(ground(&memory, &sim), whole, "with everything shown");
+        assert_eq!((memory.standing_on(&sim, x + 2, z), memory.standing_on(&sim, x, z - 1)), (None, None), "beside it");
         // Before anything is looked at: nothing remembered.
         memory.update(&sim, Some(0));
-        assert_eq!(memory.ghosts().count(), 0);
+        assert_eq!((memory.ghosts().count(), ground(&memory, &sim)), (0, None));
         watch(&mut sim);
         assert!(sim.seen_by(sim.unit(structure).unwrap(), 0) == Seen::Visible, "the eye sees the tower 200 away");
         memory.update(&sim, Some(0));
@@ -364,23 +418,25 @@ mod tests {
         assert_eq!(ghosts.len(), 1, "the enemy's structure is remembered, the viewer's own is not");
         assert!((ghosts[0].pos.x - 500.0).abs() < 32.0 && ghosts[0].type_id == tower, "where it stands (on its footprint's grid), what it is");
         let shown = |sim: &Sim, memory: &Memory| memory.ghosts_out_of_sight(|id| sim.unit(id).is_some_and(|u| sim.seen_by(u, 0) == Seen::Visible)).count();
-        assert_eq!(shown(&sim, &memory), 0, "in sight it is drawn itself, with no ghost over it");
+        assert_eq!((shown(&sim, &memory), ground(&memory, &sim)), (0, whole), "in sight it is drawn itself, with no ghost over it");
         // Out of sight again: it stays where it was last seen, even destroyed out there.
         sim.remove_unit(first);
         watch(&mut sim);
         memory.update(&sim, Some(0));
         assert_eq!(shown(&sim, &memory), 1, "out of sight its ghost is drawn");
-        assert_eq!(memory.ghosts().count(), 1, "out of sight it is remembered as it was");
+        assert_eq!((memory.ghosts().count(), ground(&memory, &sim)), (1, whole), "out of sight it is remembered as it was");
+        assert_eq!((memory.standing_on(&sim, x + 2, z), memory.standing_on(&sim, x, z - 1)), (None, None), "beside it");
         assert_eq!((memory.type_of(structure), memory.type_of(first)), (Some(tower), None), "what it was, by its unit; a unit of the viewer's own is none");
         sim.remove_unit(structure);
         watch(&mut sim);
         memory.update(&sim, Some(0));
-        assert_eq!(memory.ghosts().count(), 1, "what happens to it out of sight is not known");
+        assert_eq!((memory.ghosts().count(), ground(&memory, &sim)), (1, whole), "what happens to it out of sight is not known");
         // Looked at again: it is not there.
         sim.spawn_unit(eye, 0, at(400), 0, true).unwrap();
         watch(&mut sim);
         memory.update(&sim, Some(0));
         assert_eq!((memory.ghosts().count(), memory.type_of(structure)), (0, None), "its place in sight, it is not there: forgotten");
+        assert_eq!(ground(&memory, &sim), None);
         // Another viewer starts afresh.
         sim.spawn_unit(tower, 1, at(700), 0, true).unwrap();
         sim.spawn_unit(eye, 0, at(600), 0, true).unwrap();
@@ -389,6 +445,36 @@ mod tests {
         assert_eq!(memory.ghosts().count(), 1);
         memory.update(&sim, Some(1));
         assert_eq!(memory.ghosts().count(), 0, "a new viewer remembers nothing of another's, and the tower is its own");
+        let its_own = memory.standing_on(&sim, 700 / 16, 600 / 16);
+        assert_eq!(its_own.map(|s| s.built), Some(1.0));
+        assert_eq!(its_own.map(|s| s.cells[2] - s.cells[0]), Some(2));
+    }
+
+    /// A building goes on where nobody of ours sees it: how far it is built stays as it was last seen.
+    #[test]
+    fn a_building_is_known_as_far_as_it_was_seen_built() {
+        let mut yard = crate::game::clicks::tests::Yard::new();
+        let frame = yard.put("LAB", 2, 200, false);
+        let (x, z) = yard.sim.unit(frame).unwrap().occupied_origin.unwrap();
+        let mut memory = Memory::default();
+        let built = |memory: &Memory, sim: &Sim| memory.standing_on(sim, x, z).map(|s| s.built);
+        yard.sim.vision.set_all(0, LOS);
+        memory.update(&yard.sim, Some(0));
+        assert_eq!(built(&memory, &yard.sim), Some(0.0), "its frame, in sight");
+        // Out of sight again (nobody of ours is there) its builder finishes it.
+        let builder = yard.put("CON", 2, 300, true);
+        yard.sim.step(&[ta_sim::Command::Order { player: 2, units: vec![builder], order: ta_sim::Order::Repair(frame), queue: false }]);
+        let whole = |sim: &Sim| sim.unit(frame).unwrap().is_complete();
+        (0..3000).any(|_| {
+            yard.sim.step(&[]);
+            whole(&yard.sim)
+        });
+        memory.update(&yard.sim, Some(0));
+        assert!(whole(&yard.sim));
+        assert_eq!(built(&memory, &yard.sim), Some(0.0), "as it was last seen");
+        assert_eq!(built(&Memory::default(), &yard.sim), Some(1.0), "with everything shown");
+        yard.sim.vision.set_all(0, LOS);
+        assert_eq!(built(&memory, &yard.sim), Some(1.0), "seen again");
     }
 
     #[test]

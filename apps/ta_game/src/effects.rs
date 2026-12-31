@@ -1925,7 +1925,7 @@ impl Effects {
     /// Builds this frame's effect sprites, beams and projectile models. `land`: the land beyond the
     /// map's edges where it is drawn (the films: `Renderer::land_beyond`), which the weather falls
     /// on too; without it nothing lies there, and the weather keeps to the map.
-    pub fn update(&mut self, sim: &Sim, now: f32, dt: f32, alpha: f32, land: Option<&LandBeyond>) {
+    pub fn update(&mut self, sim: &Sim, known: &crate::fog::Memory, now: f32, dt: f32, alpha: f32, land: Option<&LandBeyond>) {
         // (Shots not set off by `set_off_shots`, where the game fired them.)
         if !self.fired.is_empty() {
             self.flush_fired(sim, u64::MAX);
@@ -2215,7 +2215,7 @@ impl Effects {
         // The steam over the vents in view (one just outside it reaches in).
         if let Some((lo, hi)) = self.view {
             let (margin, wind) = (Vec2::splat(120.0), self.wind(0.2));
-            for (mouth, left) in self.vents.open(sim, lo - margin, hi + margin) {
+            for (mouth, left) in self.vents.open(sim, known, lo - margin, hi + margin) {
                 self.smoke_sprites.extend(crate::steam::over(mouth, now as f64, left, wind, self.smoke));
             }
         }

@@ -5136,7 +5136,7 @@ impl Game {
         self.memory.update(&self.sim, viewer);
         let Game { sim, scene, features, effects, placement, local_player, queued_ghosts, standing_poses, show_all_plans, solo, selection: selected, memory, .. } = self;
         let waiting: Vec<usize> = effects.unsettled_wrecks().collect();
-        features.update(sim, time, view_min, view_max, foliage, &waiting);
+        features.update(sim, memory, time, view_min, view_max, foliage, &waiting);
         // Ghost: the building at the cursor as it will stand finished (one per site while
         // dragging out a row).
         let mut ghost = None;

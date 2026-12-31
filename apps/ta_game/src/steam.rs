@@ -9,6 +9,8 @@ use glam::{Vec2, Vec3};
 use ta_render::{SpriteId, SpriteInstance};
 use ta_sim::Sim;
 
+use crate::fog::Memory;
+
 /// How long a puff lasts (seconds), and how many of a vent's are in the air.
 const LIFE: f64 = 3.8;
 const PUFFS: u32 = 18;
@@ -72,8 +74,9 @@ pub struct Vents {
 
 impl Vents {
     /// The vents on the ground from `lo` to `hi`: where each one's mouth is, and how much of its steam comes out (0 to 1):
-    /// the less, the further a building over it is built.
-    pub fn open(&mut self, sim: &Sim, lo: Vec2, hi: Vec2) -> impl Iterator<Item = (Vec3, f32)> {
+    /// the less, the further a building over it is built, as far as the viewer knows of one (`known`: an enemy's plant they
+    /// have not seen must not be told by its vent).
+    pub fn open(&mut self, sim: &Sim, known: &Memory, lo: Vec2, hi: Vec2) -> impl Iterator<Item = (Vec3, f32)> {
         // (A battle's features only grow in number, unless it was sought back.)
         if sim.features.len() < self.looked {
             *self = Vents::default();
@@ -87,9 +90,7 @@ impl Vents {
             if at.x < lo.x || at.x > hi.x || at.z < lo.y || at.z > hi.y {
                 return None;
             }
-            let (x, z) = ((at.x / 16.0) as i32, (at.z / 16.0) as i32);
-            let over = sim.world.building_at(x, z).and_then(|slot| sim.unit_slots().get(slot as usize)?.as_ref()).filter(|u| u.occupied_origin.is_some());
-            let left = 1.0 - over.map_or(0.0, |u| u.build_progress.to_f32().clamp(0.0, 1.0));
+            let left = 1.0 - known.standing_on(sim, (at.x / 16.0) as i32, (at.z / 16.0) as i32).map_or(0.0, |over| over.built);
             (left > 0.0).then(|| (Vec3::new(at.x, crate::scene::drawn_ground(&sim.world, at.x, at.z), at.z), left))
         })
     }
@@ -167,21 +168,22 @@ mod tests {
     }
 
     /// A map's vents are found, those in view alone; one steams the less the further the plant over it is built, and
-    /// again once that is gone. A unit standing on it does not stop it.
+    /// again once that is gone. A unit standing on it does not stop it, nor an enemy's plant the viewer knows nothing of.
     #[test]
     fn a_vent_steams_until_a_plant_stands_on_it() {
         let mut yard = Yard::new();
         let everywhere = (Vec2::splat(-1e4), Vec2::splat(1e4));
         let mut vents = Vents::default();
-        assert_eq!(vents.open(&yard.sim, everywhere.0, everywhere.1).count(), 0);
+        let everything = Memory::default();
+        assert_eq!(vents.open(&yard.sim, &everything, everywhere.0, everywhere.1).count(), 0);
         let at = |x: i64| ta_sim::FxVec3::from_ints(x, 60, 300);
         yard.sim.place_feature("ROCK", at(500), 0).expect("a rock");
         yard.sim.place_feature("VENT", at(200), 0).expect("a vent");
-        let open = |vents: &mut Vents, sim: &Sim| vents.open(sim, everywhere.0, everywhere.1).collect::<Vec<_>>();
+        let open = |vents: &mut Vents, sim: &Sim| vents.open(sim, &everything, everywhere.0, everywhere.1).collect::<Vec<_>>();
         let [(mouth, left)] = open(&mut vents, &yard.sim)[..] else { panic!("one vent") };
         assert!((mouth.x - 200.0).abs() < 1.0 && (mouth.z - 300.0).abs() < 1.0 && left == 1.0, "{mouth} {left}");
         assert!((mouth.y - 60.0).abs() < 1.0, "on the ground: {mouth}");
-        assert_eq!(vents.open(&yard.sim, Vec2::new(300.0, 0.0), Vec2::new(900.0, 900.0)).count(), 0, "not in view");
+        assert_eq!(vents.open(&yard.sim, &everything, Vec2::new(300.0, 0.0), Vec2::new(900.0, 900.0)).count(), 0, "not in view");
         // A tank on it; then a building begun over it, and whole.
         let gone = |yard: &mut Yard, unit| {
             yard.sim.remove_unit(unit);
@@ -198,6 +200,14 @@ mod tests {
         assert_eq!(open(&mut vents, &yard.sim).len(), 0, "under a building");
         gone(&mut yard, whole);
         assert_eq!(open(&mut vents, &yard.sim).len(), 1, "again");
+        let theirs = yard.put("LAB", 2, 200, true);
+        let mut known = Memory::default();
+        known.update(&yard.sim, Some(0));
+        let shown = |vents: &mut Vents, sim: &Sim, known: &Memory| vents.open(sim, known, everywhere.0, everywhere.1).map(|(_, left)| left).collect::<Vec<_>>();
+        assert_eq!((shown(&mut vents, &yard.sim, &known), open(&mut vents, &yard.sim).len()), (vec![1.0], 0), "under an enemy's, never seen");
+        yard.sim.vision.set_all(0, ta_sim::vision::LOS);
+        assert_eq!(shown(&mut vents, &yard.sim, &known).len(), 0, "seen");
+        gone(&mut yard, theirs);
         // One that is no longer there is a vent no more.
         yard.sim.features[1].alive = false;
         assert_eq!(open(&mut vents, &yard.sim).len(), 0, "gone");

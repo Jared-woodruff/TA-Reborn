@@ -8001,7 +8001,10 @@ impl State {
         self.game.scene.camera = Some(self.camera.clone());
         // The shots fired at the last tick set off from their muzzles as this frame draws them.
         self.game.launch_shots(time, alpha, effect_dt);
-        self.game.effects.update(&self.game.sim, time, effect_dt, alpha, self.renderer.land_beyond(&self.camera).as_ref());
+        // (What the viewer knows of the enemy's buildings, before anything is shown that tells of one.)
+        let viewer = self.game.viewer();
+        self.game.memory.update(&self.game.sim, viewer);
+        self.game.effects.update(&self.game.sim, &self.game.memory, time, effect_dt, alpha, self.renderer.land_beyond(&self.camera).as_ref());
         // At night bases, factories, units and aircraft light up.
         let lamps = self.renderer.daylight(&self.camera).map_or(0.0, |d| d.lamps);
         if lamps > 0.0 {

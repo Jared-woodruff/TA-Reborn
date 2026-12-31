@@ -1886,7 +1886,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   * Each deposit in view (`ore::seen`, 68 bytes) is drawn as a bed, the stain and the bare metal, on
     the ground's own cells right after the ground, and the mass, which stands out of it once a world
     unit covers half a pixel or more. A building takes the metal it stands on as it rises
-    (`Deposit::taken`, `gone`). Under water the light fades on its way down and takes the water's hue.
+    (`Deposit::taken`, `gone`), as far as the viewer knows of it (`fog::Memory::standing_on`: an
+    enemy's extractor nobody has seen is not told by its deposit). Under water the light fades on its way down and takes the water's hue.
   * `ground_mesh.wgsl` has the ground's heights exactly as its mesh is drawn, for what lies on it
     cell by cell (common.wgsl's `ground_height` is a coarser picture of them: what is laid by it
     sinks into the ground at a bend, or hangs over it); `surfaces.wgsl` how what is neither a unit nor
@@ -4708,7 +4709,8 @@ TOOLTIPS), its words made for the picture pointed at alone.
   worlds (`dust_for_planet`) and aircraft vapour trails (`effects_ambient.rs`), and the steam
   over the map's geothermal vents (`steam.rs`: puffs of smoke's shapes, white, each worked out
   from the clock and the wind, nothing kept; thinner as a building over the vent is built, none
-  once it stands; the map editor's vents steam too). Particles and
+  once it stands, as far as the viewer knows of one (`fog::Memory::standing_on`: as it is in
+  sight, as last seen out of it); the map editor's vents steam too). Particles and
   debris have soft and hard budgets, so mass destruction thins out instead of stalling.
   What is left of the dead (`effects_remains.rs`, from the scene's `Remnant` minus the
   pieces the death script threw clear, which fly as debris): aircraft crash, ships and
