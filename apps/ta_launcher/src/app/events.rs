@@ -1004,6 +1004,15 @@ pub(crate) struct Look {
 
 impl Look {
     pub(crate) fn path(&self) -> &Path { &self.path }
+
+    /// What it comes to kept back until the test calls this: so it sees the file being looked into,
+    /// however soon the look is done.
+    #[cfg(test)]
+    pub(crate) fn kept_back(&mut self) -> impl FnOnce() + use<> {
+        let (tell, told) = std::sync::mpsc::channel();
+        let looked = std::mem::replace(&mut self.told, told);
+        move || if let Ok(what) = looked.recv() { let _ = tell.send(what); }
+    }
 }
 
 impl Drop for Look {

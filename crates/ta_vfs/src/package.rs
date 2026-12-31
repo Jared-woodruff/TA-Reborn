@@ -1125,7 +1125,7 @@ pub struct Staged {
     /// The version replaced is kept to go back to.
     keep: bool,
     /// (Let go of last, once the copy is away: a field is dropped after its owner's `drop`.)
-    _transaction: std::fs::File,
+    _transaction: FileLock,
 }
 
 impl Drop for Staged {
@@ -1546,27 +1546,49 @@ fn remove_directory(path: &Path) -> Result<(), PackageError> {
     }
 }
 
+/// A file held locked for as long as this lasts, and let go of the moment it is dropped. (Closing
+/// the file alone may leave it locked a little longer on Linux and macOS: a program just being
+/// started has a copy of every open file until it runs, and the lock is held by them all.)
+#[derive(Debug)]
+pub struct FileLock(std::fs::File);
+
+impl FileLock {
+    /// Waits until nobody else holds it.
+    pub fn wait(file: std::fs::File) -> std::io::Result<FileLock> {
+        file.lock()?;
+        Ok(FileLock(file))
+    }
+
+    /// None while somebody else holds it (or where it cannot be locked).
+    pub fn now(file: std::fs::File) -> Option<FileLock> {
+        file.try_lock().ok()?;
+        Some(FileLock(file))
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// The mods folder's publication lock: one install (or recovery) at a time chooses its folder
 /// and swaps it in, across mods and processes. Held only for the swap.
-fn lock_publication(mods_dir: &Path) -> Result<std::fs::File, PackageError> {
+fn lock_publication(mods_dir: &Path) -> Result<FileLock, PackageError> {
     let (path, file) = open_lock(mods_dir.join(".publish.lock"))?;
-    file.lock().map_err(io(&path))?;
-    Ok(file)
+    FileLock::wait(file).map_err(io(&path))
 }
 
 /// Stable across staging-directory swaps and process crashes. Never unlink the lock:
 /// another process may already be waiting on that same file handle.
-fn lock_install(mods_dir: &Path, id: &str) -> Result<std::fs::File, PackageError> {
+fn lock_install(mods_dir: &Path, id: &str) -> Result<FileLock, PackageError> {
     let (path, file) = open_install_lock(mods_dir, id)?;
-    file.lock().map_err(io(&path))?;
-    Ok(file)
+    FileLock::wait(file).map_err(io(&path))
 }
 
 /// [`lock_install`] when no install holds it now; None when one does (or it cannot be opened).
-fn try_lock_install(mods_dir: &Path, id: &str) -> Option<std::fs::File> {
-    let (_, file) = open_install_lock(mods_dir, id).ok()?;
-    file.try_lock().ok()?;
-    Some(file)
+fn try_lock_install(mods_dir: &Path, id: &str) -> Option<FileLock> {
+    FileLock::now(open_install_lock(mods_dir, id).ok()?.1)
 }
 
 fn open_install_lock(mods_dir: &Path, id: &str) -> Result<(PathBuf, std::fs::File), PackageError> {
@@ -3211,6 +3233,23 @@ banner = \"docs/banner.png\"
         std::fs::remove_dir_all(base).unwrap();
     }
 
+    /// A lock let go of is free at once, though something else still has the file open as it was
+    /// (a program being started just then has a copy of it until it runs).
+    #[test]
+    fn a_lock_let_go_of_is_free_whoever_has_a_copy_of_the_file() {
+        let base = fresh("file_lock");
+        std::fs::create_dir_all(&base).unwrap();
+        let open = || std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(base.join("lock")).unwrap();
+        let file = open();
+        let copy = file.try_clone().unwrap();
+        let held = FileLock::now(file).unwrap();
+        assert!(FileLock::now(open()).is_none(), "held");
+        drop(held);
+        assert!(FileLock::now(open()).is_some(), "let go of");
+        drop(copy);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     /// A map editor's save stopped between its two renames left the map's only copy aside (hidden
     /// from discovery): it goes back to its folder when that is missing, and is discarded when the
     /// folder holds the same map again; one that does not say which map's it was, or whose folder
@@ -3233,8 +3272,7 @@ banner = \"docs/banner.png\"
         map(".editor-6-1.old", "map-two", &["One", "Two"]);
         assert!(crate::mods::scan(&mods).0.iter().all(|m| !m.manifest.id.starts_with("map-test")), "hidden while aside");
         // (While an editor saves, nothing.)
-        let (_, held) = open_lock(mods.join(EDITOR_SAVE_LOCK)).unwrap();
-        held.lock().unwrap();
+        let held = FileLock::wait(open_lock(mods.join(EDITOR_SAVE_LOCK)).unwrap().1).unwrap();
         let log = recover(&mods);
         assert!(mods.join(editor_backup_name(".editor-7-0", "Test Map")).is_dir() && !mods.join("Test Map").exists(), "{log:?}");
         drop(held);
