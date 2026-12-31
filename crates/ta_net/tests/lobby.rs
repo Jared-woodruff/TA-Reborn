@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 use ta_net::{Client, Host, HostEvent, Msg};
 
+mod common;
+use common::until;
+
 /// A host and a client it has welcomed.
 fn pair() -> (Host, Client) {
     let mut host = Host::bind(0, 7).expect("bind");
@@ -180,4 +183,25 @@ fn a_joiner_waits_for_the_hosts_answer() {
     assert!(right.peer.is_some());
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     polling.join().unwrap();
+}
+
+/// Someone let go is told why, whatever goes out to everyone in the same frame (the lobby without
+/// them, a battle's next tick): that must not close the connection under the reason.
+#[test]
+fn why_a_player_is_let_go_reaches_them_though_everyone_is_told_something_next() {
+    let mut told = 0;
+    for _ in 0..100 {
+        let (mut host, mut client) = pair();
+        let peer = client.peer.unwrap();
+        host.send_to(peer, &Msg::Removed);
+        host.kick(peer);
+        host.broadcast(&Msg::Lobby(ta_net::Lobby::default()));
+        until(|| {
+            host.poll();
+            client.poll();
+            client.removed || !client.is_connected()
+        });
+        told += client.removed as usize;
+    }
+    assert_eq!(told, 100, "removed players told so");
 }

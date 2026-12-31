@@ -373,3 +373,27 @@ fn a_player_back_before_their_old_connection_is_noticed_takes_its_place() {
     assert!(host.notices.contains(&Notice::Back("Guest".into())), "{:?}", host.notices);
     drop(old);
 }
+
+/// A spectator's battle is not waited for: while it loads, the ticks go on coming. Read as they
+/// come (the loading screen polls its session), they are kept for it, more than a connection
+/// that nobody reads holds.
+#[test]
+fn a_spectator_that_reads_while_it_loads_has_every_tick_since() {
+    let (host, client) = connected_pair();
+    let ta_net::Role::Host(host) = host.role else { unreachable!() };
+    let peer = host.peers()[0].0;
+    let slot = |name: &str| LobbySlot { kind: SlotKind::Human { peer: 0, name: name.into() }, side: "ARM".into(), color: 0, ready: true, team: 0 };
+    let start = StartInfo { map: "Test".into(), seed: 1, slots: vec![slot("Host")], rules: Default::default(), spectators: vec![(peer, "Guest".into())] };
+    let mut host = Session::host(host, &start);
+    let mut client = client;
+    // (A hundred at a time: a battle's ticks come at its pace, not as fast as they can be made.)
+    for made in (100..=6000).step_by(100) {
+        for _ in 0..100 {
+            assert!(host.can_produce(), "nobody waits for a spectator");
+            host.produce_tick();
+        }
+        assert!(pump(&mut host, &mut client, |_, c| c.backlog() == made || c.host_lost));
+    }
+    assert!(!client.host_lost && !client.dropped, "still in the battle");
+    assert!((1..=6000).all(|tick| client.take_tick(tick).is_some()));
+}

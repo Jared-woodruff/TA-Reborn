@@ -212,8 +212,11 @@ const MAX_HISTORY_BYTES: usize = 128 << 20;
 pub const PING_PREFIX: &str = "\u{E000}ping ";
 pub const ALLY_PREFIX: &str = "\u{E001}ally ";
 /// How long a client in a battle hears nothing from its host (whose pings come every
-/// [`PING_INTERVAL`]) before it takes the connection as lost.
+/// [`PING_INTERVAL`]) before it takes the connection as lost ([`Client::silent`]).
 pub const HOST_SILENT: std::time::Duration = std::time::Duration::from_secs(45);
+/// The same in the lobby and until a battle's first word, where the host may be busy: loading the
+/// battle, or its menus after one (up to 1.2.0 a host says nothing while it does).
+pub const HOST_BUSY: std::time::Duration = std::time::Duration::from_secs(180);
 /// How often the host measures every peer's round trip ([`Msg::Ping`]) and tells everyone
 /// the latest ([`Msg::Pings`]).
 pub const PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
@@ -679,8 +682,6 @@ pub struct Session {
     /// host leaving, we may come back.
     pub dropped: bool,
     pub link_failed: bool,
-    /// Client: the battle's ticks have begun coming (the silent-host watch is on).
-    ticking: bool,
     /// Host: the last tick each peer reported having simulated.
     peer_ticks: BTreeMap<u8, u64>,
     /// Host: names by peer id.
@@ -742,6 +743,16 @@ struct CommandBudget {
 
 fn clean(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+/// A chat line for the wire and the screen: its words cut to [`CHAT_MAX`] letters, what a line to
+/// allies has round them ([`ALLY_PREFIX`], the player) not among them. (Counted, a line as long as
+/// the field takes lost its end on its way to the allies alone.)
+fn clean_chat(text: &str) -> String {
+    match text.strip_prefix(ALLY_PREFIX).and_then(|line| line.split_once(' ')) {
+        Some((player, words)) if player.len() <= 3 => format!("{ALLY_PREFIX}{} {}", clean(player, 3), clean(words, CHAT_MAX)),
+        _ => clean(text, CHAT_MAX),
+    }
 }
 
 /// Keep accepted orders within both the sender's allowance and every receiver's
@@ -963,7 +974,6 @@ impl Session {
             rejoin_address: None,
             dropped: false,
             link_failed: false,
-            ticking: false,
             peer_ticks: BTreeMap::new(),
             peer_names: BTreeMap::new(),
             waiting_since: None,
@@ -1139,7 +1149,7 @@ impl Session {
     /// Sends a chat line to everyone. The host relays it, so clients see their own lines
     /// when the relay comes back.
     pub fn send_chat(&mut self, from: &str, text: &str) {
-        let (from, text) = (clean(from, NAME_MAX), clean(text.trim(), CHAT_MAX));
+        let (from, text) = (clean(from, NAME_MAX), clean_chat(text.trim()));
         if text.is_empty() {
             return;
         }
@@ -1216,7 +1226,7 @@ impl Session {
                             }
                         }
                         HostEvent::Message(peer, Msg::Chat { from, text }) => {
-                            let (from, text) = (clean(&from, NAME_MAX), clean(&text, CHAT_MAX));
+                            let (from, text) = (clean(&from, NAME_MAX), clean_chat(&text));
                             if !text.trim().is_empty() {
                                 let source = self.peer_players.get(&peer).copied();
                                 let Some((text, private)) = validation::authenticate_chat(&text, source) else { continue };
@@ -1270,9 +1280,14 @@ impl Session {
                 }
                 self.arrivals();
                 // Players who stayed away too long: an ally takes over their army (the
-                // simulation picks which, the same on every machine).
+                // simulation picks which, the same on every machine). Not one who is back and has
+                // yet to tell their maps (`arriving`, a few seconds at most): their time ran out
+                // under them, and they were turned away with their army gone.
                 let after = self.abandon_after;
-                let (gone, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.absent).into_iter().partition(|(_, _, since)| since.elapsed() >= after);
+                let arriving = &self.arriving;
+                let (gone, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.absent).into_iter().partition(|(name, _, since)| {
+                    since.elapsed() >= after && !arriving.iter().any(|(_, back, _)| back.eq_ignore_ascii_case(name))
+                });
                 self.absent = waiting;
                 if let Role::Host(host) = &mut self.role {
                     for (name, player, _) in gone {
@@ -1305,13 +1320,12 @@ impl Session {
                                 self.host_lost = true;
                                 break;
                             }
-                            self.ticking = true;
                             self.next_tick += 1;
                             self.ready_bytes += bytes;
                             self.ready.push_back((tick, commands));
                         }
                         Msg::Desync { tick } => self.desync = self.desync.or(Some(tick)),
-                        Msg::Chat { from, text } => self.chat.push((clean(&from, NAME_MAX), clean(&text, CHAT_MAX))),
+                        Msg::Chat { from, text } => self.chat.push((clean(&from, NAME_MAX), clean_chat(&text))),
                         Msg::Pace { paused, speed, by } => {
                             let was = (self.paused, self.speed);
                             (self.paused, self.speed) = (paused, speed.clamp(SPEED_MIN, SPEED_MAX));
@@ -1351,10 +1365,10 @@ impl Session {
                         _ => {}
                     }
                 }
-                // Nothing from the host (not even its pings, every two seconds) for a long while
-                // in a battle: as good as a failed connection (the dialog offers REJOIN).
-                if self.ticking && !self.host_lost && self.next_battle.is_none() && client.heard().is_some_and(|at| at.elapsed() >= HOST_SILENT) {
-                    log::warn!("no word from the host for {} s: the connection is taken as lost", HOST_SILENT.as_secs());
+                // Nothing from the host (not even its pings, every two seconds) for a long while:
+                // as good as a failed connection (the dialog offers REJOIN).
+                if !self.host_lost && self.next_battle.is_none() && client.silent() {
+                    log::warn!("no word from the host for a long while: the connection is taken as lost");
                     client.disconnect();
                 }
                 // No goodbye: our connection failed.
@@ -1626,6 +1640,11 @@ fn preferred_address(mut addresses: impl Iterator<Item = SocketAddr>) -> io::Res
     // merely because it comes first; explicit/IPv6-only addresses still work.
     Ok(if first.is_ipv4() { first } else { addresses.find(SocketAddr::is_ipv4).unwrap_or(first) })
 }
+
+/// The longest a test waits for another thread or a socket; each wait ends as soon as what it is for
+/// has happened. (`tests/common` has the same for the tests outside.)
+#[cfg(test)]
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[cfg(test)]
 mod address_tests {
