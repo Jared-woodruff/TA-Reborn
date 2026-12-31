@@ -9,6 +9,7 @@
 //! or a big blast near it shoves it away (see [`Jolt`], [`Scene::jolt`]); buildings play their
 //! models' clips as they work and upgrade (see [`work`]). None of it feeds back into the game.
 
+use crate::many;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rustc_hash::FxHashMap as HashMap;
 use ta_render::model::{FLAG_BUILDING, FLAG_SELECTED};
@@ -1205,8 +1206,10 @@ impl Scene {
             *ticks < FLARE_TICKS && sim.unit(*id).is_some_and(|u| !u.dead && !u.is_complete())
         });
         self.frames_met.retain(|id| sim.unit(*id).is_some_and(|u| !u.dead && !u.is_complete()));
-        for u in sim.units() {
-            if u.dead || u.is_complete() || !self.frames_met.insert(u.id) {
+        // (Those not whole: looked for on every core in a great battle.)
+        let frames = many::of_units(sim, |u| (!u.dead && !u.is_complete()).then_some(u));
+        for u in &frames {
+            if !self.frames_met.insert(u.id) {
                 continue;
             }
             if !jump && !u.finished && u.factory.is_none() && u.build_progress == ta_sim::Fx::ZERO {
@@ -1229,30 +1232,14 @@ impl Scene {
                 _ => {}
             }
         }
-        for u in sim.units() {
-            if !u.dead && u.finished && !u.is_complete() {
-                self.in_parts.entry(u.id).or_insert(u.build_progress.to_f32());
-            }
-        }
-    }
-
-    /// How far built a unit is drawn: as far as it is, but one just let go whole again filling
-    /// back in from where it was left (`mend`).
-    fn drawn_built(&self, u: &Unit, alpha: f32) -> f32 {
-        match self.mended.get(&u.id) {
-            Some(&(from, ticks)) => {
-                let k = ((ticks as f32 + alpha - MENDED_HOLD as f32) / (MENDED_TICKS - MENDED_HOLD) as f32).clamp(0.0, 1.0);
-                let k = k * k * (3.0 - 2.0 * k);
-                from + (1.0 - from) * k
-            }
-            None => u.build_progress.to_f32(),
+        for u in frames.iter().filter(|u| u.finished) {
+            self.in_parts.entry(u.id).or_insert(u.build_progress.to_f32());
         }
     }
 
     /// Call after every simulation tick: records poses for interpolation. (Called twice at
     /// the same tick, as after a load or a seek, it settles every unit where it stands.)
     pub fn after_tick(&mut self, sim: &Sim) {
-        use rayon::prelude::*;
         let jump = self.last_tick.is_none_or(|t| t + 1 != sim.tick);
         self.last_tick = Some(sim.tick);
         self.mend(sim, jump);
@@ -1289,7 +1276,7 @@ impl Scene {
         let skin_viewer = self.skin_viewer;
         let tick = sim.tick;
         let ground = Ground::of(&sim.world);
-        let follow = |(slot, visual): (usize, &mut Option<Visual>)| -> Option<usize> {
+        let follow = |slot: usize, visual: &mut Option<Visual>| -> Option<usize> {
             let u = slots.get(slot).and_then(|u| u.as_ref())?;
             let t = sim.types.get(u.type_id);
             // (A building on land stands on its pad: the drawn ground levelled at its base.)
@@ -1352,11 +1339,7 @@ impl Scene {
             v.travel[1][1] += wrap(v.cur.heading - v.prev.heading);
             (new && padded).then_some(slot)
         };
-        let built: Vec<usize> = if slots.len() >= PARALLEL_POSES * 4 {
-            self.visuals.par_iter_mut().enumerate().with_min_len(256).filter_map(follow).collect()
-        } else {
-            self.visuals.iter_mut().enumerate().filter_map(follow).collect()
-        };
+        let built: Vec<usize> = many::of_each(&mut self.visuals, FOLLOWED, follow);
         self.pads.extend(built.into_iter().filter_map(|slot| ground_pad(sim, slots.get(slot)?.as_ref()?)));
     }
 
@@ -1396,8 +1379,7 @@ impl Scene {
         blasts.truncate(BLASTS);
         let (tick, slots) = (sim.tick, sim.unit_slots());
         // (Each unit's own: on all cores, a big battle's every unit in view near its blasts.)
-        use rayon::prelude::*;
-        self.visuals.par_iter_mut().enumerate().with_min_len(256).for_each(|(slot, visual)| {
+        let shove = |slot: usize, visual: &mut Option<Visual>| {
             let Some(v) = visual.as_mut().filter(|v| v.motion.rocks && !v.motion.flying && v.drawn.is_some_and(|at| at + 3 >= tick)) else { return };
             let Some(u) = slots.get(slot).and_then(|u| u.as_ref()).filter(|u| u.id == v.id) else { return };
             let weight = weight(sim.types.get(u.type_id));
@@ -1410,6 +1392,10 @@ impl Scene {
                     v.motion.jolt.kick(push(v.cur.heading, towards, k));
                 }
             }
+        };
+        many::of_each(&mut self.visuals, many::A_LOOK, |slot, visual| {
+            shove(slot, visual);
+            None::<()>
         });
     }
 
@@ -1459,12 +1445,12 @@ impl Scene {
         &'a mut self,
         sim: &'a Sim,
         alpha: f32,
-        selected: &dyn Fn(UnitId) -> bool,
+        selected: &(dyn Fn(UnitId) -> bool + Sync),
         visible: &(dyn Fn(&Unit) -> bool + Sync),
         bounds: (Vec2, Vec2),
         top: f32,
     ) -> Vec<DrawInstance<'a>> {
-        use rayon::prelude::*;
+        let (skin_viewer, hide_near, reduced_flashes) = (self.skin_viewer, self.hide_near, self.reduced_flashes);
         let (lo, hi) = bounds;
         let in_view = |p: Vec3, r: f32| {
             let m = r + (p.y - top).max(0.0) * 1.5;
@@ -1474,44 +1460,36 @@ impl Scene {
         let tick = sim.tick;
         let slots = sim.unit_slots();
         let moment = walk::Moment::new(&self.walk, sim, alpha, time, self.camera.as_ref());
-        let models = &self.models;
-        let enemy_models = &self.enemy_models;
-        let skin_viewer = self.skin_viewer;
-        let footing = &self.footing;
-        let guns = &self.guns;
-        let work = &self.work;
         let ground = Ground::of(&sim.world);
         // (Hidden pieces are not drawn; a test sees them posed.)
         #[cfg(test)]
         let blank = !self.keep_hidden;
         #[cfg(not(test))]
         let blank = true;
+        let Scene { visuals, models, enemy_models, footing, guns, work, bounds: shapes, mended, flaring, build_shown, .. } = self;
         // A transport's sway as drawn (an aircraft's bob and banking, a ship's swell: its pose as
         // drawn against its pose as the game has it), which what it carries is drawn with: hung
         // where the game puts it alone, cargo slid about under a transport rocking over it.
-        let sway: HashMap<UnitId, Mat4> = slots
-            .iter()
-            .flatten()
-            .filter(|u| !u.cargo.is_empty())
-            .filter_map(|u| {
-                let v = self.visuals.get(u.id.slot as usize)?.as_ref().filter(|v| v.id == u.id)?;
-                let plain = Pose::lerp(v.prev, v.cur, alpha);
-                let mut drawn = plain;
-                v.motion.apply(&mut drawn, alpha, time);
-                Some((u.id, drawn.matrix() * plain.matrix().inverse()))
-            })
-            .collect();
+        let seated = |u: &Unit| {
+            let v = visuals.get(u.id.slot as usize)?.as_ref().filter(|v| v.id == u.id)?;
+            let plain = Pose::lerp(v.prev, v.cur, alpha);
+            let mut drawn = plain;
+            v.motion.apply(&mut drawn, alpha, time);
+            Some((u.id, drawn.matrix() * plain.matrix().inverse()))
+        };
+        let carrying = many::of_units(sim, |u| (!u.cargo.is_empty()).then_some(u));
+        let sway: HashMap<UnitId, Mat4> = carrying.into_iter().filter_map(seated).collect();
         let sway = &sway;
         // Who is drawn, posed: each unit its own work, on all cores when a big battle is in
         // view (the visual of each slot is only its unit's).
-        let draw = |(slot, visual): (usize, &mut Option<Visual>)| -> Option<usize> {
+        let draw = |slot: usize, visual: &'a mut Option<Visual>| -> Option<DrawInstance<'a>> {
             let u = slots.get(slot)?.as_ref()?;
             let v = visual.as_mut().filter(|v| v.id == u.id)?;
             // A spectator can change sides while paused; alliances and captured ownership
             // also change which cosmetic choice applies without reloading any mesh.
-            let variants = if sim.is_enemy(u.owner, skin_viewer) { enemy_models } else { models };
+            let variants = if sim.is_enemy(u.owner, skin_viewer) { &*enemy_models } else { &*models };
             v.model = variants.get(&u.type_id).copied().flatten();
-            v.model?;
+            let model = v.model?;
             if u.carried_by.is_some() && u.carry_piece.is_none() {
                 return None;
             }
@@ -1538,40 +1516,21 @@ impl Scene {
             let (before, now) = v.recoil.states(guns.get(&u.type_id).map(|g| &**g), moment.close(pose.pos, t.radius.to_f32()), before, now);
             pose_pieces(t, before, now, alpha, root, &mut v.matrices, blank);
             plant_feet(footing.get(&u.type_id).map(|l| l.as_slice()), u, &pose, &ground, &mut v.matrices);
-            v.drawn = Some(tick);
-            Some(slot)
-        };
-        let drawn: Vec<usize> = if slots.len() >= PARALLEL_POSES {
-            self.visuals.par_iter_mut().enumerate().with_min_len(64).filter_map(draw).collect()
-        } else {
-            self.visuals.iter_mut().enumerate().filter_map(draw).collect()
-        };
-        // Seen from inside: the pieces round the eye go.
-        if let Some((id, eye, margin)) = self.hide_near
-            && let Some(bounds) = sim.unit(id).and_then(|u| self.bounds.get(&u.type_id)).cloned()
-            && let Some(v) = self.visual_mut(id).filter(|v| v.drawn == Some(tick))
-        {
-            for (m, b) in v.matrices.iter_mut().zip(bounds.iter()) {
-                let Some(b) = b else { continue };
-                if *m == Mat4::ZERO || m.determinant().abs() < 1e-9 {
-                    continue;
-                }
-                let local = m.inverse().transform_point3(eye);
-                if local.cmpge(b.min - margin).all() && local.cmple(b.max + margin).all() {
-                    *m = Mat4::ZERO;
-                }
+            // Seen from inside: the pieces round the eye go.
+            if let Some((_, eye, margin)) = hide_near.filter(|&(id, _, _)| id == u.id)
+                && let Some(shapes) = shapes.get(&u.type_id)
+            {
+                hide_round(eye, margin, shapes, &mut v.matrices);
             }
-        }
-        let mut out = Vec::with_capacity(drawn.len());
-        for slot in drawn {
-            let (Some(Some(u)), Some(Some(v))) = (slots.get(slot), self.visuals.get(slot)) else { continue };
-            let Some(model) = v.model else { continue };
+            v.drawn = Some(tick);
+            let v: &'a Visual = v;
             let mut flags = 0;
             if selected(u.id) {
                 flags |= FLAG_SELECTED;
             }
             // (One of ours let go whole again, as its frame lingers and fades: `mend`.)
-            if !u.is_complete() || self.mended.get(&u.id).is_some_and(|&(_, ticks)| ticks < MENDED_TICKS) {
+            let mended = if u.is_complete() { mended.get(&u.id) } else { None };
+            if !u.is_complete() || mended.is_some_and(|&(_, ticks)| ticks < MENDED_TICKS) {
                 flags |= FLAG_BUILDING;
             }
             if u.cloaked {
@@ -1580,40 +1539,75 @@ impl Scene {
             if v.motion.body == Body::Submarine {
                 flags |= ta_render::model::FLAG_SUBMERGED;
             }
-            if u.paralyzed_until > sim.tick {
+            if u.paralyzed_until > tick {
                 flags |= ta_render::model::FLAG_STUNNED;
             }
             // The flash of a hit, fading over a fifth of a second (bits 8-15).
-            let since = ((sim.tick.saturating_sub(v.hit.0)) as f32 + alpha) * TICK;
+            let since = (tick.saturating_sub(v.hit.0) as f32 + alpha) * TICK;
             let flash = v.hit.1 * (1.0 - since / HIT_FLASH).max(0.0);
-            if flash > 0.0 && !self.reduced_flashes {
+            if flash > 0.0 && !reduced_flashes {
                 flags |= ((flash * 255.0) as u32).min(255) << ta_render::model::FLAG_HIT_SHIFT;
             }
-            let color = sim.players.get(u.owner as usize).map_or(0, |p| p.color as u32);
             // Battle damage shows on finished units (a frame's health follows its progress).
-            let t = sim.types.get(u.type_id);
             let mut damage = if u.is_complete() && !t.max_health.is_zero() { (1.0 - (u.health / u.max_health(t)).to_f32()).clamp(0.0, 1.0) } else { 0.0 };
             // Captures: `TA_TEST_DAMAGE=<0..1>` shows every unit that damaged.
             if let Some(d) = test_damage() {
                 damage = d;
             }
-            let travel = [0, 1].map(|k| v.travel[0][k] + (v.travel[1][k] - v.travel[0][k]) * alpha);
             // How fast its treads run (world units a second; turning, its sides' too): marks on
             // them passing too fast to follow blur away.
             let run = ((v.travel[1][0] - v.travel[0][0]).abs() + (v.travel[1][1] - v.travel[0][1]).abs() * t.radius.to_f32()) / TICK;
             if flags & FLAG_BUILDING == 0 {
                 flags |= (run.round() as u32).min(255) << ta_render::model::FLAG_RUN_SHIFT;
-            } else if let Some(&ticks) = self.flaring.get(&u.id) {
+            } else if let Some(&ticks) = flaring.get(&u.id) {
                 flags |= ((flare(ticks as f32 + alpha) * 255.0).round() as u32).min(255) << ta_render::model::FLAG_FLARE_SHIFT;
             }
             // Its lights out as far as it has stopped working (bits 24-31).
             flags |= lights_out(v.lights, alpha) << ta_render::model::FLAG_LIGHTS_OUT_SHIFT;
-            let build = self.build_shown.get(&u.id).map_or_else(|| self.drawn_built(u, alpha), |&(before, now)| before + (now - before) * alpha);
-            // Its animated textures play where its script lets them (TA's `dont-cache`).
-            let playing = u.textures_playing(t);
-            out.push(DrawInstance { model, pieces: &v.matrices, team: color, flags, build, damage, piece: None, travel, playing, key: DrawInstance::unit_key(u.id.slot, u.id.generation) });
+            let build = build_shown.get(&u.id).map_or_else(|| drawn_built(u, mended, alpha), |&(before, now)| before + (now - before) * alpha);
+            Some(DrawInstance {
+                model,
+                pieces: &v.matrices,
+                team: sim.players.get(u.owner as usize).map_or(0, |p| p.color as u32),
+                flags,
+                build,
+                damage,
+                piece: None,
+                travel: [travel, turned],
+                // Its animated textures play where its script lets them (TA's `dont-cache`).
+                playing: u.textures_playing(t),
+                key: DrawInstance::unit_key(u.id.slot, u.id.generation),
+            })
+        };
+        many::of_each(visuals, POSED, draw)
+    }
+}
+
+/// How far built a unit is drawn: as far as it is, but one just let go whole again (`mended`: from
+/// where it was left, and the ticks since; see `Scene::mend`) filling back in.
+fn drawn_built(u: &Unit, mended: Option<&(f32, u32)>, alpha: f32) -> f32 {
+    match mended {
+        Some(&(from, ticks)) => {
+            let k = ((ticks as f32 + alpha - MENDED_HOLD as f32) / (MENDED_TICKS - MENDED_HOLD) as f32).clamp(0.0, 1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            from + (1.0 - from) * k
         }
-        out
+        None => u.build_progress.to_f32(),
+    }
+}
+
+/// Leaves out the pieces of a unit, of these `shapes` and posed as `out` has them, that the `eye`
+/// is in or within the `margin` of.
+fn hide_round(eye: Vec3, margin: f32, shapes: &[Option<PieceBounds>], out: &mut [Mat4]) {
+    for (m, b) in out.iter_mut().zip(shapes) {
+        let Some(b) = b else { continue };
+        if *m == Mat4::ZERO || m.determinant().abs() < 1e-9 {
+            continue;
+        }
+        let local = m.inverse().transform_point3(eye);
+        if local.cmpge(b.min - margin).all() && local.cmple(b.max + margin).all() {
+            *m = Mat4::ZERO;
+        }
     }
 }
 
@@ -1654,8 +1648,11 @@ fn test_damage() -> Option<f32> {
 /// Seconds a unit's hit flash lasts.
 const HIT_FLASH: f32 = 0.2;
 
-/// Units in view from which their poses are computed on all cores.
-const PARALLEL_POSES: usize = 256;
+/// How the units' poses are worked out on all cores: each a microsecond or so where it is in view.
+const POSED: many::Share = many::Share { from: 256, at_a_time: 32 };
+
+/// How what is kept of each unit is brought up to date with a tick.
+const FOLLOWED: many::Share = many::Share { from: 512, at_a_time: 64 };
 
 /// World matrices for every model piece of a unit as it stands now, on the ground as it is drawn:
 /// what a structure the viewer sees is remembered as (see `fog.rs`).

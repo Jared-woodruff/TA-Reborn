@@ -62,7 +62,7 @@ impl Effects {
     /// on its deck (`Unit::mending`) from a piece its script names (`Unit::nano_piece`: its
     /// script takes no stance, but TA's pads' scripts name their beams; its carriers' name no
     /// piece, and they spray nothing).
-    fn sprays(u: &Unit) -> bool {
+    pub(super) fn sprays(u: &Unit) -> bool {
         !u.dead && (u.in_build_stance || u.mending.is_some() && u.nano_piece.is_some())
     }
 
@@ -113,12 +113,12 @@ impl Effects {
     }
 
     /// Spawns and moves nano particles; draws the ones in view.
-    pub(super) fn update_nano(&mut self, sim: &Sim, now: f32, dt: f32) {
+    pub(super) fn update_nano(&mut self, sim: &Sim, about: &super::About, now: f32, dt: f32) {
         let view = self.view;
         let in_view = |p: Vec3| view.is_none_or(|(lo, hi)| p.x >= lo.x - 64.0 && p.x <= hi.x + 64.0 && p.z >= lo.y - 64.0 && p.z <= hi.y + 64.0);
         let mut streams = Vec::new();
-        for u in sim.units() {
-            if !Self::sprays(u) || !in_view(Vec3::from_array(u.pos.to_f32())) {
+        for u in about.those(super::About::SPRAYING) {
+            if !in_view(Vec3::from_array(u.pos.to_f32())) {
                 continue;
             }
             if self.viewer.is_some_and(|pl| sim.seen_by(u, pl) != ta_sim::Seen::Visible) {

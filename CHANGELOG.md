@@ -241,11 +241,13 @@
 - Battles with large mods load faster: TA: Escalation's explosions, over a gigabyte of them, are read
   on every core of the processor. On our reference computer a battle with it that took 7 seconds to
   load takes 3.5.
-- Battles of thousands of units run far smoother. The battle's next step is worked out on another core
-  of the processor while the picture is drawn; every picture that a step fell on used to wait for it. On
-  our reference computer a war of 20,000 units runs at some 30 frames a second, where it ran at 15, and
-  one of 10,000 at 80 instead of 60. In smaller battles the slowest pictures come about half again as
-  fast, which is what the eye notices. What happens in a battle is the same either way.
+- Battles of thousands of units run far smoother. The battle's next step is worked out on other cores
+  of the processor while the picture is drawn; every picture that a step fell on used to wait for it.
+  What a picture takes for each unit, its pose, its tracks and dust, its lamps, its icon and its
+  sounds, is shared between several cores as well. On our reference computer a war of 5,000 units runs
+  at some 240 frames a second, where it ran at 130, one of 10,000 at 160 instead of 70, and one of
+  20,000 at 60 instead of 18. The slowest pictures, which are those the eye notices, come about twice as
+  fast, in smaller battles too. What happens in a battle is the same either way.
 - Maps with many trees and rocks run far smoother. They stay on the graphics card, and each picture only
   says which of them to draw; it used to work out every one in view anew, tens of thousands of them, and
   send them all to the card. On our reference computer a flight over Highland Rift runs at 180 to 230

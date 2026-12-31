@@ -18,13 +18,13 @@ const VIEW_MARGIN: f32 = 200.0;
 impl Effects {
     /// This frame's charging teleports: sparks drawn up round each unit charging (the more, the
     /// further along its charge), and a glow over it.
-    pub(super) fn update_teleports(&mut self, sim: &Sim, dt: f32) {
+    pub(super) fn update_teleports(&mut self, sim: &Sim, about: &super::About, dt: f32) {
         if dt <= 0.0 {
             return;
         }
         let view = self.view;
-        let charging: Vec<(Vec3, f32, f32, f32)> = sim
-            .units()
+        let charging: Vec<(Vec3, f32, f32, f32)> = about
+            .those(super::About::CHARGING)
             .filter(|u| !u.dead && u.carried_by.is_none())
             .filter_map(|u| {
                 let charge = u.teleport?;

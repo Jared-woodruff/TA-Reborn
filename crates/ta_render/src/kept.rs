@@ -37,7 +37,7 @@ const SQUARE: f32 = 512.0;
 const MOST_CELLS: usize = 1 << 23;
 
 /// So many models to weigh in a frame that every core takes a part of them.
-const MANY: usize = 4096;
+const MANY: usize = 1024;
 
 /// No slot, no feature.
 const NONE: u32 = u32::MAX;
@@ -178,6 +178,12 @@ impl HandOver {
             low: if low { 1.0 } else { 0.0 },
             frames: 0,
         }
+    }
+
+    /// What a mark on the ground has in its place (see [`crate::marks`]): when it was made, how long it
+    /// lasts, and to which power of what is left of that time it fades.
+    pub(crate) fn fading(born: f32, life: f32, power: f32) -> HandOver {
+        HandOver { middle: [born, life, power], ..HandOver::default() }
     }
 
     /// The same of a painting that shows `count` pictures in turn, `first` before the others (0, 0:
@@ -724,8 +730,10 @@ impl Table {
         if many < MANY {
             return look_over(&squares);
         }
-        let share = squares.len().div_ceil(rayon::current_num_threads() * 2).max(1);
-        squares.par_chunks(share).map(look_over).collect::<Vec<_>>().concat()
+        let crew = ta_crew::crew();
+        let mut seen = Vec::new();
+        crew.gather(crew.parts(&squares, squares.len().div_ceil(crew.hands() * 4), look_over), &mut seen);
+        seen
     }
 
     /// What a picture whose clip planes are `planes` draws of them (`draped`: laid on the ground,

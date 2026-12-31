@@ -1,0 +1,8 @@
+[package]
+name = "ta_heap"
+description = "The heap TA Reborn runs on: the system's, but that big blocks given back are kept for a moment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true

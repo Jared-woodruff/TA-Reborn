@@ -223,7 +223,6 @@ impl Pads {
     /// `display` (the map's drawn heights); the most any changed by. (Block by block: each looks
     /// only at the pads near it. A large rectangle on all cores.)
     pub(crate) fn apply(&self, rect: [i32; 4], display: &mut [f32]) -> f32 {
-        use rayon::prelude::*;
         let [x0, z0, x1, z1] = [rect[0].max(0), rect[1].max(0), rect[2].min(self.width), rect[3].min(self.height)];
         if x0 >= x1 || z0 >= z1 || self.natural.len() < (self.width * self.height) as usize || display.len() < self.natural.len() {
             return 0.0;
@@ -232,7 +231,7 @@ impl Pads {
             .flat_map(|bz| (x0 / BLOCK..=(x1 - 1) / BLOCK).map(move |bx| [(bx * BLOCK).max(x0), (bz * BLOCK).max(z0), ((bx + 1) * BLOCK).min(x1), ((bz + 1) * BLOCK).min(z1)]))
             .collect();
         let drawn: Vec<([i32; 4], Vec<f32>)> = if parts.len() > 4 {
-            parts.par_iter().map(|&part| (part, self.drawn(part))).collect()
+            ta_crew::crew().map(parts.len(), |i| (parts[i], self.drawn(parts[i])))
         } else {
             parts.iter().map(|&part| (part, self.drawn(part))).collect()
         };

@@ -4385,6 +4385,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ta_crew"
+version = "1.1.6"
+
+[[package]]
 name = "ta_data"
 version = "1.1.6"
 dependencies = [
@@ -4456,8 +4460,10 @@ dependencies = [
  "ta_ai_host",
  "ta_audio",
  "ta_config",
+ "ta_crew",
  "ta_data",
  "ta_formats",
+ "ta_heap",
  "ta_mp4",
  "ta_net",
  "ta_relief",
@@ -4472,6 +4478,10 @@ dependencies = [
  "windows",
  "winit",
 ]
+
+[[package]]
+name = "ta_heap"
+version = "1.1.6"
 
 [[package]]
 name = "ta_launcher"
@@ -4570,6 +4580,7 @@ dependencies = [
  "rayon",
  "rustc-hash 2.1.3",
  "serde_json",
+ "ta_crew",
  "ta_formats",
  "ta_skins",
  "ta_vfs",

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ta_audio::{PlayParams, Priority, SoundEvent, SoundHandle, SoundKind};
-use ta_sim::{Fx, FxVec3, Locomotion, Order, Sim, UnitId};
+use ta_sim::{Fx, FxVec3, Locomotion, Order, Sim, Unit, UnitId};
 
 use super::GameAudio;
 
@@ -157,6 +157,74 @@ struct Candidate {
     event: SoundEvent,
     level: f32,
     rate: f32,
+}
+
+/// What is to be heard of a unit this frame ([`look_at`]).
+struct Heard<'a> {
+    u: &'a Unit,
+    pos: [f32; 3],
+    /// What changed since it was last looked at, in order: each the sounds that tell of it, the
+    /// first its category gives.
+    due: [[Option<SoundEvent>; 2]; 3],
+    /// Its moves', its work's and its running's loops.
+    loops: [Option<Candidate>; 3],
+}
+
+/// Looks at `u`, a unit whose category gives sounds of `kinds`, as last seen `was` (as it is now,
+/// after): `listener` the camera's ear, which hears an ordinary sound up to `reach` away; `seen`
+/// whether the viewer sees a place. What is to be heard of it, if anything is.
+fn look_at<'a>(sim: &Sim, u: &'a Unit, kinds: Kinds, was: &mut Option<Was>, listener: &ta_audio::Listener, reach: f32, seen: &(dyn Fn(FxVec3) -> bool + Sync)) -> Option<Heard<'a>> {
+    let t = sim.unit_type(u);
+    let plane = t.is_plane();
+    let airborne = plane && !u.landed && u.carried_by.is_none() && u.is_complete();
+    let moving = if plane { airborne } else { u.moving && u.is_complete() };
+    // (Not a factory's that holds its build: one that builds only standing, on the move.)
+    // (Nor taking apart or capturing before it sprays, its arm still unfolding.)
+    let work = u.build.as_ref().filter(|j| j.started && u.build_hold.is_none()).and_then(|_| match u.orders.front() {
+        Some(Order::Reclaim(_) | Order::ReclaimUnit(_)) => u.in_build_stance.then_some(Work::Reclaim),
+        Some(Order::Capture(_)) => u.in_build_stance.then_some(Work::Capture),
+        _ => Some(Work::Build),
+    });
+    let active = u.activated && u.is_complete() && u.upkeep_paid;
+    let pos = u.pos.to_f32();
+    let l = listener.position;
+    let distance = ((pos[0] - l[0]).powi(2) + (pos[1] - l[1]).powi(2) + (pos[2] - l[2]).powi(2)).sqrt();
+    // (Within earshot of its farthest-reaching sound: a sound set's `radius` carries it.)
+    let heard = !u.dead && u.carried_by.is_none() && distance < reach * kinds.reach && seen(u.pos);
+    let before = was.replace(Was { id: u.id, moving, airborne, work, active }).filter(|w| w.id == u.id);
+    if !heard {
+        return None;
+    }
+    // What changed since the last look (nothing the first time it is looked at).
+    let mut due = [[None; 2]; 3];
+    if let Some(was) = before {
+        if plane && (kinds.takeoff || kinds.moves) {
+            if !was.airborne && airborne {
+                due[0] = [Some(SoundEvent::TakeOff), Some(SoundEvent::StartMove)];
+            } else if was.airborne && !airborne {
+                due[0] = [Some(SoundEvent::Landing), Some(SoundEvent::StopMove)];
+            }
+        } else if kinds.moves && was.moving != moving {
+            due[0] = [Some(if moving { SoundEvent::StartMove } else { SoundEvent::StopMove }), None];
+        }
+        if kinds.work && was.work != work {
+            due[1] = [was.work.map(Work::stop), None];
+        }
+        if kinds.active && was.active != active {
+            due[2] = [Some(if active { SoundEvent::Open } else { SoundEvent::Close }), None];
+        }
+    }
+    let one = |event: SoundEvent, level: f32, rate: f32| Candidate { distance, unit: u.id, type_id: u.type_id, pos, event, level, rate };
+    let loops = [
+        // (Louder and higher the faster it goes.)
+        (kinds.move_loop && moving).then(|| {
+            let speed = (u.speed.to_f32() / t.max_speed.to_f32().max(0.01)).clamp(0.0, 1.0);
+            one(SoundEvent::MoveLoop, 0.45 + 0.55 * speed, 0.88 + 0.2 * speed)
+        }),
+        work.filter(|w| kinds.work_loop(*w)).map(|w| one(w.looped(), 1.0, 1.0)),
+        (kinds.active_loop && active).then(|| one(SoundEvent::ActiveLoop, 1.0, 1.0)),
+    ];
+    (due.iter().any(|d| d[0].is_some()) || loops.iter().any(Option::is_some)).then_some(Heard { u, pos, due, loops })
 }
 
 /// The loops of one kind.
@@ -330,72 +398,25 @@ impl GameAudio {
         if self.units.was.len() < slots.len() {
             self.units.was.resize(slots.len(), None);
         }
+        // (Each type's kinds, worked out once.)
+        for type_id in 0..sim.types.types.len() {
+            if self.units.kinds.get(type_id).is_none_or(Option::is_none) {
+                self.kinds(sim, type_id);
+            }
+        }
+        let kinds = &self.units.kinds;
+        let heard = crate::many::of_pairs(&mut self.units.was, slots, |(was, u)| {
+            let u = u.as_ref()?;
+            look_at(sim, u, kinds[u.type_id].filter(|k| !k.none())?, was, &listener, reach, &seen)
+        });
         let mut candidates: [Vec<Candidate>; 3] = Default::default();
-        for (slot, u) in slots.iter().enumerate() {
-            let Some(u) = u else {
-                self.units.was[slot] = None;
-                continue;
-            };
-            let kinds = self.kinds(sim, u.type_id);
-            if kinds.none() {
-                self.units.was[slot] = None;
-                continue;
+        for h in heard {
+            for events in h.due.iter().filter(|d| d[0].is_some()) {
+                let events: Vec<SoundEvent> = events.iter().flatten().copied().collect();
+                self.type_sound(sim, h.u.type_id, &events, h.pos, 1.0);
             }
-            let t = sim.unit_type(u);
-            let plane = t.is_plane();
-            let airborne = plane && !u.landed && u.carried_by.is_none() && u.is_complete();
-            let moving = if plane { airborne } else { u.moving && u.is_complete() };
-            // (Not a factory's that holds its build: one that builds only standing, on the move.)
-            // (Nor taking apart or capturing before it sprays, its arm still unfolding.)
-            let work = u.build.as_ref().filter(|j| j.started && u.build_hold.is_none()).and_then(|_| match u.orders.front() {
-                Some(Order::Reclaim(_) | Order::ReclaimUnit(_)) => u.in_build_stance.then_some(Work::Reclaim),
-                Some(Order::Capture(_)) => u.in_build_stance.then_some(Work::Capture),
-                _ => Some(Work::Build),
-            });
-            let active = u.activated && u.is_complete() && u.upkeep_paid;
-            let pos = u.pos.to_f32();
-            let l = listener.position;
-            let distance = ((pos[0] - l[0]).powi(2) + (pos[1] - l[1]).powi(2) + (pos[2] - l[2]).powi(2)).sqrt();
-            // (Within earshot of its farthest-reaching sound: a sound set's `radius` carries it.)
-            let heard = !u.dead && u.carried_by.is_none() && distance < reach * kinds.reach && seen(u.pos);
-            let was = self.units.was[slot].filter(|w| w.id == u.id);
-            self.units.was[slot] = Some(Was { id: u.id, moving, airborne, work, active });
-            // What changed since the last look (nothing the first time it is looked at).
-            if let Some(was) = was.filter(|_| heard) {
-                let one = |events: &[SoundEvent]| events.to_vec();
-                let mut due: Vec<Vec<SoundEvent>> = Vec::new();
-                if plane && (kinds.takeoff || kinds.moves) {
-                    if !was.airborne && airborne {
-                        due.push(one(&[SoundEvent::TakeOff, SoundEvent::StartMove]));
-                    } else if was.airborne && !airborne {
-                        due.push(one(&[SoundEvent::Landing, SoundEvent::StopMove]));
-                    }
-                } else if kinds.moves && was.moving != moving {
-                    due.push(one(if moving { &[SoundEvent::StartMove] } else { &[SoundEvent::StopMove] }));
-                }
-                if kinds.work && was.work != work && let Some(w) = was.work {
-                    due.push(one(&[w.stop()]));
-                }
-                if kinds.active && was.active != active {
-                    due.push(one(if active { &[SoundEvent::Open] } else { &[SoundEvent::Close] }));
-                }
-                for events in due {
-                    self.type_sound(sim, u.type_id, &events, pos, 1.0);
-                }
-            }
-            if !heard {
-                continue;
-            }
-            if kinds.move_loop && moving {
-                // (Louder and higher the faster it goes.)
-                let speed = (u.speed.to_f32() / t.max_speed.to_f32().max(0.01)).clamp(0.0, 1.0);
-                candidates[0].push(Candidate { distance, unit: u.id, type_id: u.type_id, pos, event: SoundEvent::MoveLoop, level: 0.45 + 0.55 * speed, rate: 0.88 + 0.2 * speed });
-            }
-            if let Some(w) = work.filter(|w| kinds.work_loop(*w)) {
-                candidates[1].push(Candidate { distance, unit: u.id, type_id: u.type_id, pos, event: w.looped(), level: 1.0, rate: 1.0 });
-            }
-            if kinds.active_loop && active {
-                candidates[2].push(Candidate { distance, unit: u.id, type_id: u.type_id, pos, event: SoundEvent::ActiveLoop, level: 1.0, rate: 1.0 });
+            for (kind, candidate) in candidates.iter_mut().zip(h.loops) {
+                kind.extend(candidate);
             }
         }
         let [moves, work, active] = candidates;
@@ -650,5 +671,43 @@ impl GameAudio {
             let (type_id, pos) = (u.type_id, u.pos.to_f32());
             self.type_sound(sim, type_id, &[if on { SoundEvent::ShieldOn } else { SoundEvent::ShieldOff }], pos, 1.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::clicks::tests::Yard;
+
+    /// What a unit has done since it was last looked at is told once: nothing the first time, nothing from out of
+    /// earshot, and nothing of the unit that had its slot before it.
+    #[test]
+    fn what_changed_of_a_unit_is_told_once() {
+        let all = Kinds { moves: true, takeoff: true, work: true, active: true, reach: 1.0, ..Default::default() };
+        let mut yard = Yard::new();
+        let (plane, builder) = (yard.put("PLANE", 0, 200, true), yard.put("CON", 0, 400, true));
+        let ear = ta_audio::Listener { position: [300.0, 60.0, 300.0], ..Default::default() };
+        let told = |u: &Unit, was: &mut Option<Was>, reach: f32| -> Vec<SoundEvent> {
+            look_at(&yard.sim, u, all, was, &ear, reach, &|_| true).map_or_else(Vec::new, |h| h.due.iter().flatten().flatten().copied().collect())
+        };
+        let (mut plane, mut was) = (yard.sim.unit(plane).unwrap().clone(), None);
+        plane.landed = false;
+        assert_eq!(told(&plane, &mut was, 500.0), [], "the first time");
+        plane.landed = true;
+        assert_eq!(told(&plane, &mut was, 500.0), [SoundEvent::Landing, SoundEvent::StopMove]);
+        assert_eq!(told(&plane, &mut was, 500.0), [], "once");
+        plane.landed = false;
+        assert_eq!(told(&plane, &mut was, 50.0), [], "too far away");
+        assert_eq!(told(&plane, &mut was, 500.0), [], "long in the air by the time it is near");
+        plane.landed = true;
+        told(&plane, &mut was, 50.0);
+        plane.landed = false;
+        assert_eq!(told(&plane, &mut was, 500.0), [SoundEvent::TakeOff, SoundEvent::StartMove]);
+        // A builder's work, over since: its own, not that of the unit whose slot it has.
+        let (builder, mut was) = (yard.sim.unit(builder).unwrap(), None);
+        told(builder, &mut was, 500.0);
+        let worked = |id| was.map(|w| Was { id, work: Some(Work::Build), ..w });
+        assert_eq!(told(builder, &mut worked(builder.id), 500.0), [SoundEvent::BuildStop]);
+        assert_eq!(told(builder, &mut worked(plane.id), 500.0), [], "another's");
     }
 }

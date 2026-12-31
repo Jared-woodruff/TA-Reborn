@@ -10,6 +10,10 @@ mod memtrack;
 #[cfg(all(feature = "memtrack", windows))]
 #[global_allocator]
 static TRACKER: memtrack::Tracker = memtrack::Tracker;
+/// The heap: the system's, but that the big blocks a frame gives back are kept for the next (`ta_heap`).
+#[cfg(not(all(feature = "memtrack", windows)))]
+#[global_allocator]
+static HEAP: ta_heap::Heap = ta_heap::Heap::new();
 mod accessibility;
 mod audio;
 mod backdrop;
@@ -66,6 +70,7 @@ mod pointer_refresh;
 mod map_dialog;
 mod map_list;
 mod map_preview;
+mod many;
 mod menu;
 mod menu_theme;
 mod minimap;
@@ -563,6 +568,11 @@ fn message_box(title: &str, text: &str) {
 }
 
 fn main() {
+    // (To compare: every block goes back to the system at once.)
+    #[cfg(not(all(feature = "memtrack", windows)))]
+    if std::env::var_os("TA_KEEP_BLOCKS").is_some_and(|v| v == "0") {
+        HEAP.keep_nothing();
+    }
     // The settings folder kept under the game's old name moves to the new one first.
     let moved = ta_config::adopt_old_folder();
     // (The logs of the settings the game plays with: the launcher's folder, `TA_PROFILE_ROOT`,

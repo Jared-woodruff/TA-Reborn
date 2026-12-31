@@ -36,16 +36,32 @@ enum Ablaze {
 
 const UP: [f32; 3] = [0.0, 1.0, 0.0];
 
+/// How whole `u` is (0 to 1), and whether it flies, where it is hurt enough to smoke or burn: a
+/// finished unit below its threshold.
+fn wound(u: &ta_sim::Unit, t: &ta_sim::UnitType) -> Option<(f32, bool)> {
+    if u.dead || !u.is_complete() || t.max_health.is_zero() || t.def.is_feature {
+        return None;
+    }
+    let health = (u.health / u.max_health(t)).to_f32();
+    let flying = t.locomotion == Locomotion::Air && !u.landed;
+    (health < if flying { TRAIL_BELOW } else { FIRE_BELOW }).then_some((health, flying))
+}
+
+/// Whether `u` is hurt enough to smoke or burn (see [`wound`]).
+pub(super) fn hurt(u: &ta_sim::Unit, t: &ta_sim::UnitType) -> bool {
+    wound(u, t).is_some()
+}
+
 impl Effects {
     /// This frame's battle damage (see the module): what the units below the thresholds give
     /// off, when it is due; their firelight and shimmer for `collect_lights`.
-    pub(super) fn update_damage(&mut self, sim: &Sim, now: f32) {
+    pub(super) fn update_damage(&mut self, sim: &Sim, about: &super::About, now: f32) {
         self.unit_fires.clear();
         let sea = sim.world.sea_level.to_f32();
         let view = self.view;
         let mut due: Vec<(ta_sim::UnitId, Vec3, f32, f32, f32, Ablaze)> = Vec::new();
-        for u in sim.units() {
-            if u.dead || u.cloaked || u.carried_by.is_some() || !u.is_complete() {
+        for u in about.those(super::About::HURT) {
+            if u.cloaked || u.carried_by.is_some() {
                 continue;
             }
             // (Only what is in view, or nearly.)
@@ -56,14 +72,7 @@ impl Effects {
                 }
             }
             let t = sim.unit_type(u);
-            if t.max_health.is_zero() || t.def.is_feature {
-                continue;
-            }
-            let health = (u.health / u.max_health(t)).to_f32();
-            let flying = t.locomotion == Locomotion::Air && !u.landed;
-            if health >= if flying { TRAIL_BELOW } else { FIRE_BELOW } {
-                continue;
-            }
+            let Some((health, flying)) = wound(u, t) else { continue };
             let p = Vec3::from_array(u.pos.to_f32());
             // (Nothing burns under the water.)
             if p.y < sea - 4.0 {

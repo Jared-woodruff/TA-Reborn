@@ -25,7 +25,7 @@ use ta_render::{DrawInstance, ModelId, ParticleBurst as Burst, ParticleKind as K
 use ta_sim::{Locomotion, Sim};
 
 use super::particles::{Blast, Strike};
-use super::{Burning, EffectSound, Effects, Particle, Scorch};
+use super::{Burning, EffectSound, Effects, Particle};
 use crate::scene::Remnant;
 
 /// How a unit came to its end (see [`Effects::unit_died`]).
@@ -476,7 +476,7 @@ impl Effects {
         self.heat(p, now, 1.6, if big { 110.0 } else { 60.0 }, 0.7);
         if !water {
             let rotation = self.rand() * std::f32::consts::TAU;
-            self.scorches.push(Scorch { pos: p, size: if big { 130.0 } else { 70.0 }, rotation, start: now });
+            self.scorch(p, if big { 130.0 } else { 70.0 }, rotation, now);
             self.burn(Burning { pos: p, start: now, big, next_puff: now, fire: super::FIRE_TIME, smoulder: super::SMOULDER_TIME });
         }
         for _ in 0..4 {

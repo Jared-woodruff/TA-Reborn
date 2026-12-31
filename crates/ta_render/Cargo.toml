@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ta_crew.workspace = true
 ta_formats.workspace = true
 ta_skins.workspace = true
 wgpu.workspace = true

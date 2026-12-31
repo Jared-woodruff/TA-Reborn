@@ -7,9 +7,8 @@
 use std::collections::{HashMap, VecDeque};
 
 use glam::{Mat4, Quat, Vec2, Vec3};
-use rayon::prelude::*;
 use ta_data::RenderType;
-use ta_render::{BeamInstance, DrawInstance, LandBeyond, ModelId, ParticleBurst, Renderer, SpriteId, SpriteInstance};
+use ta_render::{BeamInstance, DrawInstance, LandBeyond, Mark, Marks, ModelId, ParticleBurst, Renderer, SpriteId, SpriteInstance};
 use ta_sim::{Sim, SimEvent, UnitId};
 use ta_vfs::Vfs;
 
@@ -141,14 +140,6 @@ impl LookSum {
 
 /// A smoke puff / glow particle.
 /// An expanding shockwave ring on the ground (large blasts).
-/// A scorch mark left on the ground by an explosion.
-struct Scorch {
-    pos: Vec3,
-    size: f32,
-    rotation: f32,
-    start: f32,
-}
-
 /// A destroyed unit's wreck burning, then smouldering: seconds of flames, and of both (the
 /// bigger the unit, the longer).
 struct Burning {
@@ -193,8 +184,10 @@ fn dgun_trail(last: Vec3, to: Vec3, step: f32) -> (Vec<Vec3>, Vec3) {
     (marks, end)
 }
 
-/// Seconds scorch marks take to fade away, and how many are kept; their picture's side.
+/// Seconds scorch marks take to fade away, how they fade (by what is left of that time, to this power)
+/// and how many are kept; their picture's side.
 const SCORCH_LIFE: f32 = 60.0;
+const SCORCH_FADE: f32 = 0.6;
 const MAX_SCORCHES: usize = 400;
 const SCORCH_TEXELS: u32 = 128;
 /// Seconds a wreck burns with flames, and smoulders in total (a unit without a death blast:
@@ -361,8 +354,8 @@ struct Particle {
 /// Sparks falling (see `Particle::gravity`).
 const SPARK_FALL: f32 = 180.0;
 
-/// So many particles to a core, where there are more than that.
-const PARTICLES_AT_A_TIME: usize = 1024;
+/// So many particles to a thread at a time, where there are more than twice as many.
+const PARTICLES_AT_A_TIME: usize = 256;
 
 /// How the particles go on in a frame of `dt` seconds: all move, smoke drifting on the `wind` (units a second),
 /// and those in `view` are drawn.
@@ -377,21 +370,18 @@ impl Drift {
     /// Moves the `particles` and adds the pictures of those in view, in their order, to the additive ones and to the
     /// smoke. (Each particle by itself: many on every core, put back together in their order.)
     fn carry(&self, particles: &mut [Particle], additive: &mut Vec<SpriteInstance>, smoke: &mut Vec<SpriteInstance>) {
-        if particles.len() <= PARTICLES_AT_A_TIME {
+        if particles.len() <= PARTICLES_AT_A_TIME * 2 {
             return self.carry_some(particles, additive, smoke);
         }
-        let parts: Vec<_> = particles
-            .par_chunks_mut(PARTICLES_AT_A_TIME)
-            .map(|some| {
-                let (mut additive, mut smoke) = (Vec::with_capacity(some.len()), Vec::with_capacity(some.len()));
-                self.carry_some(some, &mut additive, &mut smoke);
-                (additive, smoke)
-            })
-            .collect();
-        for (some_additive, some_smoke) in parts {
-            additive.extend_from_slice(&some_additive);
-            smoke.extend_from_slice(&some_smoke);
-        }
+        let crew = ta_crew::crew();
+        let parts = crew.parts_mut(particles, PARTICLES_AT_A_TIME, |_, some| {
+            let (mut additive, mut smoke) = (Vec::with_capacity(some.len()), Vec::with_capacity(some.len()));
+            self.carry_some(some, &mut additive, &mut smoke);
+            (additive, smoke)
+        });
+        let (some_additive, some_smoke) = parts.into_iter().unzip();
+        crew.gather(some_additive, additive);
+        crew.gather(some_smoke, smoke);
     }
 
     fn carry_some(&self, particles: &mut [Particle], additive: &mut Vec<SpriteInstance>, smoke: &mut Vec<SpriteInstance>) {
@@ -563,7 +553,10 @@ pub struct Effects {
     /// audio engine each frame.
     pub sounds: Vec<EffectSound>,
     scorch_sprite: SpriteId,
-    scorches: Vec<Scorch>,
+    /// The scorch marks explosions and burning wrecks leave on the ground; and over them the tread
+    /// marks and footprints.
+    pub scorches: Marks,
+    pub tracks: Marks,
     burning: Vec<Burning>,
     /// Badly damaged units (see `effects_damage.rs`): when each next gives off flame or smoke;
     /// and where those burning in view are this frame (position, size, how hard: 0..1), for
@@ -584,8 +577,6 @@ pub struct Effects {
     pub shock_fronts: Vec<ta_render::ShockInstance>,
     /// Camera shake to apply this frame (world units) and its decay.
     pub shake: f32,
-    /// Ground decals (scorch marks) for this frame.
-    pub decals: Vec<SpriteInstance>,
     /// Weather, wakes and tread marks.
     ambient: ambient::Ambient,
     /// This frame's wakes behind ships and hovercraft, for `Renderer::prepare_wakes`: their
@@ -667,6 +658,7 @@ impl Effects {
         self.heat.clear();
         self.sounds.clear();
         self.scorches.clear();
+        self.tracks.clear();
         self.burning.clear();
         self.damage_fx.clear();
         self.unit_fires.clear();
@@ -676,7 +668,6 @@ impl Effects {
         self.shocks.clear();
         self.shock_fronts.clear();
         self.shake = 0.0;
-        self.decals.clear();
         self.nano.clear();
         self.bursts.clear();
         self.ambient.clear_marks();
@@ -923,7 +914,8 @@ impl Effects {
             heat: Vec::new(),
             lights: Vec::new(),
             scorch_sprite,
-            scorches: Vec::new(),
+            scorches: Marks::new(SCORCH_LIFE, SCORCH_FADE, MAX_SCORCHES),
+            tracks: Marks::new(ambient::TRACK_LIFE, ambient::TRACK_FADE, ambient::TRACKS_MAX),
             burning: Vec::new(),
             damage_fx: Default::default(),
             unit_fires: Vec::new(),
@@ -935,7 +927,6 @@ impl Effects {
             shock_fronts: Vec::new(),
             shake: 0.0,
             reduced_flashes: false,
-            decals: Vec::new(),
             ambient: ambient::Ambient { track_sprite: Some(track_sprite), foot_sprites, ..Default::default() },
             wake_points: Vec::new(),
             wake_trails: Vec::new(),
@@ -978,12 +969,14 @@ impl Effects {
         for m in marks {
             let rotation = self.rand() * std::f32::consts::TAU;
             let ground = crate::scene::drawn_ground(&sim.world, m.x, m.z);
-            self.scorches.push(Scorch { pos: Vec3::new(m.x, ground, m.z), size: DGUN_TRAIL_SIZE, rotation, start: now });
+            self.scorch(Vec3::new(m.x, ground, m.z), DGUN_TRAIL_SIZE, rotation, now);
         }
-        if self.scorches.len() > MAX_SCORCHES {
-            let over = self.scorches.len() - MAX_SCORCHES;
-            self.scorches.drain(..over);
-        }
+    }
+
+    /// A scorch mark `size` across burnt into the ground at `at`, turned by `rotation`.
+    fn scorch(&mut self, at: Vec3, size: f32, rotation: f32, now: f32) {
+        let picture = SpriteInstance::new([at.x, at.y + 0.15, at.z], self.scorch_sprite).scale(size / SCORCH_TEXELS as f32).rotation(rotation);
+        self.scorches.add(Mark { picture, born: now });
     }
 
     /// How much of the shot `id` the viewer sees this frame, 0 to 1 (see `shots_shown`).
@@ -1328,7 +1321,7 @@ impl Effects {
         let seed = self.rand();
         self.shocks.push(impacts::Shock { pos: at, start: now + 0.2, life: 2.6, reach: radius * 1.7, dust: 0.45, glow: [1.2, 0.8, 0.45], glow_fade: 4.0, air: 0.8, wander: 1.0, seed });
         let rotation = self.rand() * std::f32::consts::TAU;
-        self.scorches.push(Scorch { pos: p, size: radius * 2.2, rotation, start: now });
+        self.scorch(p, radius * 2.2, rotation, now);
         // Fireball: saturated orange-red billows rising into the stem.
         for i in 0..28 {
             let t = i as f32 / 28.0;
@@ -1400,14 +1393,9 @@ impl Effects {
     }
 
     fn update_aftermath(&mut self, sim: &Sim, now: f32) {
-        self.decals.clear();
         self.update_ripples(now);
         self.update_shocks(now);
-        self.scorches.retain(|s| now - s.start < SCORCH_LIFE);
-        for s in &self.scorches {
-            let fade = (1.0 - (now - s.start) / SCORCH_LIFE).clamp(0.0, 1.0).powf(0.6);
-            self.decals.push(SpriteInstance::new([s.pos.x, s.pos.y + 0.15, s.pos.z], self.scorch_sprite).scale(s.size / SCORCH_TEXELS as f32).alpha(fade).rotation(s.rotation));
-        }
+        self.scorches.fade(now);
         self.burning.retain(|b| now - b.start < b.smoulder);
         let mut puffs = Vec::new();
         for b in &mut self.burning {
@@ -1682,10 +1670,7 @@ impl Effects {
                     let rotation = self.rand() * std::f32::consts::TAU;
                     // (A beam's hit burns a small mark where a shell's blast scorches wide.)
                     let mark = if radius >= 12.0 { (radius * 2.2).clamp(24.0, 260.0) } else { 12.0 + radius };
-                    self.scorches.push(Scorch { pos: Vec3::new(p.x, ground, p.z), size: mark, rotation, start: now });
-                    if self.scorches.len() > MAX_SCORCHES {
-                        self.scorches.remove(0);
-                    }
+                    self.scorch(Vec3::new(p.x, ground, p.z), mark, rotation, now);
                 }
                 if on_ground && !emp {
                     self.shockwave(Vec3::new(p.x, ground, p.z), radius, sim.world.sea_level.to_f32(), now);
@@ -1753,10 +1738,7 @@ impl Effects {
                         None => self.burn(Burning { pos: p, start: now, big: *big, next_puff: now, fire: FIRE_TIME, smoulder: SMOULDER_TIME }),
                     }
                     let rotation = self.rand() * std::f32::consts::TAU;
-                    self.scorches.push(Scorch { pos: Vec3::new(p.x, ground, p.z), size: if *big { 150.0 } else { 70.0 }, rotation, start: now });
-                    if self.scorches.len() > MAX_SCORCHES {
-                        self.scorches.remove(0);
-                    }
+                    self.scorch(Vec3::new(p.x, ground, p.z), if *big { 150.0 } else { 70.0 }, rotation, now);
                 }
                 let key = if *big { "fx/explode4" } else { "fx/explode3" };
                 if let Some(&a) = self.generic_blasts.get(key) {
@@ -2162,16 +2144,17 @@ impl Effects {
         }
         self.mod_landed(sim, &flying, now);
         self.anchors.retain(|id, a| !a.done(now) && flying.contains(id));
-        self.adjacency_beams(sim, now);
+        let about = About::of(sim);
+        self.adjacency_beams(sim, &about, now);
         self.update_debris(sim, now, dt);
         self.update_remains(sim, now, dt);
         self.update_aftermath(sim, now);
-        self.update_damage(sim, now);
-        self.update_teleports(sim, dt);
+        self.update_damage(sim, &about, now);
+        self.update_teleports(sim, &about, dt);
         self.update_tree_fires(sim, now);
-        self.track_decals(now);
+        self.tracks.fade(now);
         self.update_ambient(sim, now, dt, alpha, land);
-        self.update_nano(sim, now, dt);
+        self.update_nano(sim, &about, now, dt);
         self.collect_lights(sim, now, alpha);
 
         // Missile smoke trails: a puff every ~40 ms per projectile (its `smokedelay`'s pace),
@@ -2237,6 +2220,87 @@ impl Effects {
             .chain(self.debris.iter().filter(|d| in_view(d.pos)).map(|d| DrawInstance { model: d.model, pieces: std::slice::from_ref(&d.matrix), team: d.team, flags: DEAD_LIGHTS, build: 1.0, damage: d.damage, travel: [0.0; 2], piece: Some(d.piece as u32), playing: 0, key: 0 }))
             .chain(self.remains_instances())
             .collect()
+    }
+}
+
+/// The units some of a frame's effects are about, found in one look at all of them (on every core
+/// in a great battle, `many`), in the order they stand in: each with what may be shown of it.
+/// Whether it is, whoever draws it says.
+struct About<'a>(Vec<(&'a ta_sim::Unit, u8)>);
+
+impl<'a> About<'a> {
+    /// Helped by the buildings beside it (`Effects::adjacency_beams`).
+    const HELPED: u8 = 1;
+    /// Badly hurt, smoking or on fire (`Effects::update_damage`).
+    const HURT: u8 = 2;
+    /// Charging to teleport (`Effects::update_teleports`).
+    const CHARGING: u8 = 4;
+    /// At work with its nanolathe (`Effects::update_nano`).
+    const SPRAYING: u8 = 8;
+
+    fn of(sim: &'a Sim) -> About<'a> {
+        About(crate::many::of_units(sim, |u| Some((u, Self::shown(sim, u))).filter(|&(_, what)| what != 0)))
+    }
+
+    /// What may be shown of `u`.
+    fn shown(sim: &Sim, u: &ta_sim::Unit) -> u8 {
+        let is = |what: bool, bit: u8| if what { bit } else { 0 };
+        is(u.adjacency.is_some(), Self::HELPED)
+            | is(damage::hurt(u, sim.unit_type(u)), Self::HURT)
+            | is(u.teleport.is_some(), Self::CHARGING)
+            | is(Effects::sprays(u), Self::SPRAYING)
+    }
+
+    /// Those that `what` may be shown of.
+    fn those(&self, what: u8) -> impl Iterator<Item = &'a ta_sim::Unit> {
+        self.0.iter().filter(move |(_, shown)| shown & what != 0).map(|&(u, _)| u)
+    }
+}
+
+#[cfg(test)]
+mod about_tests {
+    use super::*;
+    use ta_sim::{Fx, FxVec3};
+
+    /// What a frame may show of a unit: the damage of one badly hurt (an aircraft in the air sooner), not
+    /// of a frame or a dead one; its spray at work; its neighbours' help; several of them at once.
+    #[test]
+    fn one_look_finds_all_there_is_to_show_of_a_unit() {
+        let mut data = ta_data::GameData::load(&Vfs::new());
+        for text in [
+            "[UNITINFO] { UnitName=HUT; MaxDamage=1000; BuildTime=600; FootprintX=2; FootprintZ=2; }",
+            "[UNITINFO] { UnitName=PLANE; MaxDamage=1000; CanFly=1; CanMove=1; MaxVelocity=6; FootprintX=2; FootprintZ=2; }",
+        ] {
+            data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(text).sections[0]).unwrap());
+        }
+        let data = std::sync::Arc::new(data);
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let player = ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false };
+        let mut sim = Sim::new(types, data, &map, &Default::default(), 0, &[player], 7);
+        let [hut, plane, frame] = [(0, 100, true), (1, 300, true), (0, 500, false)].map(|(kind, x, whole)| sim.spawn_unit(kind, 0, FxVec3::from_ints(x, 60, 300), 0, whole).unwrap());
+        let shown = |id: UnitId, how: &dyn Fn(&mut ta_sim::Unit)| {
+            let mut u = sim.unit(id).unwrap().clone();
+            how(&mut u);
+            About::shown(&sim, &u)
+        };
+        let health = |share: i64| move |u: &mut ta_sim::Unit| u.health = Fx::from_int(share * 10);
+        assert_eq!(shown(hut, &|_| {}), 0);
+        assert_eq!([90, 40, 30].map(|share| shown(hut, &health(share))), [0, 0, About::HURT]);
+        assert_eq!([90, 40].map(|share| shown(plane, &|u| { health(share)(u); u.landed = false; })), [0, About::HURT], "an aircraft trails smoke sooner");
+        assert_eq!(shown(plane, &|u| { health(40)(u); u.landed = true; }), 0, "not on the ground");
+        assert_eq!(shown(frame, &health(1)), 0, "a frame is not hurt");
+        assert_eq!(shown(hut, &|u| u.in_build_stance = true), About::SPRAYING);
+        assert_eq!(shown(hut, &|u| u.adjacency = Some(Default::default())), About::HELPED);
+        let all = |u: &mut ta_sim::Unit| { health(1)(u); u.in_build_stance = true; u.adjacency = Some(Default::default()); };
+        assert_eq!(shown(hut, &all), About::HURT | About::SPRAYING | About::HELPED);
+        assert_eq!(shown(hut, &|u| { all(u); u.dead = true; }) & (About::HURT | About::SPRAYING), 0, "a dead one neither smokes nor sprays");
+        // Those asked for, and no others.
+        let (a, b, c) = (sim.unit(hut).unwrap(), sim.unit(plane).unwrap(), sim.unit(frame).unwrap());
+        let about = About(vec![(a, About::HURT | About::HELPED), (b, About::SPRAYING), (c, About::HURT)]);
+        let those = |what: u8| about.those(what).map(|u| u.id).collect::<Vec<_>>();
+        assert_eq!((those(About::HURT), those(About::SPRAYING), those(About::CHARGING)), (vec![hut, frame], vec![plane], vec![]));
+        assert!(About::of(&sim).0.is_empty(), "three whole or unfinished units at rest");
     }
 }
 

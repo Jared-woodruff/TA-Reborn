@@ -103,7 +103,10 @@ struct Sight {
     close_low: f32,
     // The game's clock, in tenths of a second.
     tenths: u32,
+    // Whose pictures they are: the frame's own (0), the kept features' (1), the marks on the ground (2).
     kept: u32,
+    // The game's clock, in seconds.
+    now: f32,
 };
 
 @group(1) @binding(5) var<uniform> sight: Sight;
@@ -124,11 +127,20 @@ fn handed_over(o: HandOver) -> f32 {
     return round(t * 256.0) / 256.0;
 }
 
-// What its model leaves of the picture at `place` in its buffer (all of the frame's own: what is
-// left of theirs is in their alpha).
+// What is left of a mark on the ground as it fades (marks.rs, `Marks::left`): when it was made, how long
+// it lasts and how it fades are in the place of a hand-over's middle.
+fn faded(mark: HandOver) -> f32 {
+    return pow(clamp(1.0 - (sight.now - mark.middle.x) / mark.middle.y, 0.0, 1.0), mark.middle.z);
+}
+
+// What is left of the picture at `place` in its buffer: what its model leaves of a feature's, what time
+// leaves of a mark (all of the frame's own: what is left of theirs is in their alpha).
 fn left_of(place: u32) -> f32 {
     if (sight.kept == 0u) {
         return 1.0;
+    }
+    if (sight.kept == 2u) {
+        return faded(overs[place]);
     }
     return 1.0 - handed_over(overs[place]);
 }

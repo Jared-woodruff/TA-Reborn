@@ -145,26 +145,25 @@ pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Ve
         let c = egui::Rgba::from(crate::palette::team_color(0));
         [c.r(), c.g(), c.b()]
     };
-    let mut crowd = Crowd::new(lo, hi, camera.zoom / ppp.max(0.25));
-    let mut seen = Vec::new();
-    for u in game.sim.units() {
+    // Who is in view and as what (on every core: `many`), then how crowded they stand.
+    let (sim, scene, sight) = (&game.sim, &game.scene, game.sight());
+    let seen = crate::many::of_units(sim, |u| {
         if u.dead || u.carried_by.is_some() {
-            continue;
+            return None;
         }
-        let Some(p) = game.scene.unit_position(u.id, alpha) else { continue };
-        if p.x < lo.x || p.x > hi.x || p.z < lo.y || p.z > hi.y || game.seen(u) != Seen::Visible {
-            continue;
+        let p = scene.unit_position(u.id, alpha)?;
+        if p.x < lo.x || p.x > hi.x || p.z < lo.y || p.z > hi.y || sight.of(u) != Seen::Visible {
+            return None;
         }
-        let (_, size) = icon_of(game.sim.unit_type(u));
+        Some((u, p, icon_of(sim.unit_type(u))))
+    });
+    let mut crowd = Crowd::new(lo, hi, camera.zoom / ppp.max(0.25));
+    for &(_, p, (_, size)) in &seen {
         crowd.add(Vec2::new(p.x, p.z), size);
-        seen.push((u, p));
     }
-    // (Drawn in order: buildings under ground units under ships under aircraft, the
-    // Commander and the selection's rings on top.)
-    let mut layers: [Vec<IconInstance>; 6] = Default::default();
-    for (u, p) in seen {
-        let t = game.sim.unit_type(u);
-        let (shape, size) = icon_of(t);
+    // Each one's layer, icon and ring.
+    let made = crate::many::of_all(&seen, |&(u, p, (shape, size))| {
+        let t = sim.unit_type(u);
         // (A Commander's star is never lost in the crowd.)
         let scale = if t.def.is_commander { 1.0 } else { crowd.scale(Vec2::new(p.x, p.z)) };
         let color = colours.get(u.owner as usize).copied().unwrap_or(fallback);
@@ -178,15 +177,17 @@ pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Ve
             (_, Locomotion::Naval | Locomotion::Hover) => 2,
             (_, Locomotion::Air) => 3,
         };
-        layers[layer].push(IconInstance::new(at, size * scale * ppp, shape, color, opacity));
         let ring = if selected.contains(&u.id) { 1.0 } else if boxed.contains(&u.id) { 0.5 } else { 0.0 };
-        if ring > 0.0 {
-            layers[5].push(IconInstance::new(at, (size + 8.0) * scale * ppp, IconShape::Ring, [1.0, 1.0, 1.0], k * ring));
-        }
+        let ring = (ring > 0.0).then(|| IconInstance::new(at, (size + 8.0) * scale * ppp, IconShape::Ring, [1.0, 1.0, 1.0], k * ring));
+        Some((layer, IconInstance::new(at, size * scale * ppp, shape, color, opacity), ring))
+    });
+    // (Drawn in order: buildings under ground units under ships under aircraft, the
+    // Commander and the selection's rings on top.)
+    out.reserve(made.len());
+    for layer in 0..5 {
+        out.extend(made.iter().filter(|(l, ..)| *l == layer).map(|&(_, icon, _)| icon));
     }
-    for layer in layers {
-        out.extend(layer);
-    }
+    out.extend(made.into_iter().filter_map(|(_, _, ring)| ring));
 }
 
 #[cfg(test)]

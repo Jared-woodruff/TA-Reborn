@@ -391,9 +391,9 @@ impl Effects {
     /// adjacency), from each giving one whose type gives a beam's colour (`AdjacencyBeamColor`) to
     /// the one it helps, along the ground, a pulse running along it; a pair helping each other, one
     /// beam. Out of the viewer's sight, none.
-    pub(super) fn adjacency_beams(&mut self, sim: &Sim, now: f32) {
+    pub(super) fn adjacency_beams(&mut self, sim: &Sim, about: &super::About, now: f32) {
         let mut drawn = 0;
-        for u in sim.units() {
+        for u in about.those(super::About::HELPED) {
             let Some(taken) = u.adjacency.as_ref() else { continue };
             let receiver = Vec3::from_array(u.pos.to_f32());
             if self.view.is_some_and(|(lo, hi)| receiver.x < lo.x - 200.0 || receiver.x > hi.x + 200.0 || receiver.z < lo.y - 200.0 || receiver.z > hi.y + 200.0) || !self.sees(sim, receiver) {
