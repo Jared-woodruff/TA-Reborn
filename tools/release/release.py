@@ -283,11 +283,24 @@ def version_key(tag):
     return (int(major), int(minor), int(patch), 0 if pre else 1, pre or '')
 
 
+def front_page_links_to(repository, tag):
+    """Whether the README on the default branch, the project's front page, hands out files of
+    `tag`'s release. One that cannot be read counts as doing so: a release kept too long harms
+    nobody, a dead link sends a player away."""
+    try:
+        readme = subprocess.check_output(['gh', 'api', f'repos/{repository}/readme', '-H', 'Accept: application/vnd.github.raw+json'],
+                                         text=True, encoding='utf-8')
+    except subprocess.CalledProcessError:
+        return True
+    return f'/releases/download/{tag}/' in readme
+
+
 def promote(folder, ver, repository, tag):
     """Publishes the tag's draft as the latest release once it holds exactly the assembled set,
     each file at its full size, and only then deletes the release that was the latest before it
     (its tag stays): until the new release is whole, players keep downloading the previous one.
-    Returns the tags of the releases deleted."""
+    A previous release that the front page still links to stays as well, for a person to delete
+    once the README with the new links is merged. Returns the tags of the releases deleted."""
     if tag not in (ver, 'v' + ver):
         raise ValueError('Promote tag does not match the workspace version')
     expected = expected_assets(ver)
@@ -317,10 +330,17 @@ def promote(folder, ver, repository, tag):
     subprocess.run(['gh', 'release', 'edit', tag, '--repo', repository, '--draft=false', '--latest'], check=True)
     if release_state(repository, tag, 'isDraft').get('isDraft'):
         raise ValueError(f'The release for {tag} is still a draft after publishing it')
+    retired = []
     for old in previous:
         # (Without --cleanup-tag: the old release's tag stays.)
-        subprocess.run(['gh', 'release', 'delete', old, '--repo', repository, '--yes'], check=True)
-    return previous
+        command = ['gh', 'release', 'delete', old, '--repo', repository, '--yes']
+        if front_page_links_to(repository, old):
+            print(f'{old} stays published while the README on the default branch links to its files. '
+                  f'Once the README of {tag} is merged: {" ".join(command)}')
+            continue
+        subprocess.run(command, check=True)
+        retired.append(old)
+    return retired
 
 
 def prune_tags(repository, tag):
