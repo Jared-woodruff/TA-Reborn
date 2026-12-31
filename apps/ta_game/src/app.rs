@@ -8112,9 +8112,11 @@ impl State {
         match fog_viewer {
             Some(player) => {
                 let moved = self.game.fog.update(&self.game.sim, player, effect_dt);
-                if moved || self.fog_key != Some(Some(player)) {
+                let anew = self.fog_key != Some(Some(player));
+                if moved || anew {
                     let (width, height, texels) = self.game.fog.texels();
-                    renderer.set_fog_of_war(Some(ta_render::FogOfWar { width: width as u32, height: height as u32, cell: ta_sim::vision::VISION_CELL as f32, texels }));
+                    let rows = if anew { 0..height } else { self.game.fog.changed() };
+                    renderer.set_fog_of_war(Some(ta_render::FogOfWar { width: width as u32, height: height as u32, cell: ta_sim::vision::VISION_CELL as f32, texels, rows }));
                 }
             }
             None if self.fog_key != Some(None) => renderer.set_fog_of_war(None),

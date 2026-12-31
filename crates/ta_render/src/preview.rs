@@ -53,7 +53,7 @@ pub struct UnitStudio {
 
 /// A picture read back from the graphics card (`size` pixels, its width a multiple of 64), by way of
 /// `buffer`, kept for the next one as large.
-fn read_back(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &mut Option<(u64, wgpu::Buffer)>, picture: &wgpu::Texture, size: [u32; 2]) -> Result<Vec<u8>> {
+pub(crate) fn read_back(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &mut Option<(u64, wgpu::Buffer)>, picture: &wgpu::Texture, size: [u32; 2]) -> Result<Vec<u8>> {
     let padded = size[0] * 4; // Widths are multiples of 64: every row is copy-aligned.
     let bytes = u64::from(padded) * u64::from(size[1]);
     if buffer.as_ref().is_none_or(|(old, _)| *old != bytes) {

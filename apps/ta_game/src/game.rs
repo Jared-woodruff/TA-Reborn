@@ -493,7 +493,16 @@ pub enum Pace {
     Filmed,
 }
 
+/// Another battle's number ([`Game::number`]).
+fn next_battle() -> u64 {
+    static BATTLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    BATTLES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct Game {
+    /// Which of the battles since the game started this is, each its own: what is kept of one (the
+    /// minimap's fog) never passes for another's.
+    pub number: u64,
     /// Selected veterans that could not deploy on this map. Recreated deterministically
     /// with the setup when a save/replay loads; they stay in the Conquest reserve.
     pub undeployed_conquest_veterans: Vec<crate::conquest::Veteran>,
@@ -1138,6 +1147,7 @@ impl Game {
         reached(Step::Ready);
         log::info!("game on '{}' ready in {:.0} ms", map_name, t0.elapsed().as_secs_f64() * 1000.0);
         Ok(Game {
+            number: next_battle(),
             undeployed_conquest_veterans,
             late_conquest_veterans,
             personas,
@@ -1598,6 +1608,7 @@ impl Game {
     /// it really stands, with the orders known for it: begun as the last tick is done, and again
     /// when orders have come since.
     fn step_ahead(&mut self) {
+        self.next.at_speed(self.speed);
         if !self.next.pays() || self.paused || self.replay_finished() {
             return;
         }
@@ -5973,6 +5984,13 @@ mod replay_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is kept of one battle by its number (the minimap's fog) is never another's.
+    #[test]
+    fn no_two_battles_have_the_same_number() {
+        let numbers: std::collections::BTreeSet<u64> = (0..5).map(|_| next_battle()).collect();
+        assert_eq!(numbers.len(), 5);
+    }
 
     /// A click on deep water aims at the water under the pointer, as far before the sea bed behind
     /// it as the view slants; one on land or a dry sea floor where it is.
