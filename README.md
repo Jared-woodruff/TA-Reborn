@@ -20,9 +20,9 @@
 
 <a id="trailer"></a>
 
-https://github.com/user-attachments/assets/f542f141-9ce3-4ba4-aaf9-663affe59809
+https://github.com/user-attachments/assets/97a90368-40b8-4999-8561-7a5fefe4dd41
 
-<p align="center"><sub>The trailer, filmed in the game: the same war in TA's 1997 look, then reborn. Music: “Road to War” by Hadal Static.</sub></p>
+<p align="center"><sub>The trailer, filmed in the game: 1997 on a bedroom's screen, then through the glass into the same war, rebuilt. Music by Hadal Static.</sub></p>
 
 <a id="then-and-now"></a>
 
@@ -457,7 +457,7 @@ flowchart LR
   (NumPy, Pillow), its models packed with gltfpack; the installer built with NSIS
 - **Map data:** coastlines and lakes from [Natural Earth](https://www.naturalearthdata.com)
 - **Music:** by Hadal Static, used with permission: "The War Reborn", the credits' song and the
-  modding trailer's, and "Road to War", the trailer's
+  modding trailer's, and the trailer's own track
 - **Thanks:** the Total Annihilation community, whose decades of file-format research made this
   possible, and everyone who has kept Total Annihilation alive since 1997
 - **Total Annihilation:** Cavedog Entertainment, 1997. The game's credits name its teams, read from
