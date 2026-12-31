@@ -741,8 +741,9 @@ impl FeatureView {
     /// rectangle, and the 3D stand-ins of those near enough to `view` (handing over from the
     /// paintings as they grow). The wrecks in `waiting` are left out: what is left of their units is
     /// still coming to rest over them (a hull sinking, an aircraft falling; see
-    /// `Effects::unsettled_wrecks`).
-    pub fn update(&mut self, sim: &Sim, time: f32, view_min: Vec2, view_max: Vec2, view: &FoliageView, waiting: &[usize]) {
+    /// `Effects::unsettled_wrecks`). What buildings stand on the deposits is what the viewer knows
+    /// of (`known`).
+    pub fn update(&mut self, sim: &Sim, known: &crate::fog::Memory, time: f32, view_min: Vec2, view_max: Vec2, view: &FoliageView, waiting: &[usize]) {
         self.decals.clear();
         self.billboards.clear();
         self.lying.clear();
@@ -751,7 +752,7 @@ impl FeatureView {
         self.foliage.clear();
         self.flames.clear();
         let ground = Ground::of(&sim.world);
-        let look = Look { sim, ground: &ground, time, view_min, view_max, view, waiting };
+        let look = Look { sim, known, ground: &ground, time, view_min, view_max, view, waiting };
         // (Weighed a batch to a core, the batches put back together in their order: what each
         // feature gives is its own.)
         let this = &*self;
@@ -822,7 +823,7 @@ impl FeatureView {
                 Some((picture, Painted::Standing)) => found.billboards.push(picture.shown(left)),
                 Some((picture, how)) if left > 0.0 => {
                     if let Some(kind) = self.ore(sim, f, v).filter(|_| how == Painted::Flat) {
-                        found.deposits.push(crate::ore::seen(sim, f, kind, p, look.view));
+                        found.deposits.push(crate::ore::seen(sim, look.known, f, kind, p, look.view));
                         continue;
                     }
                     let picture = picture.alpha(picture.params[0] * left);
@@ -1646,6 +1647,7 @@ const FEATURE_BATCH: usize = 1024;
 /// What `FeatureView::update` weighs the features in view against.
 struct Look<'a> {
     sim: &'a Sim,
+    known: &'a crate::fog::Memory,
     ground: &'a Ground<'a>,
     time: f32,
     view_min: Vec2,

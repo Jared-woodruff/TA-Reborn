@@ -83,6 +83,8 @@
 - Settings and the game's OPTIONS mark what you have changed, with a way back for each setting
   alone, and CHANGED lists them all. CONTROLS has the keyboard drawn: click a key to find what it
   does, or to give it to the action waiting for one. A volume is heard as you set it.
+- Geothermal vents steam (issue 373), in a battle until a plant stands on them, and in the map editor. Some
+  have no picture of their own, on TA's green worlds and on Mossvale: the steam shows where they are.
 - UNLOCK ALL MISSIONS, a switch among the CHEATS (or `+missions` on the chat line), opens every mission of
   every campaign (issue 341). What you have won stays as it is, a mission you win out of turn counts by
   itself, and the campaign goes on from there. Your battle keeps its XP, and you can switch it off again.
@@ -323,6 +325,11 @@
 ### Fixed
 - On Linux and macOS a line of chat in the lobby shows your own time, and a season begins and ends at your
   midnight. Both went by universal time.
+- Trees, rocks and other scenery could be missing with antialiasing on, on AMD's newest graphics cards: only
+  their shadows were to be seen, in battles and in the map editor (issue 373, a Radeon RX 9060 XT). On
+  Direct3D 12 their edges were jagged for the same reason; they are as smooth as on Vulkan now.
+- The map editor shows its map sharp and at full brightness. After a test battle it was blurred until the
+  game was started anew, and a little so when it was opened from the menu (issue 373).
 - An explosion leaves a burnt patch with ragged edges on the ground. It was made of small square
   blocks, plain to see from low over the battlefield.
 - Burnt patches, tank tracks and all that is painted flat on the ground lie on a hillside whole. They

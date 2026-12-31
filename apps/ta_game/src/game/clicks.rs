@@ -274,6 +274,7 @@ pub(crate) mod tests {
                 unit("DESTROYER", "CanMove=1; MaxVelocity=2; CanDgun=1; Weapon1=GUN; Weapon3=GUN;"),
                 unit("NOVA", "CanMove=1; MaxVelocity=2; CanDgun=1; Weapon1=GUN;"),
                 unit("NANO", "Builder=1; WorkerTime=100; CanReclamate=1; CanResurrect=1;"),
+                ("features/ground.tdf".into(), "[ROCK] { footprintx=2; footprintz=2; height=20; } [VENT] { footprintx=1; footprintz=1; geothermal=1; indestructible=1; }".into()),
                 ("weapons/gun.tdf".into(), "[GUN]\n{\nname=Gun;\nrange=300;\nreloadtime=1;\n[DAMAGE]\n{\ndefault=10;\n}\n}\n".into()),
                 ("weapons/special.tdf".into(), "[NUKE] { range=1000; stockpile=1; commandfire=1; } [INTERCEPTOR] { stockpile=1; interceptor=1; } [BOMB] { dropped=1; commandfire=1; } [DGUN] { rendertype=3; commandfire=1; noexplode=1; } \
                  [NOTHING] { range=750; [DAMAGE] { default=0; } } [LINK] { range=5000; interceptor=1; [DAMAGE] { default=0; } } [DUMMY] { ID=200; turret=1; range=750; }".into()),

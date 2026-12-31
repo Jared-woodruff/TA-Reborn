@@ -1253,6 +1253,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   do. The patch declares `array<u32, 1>`; `third_party/naga/TA_REBORN_PATCH.md` has the diff,
   and when to drop it; `sample_masks_are_arrays_in_spirv` (ta_render) checks every such entry
   point.
+* **Outlines and sample masks**: what is cut out along an outline (billboards, leaves) writes
+  the samples of each pixel inside it (`outline_mask`, common.wgsl: the outline's distance and
+  its slope at the pixel, at the places graphics cards have their samples; the edge is a
+  triangle's, sample for sample, `gpu_a_painted_outline_is_cut_as_a_triangles_edge`), together
+  with its share of them where it hands over to a model or fades out before the eye
+  (`handover_mask`). It was alpha to coverage up to 1.1.6. WebGPU forbids that in a pipeline
+  whose fragments write a sample mask; wgpu 30 does not say so, and just what was drawn with both
+  (trees, rocks, whatever else stands painted) was reported missing on an AMD RX 9060 XT. On
+  Direct3D 12 the mask put the other out of action: those edges had no antialiasing at all.
+  `no_pipeline_turns_alpha_into_coverage` keeps it out.
 * **Terrain**: chunked heightmap mesh; fragment shader resolves the virtual map image
   through a tile-index texture and a deduplicated tile atlas with per-tile box mips
   (exact for 32 px tiles) plus a per-tile-average texture for far LODs. Dynamic relighting
@@ -1876,7 +1886,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   * Each deposit in view (`ore::seen`, 68 bytes) is drawn as a bed, the stain and the bare metal, on
     the ground's own cells right after the ground, and the mass, which stands out of it once a world
     unit covers half a pixel or more. A building takes the metal it stands on as it rises
-    (`Deposit::taken`, `gone`). Under water the light fades on its way down and takes the water's hue.
+    (`Deposit::taken`, `gone`), as far as the viewer knows of it (`fog::Memory::standing_on`: an
+    enemy's extractor nobody has seen is not told by its deposit). Under water the light fades on its way down and takes the water's hue.
   * `ground_mesh.wgsl` has the ground's heights exactly as its mesh is drawn, for what lies on it
     cell by cell (common.wgsl's `ground_height` is a coarser picture of them: what is laid by it
     sinks into the ground at a bend, or hangs over it); `surfaces.wgsl` how what is neither a unit nor
@@ -3995,7 +4006,7 @@ TOOLTIPS), its words made for the picture pointed at alone.
 * **TA's art, enhanced while loading** (nothing is shipped): upright feature sprites
   (trees, rocks) keep the distance to their outline in alpha (`add_gaf_outlined`, pushed a
   third of a texel out so one-texel twigs survive), so their edges stay smooth up close and
-  are anti-aliased by alpha to coverage with MSAA; unit textures smaller than a layer are
+  are anti-aliased with MSAA (`outline_mask`, common.wgsl); unit textures smaller than a layer are
   doubled with Scale2x on their palette indices (`model.rs`) instead of blown up into
   blocks, after a stray pinkish edge row many of them have is given the colours inside it
   (`mend_edges`: faces map their texture edge to edge, so it showed as a line).
@@ -4695,7 +4706,11 @@ TOOLTIPS), its words made for the picture pointed at alone.
   drifts with the simulation's wind, `Sim::wind_heading`, the way the wind generators
   face), the ways of ships and hovercraft for their wakes (drawn on the water, see
   `wakes.rs`), tread marks and footprints (decals), dust behind units on dry
-  worlds (`dust_for_planet`) and aircraft vapour trails (`effects_ambient.rs`). Particles and
+  worlds (`dust_for_planet`) and aircraft vapour trails (`effects_ambient.rs`), and the steam
+  over the map's geothermal vents (`steam.rs`: puffs of smoke's shapes, white, each worked out
+  from the clock and the wind, nothing kept; thinner as a building over the vent is built, none
+  once it stands, as far as the viewer knows of one (`fog::Memory::standing_on`: as it is in
+  sight, as last seen out of it); the map editor's vents steam too). Particles and
   debris have soft and hard budgets, so mass destruction thins out instead of stalling.
   What is left of the dead (`effects_remains.rs`, from the scene's `Remnant` minus the
   pieces the death script threw clear, which fly as debris): aircraft crash, ships and

@@ -8001,7 +8001,10 @@ impl State {
         self.game.scene.camera = Some(self.camera.clone());
         // The shots fired at the last tick set off from their muzzles as this frame draws them.
         self.game.launch_shots(time, alpha, effect_dt);
-        self.game.effects.update(&self.game.sim, time, effect_dt, alpha, self.renderer.land_beyond(&self.camera).as_ref());
+        // (What the viewer knows of the enemy's buildings, before anything is shown that tells of one.)
+        let viewer = self.game.viewer();
+        self.game.memory.update(&self.game.sim, viewer);
+        self.game.effects.update(&self.game.sim, &self.game.memory, time, effect_dt, alpha, self.renderer.land_beyond(&self.camera).as_ref());
         // At night bases, factories, units and aircraft light up.
         let lamps = self.renderer.daylight(&self.camera).map_or(0.0, |d| d.lamps);
         if lamps > 0.0 {
@@ -11039,7 +11042,12 @@ impl State {
         }
         let t_prepare = Instant::now();
         // (The editor shows the map in TA's own light and dry weather, whatever a battle left,
-        // and no units.)
+        // and no units; sharp and as bright as it is, whatever the page it was opened from, or the
+        // pause page a test battle was left by, made of the picture behind it.)
+        self.renderer.post.settings.dof = None;
+        self.renderer.post.backdrop = 0.0;
+        (self.veil, self.veil_lens, self.menu_film_lens) = (0.0, false, false);
+        ta_ui::panel::set_modal_dim(&self.egui.ctx, ta_ui::panel::MODAL_DIM);
         self.renderer.lighting.time_of_day = None;
         self.renderer.lighting.overcast = 0.0;
         self.renderer.lighting.lightning = 0.0;

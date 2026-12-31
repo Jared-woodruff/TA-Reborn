@@ -49,6 +49,8 @@ pub mod camera;
 pub mod clouds;
 pub mod cockpit;
 pub mod compiling;
+#[cfg(test)]
+mod cutout_tests;
 pub mod terrain_detail;
 pub mod daylight;
 pub mod foliage;

@@ -35,6 +35,8 @@ struct Visual {
     burnt_out: bool,
     /// A metal deposit: which of the view's `lodes` its is, and the metal in each of its cells.
     lode: Option<(u32, f32)>,
+    /// A geothermal vent: it steams, in these shapes of smoke.
+    steam: Option<[SpriteId; 4]>,
 }
 
 /// A feature on the map: its type and where it stands.
@@ -52,6 +54,7 @@ pub struct View {
     pub unknown_features: usize,
     decals: Vec<SpriteInstance>,
     billboards: Vec<SpriteInstance>,
+    steam: Vec<SpriteInstance>,
     lying: Vec<SpriteInstance>,
     matrices: Vec<Vec<Mat4>>,
     models: Vec<ModelId>,
@@ -59,6 +62,8 @@ pub struct View {
     burnt: Vec<bool>,
     /// The metal deposits' kinds loaded so far, drawn as the battle draws them (see ore.rs).
     lodes: Vec<Lode>,
+    /// The shapes of smoke, once there is a vent to steam.
+    smoke: Option<[SpriteId; 4]>,
     deposits: Vec<Deposit>,
     /// Metal in every cell of bare ground: a deposit no richer shows its painting alone.
     surface_metal: f32,
@@ -227,11 +232,15 @@ impl View {
                 }
             }
         }
+        if def.geothermal {
+            self.smoke = self.smoke.or_else(|| crate::effects::smoke_shapes(&mut renderer.sprites.atlas));
+            v.steam = self.smoke;
+        }
         self.visuals.insert(def_id, v);
     }
 
     /// Submits this frame's features in `bounds` (the ground `camera` has in view, its least and
-    /// greatest corners) to the renderer (and no units, effects or lights); under the
+    /// greatest corners) to the renderer, the vents steaming (and no units, effects or lights); under the
     /// perspective camera those painted lying are laid on the ground. Without
     /// `features` (the view's switch) none are drawn. `ghost`: a feature type, where it would
     /// stand and whether it fits there, drawn see-through and tinted green or red (the one about
@@ -242,6 +251,7 @@ impl View {
         let (eye, scale) = (camera.eye(), camera.viewport.y / (2.0 * (camera.fov_y * 0.5).tan()));
         self.decals.clear();
         self.billboards.clear();
+        self.steam.clear();
         self.lying.clear();
         self.matrices.clear();
         self.models.clear();
@@ -257,6 +267,10 @@ impl View {
                 continue;
             }
             let Some(v) = self.visuals.get(&p.def) else { continue };
+            // (In a light wind.)
+            if let Some(shapes) = v.steam.filter(|_| !see_through) {
+                self.steam.extend(crate::steam::over(p.pos, time as f64, 1.0, Vec2::new(0.3, -0.1), shapes));
+            }
             if let Some(model) = v.model {
                 if let Some(models) = renderer.models.as_ref() {
                     let root = Mat4::from_translation(p.pos);
@@ -299,9 +313,11 @@ impl View {
             })
             .collect();
         renderer.prepare_models(instances);
-        renderer.prepare_sprites(&self.decals, &self.billboards, &[], &[], &self.lying);
+        renderer.prepare_sprites(&self.decals, &self.billboards, &[], &self.steam, &self.lying);
         renderer.prepare_ore(&self.deposits);
         renderer.prepare_beams(&[]);
+        renderer.prepare_shocks(&[]);
+        renderer.prepare_world_text(&[]);
         renderer.prepare_rings(&[]);
         renderer.prepare_shields(&[]);
         renderer.prepare_wakes(&[], &[]);

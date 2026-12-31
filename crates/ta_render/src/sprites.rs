@@ -847,20 +847,19 @@ impl SpriteRenderer {
         })];
         // The scene pass's pipelines, or with `mirrored` those of the reflection pass.
         let make_for = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>, depth: wgpu::DepthStencilState, mirrored: bool| {
-            // Billboards' outlines become coverage (anti-aliased edges) when multisampling.
-            let coverage = !mirrored && samples > 1 && matches!(fs, "fs_cutout" | "fs_rock");
             device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: if vs == "vs_laid" { &cell_layout } else { &instance_layout }, compilation_options: Default::default() },
                 primitive: if mirrored { crate::reflection::primitive() } else { wgpu::PrimitiveState { cull_mode: None, ..Default::default() } },
                 depth_stencil: Some(depth),
-                multisample: wgpu::MultisampleState { count: if mirrored { 1 } else { samples }, alpha_to_coverage_enabled: coverage, ..Default::default() },
+                multisample: wgpu::MultisampleState { count: if mirrored { 1 } else { samples }, ..Default::default() },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(fs),
                     targets: &[Some(wgpu::ColorTargetState { format: hdr, blend, write_mask: wgpu::ColorWrites::ALL })],
-                    // (How many samples a painting handing over to its model shares them out of.)
+                    // (How many samples a billboard's outline is cut from, and a painting handing over
+                    // to its model shares with it.)
                     compilation_options: wgpu::PipelineCompilationOptions { constants: &[("SCENE_SAMPLES", if mirrored { 1.0 } else { samples as f64 })], ..Default::default() },
                 }),
                 multiview_mask: None,

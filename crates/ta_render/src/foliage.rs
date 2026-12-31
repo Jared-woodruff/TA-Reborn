@@ -4,7 +4,7 @@
 //! feature, fits it to the painting's size and takes its colours), crossfading from the sprite.
 //!
 //! Every model comes in three levels of detail, its leaves cards cut out of a texture array by
-//! alpha (anti-aliased by alpha to coverage, as the sprites are) and its bark and rock opaque. The
+//! alpha (anti-aliased by the samples inside their outline, as the sprites are) and its bark and rock opaque. The
 //! wind bends the trees as it sways the painted ones and their leaves flutter; they cast shadows
 //! (the shadow map, leaves cut out), are mirrored in the water (reflection.rs), stand in the fog
 //! of war, take the sky's and the ground's light, firelight, and darken at their foot. A burning
@@ -724,8 +724,8 @@ impl FoliageRenderer {
                 attributes: &wgpu::vertex_attr_array![5 => Uint32, 6 => Float32, 7 => Float32x2],
             }),
         ];
-        // Both scene pipelines turn alpha into coverage (multisampled): the leaves' edges; the
-        // crossfade with the sprite (`fade`) shares each pixel's samples out (`handover_mask`).
+        // Both scene pipelines' fragments pick their samples: the leaves' edges (`outline_mask`), and
+        // in the crossfade with the sprite (`fade`), which shares each pixel's out (`handover_mask`).
         let scene = |label: &str, fs: &str, cull: Option<wgpu::Face>| {
             device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -733,7 +733,7 @@ impl FoliageRenderer {
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &buffers, compilation_options: Default::default() },
                 primitive: wgpu::PrimitiveState { cull_mode: cull, ..Default::default() },
                 depth_stencil: Some(crate::util::depth_state(true)),
-                multisample: wgpu::MultisampleState { count: samples, alpha_to_coverage_enabled: samples > 1, ..Default::default() },
+                multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(fs),
@@ -1080,7 +1080,7 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
                     let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: None, layout: None,
                         vertex: wgpu::VertexState { module: &module, entry_point: Some("test_vertex"), buffers: &[], compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() } },
-                        primitive: Default::default(), depth_stencil: None, multisample: wgpu::MultisampleState { count: samples, alpha_to_coverage_enabled: samples > 1, ..Default::default() },
+                        primitive: Default::default(), depth_stencil: None, multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
                         fragment: Some(wgpu::FragmentState {
                             module: &module, entry_point: Some("fs_opaque"),
                             targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: Some(wgpu::BlendState {
@@ -1110,7 +1110,9 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
                     let bytes = read.get_mapped_range(..).unwrap();
                     let pixels: Vec<u8> = (0..4).flat_map(|y| (0..4).map(move |x| y * 256 + x * 4)).map(|i| bytes[i]).collect();
                     if split < 0.0 {
+                        // (That share of the pixels, or of all their samples.)
                         if samples == 1 { assert_eq!(pixels.iter().filter(|&&p| p == 64).count(), expected, "distance {distance}, handover {fade}: single-sample covered pixels"); }
+                        assert_eq!(pixels.iter().map(|&p| p as usize).sum::<usize>(), expected * 64, "distance {distance}, handover {fade}, samples {samples}: covered");
                         baseline = pixels;
                     } else if distance == 30.0 && coarse_distance == 30.0 {
                         assert_eq!(pixels, baseline, "handover {fade}, LOD split {split}, samples {samples}: opaque adjacent meshes must cover exactly what one mesh covered");
