@@ -19,18 +19,19 @@ Vulkan drivers are required. macOS uses Metal. The launcher uses OpenGL.
 ## Making a release
 
 1. Set `[workspace.package].version` in `Cargo.toml`, update both lockfiles (`sdk/` has its own),
-   the README's version and download links, and the changelog,
-   and merge the release changes. Do not push the release tag yet: pushing it publishes.
-2. Run **Actions → Release → Run workflow** on the default branch, at the release commit, for
+   the README's version and download links, and the changelog, in a pull request. Do not merge
+   it yet: the README on main is the project's front page, and its links would answer 404 until
+   the files are up, two hours or more. Nor push the release tag yet: pushing it publishes.
+2. Run **Actions → Release → Run workflow** on that branch, at the release commit, for
    a rehearsal. This runs tests and packaging and produces a `release-files` artifact; a
    manual run never uploads to a GitHub release. **Quality → release_packages** provides the
-   same rehearsal from any branch.
+   same rehearsal.
 3. Inspect the packages on the target systems, including original-game discovery, audio,
    a real match, launcher skin previews, and installation/removal. Hosted compile and
    synthetic-data tests do not establish graphics-driver or gameplay compatibility.
-4. Create the release as a **draft**, with its notes, on the release commit, then push the
-   matching tag. The previous release stays published, and downloadable, until the new one
-   is whole:
+4. Once the pull request's checks are green, create the release as a **draft**, with its notes,
+   on its last commit, the release commit, then push the matching tag. The previous release stays
+   published, and downloadable, until the new one is whole:
 
    ```bash
    gh release create v2.2.0 --draft --target <commit> --title "TA Reborn 2.2.0" --notes-file notes.md
@@ -51,7 +52,11 @@ Vulkan drivers are required. macOS uses Metal. The launcher uses OpenGL.
    one at a time). A tag/version mismatch fails early. Publishing a release by hand no longer
    starts the workflow. A tag pushed before its draft existed fails at the draft check:
    create the draft, then re-run that workflow run (`gh run rerun <run id>`; pushing the
-   same tag again starts nothing).
+   same tag again starts nothing). A job that failed for no fault of the code, a test out of
+   time on a slow runner say, is run again alone, the other packages kept:
+   `gh run rerun <run id> --failed`.
+5. When the release is published, merge the pull request with a merge commit, so that the tag's
+   commit is part of main's history.
 
 The workflow uses GitHub's [native x64 and ARM64 hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 Private repositories consume the account's Actions allowance; exhausted allowance or disabled
