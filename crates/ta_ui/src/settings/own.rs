@@ -81,6 +81,7 @@ settings! {
         "RANGES": gameplay.range_overlays;
         "BUILD TOOLTIPS": gameplay.build_tooltips;
         "STRATEGIC ICONS": gameplay.strategic_icons;
+        "MARKS OVER UNITS": gameplay.unit_marks;
         "MINIMALIST FIRST-PERSON VIEW": gameplay.minimalist_first_person;
         "CLASSIC INTERFACE": gameplay.classic_interface;
         "ORIGINAL PIXELS": gameplay.classic_pixels;

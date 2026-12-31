@@ -848,9 +848,10 @@ mod tests {
         for name in &names {
             put(&Shot { set: name.clone(), subject: Subject::Battle }.file(&folder), 9);
             std::fs::write(folder.join(name).join("look.toml"), "").unwrap();
+            // (Before the next: a folder is as old as the last change in it.)
+            if *name == names[1] { std::fs::write(folder.join(name).join("mine.txt"), "").unwrap(); }
             std::thread::sleep(Duration::from_millis(15));
         }
-        std::fs::write(folder.join(&names[1]).join("mine.txt"), "").unwrap();
         for other in ["banner", "reborn-short"] { std::fs::create_dir_all(folder.join(other)).unwrap(); }
         trim(&folder, &names[..1]);
         let there = |name: &str| folder.join(name).exists();

@@ -63,7 +63,8 @@ pub enum Part {
     Interface,
     /// The button that gives orders: TA's left one, or the right.
     Mouse,
-    /// What helps along in battle: icons from far out, ranges, the ring of orders; advice, tips, the enemy's words.
+    /// What helps along in battle: icons from far out, what stands over units, ranges, the ring of orders; advice, tips, the
+    /// enemy's words.
     Aids,
     /// How units move in new battles.
     Movement,
@@ -324,6 +325,7 @@ impl Graphics {
 #[serde(default)]
 struct Aids {
     strategic_icons: bool,
+    unit_marks: bool,
     range_overlays: RangeOverlays,
     radial_menu: bool,
     ai_chatter: bool,
@@ -339,11 +341,12 @@ impl Default for Aids {
 
 impl Aids {
     const NONE: Aids =
-        Aids { strategic_icons: false, range_overlays: RangeOverlays::Off, radial_menu: false, ai_chatter: false, coach: Coach::Off, start_tips: false };
+        Aids { strategic_icons: false, unit_marks: false, range_overlays: RangeOverlays::Off, radial_menu: false, ai_chatter: false, coach: Coach::Off, start_tips: false };
 
     fn of(p: &Gameplay) -> Aids {
         Aids {
             strategic_icons: p.strategic_icons,
+            unit_marks: p.unit_marks,
             range_overlays: p.range_overlays,
             radial_menu: p.radial_menu,
             ai_chatter: p.ai_chatter,
@@ -354,6 +357,7 @@ impl Aids {
 
     fn give(self, p: &mut Gameplay) {
         p.strategic_icons = self.strategic_icons;
+        p.unit_marks = self.unit_marks;
         p.range_overlays = self.range_overlays;
         p.radial_menu = self.radial_menu;
         p.ai_chatter = self.ai_chatter;
@@ -651,6 +655,8 @@ mod tests {
         let (g, p) = (&config.graphics, &config.gameplay);
         assert_eq!((g.camera, g.unit_style, g.world_style, g.terrain_relight, g.shadow_depth), (CameraStyle::Classic, ArtStyle::Classic, ArtStyle::Classic, 0.0, 1.0));
         assert_eq!((p.classic_interface, p.order_button, p.movement, p.unit_limit, p.coach), (true, OrderButton::Left, Movement::Classic, 250, Coach::Off));
+        // (Nothing over the battlefield that was not there in 1997.)
+        assert_eq!((p.strategic_icons, p.unit_marks, p.radial_menu, p.range_overlays), (false, false, false, RangeOverlays::Off));
         // (Told without the note of it, and nothing else is touched.)
         let mut untold = config.clone();
         untold.forget_experiences();

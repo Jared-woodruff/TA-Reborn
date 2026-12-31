@@ -54,9 +54,13 @@ struct Open {
 impl Shifts {
     pub(super) fn open(&mut self) {
         let notes = launch::app_dir().and_then(|dir| crate::news::changelog(&dir)).and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
-        let releases = crate::news::releases(&notes).into_iter().filter_map(|(version, date)| Some((version, day_of(&date)?, date))).collect();
-        self.open = Some(Open { since: None, releases });
+        self.open = Some(Open { since: None, releases: releases_of(&notes) });
     }
+}
+
+/// The releases a changelog tells of.
+fn releases_of(notes: &str) -> Vec<(String, i32, String)> {
+    crate::news::releases(notes).into_iter().filter_map(|(version, date)| Some((version, day_of(&date)?, date))).collect()
 }
 
 /// Where the project's days lie on the conduit, from its head: each as tall as the next, but for those since the last
@@ -304,6 +308,9 @@ mod tests {
         // (With its lamps moving, and a release under the pointer.)
         launcher.app.config.gameplay.reduced_motion = false;
         launcher.app.about.open_shifts();
+        // (Those of the repository's own changelog: how far from it a test program lies is the build's to say.)
+        let notes = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG.md")).unwrap();
+        launcher.app.about.shifts.open.as_mut().unwrap().releases = releases_of(&notes);
         launcher.settle();
         launcher.wait(3.0);
         let first = launcher.words.iter().find(|word| word.text == "1.0").expect("the first release").ink.center();

@@ -1289,8 +1289,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Buildings level it under them (`terrain_pads.rs`, both cameras): the simulation stands a
   building on the highest ground under its footprint (`World::footprint_top`), so on a slope
   or a dune its flat base hung over the drawn ground downhill (TA's camera never showed it; a
-  3D camera low over the ground does). When a building on land is put down (a nanoframe yet),
-  `ta_game::scene` hands the renderer its pad (footprint, base height, tick:
+  3D camera low over the ground does). When a building on land is put down (a nanoframe yet), or
+  an enemy's first comes into the viewer's sight (a hillside gone flat in the fog would tell of it,
+  `Scene::take_pads`), `ta_game::scene` hands the renderer its pad (footprint, base height, tick:
   `Renderer::add_ground_pads`, once a frame): the footprint's vertices are drawn at its base
   (and the building's level faces at and just under its base, an air plant's runway, are lifted
   0.15 over it, `model::lift_ground_pads`, so that the depth buffer tells them from the ground
@@ -3316,7 +3317,8 @@ metal's colour or a warm red for a reload; faint, bright with a spark crossing t
 building under the pointer and the selected; a building being placed shows those it would make,
 dashed, and what it would take under its figures; none far out), the time left over what is being built
 (`hud/eta.rs`: from the builders working on it, scaled by how the work has really gone, so that a
-stall or a builder joining shows; our own and our allies' only, not far out nor in photo mode),
+stall or a builder joining shows; our own and our allies' only, not far out nor in photo mode; with
+IDLE over builders that have nothing to do, `hud/idle.rs`, what MARKS OVER UNITS turns off, `gameplay.unit_marks`),
 the selection's routes (for a moment after an order, `Game::last_order`,
 and while Shift is held), what sensors reach (`hud/ranges.rs`: for the selected buildings and units that
 only sense, the building being placed and a unit the pointer rests on: a clean rim, its colour gathered in a

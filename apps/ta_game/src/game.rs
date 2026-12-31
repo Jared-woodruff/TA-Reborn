@@ -824,6 +824,8 @@ pub struct Game {
     pub team_markers: bool,
     /// Far out, units show as icons too (from the settings; `strategic::shown`).
     pub strategic_icons: bool,
+    /// IDLE stands over builders with nothing to do, the time left over what is being built (from the settings).
+    pub unit_marks: bool,
     /// Size and locator for TA's cursors (the system cursor keeps its operating-system settings).
     pub cursor_scale: f32,
     pub high_contrast_cursor: bool,
@@ -1311,6 +1313,7 @@ impl Game {
             ta_cursors: true,
             team_markers: false,
             strategic_icons: true,
+            unit_marks: true,
             cursor_scale: 1.0,
             high_contrast_cursor: false,
             message_duration: 1.0,

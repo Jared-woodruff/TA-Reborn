@@ -2094,6 +2094,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
         widgets::segmented_fill(ui, &mut p.build_tooltips, &[(BuildTooltips::Instant, n("INSTANT")), (BuildTooltips::Rested, n("0.8 SECONDS")), (BuildTooltips::Off, n("OFF"))]);
     });
     toggle_row(ui, rows, "STRATEGIC ICONS", "Far out, where units are a few pixels across, each one shows as an icon in its owner's colour, its shape saying what it is. Off: the units themselves at every height.", "zoom out icons strategic overview symbols far units", &mut p.strategic_icons);
+    toggle_row(ui, rows, "MARKS OVER UNITS", "In battle, IDLE stands over constructors and factories with nothing to do, with an arrow to those out of view, and the time left over what you are building. Off: none of it, as in 1997.", "idle tag arrow time left eta countdown building overlay marks", &mut p.unit_marks);
     toggle_row(ui, rows, "MINIMALIST FIRST-PERSON VIEW", "Riding in a unit: only its sight, its health and a radar, without the cockpit round them", "perspective cockpit hud first person unit eye minimal crosshair health", &mut p.minimalist_first_person);
     toggle_row(ui, rows, "CLASSIC INTERFACE", "TA's own 1997 side panel, resource bar and build menus in battle", "hud old original panel", &mut p.classic_interface);
     let switch = rows.fit.switch;
@@ -2533,6 +2534,7 @@ fn take(category: Category, config: &mut Config, d: Config) {
             p.range_overlays = d.gameplay.range_overlays;
             p.build_tooltips = d.gameplay.build_tooltips;
             p.strategic_icons = d.gameplay.strategic_icons;
+            p.unit_marks = d.gameplay.unit_marks;
             p.classic_interface = d.gameplay.classic_interface;
             p.minimalist_first_person = d.gameplay.minimalist_first_person;
             p.classic_pixels = d.gameplay.classic_pixels;
@@ -3146,6 +3148,7 @@ mod tests {
     fn the_new_switches_have_rows_search_and_defaults() {
         let rows = [
             (Category::Interface, "STRATEGIC ICONS", "icons"),
+            (Category::Interface, "MARKS OVER UNITS", "idle"),
             (Category::Interface, "RANGES", "radar"),
             (Category::Accessibility, "SCREEN SHAKE", "shake"),
             (Category::Graphics, "GROUND IN THE WIND", "grass"),
@@ -3170,6 +3173,7 @@ mod tests {
         }
         let mut config = Config::default();
         config.gameplay.strategic_icons = false;
+        config.gameplay.unit_marks = false;
         config.gameplay.range_overlays = ta_config::RangeOverlays::Sensors;
         config.gameplay.screen_shake = false;
         config.graphics.ground_life = false;
@@ -3326,13 +3330,14 @@ mod tests {
     }
 
     /// A control as a screen reader has it: what it is and is called, its place in the window's pixels, and
-    /// whether it has the keyboard's focus.
+    /// whether it can be used and has the keyboard's focus.
     #[derive(Clone, Debug)]
     struct Spoken {
         id: egui::accesskit::NodeId,
         role: egui::accesskit::Role,
         name: String,
         rect: egui::Rect,
+        works: bool,
         focused: bool,
     }
 
@@ -3424,7 +3429,7 @@ mod tests {
                 .iter()
                 .filter_map(|(id, node)| {
                     let name = node.label().map_or_else(|| node.labelled_by().iter().filter_map(words).collect::<Vec<_>>().join(" "), str::to_owned);
-                    Some(Spoken { id: *id, role: node.role(), name, rect: place(node)?, focused: *id == tree.focus })
+                    Some(Spoken { id: *id, role: node.role(), name, rect: place(node)?, works: !node.is_disabled(), focused: *id == tree.focus })
                 })
                 .collect();
             let mut found: Vec<Numbered> = nodes
@@ -3549,6 +3554,31 @@ mod tests {
         restore_all(&mut window.config, host().native);
         window.settle();
         assert_eq!(window.view.changed.count(), 0, "{:?}", window.view.changed.names());
+    }
+
+    /// Every switch turns the setting it names, that one alone, and turned again puts it back; one that has no use as
+    /// the others stand turns nothing.
+    #[test]
+    fn a_switch_turns_what_it_names() {
+        let mut turned = Vec::new();
+        for category in Category::ALL {
+            let mut window = Window::fitted(category, vec2(1100.0, 4000.0));
+            // (As after the first start, which sets them up for the computer before anybody sees them.)
+            window.config.graphics.set_up = true;
+            window.config = window.config.as_it_came(host().native, host().gpu_kind);
+            window.settle();
+            let switches: Vec<_> = window.spoken.iter().filter(|control| control.role == Role::CheckBox).map(|control| (control.name.clone(), control.works)).collect();
+            for (name, works) in switches {
+                window.click(&name);
+                assert_eq!(window.view.changed.names(), if works { vec![name.as_str()] } else { vec![] }, "{name}, in {category:?}");
+                window.click(&name);
+                assert_eq!(window.view.changed.count(), 0, "{name}, turned back: {:?}", window.view.changed.names());
+                turned.extend(works.then_some(name));
+            }
+        }
+        for name in ["AUTOSAVE", "EDGE SCROLLING", "STRATEGIC ICONS", "MARKS OVER UNITS", "REDUCED MOTION", "BLOOM", "VERTICAL SYNC"] {
+            assert!(turned.iter().any(|other| other == name), "{name} has a switch: {turned:?}");
+        }
     }
 
     /// CLASSIC TA chosen, everything is 1997's and nothing is marked as changed; a setting changed against it, on

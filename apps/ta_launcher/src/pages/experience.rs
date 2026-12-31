@@ -238,7 +238,7 @@ fn words(part: Part, config: &ta_config::Config, was: &ta_config::Config) -> (&'
         Part::Interface => said(n("INTERFACE"), n("TA's panel and bars"), n("TA Reborn's own")),
         Part::Mouse => said(n("GIVE ORDERS WITH"), n("Left button"), n("Right button")),
         Part::Aids => {
-            let of = [n("STRATEGIC ICONS"), n("RANGES"), n("RADIAL MENU"), n("BATTLE TIPS"), n("COACH"), n("ENEMY TRANSMISSIONS")];
+            let of = [n("STRATEGIC ICONS"), n("MARKS OVER UNITS"), n("RANGES"), n("RADIAL MENU"), n("BATTLE TIPS"), n("COACH"), n("ENEMY TRANSMISSIONS")];
             (t("HELP IN BATTLE"), t("None, as in 1997").to_string(), t("Icons, ranges, tips and more").to_string(), of.map(t).to_vec())
         }
         Part::Movement => said(n("HOW UNITS MOVE"), n("Each finds its own way"), n("Groups march in formation")),
