@@ -319,7 +319,9 @@ impl WeaponDef {
             burst_rate: f("burstrate", 0.1),
             spray_angle: f("sprayangle", 0.0),
             accuracy: f("accuracy", 0.0),
-            tolerance: f("tolerance", 0.0),
+            // TA's default: 150 angle units (0.8°). A fixed gun's target must lie this close to
+            // its hull's heading; a turret's script is trusted to bring it on target.
+            tolerance: f("tolerance", 150.0),
             pitch_tolerance: f("pitchtolerance", 0.0),
             ballistic: b("ballistic"),
             line_of_sight: b("lineofsight"),

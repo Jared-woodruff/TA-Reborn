@@ -1343,6 +1343,11 @@ logistics, and the scenarios, soundtracks and mutator presets it brings.
   TA: the unit counts as unarmed, and with `CanAttack=1` it can still be sent to attack, as near as the
   weapon would reach (a radar or a jammer that goes along with an army). Any other weapon needs no aim
   function. The mod check tells of each.
+- **A fixed gun's bearing.** A weapon without `turret=1` (other than a static launcher's upright
+  missile) fires only at targets within its `Tolerance` of the hull's heading, in angle units of
+  65536 to a circle (TA's default 150, about 0.8°). A standing mobile unit turns toward its target
+  to bring it within that; stock naval torpedoes and depth charges use `Tolerance=32767` to fire all
+  round without turning. A static launcher's `vlaunch=1` missile needs no hull bearing.
 - **A weapon's only targets.** `OnlyTargetCategory<n>` (Spring's name; `n` the weapon's slot,
   from 1) names the categories of the only units the weapon takes on: of its own accord, firing
   back, and by order too. Told to attack any other unit, or a place on the ground, it does not

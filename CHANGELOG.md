@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A weapon no longer fires on its previous "aimed" answer while the script is still turning toward
+  a new target: starting an aim clears the ready state until `AimPrimary`/`AimSecondary`/
+  `AimTertiary` returns. Turrets no longer bypass their traverse speed when a target moves.
+- Fixed guns (`turret=0`) now respect their weapon's `Tolerance` against the unit's hull heading,
+  defaulting to TA's 150 angle units (0.8°). A standing mobile unit turns to bring a fixed gun or
+  upright launcher onto its target; stock naval torpedoes and depth charges keep their all-round
+  tolerance, and static missile silos and anti-missile sites still launch all round. (Multiplayer
+  needs every player on the same version again; games saved before can't be resumed, and replays
+  recorded before may turn out differently.)
+
 ## 1.2.0 — 2026-12-31
 
 TA Reborn looks like the game it comes from: the launcher, the menus and the battle's screen are

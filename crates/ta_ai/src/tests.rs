@@ -103,7 +103,7 @@ fn fixture_map(count: u8, cells: u32, edit: impl FnOnce(&mut GameData)) -> Sim {
     ] {
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; MaxDamage=1000; SightDistance=100; BuildCostMetal=100; {keys} }}")).unwrap();
     }
-    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } [BOMB] { dropped=1; commandfire=1; range=150; reloadtime=1; weaponvelocity=100; [DAMAGE] { default=10; } }").unwrap();
+    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } [BOMB] { dropped=1; commandfire=1; range=150; reloadtime=1; weaponvelocity=100; [DAMAGE] { default=10; } }").unwrap();
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_mod_dir(&dir, "test").unwrap();
     let mut data = GameData::load(&vfs);
@@ -401,7 +401,7 @@ fn tier_fixture(tiers: u8, top_energy: i64) -> Sim {
     for (name, keys) in &units {
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; MaxDamage=1000; SightDistance=100; BuildCostMetal=100; {keys} }}")).unwrap();
     }
-    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
+    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_mod_dir(&dir, "test").unwrap();
     let mut data = GameData::load(&vfs);
@@ -528,7 +528,7 @@ fn the_armys_energy_is_measured_down_to_the_top_tier() {
     for (name, keys) in &units {
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; MaxDamage=1000; SightDistance=100; {keys} }}")).unwrap();
     }
-    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
+    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_mod_dir(&dir, "test").unwrap();
     let mut data = GameData::load(&vfs);

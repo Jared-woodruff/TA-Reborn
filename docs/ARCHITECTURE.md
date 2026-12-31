@@ -382,8 +382,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   one starts, and some guard a step from it (see FORMATS.md). A new aim is asked for only
   once the last has answered (else after three seconds): after every shot, when the target
   has moved (every half second at most, at once past 22°), and after a "no" every 0.2 s;
-  older aims still running are `ThreadTag::OldAim`, their answers dropped. A yes holds
-  until the next answer.
+  older aims still running are `ThreadTag::OldAim`, their answers dropped. A new aim clears an
+  autonomous weapon's yes until its script answers anew (a driven weapon fires on its script's
+  last answer while its sight moves). A fixed gun (`turret=0`) fires only within its `Tolerance`
+  of the hull's heading (TA's default is 150 angle units, 0.8°); a standing mobile unit turns to
+  bring its target within it. Static silos and anti-missile sites, whose `vlaunch` missiles leave
+  upright, need no hull bearing.
   A turret, or a missile launched upright, that the script has no function to aim never fires
   (`WeaponDef::needs_aim`): it is none of the unit's weapons, but kept aside (`UnitType::unaimed`),
   since mods give one to what is unarmed so that it can be sent along with an attack. An attack

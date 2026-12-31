@@ -19,7 +19,7 @@ fn game(units: &[(&str, &str)], options: &[(&str, &[&str])]) -> Sim {
         let health = if keys.contains("MaxDamage") { "" } else { "MaxDamage=1000;" };
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; SightDistance=100; {health} {cost} {keys} }}")).unwrap();
     }
-    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
+    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
     std::fs::create_dir_all(dir.join("gamedata")).unwrap();
     std::fs::write(dir.join("gamedata/moveinfo.tdf"), "[CLASS0] { Name=TANKDH3; FootprintX=3; FootprintZ=3; MaxWaterDepth=255; MaxSlope=16; }").unwrap();
     let mut vfs = ta_vfs::Vfs::new();

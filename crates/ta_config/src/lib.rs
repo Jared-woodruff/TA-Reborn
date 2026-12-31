@@ -428,7 +428,10 @@ pub const RECORD_VERSION: u32 = 51;
 /// `sim/auto_switch.rs`).
 /// 170: factories give the units they make their standing orders (`Command::SetMadeOrder`,
 /// `sim/made_orders.rs`).
-pub const SIMULATION_VERSION: u32 = 170;
+/// 171: a new aim clears a fixed weapon's old ready answer until its script answers, and fixed guns
+/// respect their weapon's Tolerance against the hull's heading (a standing mobile unit turns to
+/// bring its target inside it).
+pub const SIMULATION_VERSION: u32 = 171;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

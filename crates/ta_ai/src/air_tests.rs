@@ -39,8 +39,8 @@ fn fixture() -> Sim {
     }
     std::fs::write(
         dir.join("weapons/test.tdf"),
-        "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
-         [SAM] { range=600; reloadtime=1; weaponvelocity=900; toairweapon=1; [DAMAGE] { default=50; } } \
+        "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
+         [SAM] { tolerance=65535; range=600; reloadtime=1; weaponvelocity=900; toairweapon=1; [DAMAGE] { default=50; } } \
          [BOMB] { dropped=1; commandfire=1; range=150; reloadtime=1; weaponvelocity=100; [DAMAGE] { default=200; } }",
     )
     .unwrap();

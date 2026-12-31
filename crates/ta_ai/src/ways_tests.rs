@@ -115,7 +115,7 @@ fn battle(cliff: impl Fn(i32, i32) -> bool, metal: f64, strait: bool, by_air: bo
     for (name, keys) in UNITS {
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; SightDistance=100; MaxDamage=1000; BuildCostMetal=100; MaxVelocity=2; MaxSlope=14; {keys} }}")).unwrap();
     }
-    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
+    std::fs::write(dir.join("weapons/test.tdf"), "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } }").unwrap();
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_mod_dir(&dir, "test").unwrap();
     let mut data = GameData::load(&vfs);

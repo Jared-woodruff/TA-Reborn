@@ -764,8 +764,14 @@ take up to all 32 bits of a texel.
   * `RestoreAfterDelay` sleeps twice the longest reload (`SetMaxReloadTime` × 2) before
     turning the turret back to rest: a gun firing on is aimed again at least once a reload
     (TA Reborn asks after every shot), else its turret rests between shots.
+  * Starting a new aim clears a weapon's ready answer until the script answers it: a turret does
+    not fire on its old answer while a new aim is still turning.
   * Only the Commanders' `AimPrimary` answers "no" (0: while building); the others answer 1
     once on target.
+  * A fixed gun (`turret=0`) fires only within its `Tolerance` of the unit's hull heading (TA's
+    default 150 angle units, 0.8°); a standing mobile unit turns to bring its target within it. A
+    static upright launcher (`vlaunch=1`) launches without hull bearing, as stock silos and
+    anti-missile sites do.
   * A fixed gun needs no aim function: 29 of TA's weapons have none, all of them aircraft's guns,
     missiles, bombs and torpedoes, submarines' torpedoes and the Crusader's depth charges, none a turret
     (`turret=1`) or a missile launched upright (`vlaunch=1`). Those fire on the function's answer: where

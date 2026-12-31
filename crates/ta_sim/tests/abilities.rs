@@ -33,7 +33,7 @@ fn unit(name: &str, keys: &str) -> (String, String) {
 }
 
 fn weapon(name: &str, keys: &str) -> (String, String) {
-    (format!("weapons/{}.tdf", name.to_ascii_lowercase()), format!("[{name}] {{ range=400; reloadtime=0.5; weaponvelocity=600; lineofsight=1; {keys} [DAMAGE] {{ default=10; }} }}"))
+    (format!("weapons/{}.tdf", name.to_ascii_lowercase()), format!("[{name}] {{ range=400; reloadtime=0.5; weaponvelocity=600; lineofsight=1; tolerance=65535; {keys} [DAMAGE] {{ default=10; }} }}"))
 }
 
 /// A flat map of `cells` × `cells` 16-px cells, dry; with `sea` the western half under the sea.

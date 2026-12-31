@@ -40,6 +40,13 @@ fn weapon_function(t: &crate::defs::UnitType, f: WeaponFunction, slot: usize) ->
     t.callins.weapon_functions[slot][f as usize]
 }
 
+/// Whether a bearing (`heading`, relative to the unit's) lies within `tolerance`. TA's stock
+/// torpedoes and depth charges say 32767 for "all round": that is its widest half-turn, including
+/// a target dead astern (which wraps to ±32768).
+fn within_tolerance(heading: i32, tolerance: i32) -> bool {
+    tolerance >= 32767 || heading.abs() <= tolerance
+}
+
 /// How far apart the planes of a group sent at one target come in on it, across their front
 /// (see `Sim::air_attack_pass`).
 pub(crate) const FAN_SPACING: Fx = Fx::from_int(48);
@@ -858,7 +865,7 @@ impl Sim {
         // (`Sim::face_to_fire`). As it turns, a turret the turn has carried off the way it last
         // aimed (`TURN_DRIFT`) holds its fire and aims afresh: aimed before the turn, it would
         // fire wide of where it then points.
-        let face = self.face_to_fire(id, t, &slots, weapons);
+        let face = self.face_to_fire(id, t, &slots, weapons).or_else(|| self.face_to_fire_fixed(id, t, &slots, weapons));
         // (Slots index the type's weapons, the unit's weapon states and the aim functions.)
         #[allow(clippy::needless_range_loop)]
         for slot in 0..MAX_WEAPONS {
@@ -1032,11 +1039,15 @@ impl Sim {
                 continue;
             }
             let ready = self.unit(id).is_some_and(|u| u.weapons[slot].ready());
-            // Aircraft weapons fire forward: bombs when they would land on the target,
-            // fixed guns and missiles when the nose points within the weapon's tolerance.
-            let lined_up = !aircraft || w.def.turret || match w.trajectory {
+            // Fixed guns fire forward: their target must lie within Tolerance of the hull's
+            // heading. (A missile launched upright from a fixed launcher leaves straight up;
+            // static silos and anti-missile sites do not turn to face what they launch at.)
+            // Bombs release when they would land on the target instead.
+            let lined_up = w.def.turret
+                || w.vlaunch && t.locomotion == Locomotion::Static
+                || match w.trajectory {
                 Trajectory::Dropped => self.bomb_on_target(id, from, tp, w, target),
-                _ => heading.abs() <= if w.tolerance > 0 { w.tolerance } else { 3000 },
+                _ => within_tolerance(heading, w.tolerance),
             };
             // Nothing fired by a unit its script holds still and packs up to go (an aim answered
             // before it was told to go answers no more), nor by an aircraft standing on the ground or
@@ -1138,6 +1149,35 @@ impl Sim {
             }
             let way = heading_of(tp - from);
             return arc.turn_for(wrap_angle(way - self.unit(id)?.heading)).map(|g| wrap_angle(way - g));
+        }
+        None
+    }
+
+    /// The way a standing mobile unit turns to bring a fixed gun (`turret=0`, including a mobile
+    /// launcher's upright missiles) to bear on its target, its target outside the weapon's
+    /// tolerance of the hull's heading. (A static launcher is left facing where it was built: its
+    /// hull cannot turn to its target.)
+    #[allow(clippy::needless_range_loop)]
+    fn face_to_fire_fixed(&mut self, id: UnitId, t: &crate::defs::UnitType, slots: &[Option<usize>; MAX_WEAPONS], weapons: &crate::defs::WeaponTypes) -> Option<i32> {
+        if !self.stands_to_turn(self.unit(id)?, t) {
+            return None;
+        }
+        for slot in 0..MAX_WEAPONS {
+            let Some(w) = slots[slot].map(|w| weapons.get(w)) else { continue };
+            if w.def.turret || w.trajectory == Trajectory::Dropped {
+                continue;
+            }
+            let Some(target) = self.unit(id)?.weapons[slot].target else { continue };
+            let Some(tp) = self.weapon_target_point(w, target) else { continue };
+            let from = self.aim_from_point(id, slot);
+            let u = self.unit(id)?;
+            if from.distance_xz(tp) > w.range + self.target_radius(target) + Fx::from_int(16) || self.too_near(u, w, target) {
+                continue;
+            }
+            let way = heading_of(tp - from);
+            if !within_tolerance(wrap_angle(way - u.heading), w.tolerance) {
+                return Some(way);
+            }
         }
         None
     }
@@ -1291,7 +1331,9 @@ impl Sim {
             let triggered = main && (input.fire || pulled);
             let alt_triggered = alt && (alt_pulled || alt_held && !charges);
             let trigger = triggered || alt_triggered || state.burst_left > 0;
-            let aligned = weapon.def.turret || heading.abs() <= weapon.tolerance.max(500);
+            let aligned = weapon.def.turret
+                || weapon.vlaunch && ty.locomotion == Locomotion::Static
+                || within_tolerance(heading, weapon.tolerance.max(500));
             if trigger && takes && aimed && ready && (!waiting || answering) && aligned && !unit.packing_to_go() {
                 let shot = self.fire(id, slot, weapon, target, point, pitch);
                 alt_fired |= shot && alt_triggered;
@@ -1471,6 +1513,7 @@ impl Sim {
                 let answered = c.take_result(tag);
                 if let Some(r) = &answered { u.weapons[slot].aimed = r.value != 0; }
                 let ws = u.weapons[slot];
+                let mut result = ws.aimed;
                 let drift = wrap_angle(heading - ws.aim_heading).abs().max(wrap_angle(pitch - ws.aim_pitch).abs());
                 let since = tick.saturating_sub(ws.last_aim_tick);
                 let newest = c.is_running(tag);
@@ -1490,12 +1533,20 @@ impl Sim {
                     // (As TA hands them, 0..65535: see `script_angle`.)
                     c.start(aim, &[script_angle(heading), script_angle(pitch)], tag);
                     let ws = &mut u.weapons[slot];
+                    // A new aim's answer is not known yet: as in TA, the old "yes" does not let
+                    // an autonomous weapon fire while the new aim is still turning. (A driven
+                    // unit asks as its sight moves and fires on the script's last answer, and a
+                    // burst's shots go on the one aim its burst began with.)
+                    if !direct && ws.burst_left == 0 {
+                        ws.aimed = false;
+                        result = false;
+                    }
                     ws.aim_heading = heading;
                     ws.aim_pitch = pitch;
                     ws.last_aim_tick = tick;
                     ws.aim_asked = true;
                 }
-                ws.aimed
+                result
             }
         }
     }
