@@ -3,13 +3,16 @@
 //! every command crosses the network exactly like a human's would.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ta_data::{GameData, MapInfo};
 use ta_formats::tdf;
 use ta_formats::tnt::TntMap;
 use ta_net::{Client, Host, HostEvent, LobbySlot, Msg, Session, SlotKind, StartInfo};
 use ta_sim::{Fx, FxVec3, PlayerSetup, Sim, UnitTypes};
+
+mod common;
+use common::{PATIENCE, until};
 
 fn build_sim(vfs: &ta_vfs::Vfs, data: &Arc<GameData>, types: &Arc<UnitTypes>, map_name: &str, seed: u64) -> Sim {
     let map = TntMap::parse(&vfs.read(&format!("maps/{map_name}.tnt")).unwrap()).unwrap();
@@ -48,30 +51,28 @@ fn two_peers_stay_in_sync() {
     let mut host = Host::bind(0, 42).expect("bind");
     let addr = ta_net::resolve(&format!("127.0.0.1:{}", host.port)).unwrap();
     let mut client = Client::connect(addr, "Tester", 42).expect("connect");
-    let t0 = Instant::now();
     let mut joined = None;
-    while (joined.is_none() || client.peer.is_none()) && t0.elapsed() < Duration::from_secs(5) {
+    until(|| {
         for e in host.poll() {
             if let HostEvent::Joined(id, name) = e {
                 joined = Some((id, name));
             }
         }
         client.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    let (peer, name) = joined.expect("the client should join");
+        joined.is_some() && client.peer.is_some()
+    });
+    let (peer, name) = joined.unwrap();
     assert_eq!(name, "Tester");
     assert_eq!(client.peer, Some(peer));
 
     // A second client with different game data is turned away.
     let mut stranger = Client::connect(addr, "Modded", 7).unwrap();
-    let t1 = Instant::now();
-    while stranger.rejected.is_none() && t1.elapsed() < Duration::from_secs(5) {
+    until(|| {
         host.poll();
         stranger.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(stranger.rejected.is_some(), "mismatched data must be rejected");
+        assert!(stranger.peer.is_none(), "mismatched data must be rejected");
+        stranger.rejected.is_some()
+    });
 
     let map = "Coast To Coast".to_string();
     let slot = |kind: SlotKind, side: &str, color: u8| LobbySlot { kind, side: side.into(), color, ready: true, team: color };
@@ -85,16 +86,15 @@ fn two_peers_stay_in_sync() {
     host.accepting = false;
     host.broadcast(&Msg::Start(start.clone()));
     let mut got_start = None;
-    let t2 = Instant::now();
-    while got_start.is_none() && t2.elapsed() < Duration::from_secs(5) {
+    until(|| {
         for m in client.poll() {
             if let Msg::Start(s) = m {
                 got_start = Some(s);
             }
         }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    let got_start = got_start.expect("start info");
+        got_start.is_some()
+    });
+    let got_start = got_start.unwrap();
     assert_eq!(got_start, start);
     let client_player = got_start.player_of(peer).unwrap();
     assert_eq!(client_player, 1);
@@ -133,7 +133,7 @@ fn two_peers_stay_in_sync() {
             if let Some(c) = client_sess.take_tick(tick) {
                 break c;
             }
-            assert!(wait.elapsed() < Duration::from_secs(5), "bundle {tick} never arrived");
+            assert!(wait.elapsed() < PATIENCE, "bundle {tick} never arrived");
             std::thread::yield_now();
         };
         client_sim.step(&cmds);
@@ -142,12 +142,21 @@ fn two_peers_stay_in_sync() {
             assert_eq!(host_sim.checksum(), client_sim.checksum(), "diverged by tick {tick}");
         }
     }
-    // Let the last hash reports reach the host.
-    let t3 = Instant::now();
-    while t3.elapsed() < Duration::from_millis(200) {
+    // In-game chat: a client's line reaches the host (its last hash reports before it) and comes
+    // back relayed; the host's own lines go straight out.
+    client_sess.send_chat("Guest", "  gg\u{7} wp  ");
+    host_sess.send_chat("Host", "thanks");
+    until(|| {
         host_sess.poll();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        client_sess.poll();
+        host_sess.chat.len() >= 2 && client_sess.chat.len() >= 2
+    });
+    println!("host chat {:?}; client chat {:?}", host_sess.chat, client_sess.chat);
+    let line = |who: &str, text: &str| (who.to_string(), text.to_string());
+    assert!(host_sess.chat.contains(&line("Tester", "gg wp")), "control characters and padding are dropped, and the connected name replaces a claimed sender");
+    assert!(client_sess.chat.contains(&line("Tester", "gg wp")), "the sender sees its own line relayed");
+    assert!(client_sess.chat.contains(&line("Host", "thanks")));
+
     let units = |s: &Sim, p: u8| s.units().filter(|u| u.owner == p).count();
     println!(
         "{ticks} ticks in {:.1} s; orders sent {sent:?}; units host view {}+{}, client view {}+{}; desync {:?}",
@@ -162,20 +171,4 @@ fn two_peers_stay_in_sync() {
     assert!(units(&host_sim, 1) > 3, "the client's orders must reach the host's simulation");
     assert_eq!(host_sim.checksum(), client_sim.checksum(), "peers must stay identical");
     assert!(host_sess.desync.is_none());
-
-    // In-game chat: a client's line reaches the host and comes back relayed; the host's
-    // own lines go straight out.
-    client_sess.send_chat("Guest", "  gg\u{7} wp  ");
-    host_sess.send_chat("Host", "thanks");
-    let t4 = Instant::now();
-    while t4.elapsed() < Duration::from_secs(2) && (host_sess.chat.len() < 2 || client_sess.chat.len() < 2) {
-        host_sess.poll();
-        client_sess.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    println!("host chat {:?}; client chat {:?}", host_sess.chat, client_sess.chat);
-    let line = |who: &str, text: &str| (who.to_string(), text.to_string());
-    assert!(host_sess.chat.contains(&line("Tester", "gg wp")), "control characters and padding are dropped, and the connected name replaces a claimed sender");
-    assert!(client_sess.chat.contains(&line("Tester", "gg wp")), "the sender sees its own line relayed");
-    assert!(client_sess.chat.contains(&line("Host", "thanks")));
 }

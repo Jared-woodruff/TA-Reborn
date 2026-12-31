@@ -8,15 +8,7 @@ use std::time::{Duration, Instant};
 use ta_net::{Client, Host, HostEvent, LobbySlot, Msg, Notice, Refusal, Session, SlotKind, StartInfo};
 
 mod common;
-use common::PATIENCE;
-
-fn until(mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < deadline, "network event did not arrive");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
+use common::{PATIENCE, until};
 
 /// A host and a guest it has welcomed (data hash 7).
 fn joined() -> (Host, Client, u8) {
@@ -59,6 +51,8 @@ fn a_player_back_without_the_battles_map_is_turned_away_and_the_battle_goes_on()
     let address = ([127, 0, 0, 1], host.port).into();
     let token = client.reconnect_token();
     let mut session = Session::host(host, &start(peer)).with_map("Pack Map", Some(5));
+    // (Whatever a busy machine takes over it, they are neither late with their maps nor given up.)
+    (session.arrival_wait, session.abandon_after) = (PATIENCE, PATIENCE * 10);
     drop(client);
     until(|| {
         session.poll();
@@ -108,40 +102,6 @@ fn a_player_back_without_the_battles_map_is_turned_away_and_the_battle_goes_on()
     assert!(session.notices.iter().any(|n| matches!(n, Notice::Back(name) if name == "Guest")));
 }
 
-/// A player who never tells their maps is taken to have no copy, after a while; a battle that
-/// checks no map (one made without `with_map`) lets a returning player straight back in.
-#[test]
-fn no_word_of_the_maps_is_no_map_and_a_battle_without_the_check_lets_them_in() {
-    for checked in [true, false] {
-        let (host, client, peer) = joined();
-        let address = ([127, 0, 0, 1], host.port).into();
-        let token = client.reconnect_token();
-        let mut session = Session::host(host, &start(peer));
-        if checked {
-            session = session.with_map("Pack Map", Some(5));
-            session.arrival_wait = Duration::from_millis(200);
-        }
-        drop(client);
-        until(|| {
-            session.poll();
-            !session.departed.is_empty()
-        });
-        // (Says nothing of its maps.)
-        let mut back = Client::connect_with_token(address, "Guest", 7, token, None).unwrap();
-        let mut resumed = false;
-        until(|| {
-            session.poll();
-            resumed |= back.poll().iter().any(|m| matches!(m, Msg::Resume { player: 1, .. }));
-            resumed || back.rejected.is_some()
-        });
-        if checked {
-            assert_eq!(back.rejected, Some(Refusal::Map { map: "Pack Map".into(), other: false }));
-        } else {
-            assert!(resumed && back.is_connected());
-        }
-    }
-}
-
 /// Back within their time, with only their maps still to tell as it runs out: their army is still
 /// theirs, not an ally's.
 #[test]
@@ -179,4 +139,38 @@ fn a_player_back_as_their_time_runs_out_still_gets_their_army() {
     assert!(resumed);
     session.produce_tick();
     assert!(!session.history_commands().iter().any(|c| matches!(c, ta_sim::Command::Abandon { .. })), "their army was not given away");
+}
+
+/// A player who never tells their maps is taken to have no copy, after a while; a battle that
+/// checks no map (one made without `with_map`) lets a returning player straight back in.
+#[test]
+fn no_word_of_the_maps_is_no_map_and_a_battle_without_the_check_lets_them_in() {
+    for checked in [true, false] {
+        let (host, client, peer) = joined();
+        let address = ([127, 0, 0, 1], host.port).into();
+        let token = client.reconnect_token();
+        let mut session = Session::host(host, &start(peer));
+        if checked {
+            session = session.with_map("Pack Map", Some(5));
+            session.arrival_wait = Duration::from_millis(200);
+        }
+        drop(client);
+        until(|| {
+            session.poll();
+            !session.departed.is_empty()
+        });
+        // (Says nothing of its maps.)
+        let mut back = Client::connect_with_token(address, "Guest", 7, token, None).unwrap();
+        let mut resumed = false;
+        until(|| {
+            session.poll();
+            resumed |= back.poll().iter().any(|m| matches!(m, Msg::Resume { player: 1, .. }));
+            resumed || back.rejected.is_some()
+        });
+        if checked {
+            assert_eq!(back.rejected, Some(Refusal::Map { map: "Pack Map".into(), other: false }));
+        } else {
+            assert!(resumed && back.is_connected());
+        }
+    }
 }

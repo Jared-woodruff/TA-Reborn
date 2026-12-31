@@ -108,7 +108,12 @@ impl LanBrowser {
     /// Listens on [`LAN_PORT`]; fails when another program on this computer already does
     /// (e.g. a second copy of the game at its connect page).
     pub fn new() -> io::Result<LanBrowser> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, LAN_PORT))?;
+        Self::listening_on(Ipv4Addr::UNSPECIFIED)
+    }
+
+    /// (The tests listen to this computer alone: no firewall has anything to ask about.)
+    fn listening_on(address: Ipv4Addr) -> io::Result<LanBrowser> {
+        let socket = UdpSocket::bind((address, LAN_PORT))?;
         socket.set_nonblocking(true)?;
         Ok(LanBrowser { socket, games: Vec::new() })
     }
@@ -167,7 +172,7 @@ mod tests {
     #[test]
     fn a_lobby_heard_two_ways_is_one_game() {
         let _turn = PORT.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(mut browser) = LanBrowser::new() else {
+        let Ok(mut browser) = LanBrowser::listening_on(Ipv4Addr::LOCALHOST) else {
             eprintln!("LAN port busy; skipping");
             return;
         };
@@ -177,7 +182,7 @@ mod tests {
         socket.send_to(&announcement().encode(7), to).unwrap();
         socket.send_to(&Announcement { host: "Bo".into(), ..announcement() }.encode(8), to).unwrap();
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(3) {
+        while t.elapsed() < crate::PATIENCE {
             let games = browser.poll();
             if games.len() >= 2 {
                 assert_eq!(games.len(), 2, "{games:?}");
@@ -196,14 +201,14 @@ mod tests {
     #[test]
     fn a_lobby_on_this_computer_is_heard() {
         let _turn = PORT.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(mut browser) = LanBrowser::new() else {
+        let Ok(mut browser) = LanBrowser::listening_on(Ipv4Addr::LOCALHOST) else {
             eprintln!("LAN port busy; skipping");
             return;
         };
         let mut beacon = Beacon::new().unwrap();
         beacon.announce(&announcement());
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(3) {
+        while t.elapsed() < crate::PATIENCE {
             if let Some(g) = browser.poll().first() {
                 assert_eq!(g.info, announcement());
                 assert_eq!(g.address.port(), 7890);

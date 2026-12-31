@@ -12,7 +12,11 @@ use ta_formats::tdf;
 use ta_formats::tnt::TntMap;
 use ta_net::{Client, Host, HostEvent, LobbySlot, Session, SlotKind, StartInfo};
 use ta_sim::formation::Shape;
-use ta_sim::{Command, Fx, FxVec3, Order, PlayerSetup, Sharing, SignalKind, Sim, Target, UnitId, UnitTypes};
+use ta_sim::made_orders::MadeOrder;
+use ta_sim::{AltTrigger, Command, DirectInput, Fx, FxVec3, Order, PlayerSetup, Sharing, SignalKind, Sim, Target, UnitId, UnitTypes};
+
+mod common;
+use common::{PATIENCE, until};
 
 /// xorshift64*: the same values on every run.
 struct Rng(u64);
@@ -143,7 +147,7 @@ fn target(rng: &mut Rng, k: &Known) -> Target {
 }
 
 fn order(rng: &mut Rng, k: &Known) -> Order {
-    match rng.below(19) {
+    match rng.below(23) {
         0 => Order::Move(pos(rng, k)),
         1 => Order::Attack(target(rng, k)),
         2 => Order::Fight(pos(rng, k)),
@@ -162,7 +166,27 @@ fn order(rng: &mut Rng, k: &Known) -> Order {
         15 => Order::SetStates { fire: rng.next() as u8, movement: rng.next() as u8 },
         16 => Order::Load(unit(rng, k)),
         17 => Order::Unload(pos(rng, k)),
+        18 => Order::Upgrade(type_id(rng, k)),
+        19 => Order::Enhance { index: if rng.chance(2) { rng.next() as u16 } else { rng.below(4) as u16 }, remove: rng.chance(2) },
+        20 => Order::RemoteView(pos(rng, k)),
+        21 => Order::Teleport(pos(rng, k)),
         _ => Order::Stop,
+    }
+}
+
+/// A hand on a unit: mostly what the first-person view sends, at times any numbers at all.
+fn input(rng: &mut Rng) -> DirectInput {
+    let wild = rng.chance(4);
+    let angle = |rng: &mut Rng| if wild { rng.next() as i32 } else { rng.below(65_536) as i32 - 32_768 };
+    DirectInput {
+        throttle: if wild { rng.next() as i8 } else { (rng.below(201) as i32 - 100) as i8 },
+        turn: if wild { rng.next() as i8 } else { rng.below(3) as i8 - 1 },
+        course: rng.chance(2).then(|| angle(rng)),
+        heading: angle(rng),
+        pitch: angle(rng) / if wild { 1 } else { 2 },
+        fire: rng.chance(2),
+        alt: [AltTrigger::Off, AltTrigger::Held, AltTrigger::Released][rng.below(3) as usize],
+        eye: rng.chance(2).then(|| if wild { rng.next() as i32 } else { rng.below(200) as i32 }),
     }
 }
 
@@ -179,7 +203,7 @@ fn shape(rng: &mut Rng, k: &Known) -> Shape {
 /// must refuse); never a resignation, which would leave nothing to command.
 fn command(rng: &mut Rng, k: &Known, player: u8) -> Command {
     let player = if rng.chance(12) { rng.next() as u8 } else { player };
-    match rng.below(21) {
+    match rng.below(27) {
         0..=3 => Command::Order { player, units: units(rng, k), order: order(rng, k), queue: rng.chance(2) },
         4 => Command::Produce { player, factory: unit(rng, k), type_id: type_id(rng, k), count: match rng.below(4) { 0 => i32::MIN, 1 => i32::MAX, _ => rng.below(9) as i32 - 4 } },
         5 => Command::SetRally { player, factory: unit(rng, k), pos: pos(rng, k) },
@@ -200,6 +224,11 @@ fn command(rng: &mut Rng, k: &Known, player: u8) -> Command {
         // (The host's own commands, and cheats: never a player's.)
         18 => Command::Abandon { player },
         19 => Command::DropOrder { player, unit: unit(rng, k), index: rng.next() as u32, order: order(rng, k) },
+        20 | 21 => Command::DirectControl { player, unit: unit(rng, k), input: if rng.chance(5) { None } else { Some(input(rng)) } },
+        22 => Command::SetToggle { player, units: units(rng, k), on: rng.chance(2) },
+        23 => Command::SetFormation { player, units: units(rng, k), free: rng.chance(2) },
+        24 => Command::SetAutoSwitch { player, units: units(rng, k), on: rng.chance(2) },
+        25 => Command::SetMadeOrder { player, factories: units(rng, k), order: match rng.below(3) { 0 => MadeOrder::Fire(rng.next() as u8), 1 => MadeOrder::Movement(rng.next() as u8), _ => MadeOrder::Formation { free: rng.chance(2) } } },
         _ => Command::Cheat { player, cheat: ta_sim::Cheat::Destroy(units(rng, k)) },
     }
 }
@@ -219,17 +248,16 @@ fn a_peers_hostile_commands_never_stop_or_split_the_battle() {
     let addr = ta_net::resolve(&format!("127.0.0.1:{}", host.port)).unwrap();
     let mut client = Client::connect(addr, "Guest", 42).expect("connect");
     let mut peer = None;
-    let t = Instant::now();
-    while (peer.is_none() || client.peer.is_none()) && t.elapsed() < Duration::from_secs(5) {
+    until(|| {
         for e in host.poll() {
             if let HostEvent::Joined(id, _) = e {
                 peer = Some(id);
             }
         }
         client.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    let peer = peer.expect("the guest joins");
+        peer.is_some() && client.peer.is_some()
+    });
+    let peer = peer.unwrap();
     let slot = |kind: SlotKind, side: &str, color: u8| LobbySlot { kind, side: side.into(), color, ready: true, team: color };
     let start = StartInfo {
         map: MAP.into(),
@@ -284,7 +312,7 @@ fn a_peers_hostile_commands_never_stop_or_split_the_battle() {
             if let Some(c) = client_sess.take_tick(tick) {
                 break c;
             }
-            assert!(wait.elapsed() < Duration::from_secs(5), "bundle {tick} never arrived");
+            assert!(wait.elapsed() < PATIENCE, "bundle {tick} never arrived");
             std::thread::yield_now();
         };
         client_sim.step(&cmds);
@@ -293,12 +321,13 @@ fn a_peers_hostile_commands_never_stop_or_split_the_battle() {
             assert_eq!(host_sim.checksum(), client_sim.checksum(), "the machines differ by tick {tick}");
         }
     }
-    let t = Instant::now();
-    while t.elapsed() < Duration::from_millis(200) {
+    // (A line said last: the guest's last reports have reached the host before it.)
+    client_sess.send_chat("Guest", "done");
+    until(|| {
         host_sess.poll();
         client_sess.poll();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        !host_sess.chat.is_empty()
+    });
     println!("{ticks} ticks, {sent} commands sent, {executed} executed; units {}; desync {:?}", host_sim.units().count(), host_sess.desync);
     assert!(executed as u64 > ticks / 2, "commands must get through for the test to mean anything");
     assert_eq!(host_sim.checksum(), client_sim.checksum());
