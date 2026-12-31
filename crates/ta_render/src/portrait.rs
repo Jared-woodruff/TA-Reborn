@@ -116,7 +116,7 @@ impl PortraitStudio {
     pub fn render(&mut self, renderer: &mut Renderer, request: &PortraitRequest) -> Option<wgpu::Texture> {
         let settings = StudioSettings { samples: renderer.msaa_samples(), art_reborn: renderer.units_reborn,
             colour_blind: renderer.colour_blind, hd: renderer.lighting.hd_surfaces.clamp(0.0, 1.0), exposure: renderer.post.settings.exposure, frame_scale: 1.0 };
-        let Renderer { gpu, models, frame_layout, shadow_dummy, shadow_sampler, light_buffer, light_grid_buffer, los, los_sampler, occlusion, cloud_shadows, terrain_shadow, ray_tracing, .. } = renderer;
+        let Renderer { gpu, models, frame_layout, shadow_dummy, shadow_sampler, light_buffer, light_grid_buffer, sight, los_sampler, occlusion, cloud_shadows, terrain_shadow, ray_tracing, .. } = renderer;
         let models = models.as_mut()?;
         let (device, queue) = (&gpu.device, &gpu.queue);
         let resources = FrameResources {
@@ -125,7 +125,7 @@ impl PortraitStudio {
             shadow_sampler,
             light_buffer,
             light_grid_buffer,
-            los_view: &los.view,
+            los_view: &sight.target.view,
             los_sampler,
             occlusion_view: &occlusion.target.view,
             cloud_view: &cloud_shadows.target.view,

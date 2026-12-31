@@ -77,6 +77,7 @@ pub mod raytrace;
 pub mod reflection;
 pub mod room;
 pub mod sand_table;
+mod sight;
 pub mod table_studio;
 pub mod sky;
 pub mod space;
@@ -258,6 +259,8 @@ use kept::{Draws, Features, FoliageView, KeptFeatures};
 use occlusion::{Occluder, OcclusionMap, Region};
 use post::Post;
 use reflection::Reflections;
+use sight::Sight;
+pub use sight::{FogOfWar, fog_brightness};
 use sky::{MapAtmosphere, SkirtMesh, SkyPipeline};
 use terrain::{TerrainGpu, TerrainPipeline};
 use raytrace::RayTracing;
@@ -331,27 +334,6 @@ pub enum MapOverlay {
     Height,
 }
 
-/// The viewer's sight over the map, a texel a cell, for [`Renderer::set_fog_of_war`].
-pub struct FogOfWar<'a> {
-    /// Cells per axis.
-    pub width: u32,
-    pub height: u32,
-    /// World units per cell.
-    pub cell: f32,
-    /// `width × height` cells of four bytes, row-major: how far the cell is in sight, explored,
-    /// in radar or sonar range (each 0..255; the game eases them from one state to the next, so
-    /// what comes into sight or leaves it fades), and a fourth the shader leaves alone.
-    pub texels: &'a [u8],
-}
-
-/// How bright TA's own fog leaves a place by its state in sight, explored and radar range (as
-/// `fog_brightness` in common.wgsl; the radar changes nothing): 1 in sight, a half explored, a
-/// fifth never seen.
-pub fn fog_brightness(sight: f32, explored: f32) -> f32 {
-    let known = 0.2 + (0.5 - 0.2) * explored.max(sight);
-    known + (1.0 - known) * sight
-}
-
 /// How much the ground moves in the wind this frame (0..1): the setting
 /// ([`Lighting::ground_life`]), none for those who asked for reduced motion.
 fn ground_life_strength(setting: f32, reduced_motion: bool) -> f32 {
@@ -412,18 +394,6 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
         },
         count: None,
     }
-}
-
-fn los_texture(device: &wgpu::Device, width: u32, height: u32) -> util::Target {
-    util::Target::new(
-        device,
-        "fog of war",
-        width,
-        height,
-        wgpu::TextureFormat::Rgba8Unorm,
-        1,
-        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-    )
 }
 
 /// Layout entry for a read-only storage buffer used by fragment (and vertex) shaders.
@@ -763,13 +733,9 @@ pub struct Renderer {
     reflections: Reflections,
     shadow_dummy: util::Target,
     shadow_sampler: wgpu::Sampler,
-    /// Fog-of-war brightness texture (1×1 white while inactive).
-    los: util::Target,
+    /// The fog of war.
+    sight: Sight,
     los_sampler: wgpu::Sampler,
-    los_size: (u32, u32),
-    /// 1 / world extent of the fog texture, whether fog of war is active, and its mean
-    /// brightness (0..1; what the ground beyond the map fades to).
-    los_params: [f32; 4],
     shadow_map: util::Target,
     /// With ray tracing, the 3D trees' and rocks' shadows in a map of their own: the traced
     /// scene holds the models alone, and surfaces whose sun is traced read this for theirs.
@@ -1095,13 +1061,7 @@ impl Renderer {
         let feature_shadow_map = gpu.ray_tracing.then(|| {
             util::Target::new(device, "feature shadow map", shadow_size, shadow_size, util::DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
         });
-        let los = los_texture(device, 1, 1);
-        gpu.queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &los.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            &[255; 4],
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
-            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        );
+        let sight = Sight::new(device, &gpu.queue);
         let los_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("fog of war"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1121,7 +1081,7 @@ impl Renderer {
             shadow_sampler: &shadow_sampler,
             light_buffer: &light_buffer,
             light_grid_buffer: &light_grid_buffer,
-            los_view: &los.view,
+            los_view: &sight.target.view,
             los_sampler: &los_sampler,
             occlusion_view: &occlusion.target.view,
             cloud_view: &cloud_shadows.target.view,
@@ -1184,10 +1144,8 @@ impl Renderer {
             reflections,
             shadow_dummy,
             shadow_sampler,
-            los,
+            sight,
             los_sampler,
-            los_size: (1, 1),
-            los_params: [0.0; 4],
             shadow_map,
             feature_shadow_map,
             shadow_size,
@@ -1282,7 +1240,7 @@ impl Renderer {
             shadow_sampler: &self.shadow_sampler,
             light_buffer: &self.light_buffer,
             light_grid_buffer: &self.light_grid_buffer,
-            los_view: &self.los.view,
+            los_view: &self.sight.target.view,
             los_sampler: &self.los_sampler,
             occlusion_view: &self.occlusion.target.view,
             cloud_view: &self.cloud_shadows.target.view,
@@ -1413,23 +1371,11 @@ impl Renderer {
     /// Sets (or with `None` clears) the fog of war: every lit surface is shown by the state of
     /// its visibility cell (in sight, explored, in radar range), filtered bilinearly and shaped
     /// into soft edges. Call whenever the viewer's visibility changes, or the fog's fades move on;
-    /// uploads are small (four bytes a cell).
+    /// uploads are small (four bytes a cell of the rows that changed).
     pub fn set_fog_of_war(&mut self, fog: Option<FogOfWar<'_>>) {
-        let Some(fog) = fog.filter(|f| f.width > 0 && f.height > 0 && f.texels.len() >= (f.width * f.height * 4) as usize) else {
-            self.los_params = [0.0; 4];
-            return;
-        };
-        if self.los_size != (fog.width, fog.height) {
-            self.los = los_texture(&self.gpu.device, fog.width, fog.height);
-            self.los_size = (fog.width, fog.height);
+        if self.sight.set(&self.gpu.device, &self.gpu.queue, fog) {
             self.rebuild_frame_groups();
         }
-        let texels = &fog.texels[..(fog.width * fog.height * 4) as usize];
-        util::write_texture_level(&self.gpu.queue, &self.los.texture, 0, fog.width, fog.height, texels, 4);
-        let extent = (fog.width as f32 * fog.cell, fog.height as f32 * fog.cell);
-        let sum: f32 = texels.chunks_exact(4).map(|c| fog_brightness(c[0] as f32 / 255.0, c[1] as f32 / 255.0)).sum();
-        let mean = sum / (texels.len() / 4) as f32;
-        self.los_params = [1.0 / extent.0.max(1.0), 1.0 / extent.1.max(1.0), 1.0, mean];
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -2451,7 +2397,7 @@ impl Renderer {
             shore_land,
             light_grid_origin: [grid.origin.x, grid.origin.y, if grid.cell > 0.0 { 1.0 / grid.cell } else { 0.0 }, 0.0],
             light_grid_dims: [grid.dims.x, grid.dims.y, grid.lights.len() as u32, 0],
-            los: [self.los_params[0], self.los_params[1], self.los_params[2], camera.distance() + 900.0],
+            los: [self.sight.params[0], self.sight.params[1], self.sight.params[2], camera.distance() + 900.0],
             sky_zenith: [zenith.x, zenith.y, zenith.z, self.cloud_cover(camera)],
             sky: [
                 s.sun_size.clamp(0.0, 20.0).to_radians(),
@@ -2459,7 +2405,7 @@ impl Renderer {
                 camera.clip_range().1,
                 if sky_on { 1.0 } else { 0.0 },
             ],
-            ground_beyond: [reach, self.los_params[3], self.cloud_offset.x, self.cloud_offset.y],
+            ground_beyond: [reach, self.sight.params[3], self.cloud_offset.x, self.cloud_offset.y],
             beyond_sea,
             beyond_shore,
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
@@ -3929,18 +3875,6 @@ mod tests {
     }
 
     #[test]
-    fn tas_own_fog_leaves_a_half_explored_and_a_fifth_never_seen() {
-        // (As `fog_brightness` in common.wgsl: the radar changes nothing here.)
-        assert_eq!(fog_brightness(1.0, 1.0), 1.0, "in sight, as lit");
-        assert_eq!(fog_brightness(0.0, 1.0), 0.5, "explored: a half");
-        assert!((fog_brightness(0.0, 0.0) - 0.2).abs() < 1e-6, "never seen: a fifth");
-        // Between the states it goes smoothly, and what is in sight is explored too.
-        assert!((fog_brightness(0.5, 0.0) - (0.35 + 0.65 * 0.5)).abs() < 1e-6);
-        assert_eq!(fog_brightness(1.0, 0.0), 1.0);
-        assert!(shader_source_has("fn fog_brightness(s: vec3<f32>)", "mix(mix(FOG_UNEXPLORED, FOG_EXPLORED, max(s.y, s.x)), 1.0, s.x)"), "the shader's own");
-    }
-
-    #[test]
     fn the_ground_moves_unless_motion_is_unwanted() {
         assert_eq!(ground_life_strength(1.0, false), 1.0);
         assert_eq!(ground_life_strength(0.4, false), 0.4);
@@ -3951,7 +3885,7 @@ mod tests {
     }
 
     /// Whether the shared shader source holds `function` and, in the text after it, `body`.
-    fn shader_source_has(function: &str, body: &str) -> bool {
+    pub(crate) fn shader_source_has(function: &str, body: &str) -> bool {
         let source = include_str!("shaders/common.wgsl");
         source.find(function).is_some_and(|at| source[at..].contains(body))
     }

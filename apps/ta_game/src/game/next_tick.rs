@@ -21,9 +21,12 @@
 //! own with: there each part of the frame's waited in line behind the step's, a third of the time a
 //! frame of a great battle took.
 //!
-//! `TA_STEP_AHEAD=0` steps every tick when it comes, to compare; `=check` steps each ahead and again
-//! when it comes, and stops the game if the two differ. `TA_STEP_THREADS=<n>` steps on that many
-//! threads.
+//! A computer of two processors steps its battles when their ticks come: there the frame and a step
+//! beside it only slow each other down ([`pays_on`]).
+//!
+//! `TA_STEP_AHEAD=0` steps every tick when it comes, to compare, `=1` ahead whatever the computer;
+//! `=check` steps each ahead and again when it comes, and stops the game if the two differ.
+//! `TA_STEP_THREADS=<n>` steps on that many threads.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, OnceLock, mpsc};
@@ -46,12 +49,18 @@ pub(crate) struct NextTick {
     spare: Option<Arc<Sim>>,
     ahead: Option<Ahead>,
     worth: Worth,
+    /// The speed the battle was played at as that was found.
+    speed: Option<f32>,
 }
 
 /// Whether stepping ahead pays here, by what it has come to. Where the frames wait for the steps
-/// about as long as a tick takes, it does not: the computer has nothing to spare for them (two
-/// cores and a battle of twenty thousand units), and frame and step only hold each other up. The
+/// about as long as a tick takes, it does not: the computer has nothing to spare for them (four
+/// processors and a battle of twenty thousand units), and frame and step only hold each other up. The
 /// ticks are then stepped in their frames for a while, after which it is tried again.
+///
+/// One step that comes late says nothing: a battle's first frames, an order given to thousands. It makes
+/// those after it late as well, a dozen of them where a step takes most of the time from one tick to the
+/// next, until they have caught up; so ticks are looked at for longer than that.
 #[derive(Default)]
 struct Worth {
     /// Milliseconds of a tick's work, and those the frame waited for it, on average of the last ones
@@ -61,12 +70,17 @@ struct Worth {
     seen: u32,
     /// Ticks still to be stepped in their frames.
     left: u32,
+    /// How many times in a row they told against it.
+    against: u32,
 }
 
 impl Worth {
-    /// So many ticks tell; so many are stepped in their frames once they told against it.
-    const TELL: u32 = 20;
-    const WHILE: u32 = 300;
+    /// So many ticks tell, two seconds of battle.
+    const TELL: u32 = 60;
+    /// So many are stepped in their frames once they told against it, and twice as many each time they
+    /// do so again, up to eight times as many (40 seconds): the trials cost a slow computer little.
+    const WHILE: u32 = 150;
+    const DOUBLED: u32 = 3;
 
     /// A tick stepped ahead came to this.
     fn found(&mut self, took: Took) {
@@ -74,8 +88,13 @@ impl Worth {
         let new = 1.0 / self.seen.min(Self::TELL) as f32;
         self.took += (took.own - self.took) * new;
         self.waited += (took.frame - self.waited) * new;
-        if self.seen >= Self::TELL && self.took >= SOON && self.waited > 0.7 * self.took {
-            *self = Worth { left: Self::WHILE, ..Default::default() };
+        if self.seen < Self::TELL {
+            return;
+        }
+        if self.took >= SOON && self.waited > 0.7 * self.took {
+            *self = Worth { left: Self::WHILE << self.against.min(Self::DOUBLED), against: self.against + 1, ..Default::default() };
+        } else {
+            self.against = 0;
         }
     }
 }
@@ -125,7 +144,12 @@ const STACK: usize = 32 << 20;
 /// `at_once` threads gives it ([`share`]).
 fn threads() -> usize {
     let asked = std::env::var("TA_STEP_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0);
-    asked.unwrap_or_else(|| share(std::thread::available_parallelism().map_or(1, |n| n.get())))
+    asked.unwrap_or_else(|| share(at_once()))
+}
+
+/// How many threads this computer runs at once.
+fn at_once() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
 /// Three quarters of the threads a computer runs at once, two at least and no more than sixteen. (A
@@ -133,6 +157,14 @@ fn threads() -> usize {
 /// came late, and past sixteen they came no sooner.)
 fn share(at_once: usize) -> usize {
     (at_once - at_once / 4).clamp(2, 16)
+}
+
+/// Whether stepping ahead pays at all on a computer that runs `at_once` threads. (Battles of five and ten
+/// thousand units played on two, three and four processors, those of one core and those of as many cores.
+/// With two they ran slower for it, by a fifth at ten thousand units; with three they ran faster by a
+/// third, their slowest frames by half.)
+fn pays_on(at_once: usize) -> bool {
+    at_once > 2
 }
 
 /// The threads the steps ahead run on, theirs alone (none when the system gives none: every tick is
@@ -157,8 +189,11 @@ fn way() -> Way {
     static WAY: OnceLock<Way> = OnceLock::new();
     *WAY.get_or_init(|| match std::env::var("TA_STEP_AHEAD").as_deref().map(str::trim) {
         Ok("0") => Way::Then,
+        Ok("1") => Way::Ahead,
         Ok("check") => Way::Both,
-        _ => Way::Ahead,
+        // (The tests step ahead on any computer.)
+        _ if cfg!(test) || pays_on(at_once()) => Way::Ahead,
+        _ => Way::Then,
     })
 }
 
@@ -211,6 +246,14 @@ impl Work {
 }
 
 impl NextTick {
+    /// The battle goes at this speed. At another than before, whether stepping ahead pays is found out
+    /// anew: at three times the speed a great battle's frames wait for every step, at TA's own for few.
+    pub(crate) fn at_speed(&mut self, speed: f32) {
+        if self.speed.replace(speed) != Some(speed) {
+            self.worth = Worth::default();
+        }
+    }
+
     /// Whether ticks are stepped ahead now: as a rule, where it pays.
     pub(crate) fn pays(&self) -> bool {
         way() != Way::Then && self.worth.left == 0
@@ -606,12 +649,29 @@ pub(crate) mod tests {
         found(&mut worth, 20.0, 8.0, 500);
         found(&mut worth, 1.0, 1.0, 500);
         assert_eq!(worth.left, 0, "a part of it waited for, or ticks that are nothing much");
-        // (A few in a row say nothing: a frame the system held up.)
-        found(&mut worth, 20.0, 0.0, 100);
-        found(&mut worth, 20.0, 20.0, 5);
+        // (Twenty in a row say nothing, a battle's first ones neither: one that came late made them late.)
+        found(&mut worth, 20.0, 6.0, 100);
+        found(&mut worth, 20.0, 18.0, 20);
         assert_eq!(worth.left, 0);
-        found(&mut worth, 20.0, 19.0, 60);
-        assert!(worth.left > 0, "the frames wait for the whole tick");
+        let mut worth = Worth::default();
+        found(&mut worth, 20.0, 18.0, 20);
+        found(&mut worth, 20.0, 6.0, 200);
+        assert_eq!(worth.left, 0);
+
+        // The frames wait for the whole tick, seconds on end: a rest, twice as long each time it is found
+        // so again; once it has paid, a short one again.
+        let rest = |worth: &mut Worth| {
+            let tried = (1..=200).find(|_| {
+                worth.found(Took { own: 20.0, frame: 19.0 });
+                worth.left > 0
+            });
+            (tried.expect("the frames wait for the whole tick"), std::mem::take(&mut worth.left))
+        };
+        let mut worth = Worth::default();
+        let rests: Vec<(u32, u32)> = (0..5).map(|_| rest(&mut worth)).collect();
+        assert_eq!(rests, [(60, 150), (60, 300), (60, 600), (60, 1200), (60, 1200)]);
+        found(&mut worth, 20.0, 6.0, 60);
+        assert_eq!(rest(&mut worth).1, 150);
 
         let mut sim = Arc::new(battle());
         let mut next = NextTick::default();
@@ -624,11 +684,21 @@ pub(crate) mod tests {
         }
         assert_eq!((rested, sim.tick), (3, 3));
         assert!(next.leaves(1.1, 0.0, 20.0, 1000.0));
+
+        // (What was found at one speed is nothing to another.)
+        next.at_speed(3.0);
+        next.worth.left = 1200;
+        next.at_speed(3.0);
+        assert!(!next.pays());
+        next.at_speed(1.0);
+        assert!(next.pays());
     }
 
-    /// Three quarters of the threads a computer runs at once, two at least and sixteen at most.
+    /// Three quarters of the threads a computer runs at once, two at least and sixteen at most; and none
+    /// ahead where there are but two.
     #[test]
     fn a_step_leaves_threads_to_the_frame() {
+        assert_eq!([1, 2, 3, 4, 32].map(pays_on), [false, false, true, true, true]);
         assert_eq!([1, 2, 4, 6, 8, 12, 16, 24, 32, 128].map(share), [2, 2, 3, 5, 6, 9, 12, 16, 16, 16]);
     }
 

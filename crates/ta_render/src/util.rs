@@ -153,6 +153,16 @@ pub fn write_texture_level(
     write_texture_layer(queue, texture, level, 0, width, height, data, bytes_per_pixel);
 }
 
+/// Some rows of a texture as wide as `width`, whole.
+pub fn write_texture_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, width: u32, rows: std::ops::Range<u32>, data: &[u8], bytes_per_pixel: u32) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: rows.start, z: 0 }, aspect: wgpu::TextureAspect::All },
+        data,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * bytes_per_pixel), rows_per_image: None },
+        wgpu::Extent3d { width, height: rows.len() as u32, depth_or_array_layers: 1 },
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn write_texture_layer(
     queue: &wgpu::Queue,

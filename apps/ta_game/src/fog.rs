@@ -16,6 +16,7 @@
 //!   [`Memory::standing_on`].
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use glam::{Mat4, Vec3};
 use rustc_hash::FxHashMap;
@@ -35,8 +36,14 @@ const RADAR_OUT: f32 = 1.1;
 /// would cost more than it shows.
 const EASED_CELLS: usize = 1 << 18;
 
-/// One cell's state: in sight, explored, in radar or sonar range.
-type Cell = [f32; 3];
+/// The fog moves on once this many seconds have gone by, not with every frame of a battle drawn at
+/// three hundred a second: finer steps of a fade that takes a third of a second nobody sees. (With
+/// every frame at 60 a second, however unevenly they come.)
+const STEP: f32 = 1.0 / 90.0;
+
+/// One cell's state, each 0..1: in sight, explored, in radar or sonar range (or whatever else is spread
+/// over a vision grid: the minimap's fog has its own four); and the last one whole, as its texel has it.
+pub(crate) type Cell = [f32; 4];
 
 /// The viewer's sight, as drawn.
 #[derive(Default)]
@@ -49,40 +56,60 @@ pub struct FogView {
     texels: Vec<u8>,
     /// The viewer and the vision version the target is of.
     key: Option<(u8, u64)>,
-    /// What is drawn has got where it is heading.
-    settled: bool,
+    /// The rows of the grid with a cell that has not got where it is heading.
+    moving: Vec<bool>,
+    /// The rows whose texels changed when it last moved on: from the first of them to the last.
+    changed: Range<usize>,
+    /// Seconds gone by since then.
+    behind: f32,
 }
 
 impl FogView {
     /// Brings what is drawn `dt` seconds on towards `viewer`'s sight as `sim` has it now; true
-    /// when the texels changed (to be uploaded: [`FogView::texels`]).
+    /// when texels changed (to be uploaded: [`FogView::texels`]).
     pub fn update(&mut self, sim: &Sim, viewer: u8, dt: f32) -> bool {
         let vision = &sim.vision;
-        let (width, height) = (vision.width, vision.height);
-        let key = (viewer, vision.version);
-        let mut changed = false;
+        self.towards(vision.player_cells(sim.vision_slot(viewer)), (vision.width, vision.height), (viewer, vision.version), dt)
+    }
+
+    /// [`FogView::update`] towards a vision grid's `cells`, those of a viewer and a version (`key`).
+    fn towards(&mut self, cells: &[u8], size: (usize, usize), key: (u8, u64), dt: f32) -> bool {
+        self.changed = 0..0;
+        self.behind += dt;
         if self.key != Some(key) {
-            let cells = vision.player_cells(sim.vision_slot(viewer));
             // (A new viewer, another map's grid or a clock gone back, as a replay's seek does it:
             // drawn as it is at once.)
-            let fresh = (self.width, self.height) != (width, height) || self.key.is_none_or(|k| k.0 != viewer || key.1 < k.1);
-            (self.width, self.height) = (width, height);
-            self.target = targets(cells, width, height);
-            if fresh || width * height > EASED_CELLS {
-                self.shown.clone_from(&self.target);
-                changed = true;
-            }
+            let fresh = (self.width, self.height) != size || self.key.is_none_or(|k| k.0 != key.0 || key.1 < k.1);
+            (self.width, self.height) = size;
             self.key = Some(key);
-            self.settled = false;
+            targets(cells, size.0, size.1, &mut self.target);
+            if fresh || size.0 * size.1 > EASED_CELLS {
+                self.shown.clone_from(&self.target);
+                self.texels.resize(self.shown.len() * 4, 0);
+                texels(&self.shown, &mut self.texels);
+                self.moving = vec![false; size.1];
+                (self.changed, self.behind) = (0..size.1, 0.0);
+                return true;
+            }
+            let rows = self.shown.chunks_exact(size.0).zip(self.target.chunks_exact(size.0));
+            self.moving.iter_mut().zip(rows).for_each(|(moving, (shown, target))| *moving = shown != target);
         }
-        if !self.settled {
-            self.settled = ease(&mut self.shown, &self.target, dt);
-            changed = true;
+        if self.behind < STEP {
+            return false;
         }
-        if changed {
-            texels(&self.shown, &mut self.texels);
+        let gone = std::mem::take(&mut self.behind);
+        let width = self.width;
+        let (Some(first), Some(last)) = (self.moving.iter().position(|&m| m), self.moving.iter().rposition(|&m| m)) else { return false };
+        for y in first..=last {
+            if !self.moving[y] {
+                continue;
+            }
+            let row = y * width..(y + 1) * width;
+            self.moving[y] = !ease(&mut self.shown[row.clone()], &self.target[row.clone()], gone);
+            texels(&self.shown[row.clone()], &mut self.texels[row.start * 4..row.end * 4]);
         }
-        changed
+        self.changed = first..last + 1;
+        true
     }
 
     /// The grid's size in cells and its texels: four bytes a cell, row by row (sight, explored,
@@ -90,58 +117,67 @@ impl FogView {
     pub fn texels(&self) -> (usize, usize, &[u8]) {
         (self.width, self.height, &self.texels)
     }
+
+    /// The rows whose texels the last [`FogView::update`] changed (and some between them it did not).
+    pub fn changed(&self) -> Range<usize> {
+        self.changed.clone()
+    }
 }
 
 /// What a vision grid's cells call for: in sight, explored, in radar or sonar range; each spread
 /// over the cells round it (a 3 x 3 filter, 1 2 1 either way), so that the edges of what is seen
 /// are slopes a cell or two wide instead of steps.
-fn targets(cells: &[u8], width: usize, height: usize) -> Vec<Cell> {
-    let flags = |c: u8| -> Cell { [(c & LOS != 0) as u8 as f32, (c & (LOS | EXPLORED) != 0) as u8 as f32, (c & (RADAR | SONAR) != 0) as u8 as f32] };
-    let mut out: Vec<Cell> = (0..width * height).map(|i| flags(cells.get(i).copied().unwrap_or(0))).collect();
-    if width * height > EASED_CELLS || width < 3 || height < 3 {
-        return out;
+fn targets(cells: &[u8], width: usize, height: usize, out: &mut Vec<Cell>) {
+    let flags = |c: u8| -> Cell { [(c & LOS != 0) as u8 as f32, (c & (LOS | EXPLORED) != 0) as u8 as f32, (c & (RADAR | SONAR) != 0) as u8 as f32, 1.0] };
+    out.clear();
+    out.extend(cells.iter().take(width * height).map(|&c| flags(c)));
+    out.resize(width * height, flags(0));
+    if width * height <= EASED_CELLS && width >= 3 && height >= 3 {
+        spread(out, width, height);
     }
-    // (Along the rows, then down the columns; the edges of the grid repeat their cells.)
-    let mut rows = out.clone();
-    for y in 0..height {
-        for x in 0..width {
-            let (l, c, r) = (out[y * width + x.saturating_sub(1)], out[y * width + x], out[y * width + (x + 1).min(width - 1)]);
-            rows[y * width + x] = std::array::from_fn(|k| (l[k] + 2.0 * c[k] + r[k]) * 0.25);
+}
+
+/// A grid of `width` by `height` cells (two either way at least) spread over those round each: a
+/// 3 x 3 filter, 1 2 1 along the rows, then down the columns; the grid's edges repeat their cells.
+pub(crate) fn spread(cells: &mut [Cell], width: usize, height: usize) {
+    let between = |a: &Cell, b: &Cell, c: &Cell| -> Cell { std::array::from_fn(|k| (a[k] + 2.0 * b[k] + c[k]) * 0.25) };
+    let mut rows = Vec::with_capacity(cells.len());
+    for row in cells.chunks_exact(width) {
+        rows.push(between(&row[0], &row[0], &row[1]));
+        rows.extend(row.windows(3).map(|w| between(&w[0], &w[1], &w[2])));
+        rows.push(between(&row[width - 2], &row[width - 1], &row[width - 1]));
+    }
+    let of = |y: usize| &rows[y * width..(y + 1) * width];
+    for (y, row) in cells.chunks_exact_mut(width).enumerate() {
+        for (((cell, above), own), below) in row.iter_mut().zip(of(y.saturating_sub(1))).zip(of(y)).zip(of((y + 1).min(height - 1))) {
+            *cell = between(above, own, below);
         }
     }
-    for y in 0..height {
-        for x in 0..width {
-            let (u, c, d) = (rows[y.saturating_sub(1) * width + x], rows[y * width + x], rows[(y + 1).min(height - 1) * width + x]);
-            out[y * width + x] = std::array::from_fn(|k| (u[k] + 2.0 * c[k] + d[k]) * 0.25);
-        }
-    }
-    out
 }
 
 /// Moves what is `shown` `dt` seconds towards the `target`, each channel at its own pace (a place
 /// comes into sight quicker than it goes out of it, and what has been explored stays so). True
 /// when it has got there.
 fn ease(shown: &mut [Cell], target: &[Cell], dt: f32) -> bool {
-    let steps = [(SIGHT_IN, SIGHT_OUT), (EXPLORED_IN, f32::INFINITY), (RADAR_IN, RADAR_OUT)];
-    let mut arrived = true;
+    let up = [dt / SIGHT_IN, dt / EXPLORED_IN, dt / RADAR_IN, 0.0];
+    let down = [dt / SIGHT_OUT, 0.0, dt / RADAR_OUT, 0.0];
+    let mut under_way = [false; 4];
     for (s, t) in shown.iter_mut().zip(target) {
-        for k in 0..3 {
-            let (up, down) = steps[k];
-            if t[k] > s[k] {
-                s[k] = (s[k] + dt / up).min(t[k]);
-            } else if t[k] < s[k] {
-                s[k] = (s[k] - dt / down).max(t[k]);
-            }
-            arrived &= s[k] == t[k];
+        // (No choice in it, so that the processor takes the four at once.)
+        for k in 0..4 {
+            let to = t[k].max(s[k] - down[k]).min(s[k] + up[k]);
+            s[k] = to;
+            under_way[k] |= to != t[k];
         }
     }
-    arrived
+    under_way == [false; 4]
 }
 
-/// The texels of a grid: four bytes a cell.
-fn texels(cells: &[Cell], out: &mut Vec<u8>) {
-    out.clear();
-    out.extend(cells.iter().flat_map(|c| [c[0], c[1], c[2], 1.0].map(|v| (v * 255.0 + 0.5) as u8)));
+/// The texels of cells: four bytes each.
+fn texels(cells: &[Cell], out: &mut [u8]) {
+    for (texel, cell) in out.as_chunks_mut::<4>().0.iter_mut().zip(cells) {
+        *texel = cell.map(|v| (v * 255.0 + 0.5) as i32 as u8);
+    }
 }
 
 /// An enemy structure as the viewer last saw it.
@@ -320,20 +356,26 @@ mod tests {
         cells
     }
 
+    fn targets_of(cells: &[u8], w: usize, h: usize) -> Vec<Cell> {
+        let mut out = vec![[0.5; 4]; 3];
+        targets(cells, w, h, &mut out);
+        out
+    }
+
     #[test]
     fn what_is_seen_is_explored_and_a_radar_cell_is_in_range() {
-        let t = targets(&grid(2, 2, &[(0, 0, LOS), (1, 0, EXPLORED), (0, 1, RADAR), (1, 1, SONAR | EXPLORED)]), 2, 2);
-        assert_eq!(t[0], [1.0, 1.0, 0.0], "in sight is explored too");
-        assert_eq!(t[1], [0.0, 1.0, 0.0]);
-        assert_eq!(t[2], [0.0, 0.0, 1.0], "radar range does not explore");
-        assert_eq!(t[3], [0.0, 1.0, 1.0], "sonar counts as range");
+        let t = targets_of(&grid(2, 2, &[(0, 0, LOS), (1, 0, EXPLORED), (0, 1, RADAR), (1, 1, SONAR | EXPLORED)]), 2, 2);
+        assert_eq!(t[0], [1.0, 1.0, 0.0, 1.0], "in sight is explored too");
+        assert_eq!(t[1], [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(t[2], [0.0, 0.0, 1.0, 1.0], "radar range does not explore");
+        assert_eq!(t[3], [0.0, 1.0, 1.0, 1.0], "sonar counts as range");
     }
 
     #[test]
     fn an_edge_is_spread_over_the_cells_round_it_and_nothing_is_lost() {
         // One cell in sight in the middle of 5 x 5: spread over its eight neighbours, the weights
         // 1 2 1 either way, adding up to what it was.
-        let t = targets(&grid(5, 5, &[(2, 2, LOS)]), 5, 5);
+        let t = targets_of(&grid(5, 5, &[(2, 2, LOS)]), 5, 5);
         assert_eq!(t[2 * 5 + 2][0], 0.25);
         assert_eq!(t[2 * 5 + 3][0], 0.125);
         assert_eq!(t[3 * 5 + 3][0], 0.0625);
@@ -341,33 +383,95 @@ mod tests {
         let total: f32 = t.iter().map(|c| c[0]).sum();
         assert!((total - 1.0).abs() < 1e-6, "{total}");
         // A place wholly in sight stays so.
-        let full = targets(&vec![LOS; 25], 5, 5);
-        assert!(full.iter().all(|c| *c == [1.0, 1.0, 0.0]));
+        let full = targets_of(&vec![LOS; 25], 5, 5);
+        assert!(full.iter().all(|c| *c == [1.0, 1.0, 0.0, 1.0]));
+        // (And a viewer without a grid of its own sees nothing.)
+        assert_eq!(targets_of(&[], 4, 3), vec![[0.0, 0.0, 0.0, 1.0]; 12]);
     }
 
     #[test]
     fn a_place_lights_up_quick_and_dims_slow_and_stays_explored() {
-        let mut shown = vec![[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]];
-        let target = vec![[1.0, 1.0, 1.0], [0.0, 1.0, 0.0]];
+        let mut shown = vec![[0.0, 0.0, 0.0, 1.0], [1.0; 4]];
+        let target = vec![[1.0; 4], [0.0, 1.0, 0.0, 1.0]];
         // 0.1 s: the first a third of the way in, the second a fifteenth of the way out.
         assert!(!ease(&mut shown, &target, 0.1));
         assert!((shown[0][0] - 0.1 / SIGHT_IN).abs() < 1e-5 && (shown[1][0] - (1.0 - 0.1 / SIGHT_OUT)).abs() < 1e-5, "{shown:?}");
         assert!(shown[0][0] > 1.0 - shown[1][0], "in is quicker than out");
         assert_eq!(shown[1][1], 1.0, "explored is not lost");
+        // (Nor where a grid should say it is.)
+        let mut known = vec![[1.0; 4]];
+        ease(&mut known, &[[0.0, 0.0, 0.0, 1.0]], 5.0);
+        assert_eq!(known[0], [0.0, 1.0, 0.0, 1.0]);
         // Left to run, both arrive, exactly.
         assert!(ease(&mut shown, &target, 5.0));
         assert_eq!(shown, target);
         // And a pause (no time passes) moves nothing.
-        let mut still = vec![[0.5, 0.5, 0.5]];
-        assert!(!ease(&mut still, &[[1.0, 1.0, 1.0]], 0.0));
-        assert_eq!(still[0], [0.5, 0.5, 0.5]);
+        let mut still = vec![[0.5, 0.5, 0.5, 1.0]];
+        assert!(!ease(&mut still, &[[1.0; 4]], 0.0));
+        assert_eq!(still[0], [0.5, 0.5, 0.5, 1.0]);
     }
 
     #[test]
     fn texels_are_four_bytes_a_cell_rounded() {
-        let mut out = Vec::new();
-        texels(&[[0.0, 0.5, 1.0], [1.0, 0.0, 0.25]], &mut out);
+        let mut out = [7; 8];
+        texels(&[[0.0, 0.5, 1.0, 1.0], [1.0, 0.0, 0.25, 1.0]], &mut out);
         assert_eq!(out, [0, 128, 255, 255, 255, 0, 64, 255]);
+    }
+
+    /// Only the rows where something still fades are moved on, and each looks as if all of them were;
+    /// the card is told which.
+    #[test]
+    fn the_rows_at_rest_are_left_alone_and_none_looks_different_for_it() {
+        let (w, h) = (24, 40);
+        let seen = |i: usize, at: usize| (i % w).abs_diff(12) + (i / w).abs_diff(at) < 6;
+        let sight = |at: usize| (0..w * h).map(|i| if seen(i, at) { LOS | RADAR | EXPLORED } else { EXPLORED }).collect::<Vec<u8>>();
+        let mut fog = FogView::default();
+        assert!(fog.towards(&sight(10), (w, h), (0, 1), 0.0), "drawn at once at first");
+        assert_eq!(fog.changed(), 0..h);
+        // As it would be with every cell moved on at every step.
+        let (mut plain, mut card) = (fog.shown.clone(), fog.texels.clone());
+        let of_all = |cells: &[Cell]| {
+            let mut out = vec![0; cells.len() * 4];
+            texels(cells, &mut out);
+            out
+        };
+        let (mut told, mut rows) = (0, 0);
+        // (The second change comes while the first still fades, the third after a rest.)
+        for (version, at, steps) in [(2, 12, 9), (3, 13, 200), (4, 30, 200)] {
+            let cells = sight(at);
+            for step in 0..steps {
+                let moved = fog.towards(&cells, (w, h), (0, version), 0.02);
+                ease(&mut plain, &targets_of(&cells, w, h), 0.02);
+                assert!(fog.shown == plain, "version {version}, step {step}");
+                let changed = fog.changed();
+                assert_eq!(moved, !changed.is_empty());
+                card[changed.start * w * 4..changed.end * w * 4].copy_from_slice(&fog.texels[changed.start * w * 4..changed.end * w * 4]);
+                assert!(card == of_all(&plain), "the card shows something else: version {version}, step {step}");
+                (told, rows) = (told + moved as usize, rows + changed.len());
+            }
+        }
+        assert!(fog.shown == targets_of(&sight(30), w, h) && !fog.moving.contains(&true), "it got there");
+        assert!(told < 170 && rows < told * h * 3 / 4, "{told} steps, {rows} rows");
+        // Everyone else's sight, or the clock gone back: drawn as it is, all of it.
+        assert!(fog.towards(&sight(5), (w, h), (1, 5), 0.0) && fog.changed() == (0..h) && fog.shown == targets_of(&sight(5), w, h));
+        assert!(fog.towards(&sight(9), (w, h), (1, 2), 0.0) && fog.changed() == (0..h) && fog.shown == targets_of(&sight(9), w, h));
+    }
+
+    /// At three hundred frames a second the fog moves on with every fourth, and gets as far as at fifty.
+    #[test]
+    fn many_frames_a_second_move_it_no_oftener_and_no_slower() {
+        let (w, h) = (16, 16);
+        let run = |dt: f32, frames: usize| {
+            let mut fog = FogView::default();
+            fog.towards(&vec![0; w * h], (w, h), (0, 1), 0.0);
+            let moved = (0..frames).filter(|_| fog.towards(&vec![RADAR; w * h], (w, h), (0, 2), dt)).count();
+            (moved, fog.shown[0][2])
+        };
+        let ((many, far), (few, as_far)) = (run(1.0 / 300.0, 75), run(1.0 / 50.0, 12));
+        assert!((18..=19).contains(&many) && few == 12, "{many} and {few} steps");
+        assert!((far - as_far).abs() < 0.05 && (0.4..0.6).contains(&far), "{far} against {as_far}");
+        // A battle paused uploads nothing.
+        assert_eq!(run(0.0, 50).0, 0);
     }
 
     /// Game data from TDF files (path, text), loaded as a mod's folder is.

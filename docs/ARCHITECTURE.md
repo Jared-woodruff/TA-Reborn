@@ -1906,8 +1906,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   largest texture is too small for one (the game refuses the battle with that message), and
   the minimap's fog stays within 1024 texels a side (`minimap/fog.rs`: up to four texels a vision
   cell, spread and made crisp again, so its edges are round; made on a worker once each time the
-  sight changes and shared by the battle's minimap and the companion's, which are in different
-  interfaces: the same pixels, a texture each; radar's and sonar's reach traced as lines).
+  sight changes, in whole blocks where it is alike and texel by texel along its edges, and shared by
+  the battle's minimap and the companion's, which are in different interfaces: the same pixels, a
+  texture each; radar's and sonar's reach traced as lines; whose sight it is goes by the battle's
+  number, `Game::number`, the viewer and the sight's version).
 * **Beams**: additive ribbons for lasers and lightning.
 * **Shields** (`shields.rs`, `shaders/shield.wgsl`): instanced ellipsoids (32 sides round, 16 bands
   down, made in the vertex shader), drawn after the water with the depth test and no depth
@@ -2004,14 +2006,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   0.1 ms at 1080p for a naval skirmish, 0.7 ms with 1,300 units in view (RTX 3050).
 * **Point lights** (`lights.rs`): up to 256 per frame, culled to the view and binned into a
   ≤32×32 world-space grid; lit on terrain, units, sprites, smoke and water.
-* **Fog of war** (presentation only; the rules are `vision.rs`'s): an RGBA8 texture a visibility
+* **Fog of war** (`sight.rs`; presentation only, the rules are `vision.rs`'s): an RGBA8 texture a visibility
   cell, bilinear: how far the cell is in sight, explored and in radar or sonar range (0..1 each),
   kept by `ta_game::fog::FogView`, which eases each from one state to the next as the vision is
   rebuilt (into sight over a third of a second, out of it over a second and a half, explored for
   good, radar in half a second and out in one) and spreads it over the cells round it (1 2 1
-  either way) so an edge is a slope a cell or two wide; a fade moves on with the game's clock, a
-  battle's first frame, a new viewer or a clock gone back (a replay's seek) draws the sight as it
-  is, and a map of more than 262,144 cells is drawn unfaded and unspread. The shaders read it in
+  either way) so an edge is a slope a cell or two wide; a fade moves on with the game's clock, ninety
+  times a second at most and only in the rows of cells where something still fades, which alone go to
+  the card again; a battle's first frame, a new viewer or a clock gone back (a replay's seek) draws the
+  sight as it is, and a map of more than 262,144 cells is drawn unfaded and unspread. The shaders read it in
   `fog_state` (common.wgsl): each state shaped into a soft edge and pushed about by a slow noise
   that drifts with the wind (more where a cell is between its states), so edges read as mist, not
   a polygon of cells, and applied inside `apply_fog` to every lit surface. The classic view
@@ -3150,28 +3153,36 @@ it (`AiCopy`). What changes the battle between ticks outside the players' orders
 staged scene's events, the tutorial's) reaches them on their next turn. `TA_THINK_AHEAD=0` thinks
 every turn on its tick, as `TA_AI_DEBUG` does (the frame draws their marks).
 
-The next tick itself is stepped ahead as well (`game/next_tick.rs`), on threads of its own while
-the frame draws (a pool of three quarters of those the computer runs at once, 16 at most,
+The next tick itself is stepped ahead as well (`game/next_tick.rs`), on threads of its own while the
+frame draws (a pool of three quarters of those the computer runs at once, 16 at most,
 `TA_STEP_THREADS=<n>` that many). One of them copies the battle, lets go of it, and steps the copy,
-its larger passes shared with the others, with the orders known for the tick: the players' (a replay's; a multiplayer bundle's as far as it has come,
-`Session::coming`; those given so far) and the computer players' as they think them. When the tick
-comes and its orders are just those, the copy takes the battle's place, and the battle left behind
-is the memory the next copy is made in. When they are not (an order given since, the duty officer's),
-the battle is stepped then and there, as it always was; an order that comes early enough has the step
-begun again with it. Whatever changes the battle between its ticks waits until it is copied and makes
-the step unwanted (`Game::sim_mut`): a scene or a lesson does so only as something is due. So a battle
-plays the same either way, and no version changes with it (`next_tick::tests`: a battle played with
-frames of three rhythms, orders known, late or never coming and changes from outside, against the same
-one stepped on its ticks, every checksum and every event; `TA_STEP_AHEAD=check` steps each tick both
-ways as the game plays, and stops it if they differ). A frame has one tick stepped ahead for it. Where
-it owes another and ticks are dear, that one is left to the next frame, if a frame a tick keeps up
-and the battle is not two ticks behind its clock (`may_wait`; films run every tick in the picture it
-belongs to): otherwise one long frame made the next as long. Where the frames wait for the steps about
-as long as the ticks take, as in a battle of 20,000 units on two cores, the ticks are stepped in their
-frames for ten seconds, then it is tried again (`Worth`). `TA_STEP_AHEAD=0` steps every tick when it
-comes, to compare. What a tick takes is then no longer what a frame spends on it: `last_tick_ms` and
-the benchmark's `tick_ms` are the tick's own work, on whichever thread, `Game::frame_held_ms` and the
-benchmark's `held_ms` the frame's time, which the battle's clock and `Stats::pace` go by.
+its larger passes shared with the others, with the orders known for the tick: the players' (a
+replay's; a multiplayer bundle's as far as it has come, `Session::coming`; those given so far) and
+the computer players' as they think them. When the tick comes and its orders are just those, the
+copy takes the battle's place, and the battle left behind is the memory the next copy is made in.
+When they are not (an order given since, the duty officer's), the battle is stepped then and there,
+as it always was; an order that comes early enough has the step begun again with it. Whatever
+changes the battle between its ticks waits until it is copied and makes the step unwanted
+(`Game::sim_mut`): a scene or a lesson does so only as something is due. And nothing kept from one
+frame to the next may know a part of the battle by its place in memory: that is another after every
+tick (the minimap's fog did, and was made anew at each). So a battle plays the same either way, and
+no version changes with it (`next_tick::tests`: a battle played with frames of three rhythms, orders
+known, late or never coming and changes from outside, against the same one stepped on its ticks,
+every checksum and every event; `TA_STEP_AHEAD=check` steps each tick both ways as the game plays,
+and stops it if they differ). A frame has one tick stepped ahead for it. Where it owes another and
+ticks are dear, that one is left to the next frame, if a frame a tick keeps up and the battle is not
+two ticks behind its clock (`may_wait`; films run every tick in the picture it belongs to):
+otherwise one long frame made the next as long. Where the frames wait for the steps about as long as
+the ticks take for two seconds on end, as in a battle of 20,000 units on four processors, the ticks
+are stepped in their frames for five seconds, then it is tried again, after a pause twice as long
+each time it comes to the same, up to 40 seconds (`Worth`; found out anew at another game speed).
+(Two seconds, as one step that comes late makes up to a dozen after it late too.) On a computer of
+two processors nothing is stepped ahead (`pays_on`): battles of thousands ran a fifth slower for it,
+on three and more a third faster. `TA_STEP_AHEAD=0` steps every tick when it comes, to compare, `=1`
+ahead whatever the computer. What a tick takes is then no longer what a frame spends on it:
+`last_tick_ms` and the benchmark's `tick_ms` are the tick's own work, on whichever thread,
+`Game::frame_held_ms` and the benchmark's `held_ms` the frame's time, which the battle's clock and
+`Stats::pace` go by.
 
 **How a frame's work is shared.** What a frame does for every unit, model or picture in view is little
 work each time, some 20 to 500 microseconds, a dozen or more times over. Rayon's threads sleep between
@@ -3185,6 +3196,10 @@ frame is the same on any number of cores. `many.rs` has the passes over all of a
 it: the lamps by night, the icons, what leaves a trail, what is to be heard, what the pointer is on.
 A pass over few is done on the spot and wakes nobody. Long work (loading a map or a mod) stays
 rayon's. `TA_CREW=<threads>[,<microseconds awake>]` makes it another crew, `0` none, to compare.
+
+The benchmark's scenes show the whole map and no interface. What a frame costs with the fog of war and
+the interface as well is timed in a battle: `--demo swarm` (`TA_SWARM=2500`, units a side), every frame's
+milliseconds in `TA_FRAME_LOG=<file.csv>`, beside the last released version's.
 
 **The heap** (`ta_heap`, the game's `#[global_allocator]`) is the system's, but that blocks of 16 KB to
 32 MB given back lie on a shelf for the next that asks for one as large. A frame makes its lists anew
