@@ -817,7 +817,7 @@ mod tests {
 
     /// Runs frames until `done` says so (or ten seconds pass), the media polled in each.
     fn frames_until(ctx: &Context, media: &mut ModMedia, mut done: impl FnMut(&Context, &mut ModMedia) -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while std::time::Instant::now() < deadline {
             let mut finished = false;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -927,7 +927,7 @@ mod tests {
         let path = dir.join("media/long.gif");
         decoder.ask(Job { key: "wanted".into(), path: path.clone(), cancel: Arc::new(AtomicBool::new(false)) });
         decoder.ask(Job { key: "let go".into(), path, cancel: Arc::new(AtomicBool::new(true)) });
-        let (key, read) = decoder.results.recv_timeout(std::time::Duration::from_secs(20)).expect("the wanted one read");
+        let (key, read) = decoder.results.recv_timeout(crate::PATIENCE).expect("the wanted one read");
         assert_eq!(key, "wanted");
         assert!(read.is_ok_and(|(frames, _)| frames.len() == 30));
         assert!(decoder.results.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "nothing of the one let go");

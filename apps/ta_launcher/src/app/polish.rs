@@ -489,7 +489,7 @@ mod tests {
         app.supcom.pretend_importing(&[]);
         assert!(matches!(app.waited_for()[..], [(Work::Supcom(Tab::Maps), _)]));
         app.supcom.stop();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while app.supcom.importing() && std::time::Instant::now() < until {
             app.supcom.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(2));

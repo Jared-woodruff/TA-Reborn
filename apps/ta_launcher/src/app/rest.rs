@@ -24,7 +24,7 @@ fn next_frame(driven: &mut Driven) -> Duration {
     let began = Instant::now();
     loop {
         let next = driven.frame(Vec::new()).viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-        if next >= Duration::from_secs(1) || began.elapsed() > Duration::from_secs(4) {
+        if next >= Duration::from_secs(1) || began.elapsed() > crate::PATIENCE {
             return next;
         }
         if next >= Duration::from_millis(20) && counts(driven) { return Duration::from_secs(1); }

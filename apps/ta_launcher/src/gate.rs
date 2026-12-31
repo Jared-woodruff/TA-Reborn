@@ -211,11 +211,13 @@ mod tests {
                     swapping.fetch_sub(1, Ordering::SeqCst);
                     swaps.fetch_add(1, Ordering::SeqCst);
                     drop(swap);
+                    // (Six of these on a computer of four cores: the games come to their turn too.)
+                    std::thread::yield_now();
                 });
             }
             // (On a busy computer they may miss each other thousands of times: until they have met, too.)
             let enough = || games.load(Ordering::SeqCst) >= 2000 && swaps.load(Ordering::SeqCst) >= 2000 && refused.load(Ordering::SeqCst) > 0;
-            let until = Instant::now() + Duration::from_secs(20);
+            let until = Instant::now() + crate::PATIENCE;
             while !enough() && Instant::now() < until {
                 let Some(start) = gate.start() else { continue };
                 assert_eq!(swapping.load(Ordering::SeqCst), 0, "no start within a swap");
@@ -253,7 +255,7 @@ mod tests {
         gate.set_game(true);
         assert!(told.recv_timeout(Duration::from_millis(50)).is_err(), "the game still runs");
         gate.set_game(false);
-        assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(true), "in once it has closed");
+        assert_eq!(told.recv_timeout(crate::PATIENCE), Ok(true), "in once it has closed");
         thread.join().unwrap();
         // Stopped by the player while it waits: it gives up as soon as it is told.
         gate.set_game(true);
@@ -263,7 +265,7 @@ mod tests {
         assert!(told.recv_timeout(Duration::from_millis(100)).is_err());
         stopped.store(true, Ordering::SeqCst);
         gate.wake();
-        assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(false));
+        assert_eq!(told.recv_timeout(crate::PATIENCE), Ok(false));
         thread.join().unwrap();
     }
 
@@ -316,7 +318,7 @@ mod tests {
         assert!(told.recv_timeout(Duration::from_millis(150)).is_err(), "not half way");
         assert!(gate.closing());
         drop(swap);
-        told.recv_timeout(Duration::from_secs(5)).unwrap();
+        told.recv_timeout(crate::PATIENCE).unwrap();
         thread.join().unwrap();
         assert_eq!(gate.swap(false).err(), Some(Refused::Closing));
         gate.set_game(true);

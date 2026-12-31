@@ -435,7 +435,7 @@ mod tests {
         let livery = Livery::new(Pattern::Blotch, &[ta_skins::Colour::rgb(0xc4a676), ta_skins::Colour::rgb(0x5e4630)]);
         let size = [176, 112];
         let wait = |tiles: &mut Tiles, livery: &Livery| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let deadline = std::time::Instant::now() + crate::PATIENCE;
             while !tiles.ready() {
                 tiles.get(&ctx, livery, size);
                 assert!(std::time::Instant::now() < deadline, "the tiles were not drawn");

@@ -991,7 +991,7 @@ mod tests {
     fn a_ping_is_a_call_hung_up_at_once() {
         let host = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let ctx = egui::Context::default();
-        let ms = ask(&ctx, host.local_addr().unwrap()).unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+        let ms = ask(&ctx, host.local_addr().unwrap()).unwrap().recv_timeout(crate::PATIENCE).unwrap();
         assert!(ms.is_some_and(|ms| ms >= 1));
         let (mut caller, _) = host.accept().unwrap();
         caller.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

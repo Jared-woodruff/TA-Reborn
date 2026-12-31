@@ -1018,7 +1018,7 @@ mod tests {
         };
         let ended = |started| GameState::Exited { code: Some(0), success: true, ran_for: std::time::Duration::from_secs(900), started, log: None, crash: None, error: None, api: None };
         let told = |app: &mut LauncherApp| {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             while app.debriefs.reading() {
                 assert!(std::time::Instant::now() < until, "the record is read");
                 app.debriefs.poll(&ctx);
@@ -1367,7 +1367,7 @@ mod tests {
         app.profiles.refresh();
         assert_eq!((app.profiles.career.kills, &app.profiles.career_file), (0, &CareerFile::Read), "the career last read stands until the new read comes");
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while app.profiles.career.kills != 7 && std::time::Instant::now() < until {
             app.profiles.poll_career(&ctx, false);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1433,7 +1433,7 @@ mod tests {
         app.page = super::super::Page::Play;
         let start = std::time::Instant::now();
         let mut seen = run(&mut app);
-        while !app.career_unreadable() && start.elapsed().as_secs() < 20 { seen = run(&mut app); }
+        while !app.career_unreadable() && start.elapsed() < crate::PATIENCE { seen = run(&mut app); }
         for wanted in ["Service record unreadable", "SERVICE RECORD UNREADABLE", "CAREER NEEDS ATTENTION", "PUT IT RIGHT"] {
             assert!(seen.iter().any(|t| t == wanted), "{wanted:?} not in {seen:?}");
         }
@@ -1490,7 +1490,7 @@ mod tests {
             let start = std::time::Instant::now();
             for n in 0.. {
                 run(&mut app, "");
-                if (n >= 3 && app.profiles.details.is_some()) || start.elapsed().as_secs() > 60 { break; }
+                if (n >= 3 && app.profiles.details.is_some()) || start.elapsed() > crate::PATIENCE { break; }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert!(app.profiles.details.is_some());
@@ -1598,7 +1598,7 @@ mod tests {
         assert!(app.profiles.details.as_ref().is_some_and(|d| d.record.campaigns[0].title == "Core Campaign"));
         assert!(!app.profiles.record_read(), "opened since the read began: read once more");
         let start = std::time::Instant::now();
-        while !app.profiles.record_read() && app.profiles.details_error.is_none() && start.elapsed().as_secs() < 60 {
+        while !app.profiles.record_read() && app.profiles.details_error.is_none() && start.elapsed() < crate::PATIENCE {
             assert!(!words(&mut app).iter().any(|w| w == LOADING));
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -1671,7 +1671,7 @@ mod tests {
                 loop {
                     let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1120.0, 720.0))), ..Default::default() };
                     ctx.run_ui(input, |ui| app.ui(ui, &mut frame)).drop_without_applying_deltas();
-                    if app.profiles.details.is_some() || app.profiles.details_error.is_some() || start.elapsed().as_secs() > 60 { break; }
+                    if app.profiles.details.is_some() || app.profiles.details_error.is_some() || start.elapsed() > crate::PATIENCE { break; }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
             }
@@ -2189,7 +2189,7 @@ mod tests {
                 run(app, Vec::new())
             };
             let start = std::time::Instant::now();
-            while app.profiles.details.is_none() && app.profiles.details_error.is_none() && start.elapsed().as_secs() < 60 {
+            while app.profiles.details.is_none() && app.profiles.details_error.is_none() && start.elapsed() < crate::PATIENCE {
                 run(&mut app, Vec::new());
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }

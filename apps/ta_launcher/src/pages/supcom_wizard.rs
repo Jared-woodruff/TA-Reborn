@@ -1783,7 +1783,7 @@ mod tests {
 
     /// Frames until the wizard's import has ended.
     fn until_done(ctx: &egui::Context, app: &mut LauncherApp, size: egui::Vec2) {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while (app.supcom.wizard.running() || app.supcom.any_importing()) && std::time::Instant::now() < until {
             frame(ctx, app, size, Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -2468,7 +2468,7 @@ version = \"2\"
                     if named == 2 && app.supcom.reels.ready() && next >= std::time::Duration::from_secs(1) {
                         break;
                     }
-                    assert!(began.elapsed() < std::time::Duration::from_secs(20), "{name}, there {named} times: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
+                    assert!(began.elapsed() < crate::PATIENCE, "{name}, there {named} times: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
                     std::thread::sleep(std::time::Duration::from_millis(2));
                 }
             }

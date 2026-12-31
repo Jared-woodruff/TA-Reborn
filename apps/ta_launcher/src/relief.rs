@@ -1256,7 +1256,7 @@ pub(crate) mod tests {
     pub(crate) fn until(what: &str, mut done: impl FnMut() -> bool) {
         let since = Instant::now();
         while !done() {
-            assert!(since.elapsed() < Duration::from_secs(5), "{what}: never");
+            assert!(since.elapsed() < crate::PATIENCE, "{what}: never");
             std::thread::sleep(Duration::from_millis(2));
         }
     }

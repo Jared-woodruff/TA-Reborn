@@ -155,7 +155,7 @@ mod tests {
         loop {
             let names = painted(launcher);
             if these(&names) { return; }
-            assert!(since.elapsed().as_secs() < 30, "{what}: {names:?}");
+            assert!(since.elapsed() < crate::PATIENCE, "{what}: {names:?}");
             launcher.time += 0.1;
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
