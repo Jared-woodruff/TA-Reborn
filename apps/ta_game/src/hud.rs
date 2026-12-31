@@ -2204,10 +2204,12 @@ impl Hud {
                 // (Red for what went wrong: TA Reborn's, or a theme's `bad` made as light.)
                 status.push((ta_ui::i18n::tf("OUT OF SYNC since {time}: the players' games no longer match", &[("time", &since)]), notice_ink(crate::theme::retinted(Color32::from_rgb(255, 90, 70), crate::theme::RED, pal().bad))));
             }
-            if !net.waiting_for.is_empty() {
+            // (The host too, who loads the battle still or whose connection has gone quiet.)
+            let waited = if net.waiting_for_host() { net.host_name() } else { net.waiting_for.join(", ") };
+            if !waited.is_empty() {
                 let secs = game.net_wait as u32;
                 let time = format!("{}:{:02}", secs / 60, secs % 60);
-                status.push((ta_ui::i18n::tf("Waiting for {players} · {time}", &[("players", &net.waiting_for.join(", ")), ("time", &time)]), notice_ink(crate::theme::caution())));
+                status.push((ta_ui::i18n::tf("Waiting for {players} · {time}", &[("players", &waited), ("time", &time)]), notice_ink(crate::theme::caution())));
                 ctx.request_repaint_after(std::time::Duration::from_millis(250));
             }
         }

@@ -7,13 +7,8 @@ use std::time::{Duration, Instant};
 
 use ta_net::{Client, Host, HostEvent, LobbySlot, Msg, Notice, Refusal, Session, SlotKind, StartInfo};
 
-fn until(mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < deadline, "network event did not arrive");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
+mod common;
+use common::{PATIENCE, until};
 
 /// A host and a guest it has welcomed (data hash 7).
 fn joined() -> (Host, Client, u8) {
@@ -56,6 +51,8 @@ fn a_player_back_without_the_battles_map_is_turned_away_and_the_battle_goes_on()
     let address = ([127, 0, 0, 1], host.port).into();
     let token = client.reconnect_token();
     let mut session = Session::host(host, &start(peer)).with_map("Pack Map", Some(5));
+    // (Whatever a busy machine takes over it, they are neither late with their maps nor given up.)
+    (session.arrival_wait, session.abandon_after) = (PATIENCE, PATIENCE * 10);
     drop(client);
     until(|| {
         session.poll();
@@ -103,6 +100,45 @@ fn a_player_back_without_the_battles_map_is_turned_away_and_the_battle_goes_on()
     assert_eq!(resumed.map(|(player, _)| player), Some(1));
     assert!(resumed.is_some_and(|(_, upto)| upto >= 4), "every tick so far: {resumed:?}");
     assert!(session.notices.iter().any(|n| matches!(n, Notice::Back(name) if name == "Guest")));
+}
+
+/// Back within their time, with only their maps still to tell as it runs out: their army is still
+/// theirs, not an ally's.
+#[test]
+fn a_player_back_as_their_time_runs_out_still_gets_their_army() {
+    let (host, client, peer) = joined();
+    let address = ([127, 0, 0, 1], host.port).into();
+    let token = client.reconnect_token();
+    let mut session = Session::host(host, &start(peer)).with_map("Pack Map", Some(5));
+    session.arrival_wait = PATIENCE;
+    drop(client);
+    until(|| {
+        session.poll();
+        !session.departed.is_empty()
+    });
+    let mut back = Client::connect_with_token(address, "Guest", 7, token, None).unwrap();
+    until(|| {
+        session.poll();
+        back.poll();
+        back.peer.is_some()
+    });
+    // Their minute is up here, between the welcome and the word of their maps.
+    session.abandon_after = Duration::ZERO;
+    for _ in 0..3 {
+        session.poll();
+        session.produce_tick();
+    }
+    back.send(&Msg::Maps(vec![("pack map".to_string(), 5)]));
+    let mut resumed = false;
+    until(|| {
+        session.poll();
+        resumed |= back.poll().iter().any(|m| matches!(m, Msg::Resume { player: 1, .. }));
+        resumed || back.rejected.is_some()
+    });
+    assert_eq!(back.rejected, None, "let back in");
+    assert!(resumed);
+    session.produce_tick();
+    assert!(!session.history_commands().iter().any(|c| matches!(c, ta_sim::Command::Abandon { .. })), "their army was not given away");
 }
 
 /// A player who never tells their maps is taken to have no copy, after a while; a battle that

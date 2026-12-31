@@ -139,6 +139,9 @@ pub struct NetLobby {
     /// Host: the mods we have on that count only where a battle seats one of their computer
     /// players (id, name, digest), what each person's are checked against.
     own_computer_mods: Vec<(String, String, [u8; 16])>,
+    /// What came of the lobby while the menus loaded (its battle begun, the lobby closed): for its
+    /// page, once that is there ([`Self::keep_up`]).
+    held: Option<LobbyAction>,
 }
 
 /// A host for a lobby on `port`: joining players must have our game data but its maps (the
@@ -166,10 +169,16 @@ fn computer_mods(host: &Host, state: &Lobby, own: &[(String, String, [u8; 16])],
     let seated: Vec<&(String, String, [u8; 16])> = own.iter().filter(|(id, ..)| state.slots.iter().take(max).any(|s| matches!(&s.kind, SlotKind::ModAi { mod_id, .. } if mod_id == id))).collect();
     let mut status: Vec<(u8, MapStatus, String)> = host.peers().into_iter().map(|(peer, _)| {
         let worst = seated.iter().map(|(id, name, digest)| (MapStatus::of(Some(*digest), host.peer_computer_mod(peer, id)), name)).find(|(status, _)| *status != MapStatus::Ready);
-        worst.map_or((peer, MapStatus::Ready, String::new()), |(status, name)| (peer, status, name.clone()))
+        worst.map_or((peer, MapStatus::Ready, String::new()), |(status, name)| (peer, status, cut(name, ta_net::MOD_TEXT_MAX)))
     }).collect();
     status.sort_by_key(|(peer, ..)| *peer);
     status
+}
+
+/// `name` as far as it goes into `bytes` of the wire. (Nobody holds the names of maps and mods to a
+/// length, but every guest holds its host to one: a longer name ended their connections.)
+fn cut(name: &str, bytes: usize) -> String {
+    name[..name.floor_char_boundary(bytes)].to_string()
 }
 
 /// Why the host turned us away, in our own words (for other data: which of our mods differ
@@ -320,6 +329,7 @@ impl NetLobby {
             titles: BTreeMap::new(),
             seats: BTreeMap::new(),
             own_computer_mods: Vec::new(),
+            held: None,
         }
     }
 
@@ -432,7 +442,7 @@ impl NetLobby {
         if let Some(Role::Host(h)) = &mut self.role {
             // (Who has the map as it now is: a map just chosen goes out with its own, and its name.)
             self.state.map_status = map_status(h, &self.state, self.own_maps.get(&self.state.map.to_ascii_lowercase()).copied());
-            self.state.map_title = self.titles.get(&self.state.map).cloned().unwrap_or_default();
+            self.state.map_title = self.titles.get(&self.state.map).map(|title| cut(title, ta_net::MAP_TITLE_MAX)).unwrap_or_default();
             // (And who has the mods the seated computer players come with.)
             let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
             self.state.computer_mods = computer_mods(h, &self.state, &self.own_computer_mods, max);
@@ -490,8 +500,22 @@ impl NetLobby {
         }
     }
 
+    /// The lobby without its page, while the menus load after a battle: it goes on hearing and
+    /// answering. What the page would act on (the battle the host begins meanwhile, the lobby closed)
+    /// waits for it, the battle's own messages heard as they come.
+    pub fn keep_up(&mut self, assets: &Assets) {
+        match &mut self.held {
+            Some(LobbyAction::Start(_, session)) => session.poll(),
+            Some(_) => {}
+            None => self.held = self.pump(assets),
+        }
+    }
+
     /// Handles network traffic; may produce a start (clients) or the countdown's end (host).
     fn pump(&mut self, assets: &Assets) -> Option<LobbyAction> {
+        if self.held.is_some() {
+            return self.held.take();
+        }
         let action = match self.role.as_mut()? {
             Role::Host(host) => {
                 let mut changed = false;
@@ -576,20 +600,9 @@ impl NetLobby {
                     self.countdown_at = Some(std::time::Instant::now());
                     self.broadcast_lobby();
                 }
-                if let Some((beacon, port, data_hash)) = &mut self.beacon {
-                    let count = |f: fn(&SlotKind) -> bool| self.state.slots.iter().filter(|s| f(&s.kind)).count() as u8;
-                    beacon.announce(&Announcement {
-                        protocol: ta_net::PROTOCOL,
-                        data_hash: *data_hash,
-                        port: *port,
-                        host: self.name.clone(),
-                        map: self.state.map.clone(),
-                        players: count(|k| matches!(k, SlotKind::Human { .. })),
-                        open: count(|k| matches!(k, SlotKind::Open)),
-                        title: self.state.title.clone(),
-                        seats: max_slots(&self.state, assets) as u8,
-                        locked,
-                    });
+                if let Some((mut beacon, port, data_hash)) = self.beacon.take() {
+                    beacon.announce(&self.announcement(port, data_hash, locked, assets));
+                    self.beacon = Some((beacon, port, data_hash));
                 }
                 None
             }
@@ -702,6 +715,23 @@ impl NetLobby {
         action
     }
 
+    /// Host: the lobby as the local network is told of it.
+    fn announcement(&self, port: u16, data_hash: u64, locked: bool, assets: &Assets) -> Announcement {
+        let max = max_slots(&self.state, assets);
+        Announcement {
+            protocol: ta_net::PROTOCOL,
+            data_hash,
+            port,
+            host: self.name.clone(),
+            map: self.state.map.clone(),
+            players: self.state.slots.iter().filter(|s| matches!(s.kind, SlotKind::Human { .. })).count() as u8,
+            open: places_left(&self.state, max) as u8,
+            title: self.state.title.clone(),
+            seats: max as u8,
+            locked,
+        }
+    }
+
     /// The program closing: everyone told we left (by the host: that the lobby closed).
     pub fn goodbye(&mut self, timeout: std::time::Duration) {
         match &mut self.role {
@@ -714,6 +744,9 @@ impl NetLobby {
                 c.drain(timeout);
             }
             None => {}
+        }
+        if let Some(LobbyAction::Start(_, session)) = &mut self.held {
+            session.goodbye(timeout);
         }
     }
 
@@ -787,6 +820,12 @@ fn max_slots(state: &Lobby, assets: &Assets) -> usize {
 
 fn start_positions(assets: &Assets, map: &str) -> usize {
     assets.maps.iter().find(|m| m.name == map).map_or(2, |m| m.start_positions.clamp(2, MAX_SLOTS))
+}
+
+/// How many more people find a seat ([`place_player`]): at the slots that stand open, and in those
+/// the map (of `max`) has room for still.
+fn places_left(state: &Lobby, max: usize) -> usize {
+    state.slots.iter().take(max).filter(|s| s.kind == SlotKind::Open).count() + max.saturating_sub(state.slots.len())
 }
 
 /// Seats a person: the first open slot (its side and its team theirs: the teams the host set up
@@ -1153,6 +1192,104 @@ mod tests {
         let told: Vec<&chat::What> = guest.chat.lines.iter().map(|l| &l.what).collect();
         assert!(told.contains(&&chat::What::NoMap("Guest".into())) && told.contains(&&chat::What::OtherMap("Guest".into())), "{told:?}");
         assert!(matches!(host.try_auto_start(2, &host_assets), Some(LobbyAction::Start(..))), "everyone has it: the battle starts");
+    }
+
+    /// While the menus load after a battle, before its page is there, the lobby goes on: it lets
+    /// people in and answers them; and a battle begun meanwhile (with someone who only watches: nobody
+    /// waits for them) goes to the page with all that has come of it.
+    #[test]
+    fn a_lobby_hears_and_answers_while_the_menus_load() {
+        let base = install();
+        let assets = assets_of(&[(&base.0, "base")], Vec::new());
+        let transport = bind_host(0, &assets).unwrap();
+        let port = transport.port;
+        let mut host = NetLobby::hosting(transport, "Host", &assets, "Test", &Default::default());
+        let client = Client::connect(([127, 0, 0, 1], port).into(), "Guest", assets.network_hash()).unwrap();
+        let mut guest = NetLobby { me: u8::MAX, auto_watch: true, ..NetLobby::new(Role::Client(client), "Guest", None) };
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
+        let wait = |what: &str| {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        while guest.state.spectators.is_empty() || !host.state.everyone_has_the_map() {
+            wait("nobody was let in");
+            host.keep_up(&assets);
+            guest.keep_up(&assets);
+        }
+        assert!(host.held.is_none() && guest.held.is_none());
+        let Some(LobbyAction::Start(_, mut playing)) = host.try_auto_start(1, &assets) else { panic!("the battle starts") };
+        for _ in 0..50 {
+            playing.produce_tick();
+        }
+        while !matches!(&guest.held, Some(LobbyAction::Start(_, session)) if session.backlog() == 50) {
+            wait("the battle begun was not heard");
+            guest.keep_up(&assets);
+        }
+        let Some(LobbyAction::Start(setup, session)) = guest.pump(&assets) else { panic!("the page goes on into the battle") };
+        assert!(setup.local_player.is_none() && session.backlog() == 50 && !session.host_lost);
+    }
+
+    /// What the network is told of a lobby's room is what the lobby has: so many as it says find a
+    /// seat, and the next one watches. (Only the seats standing open were counted, not those the map
+    /// has room for still: a lobby on a map for eight was FULL with its second player.)
+    #[test]
+    fn the_places_announced_are_those_newcomers_find() {
+        let mut assets = empty_assets();
+        let map = |name: &str, start_positions: usize| crate::setup::MapEntry { name: name.into(), title: name.into(), description: String::new(), planet: String::new(), size: String::new(), start_positions, origin: Default::default(), info: Default::default(), favourite: false };
+        assets.maps = vec![map("two", 2), map("four", 4), map("eight", 8)];
+        let open = || slot(SlotKind::Open);
+        let ai = || slot(SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() });
+        for (map, slots, room) in [
+            ("eight", vec![human(0, "Host"), open()], 7),
+            ("eight", vec![human(0, "Host"), human(1, "Guest")], 6),
+            ("two", vec![human(0, "Host"), human(1, "Guest")], 0),
+            ("four", vec![human(0, "Host"), slot(SlotKind::Closed), open()], 2),
+            // (A smaller map chosen since: its third seat plays no part.)
+            ("two", vec![human(0, "Host"), ai(), open()], 0),
+        ] {
+            let mut lobby = NetLobby::new(Role::Host(Host::bind(0, 7).unwrap()), "Host", None);
+            (lobby.state.map, lobby.state.slots) = (map.into(), slots);
+            let told = lobby.announcement(7890, 7, false, &assets);
+            assert_eq!(told.open, room, "{:?} on {map}", lobby.state.slots);
+            let max = max_slots(&lobby.state, &assets);
+            for peer in 0..told.open {
+                place_player(&mut lobby.state, human(10 + peer, "Newcomer"), max);
+            }
+            assert!(lobby.state.spectators.is_empty(), "each has a seat on {map}");
+            place_player(&mut lobby.state, human(99, "One more"), max);
+            assert_eq!(lobby.state.spectators.len(), 1, "one more watches on {map}");
+        }
+    }
+
+    /// A map's or a mod's name may be as long as its maker likes: the lobby tells its guests no more
+    /// of it than their games take, for whom a longer one ended the connection.
+    #[test]
+    fn a_long_name_of_a_map_or_a_mod_sends_nobody_away() {
+        let base = install();
+        let long = "Ж".repeat(200);
+        base.map("long", &long, "terrain");
+        let assets = assets_of(&[(&base.0, "base")], Vec::new());
+        let title = assets.maps.iter().find(|m| m.name == "long").unwrap().title.clone();
+        assert!(title.len() > ta_net::MAP_TITLE_MAX);
+        let transport = bind_host(0, &assets).unwrap();
+        let port = transport.port;
+        let mut host = NetLobby::hosting(transport, "Host", &assets, "Test", &Default::default());
+        let client = Client::connect(([127, 0, 0, 1], port).into(), "Guest", assets.network_hash()).unwrap();
+        let mut guest = NetLobby { me: u8::MAX, ..NetLobby::new(Role::Client(client), "Guest", None) };
+        settle(&mut host, &assets, &mut guest, &assets, |_, g| g.state.map == "battle");
+        host.state.map = "long".into();
+        host.changed();
+        settle(&mut host, &assets, &mut guest, &assets, |_, g| g.state.map == "long");
+        assert!(!guest.state.map_title.is_empty() && title.starts_with(&guest.state.map_title), "{}", guest.state.map_title);
+        // A computer player's mod the guest has not: told by its name.
+        host.own_computer_mods = vec![("bots".into(), long.clone(), [1; 16])];
+        host.state.slots.push(slot(SlotKind::ModAi { mod_id: "bots".into(), id: "bot".into(), name: "Bot".into(), options: Vec::new(), bonus: Default::default() }));
+        host.state.map = "battle".into();
+        host.seats.insert("battle".into(), 4);
+        host.changed();
+        settle(&mut host, &assets, &mut guest, &assets, |_, g| g.state.computer_mods.iter().any(|(_, status, _)| *status == MapStatus::Missing));
+        let (_, _, name) = guest.state.computer_mods.iter().find(|(peer, ..)| *peer == guest.me).unwrap();
+        assert!(!name.is_empty() && long.starts_with(name.as_str()), "{name}");
     }
 
     /// A mod on one side only: the player is turned away, told which mod and what to do (the

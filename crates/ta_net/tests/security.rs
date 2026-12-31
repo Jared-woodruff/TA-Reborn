@@ -1,15 +1,9 @@
 //! Bounded, asset-free probes of the multiplayer trust boundary.
-use std::time::{Duration, Instant};
 use ta_net::{Client, Host, HostEvent, LobbySlot, Msg, Role, Session, SlotKind, StartInfo};
 use ta_sim::{Command, cheats::Cheat};
 
-fn until(mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !done() {
-        assert!(Instant::now() < deadline, "network event did not arrive");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
+mod common;
+use common::until;
 
 fn joined() -> (Host, Client, u8) {
     let mut host = Host::bind(0, 7).unwrap();
@@ -97,18 +91,21 @@ fn commands_cannot_accumulate_without_bound_while_paused() {
 
 #[test]
 fn a_stranger_announcing_a_huge_frame_cannot_cut_the_players_off() {
-    use std::io::Write;
+    use std::io::{ErrorKind, Read, Write};
     let (mut host, mut client, peer) = joined();
     // Before saying hello, a connection's frames are small: one announcing 4 MiB is let go,
     // and takes nobody's decoding budget with it.
     let mut stranger = std::net::TcpStream::connect(("127.0.0.1", host.port)).unwrap();
     stranger.write_all(&(4u32 << 20).to_le_bytes()).unwrap();
-    let settle = Instant::now();
-    while settle.elapsed() < Duration::from_millis(300) {
+    stranger.set_nonblocking(true).unwrap();
+    until(|| {
         host.poll();
         client.poll();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        match stranger.read(&mut [0; 1]) {
+            Ok(n) => n == 0,
+            Err(e) => e.kind() != ErrorKind::WouldBlock,
+        }
+    });
     client.send(&Msg::Chat { from: String::new(), text: "still here".into() });
     let mut heard = false;
     until(|| {
@@ -203,6 +200,70 @@ fn sparse_resume_does_not_allocate_an_empty_bundle_per_tick() {
     assert_eq!(client.take_tick(2), Some(vec![Command::Resign { player: 1 }]));
     assert_eq!(client.take_tick(3), Some(vec![]));
     assert!(matches!(client.role, Role::Client(_)));
+}
+
+/// A line to allies holds as many letters as one to everyone: the envelope that says whom it is
+/// for is not the player's to write short for.
+#[test]
+fn a_line_to_allies_as_long_as_the_field_takes_comes_whole() {
+    let words: String = ('a'..='z').cycle().take(200).collect();
+    let (host, client, peer) = joined();
+    let mut together = start(peer, false);
+    together.slots[1].team = 0;
+    let mut host = Session::host(host, &together);
+    let mut client = Session::client(client, 1);
+    client.send_chat("Guest", &format!("{}1 {words}", ta_net::ALLY_PREFIX));
+    host.send_chat("Host", &format!("{}0 {words}", ta_net::ALLY_PREFIX));
+    until(|| { host.poll(); client.poll(); host.chat.len() == 2 && client.chat.len() == 2 });
+    for (chat, whose) in [(&host.chat, "the host"), (&client.chat, "the guest")] {
+        for (from, text) in chat {
+            assert_eq!(text.strip_prefix(ta_net::ALLY_PREFIX).and_then(|line| line.split_once(' ')).map(|(_, line)| line), Some(words.as_str()), "{from}'s line as {whose} has it");
+        }
+    }
+}
+
+/// What one guest sends goes round to all the others: one that sends thousands of lines (a broken
+/// or a modified game) fills the queue of a guest that is not reading just then, its battle or its
+/// menus loading, and had it cut off.
+#[test]
+fn a_flood_from_one_guest_does_not_cut_off_another() {
+    let (mut host, mut flooder, _) = joined();
+    let mut quiet = Client::connect(([127, 0, 0, 1], host.port).into(), "Quiet", 7).unwrap();
+    until(|| { host.poll(); quiet.poll(); quiet.peer.is_some() });
+    // (Every line goes round to everyone, as in a lobby; the flooder reads, the quiet one does not.)
+    let mut round = 0;
+    for i in 1..=30 {
+        for _ in 0..200 { flooder.send(&Msg::Chat { from: String::new(), text: "flood".into() }); }
+        // (Not so fast that it overruns the host's own queue for it, which would cut it off alone.)
+        flooder.send(&Msg::Hash { tick: i, hash: 0 });
+        let mut taken = false;
+        until(|| {
+            for event in host.poll() {
+                match event {
+                    HostEvent::Message(_, m @ Msg::Chat { .. }) => { round += 1; host.broadcast(&m); }
+                    HostEvent::Message(_, Msg::Hash { tick, .. }) => taken = tick == i,
+                    HostEvent::Left(_, name) => panic!("{name} was cut off"),
+                    _ => {}
+                }
+            }
+            flooder.poll();
+            taken
+        });
+    }
+    assert!(round >= 60, "as many lines as a player would send go round: {round}");
+    quiet.send(&Msg::Chat { from: String::new(), text: "still here".into() });
+    let mut heard = false;
+    until(|| {
+        for event in host.poll() {
+            match event {
+                HostEvent::Message(_, Msg::Chat { from, .. }) if from == "Quiet" => heard = true,
+                HostEvent::Left(_, name) => panic!("{name}, who sent nothing, was cut off"),
+                _ => {}
+            }
+        }
+        heard
+    });
+    assert!(quiet.poll().iter().any(|m| matches!(m, Msg::Chat { .. })) && quiet.is_connected());
 }
 
 #[test]

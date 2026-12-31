@@ -1,15 +1,8 @@
 //! Lifecycle regressions over real sockets, without original game data.
-use std::time::{Duration, Instant};
-
 use ta_net::{Client, Host, LobbySlot, Msg, Session, SlotKind, StartInfo};
 
-fn until(mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < deadline, "network event did not arrive");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
+mod common;
+use common::until;
 
 fn joined() -> (Host, Client, StartInfo) {
     let mut host = Host::bind(0, 7).unwrap();

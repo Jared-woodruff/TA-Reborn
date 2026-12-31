@@ -111,7 +111,7 @@ fn valid_slots(slots: &[crate::LobbySlot], spectators: &[(u8, String)]) -> bool 
 
 pub(crate) fn host_message(message: &Msg) -> bool {
     match message {
-        Msg::Lobby(l) | Msg::Rematch(l) => l.map.len() <= 512 && l.title.len() <= 256 && valid_slots(&l.slots, &l.spectators) && l.map_status.len() <= 32 && l.map_title.len() <= 256
+        Msg::Lobby(l) | Msg::Rematch(l) => l.map.len() <= 512 && l.title.len() <= 256 && valid_slots(&l.slots, &l.spectators) && l.map_status.len() <= 32 && l.map_title.len() <= crate::MAP_TITLE_MAX
             && l.computer_mods.len() <= 32 && l.computer_mods.iter().all(|(_, _, name)| name.len() <= crate::MOD_TEXT_MAX),
         Msg::Start(s) | Msg::Resume { start: s, .. } => {
             s.map.len() <= 512 && valid_slots(&s.slots, &s.spectators)

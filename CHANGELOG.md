@@ -9,6 +9,28 @@
 ### Fixed
 - On Linux and macOS, a mod's download that had been broken off could start over instead of going on
   from where it was, if a program was being started at that very moment.
+- Coming back to a multiplayer battle:
+  - A player who comes back late in a long battle is no longer dropped again and again when the host
+    plays on Windows with a slow upload.
+  - One who is back just before their minute is up keeps their army. They were turned away, and an ally
+    had it.
+  - A game joined from the list of games on your network is kept among those joined lately, with the
+    name you joined it under. Once a battle has begun its host is on the list no more, so a player whose
+    game had stopped had no address to come back to.
+- A spectator whose computer loads slowly is no longer cut off before the battle has come up, and a
+  lobby lets people in and answers them while its host's menus load after a battle.
+- A battle that stands still because its host is loading it still, or has lost its connection, says
+  whom it waits for, as it does of everyone else. It said nothing.
+- A lobby whose host has lost its power or its network closes after three minutes without a word from
+  it. Its guests sat in it for good.
+- The list of games on your network says FULL · YOU CAN WATCH only of a lobby that is full. It said so
+  of a lobby on a map for eight as soon as its second player was in.
+- Whoever is turned away from a lobby, removed from it or left behind by a battle is told why, whatever
+  else goes out to everyone at that moment.
+- A long line of chat to your allies arrives whole. Its last few letters were cut off.
+- After a battle, players without a picture of their own see the others' in the lobby again.
+- A map or a mod with a very long name no longer closes the lobby for every guest as the host chooses it.
+- One player's game sending far too much, broken or tampered with, no longer cuts off the others.
 
 ## 1.2.0 — 2026-12-31
 

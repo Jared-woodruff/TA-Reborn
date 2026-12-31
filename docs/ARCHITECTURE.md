@@ -5120,7 +5120,9 @@ TOOLTIPS), its words made for the picture pointed at alone.
   host's slow uplink, and a peer dribbling bytes is still cut off. Guests are numbered 1 to 254
   (255 is the lobby's for a guest not let in yet). Peers have a 1 MiB/20,000-command allowance
   per tick, including while paused; past it the sender's commands are dropped (not a reason to
-  disconnect them).
+  disconnect them). What goes round to everyone (chat, choices in the lobby, the pace) has an
+  allowance too, sixty at once and ten a second, past which it is dropped: a flood from one guest
+  would fill the queues of the others, and cut off whoever is not reading just then.
   Fixed-int bincode decoding rejects trailing bytes. The host owns a
   nonblocking listener, releasing its port immediately when dropped. Closing the program in a
   battle or lobby says goodbye first (`Session::goodbye`, `NetLobby::goodbye`, after the event
@@ -5190,12 +5192,16 @@ TOOLTIPS), its words made for the picture pointed at alone.
   a connection must supply that secret and the same name to reclaim the slot (`Host::rejoin`).
   The game stores up to 64 credentials in the user's `reconnect.json`, scoped to resolved host
   endpoint, network data hash and normalized name, so restarting the application preserves rejoin.
+  The address is kept among the games joined lately wherever it was joined from (`Keep::Joined`):
+  a battle under way announces itself on the network no more.
   Maps are not in that hash, and the lobby's check does not see a returning player again: the
   host's session holds them back (`arriving`) until their maps, told just after the welcome,
   show the battle's map as the host has it (`Session::with_map`, set by the lobby from its own
   digest); with none, another version, or no word within `ARRIVAL_WAIT` (10 s) they are turned
   away (`Refusal::Map`) before anything is restored or sent: their army waits on, nobody is
-  told they came or went, the battle goes on (no live ticks reach them meanwhile).
+  told they came or went, the battle goes on (no live ticks reach them meanwhile). Held back as
+  their minute runs out, they keep their army: they are back in time. The minute begins with the
+  battle's first tick at the earliest, not behind the host's loading screen.
   Secrets are redacted from debug output; this is slot authorization, not encrypted transport.
   The host then sends `Msg::Resume`: the start info, their player and every
   tick's commands so far (the host keeps the non-empty bundles), a long history ahead of it
@@ -5222,10 +5228,22 @@ TOOLTIPS), its words made for the picture pointed at alone.
   `Session::link_failed`). The last two offer a player REJOIN (`Transition::Rejoin` connects
   again to the address kept by `Session::with_rejoin`; the credential lets them in), and the
   failed link's words allow that the host may have stopped too. A spectator is told instead that
-  it cannot come back: the host lets only players back into a battle under way.
+  it cannot come back: the host lets only players back into a battle under way. (Removed from the
+  lobby while still at the last battle's result is neither: `Session::removed_from_lobby`.)
+  A computer without power or network closes no connection, so silence counts as a failed one
+  (`Client::poll`; the host pings every `PING_INTERVAL`, 2 s): 45 s of it in a battle that has
+  begun (`HOST_SILENT`), three minutes in the lobby and before the battle's first tick
+  (`HOST_BUSY`: the host may be loading). A while nobody looked, our own computer asleep or
+  loading, counts for a second at most. Before that, and while the host loads the battle still,
+  a guest's battle says that it waits for the host (`Session::waiting_for_host`, after
+  `HOST_WAITED`, 2.5 s without a tick), as the host says of everyone else who is behind
+  (`Msg::Waiting`). Whoever is let go hears why whatever goes out to
+  everyone in the same frame: a connection let go is left to its writer, which finishes what it
+  was given (`Connection::send_frame`).
 * **LAN discovery** (`lan.rs`): a hosting lobby broadcasts a small UDP announcement (port
   7891, `TAR2`: a random lobby number, protocol, data hash, TCP port, host name, map, players,
-  open places, the battle's name, its seats and whether it takes a password) once a second, to
+  open places (the seats that stand open and those the map has room for still, `places_left`),
+  the battle's name, its seats and whether it takes a password) once a second, to
   the network and to this PC; the connect page lists what it hears, one card per lobby number
   (a lobby on this PC is heard both ways and joined by its loopback address), so LAN players
   need no address. A game of another version is greyed out (OTHER VERSION); one whose data
@@ -5269,14 +5287,23 @@ TOOLTIPS), its words made for the picture pointed at alone.
   `Msg::Rematch(Lobby)`. A player's session marks `rematch` and keeps the lobby as it changes;
   `Client::poll` ends the battle on the connection (a later `Start` is a new battle's), and
   their BACK TO THE LOBBY (the result screen, or a banner while watching) turns the session
-  into the client (`Session::into_client`). The hand-off happens before the menu's warm-up,
-  during which nothing is polled (`App::draw`, `Transition::ToLobby`). A player still on the
+  into the client (`Session::into_client`), the pictures that went round meanwhile with it. The
+  hand-off happens before the menu's warm-up (`App::draw`, `Transition::ToLobby`). A player still on the
   result screen when the host starts the next battle goes straight into it: the session keeps
   the `Start` and leaves the next battle's messages unread (`Session::next_battle`,
   `NetLobby::next_battle`). WATCH HIGHLIGHTS is not offered in multiplayer (it leaves the
   session), and the profile's pages are not opened over a lobby (whose network the menu's
   drawing pumps).
-* Worker socket writes time out after 10 s. A peer whose live traffic fills its bounded
+* **While something loads** no frame of a battle or of the menus is drawn, but the loading
+  screen's own go on reading the network (`hear_the_others` in `app.rs`): the session of the battle
+  that loads, or the lobby the menus load round (`NetLobby::keep_up`; what its page would act on, a
+  battle begun or the lobby closed, waits for the page). A spectator, whom nobody waits for, was
+  cut off at 2,048 unread ticks otherwise, and a lobby answered nobody while its host's menus
+  loaded. So `Session::backlog` says nothing of a player having come back: `Session::resumed_to`
+  does.
+* Worker socket writes time out after 10 s, each of a piece of at most 16 KiB (`write_frame`):
+  Windows' send waits for all it is handed, so a history part of a megabyte in one timed out over
+  a slow uplink, however steadily it went. A peer whose live traffic fills its bounded
   outbound queue is disconnected immediately, without waiting on the game thread.
 * Tested by `crates/ta_net/tests/lockstep.rs` (two simulations over loopback TCP, four
   minutes of AI play, identical checksums) and two real game processes:

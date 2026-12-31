@@ -1,9 +1,10 @@
 //! Many orders at once, and a long game's history, over loopback (no game data needed).
 
-use std::time::{Duration, Instant};
-
 use ta_net::{BATCH_BYTES, Client, Host, HostEvent, LobbySlot, Msg, Session, SlotKind, StartInfo};
 use ta_sim::{Command, FxVec3, Order, UnitId};
+
+mod common;
+use common::{PATIENCE, until};
 
 /// A host and a client that joined it: (host, its id for the client, the client).
 fn joined(name: &str) -> (Host, u8, Client) {
@@ -11,17 +12,16 @@ fn joined(name: &str) -> (Host, u8, Client) {
     let addr = ta_net::resolve(&format!("127.0.0.1:{}", host.port)).unwrap();
     let mut client = Client::connect(addr, name, 1).expect("connect");
     let mut peer = None;
-    let t = Instant::now();
-    while (peer.is_none() || client.peer.is_none()) && t.elapsed() < Duration::from_secs(5) {
+    until(|| {
         for e in host.poll() {
             if let HostEvent::Joined(id, _) = e {
                 peer = Some(id);
             }
         }
         client.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    (host, peer.expect("the client should join"), client)
+        peer.is_some() && client.peer.is_some()
+    });
+    (host, peer.unwrap(), client)
 }
 
 fn start(peer: u8) -> StartInfo {
@@ -51,24 +51,26 @@ fn a_frame_of_orders_goes_in_one_message() {
         session.submit(c.clone());
     }
     session.flush();
-    let (mut got, mut messages) = (Vec::new(), 0);
-    let t = Instant::now();
-    while got.len() < sent.len() && t.elapsed() < Duration::from_secs(5) {
-        for e in host.poll() {
-            if let HostEvent::Message(_, Msg::Commands(cmds)) = e {
-                messages += 1;
-                got.extend(cmds);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert_eq!(got, sent, "every order, in order");
-    assert_eq!(messages, 1, "one message for the lot");
-    // Nothing more goes out until something new is ordered.
+    // Nothing more goes out until something new is ordered (the line said last tells that all has come).
     session.flush();
     session.poll();
-    std::thread::sleep(Duration::from_millis(50));
-    assert!(!host.poll().iter().any(|e| matches!(e, HostEvent::Message(_, Msg::Commands(_)))));
+    session.send_chat("Guest", "all said");
+    let (mut got, mut messages, mut all) = (Vec::new(), 0, false);
+    until(|| {
+        for e in host.poll() {
+            match e {
+                HostEvent::Message(_, Msg::Commands(cmds)) => {
+                    messages += 1;
+                    got.extend(cmds);
+                }
+                HostEvent::Message(_, Msg::Chat { .. }) => all = true,
+                _ => {}
+            }
+        }
+        all
+    });
+    assert_eq!(got, sent, "every order, in order");
+    assert_eq!(messages, 1, "one message for the lot");
 }
 
 /// More than a message holds goes in several, each within the budget.
@@ -95,6 +97,7 @@ fn a_long_history_comes_back_whole() {
     let reconnect = client.reconnect_token();
     let start = start(peer);
     let mut host = Session::host(host, &start);
+    host.abandon_after = PATIENCE * 10;
     let mut client = Session::client(client, 1);
     // 1,500 ticks of the host's orders to a thousand units each: about 12 MB.
     let mut sent = Vec::new();
@@ -109,11 +112,10 @@ fn a_long_history_comes_back_whole() {
     // The guest drops out and comes back.
     client.leave();
     drop(client);
-    let t = Instant::now();
-    while host.departed.is_empty() && t.elapsed() < Duration::from_secs(5) {
+    until(|| {
         host.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
+        !host.departed.is_empty()
+    });
     let addr = ta_net::resolve(&format!("127.0.0.1:{}", match &host.role {
         ta_net::Role::Host(h) => h.port,
         _ => unreachable!(),
@@ -121,17 +123,16 @@ fn a_long_history_comes_back_whole() {
     .unwrap();
     let mut back = Client::connect_with_token(addr, "Guest", 1, reconnect, None).unwrap();
     let mut resume = None;
-    let t = Instant::now();
-    while resume.is_none() && t.elapsed() < Duration::from_secs(10) {
+    until(|| {
         host.poll();
         for m in back.poll() {
             if let Msg::Resume { upto, history, .. } = m {
                 resume = Some((upto, history));
             }
         }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    let (upto, history) = resume.expect("the host sends the game so far");
+        resume.is_some()
+    });
+    let (upto, history) = resume.unwrap();
     assert_eq!(upto, 1500);
     assert_eq!(history.len(), sent.len());
     assert!(history == sent, "every tick's orders, in order");
