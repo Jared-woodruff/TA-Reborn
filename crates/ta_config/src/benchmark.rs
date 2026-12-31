@@ -187,23 +187,22 @@ const OTHERS_SHARE: f32 = 0.08;
 const OTHERS_LEAST: f32 = 1.0;
 
 /// The largest battle that is smooth on the reference computer (`Report::battle(60)`, at 1920 × 1080).
-pub const REFERENCE_BATTLE: u32 = 6_700;
+pub const REFERENCE_BATTLE: u32 = 15_600;
 
 /// The reference computer's results: what scores 10,000 (this content's: the storm's seconds,
 /// the growing war). Measured in quick runs at 1080p, 1440p and 4K and at each antialiasing
-/// level (`tools/benchmark/calibrate.sh`, `fit.py`); the processor's figures are their average (at 4K the
-/// graphics driver's own threads take a little of the processor: a few percent slower there).
+/// level (`tools/benchmark/calibrate.sh`, `fit.py`); the processor's figures are their average.
 mod reference {
     /// The graphics card's time on a frame of the reference pass, at 1080p with 4x
     /// antialiasing.
-    pub const GPU_MS: f32 = 5.05;
+    pub const GPU_MS: f32 = 5.39;
     /// The pixels the reference pass draws (1080p's).
     pub const PIXELS: f32 = 1920.0 * 1080.0;
     /// A simulation tick of a battle of ten thousand units ([`super::COMPARED_AT`]).
-    pub const TICK_MS: f32 = 11.6;
+    pub const TICK_MS: f32 = 13.8;
     /// The rest of a frame's work on the processor in the reference pass (the game, the
     /// interface, preparing the picture: the simulation aside).
-    pub const PREP_MS: f32 = 4.4;
+    pub const PREP_MS: f32 = 2.25;
     /// Copying in memory, every thread at once.
     pub const BANDWIDTH_GBS: f32 = 39.6;
     /// A read the processor cannot foresee.
@@ -277,7 +276,7 @@ const FIRST_REFERENCE: Reference = Reference { gpu_ms: first::GPU_MS, tick_ms: f
 /// measured it: the pass draws about 1080p's pixels on all of them); `drawn` and `shown` in
 /// megapixels.
 fn pass_cost(drawn: f32, shown: f32) -> f32 {
-    2.27 + 1.09 * drawn + 0.263 * shown
+    2.68 + 1.09 * drawn + 0.228 * shown
 }
 
 /// The render scale of the reference pass in a picture of `width` x `height`: about 1080p's
@@ -291,10 +290,10 @@ pub fn reference_scale(width: u32, height: u32) -> f32 {
 /// the reference computer; other cards differ a little).
 pub fn msaa_cost(samples: u32) -> f32 {
     match samples {
-        0 | 1 => 0.784,
-        2 => 0.878,
+        0 | 1 => 0.81,
+        2 => 0.952,
         3..=4 => 1.0,
-        _ => 1.117,
+        _ => 1.116,
     }
 }
 
@@ -1324,13 +1323,13 @@ mod tests {
         let r = report([6.0, 9.0, 14.0, 18.0], 60.0);
         assert_eq!(r.recommend().level, Preset::High);
         // A slow card: Low's slowest frames, 1000 / (20 * 1.3) = 38, fall short too: Low, at a
-        // lower resolution.
-        let r = report([20.0, 24.0, 32.0, 48.0], 120.0);
+        // lower resolution. (Its simulation's own figures: 12 ms a tick for 10,000 units, twice that for 20,000.)
+        let r = Report { war: war([0.12, 0.25, 0.5, 1.0, 2.0], 12.0), ..report([20.0, 24.0, 32.0, 48.0], 120.0) };
         let rec = r.recommend();
         assert_eq!(rec.level, Preset::Low);
         assert!(rec.render_scale < 0.75 && rec.notes.contains(&Note::BelowTarget));
-        // The unit limit: twice the units, twice the reference's 7.4 ms a tick for 10,000: 33,000 at 25
-        // ms, two players' 10,000 each; a higher limit comes down to it, a lower one stays.
+        // The unit limit: 25 ms a tick come at a little over 20,000 units, two players' 10,000 each; a higher limit
+        // comes down to it, a lower one stays.
         assert_eq!(rec.unit_limit, 10_000);
         let mut g = Graphics::default();
         let mut limit = 20_000;

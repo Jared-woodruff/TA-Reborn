@@ -173,13 +173,14 @@ pub fn battle_share(battle: Option<Battle>) -> f32 {
 /// A row of lights in a slim frame, `share` of them on in this `colour`, and over it where the reference computer is.
 pub fn gauge(painter: &Painter, rect: Rect, share: f32, colour: Color32) {
     let lamp = if colour == GREEN { Lamp::Green } else { Lamp::Own(colour) };
-    marked_lights(painter, rect, dialled(10_000.0), |works, lights| { works.lights(lights, share, lamp, 0.0); });
+    marked_lights(painter, rect, dialled(10_000.0), false, |works, lights| { works.lights(lights, share, lamp, 0.0); });
 }
 
 /// The battles a computer keeps up with, in lights: green as far as they are `smooth` ([`battle_share`]), amber on to the
-/// largest that can be `played`; over them where the reference computer's smooth ones end.
+/// largest that can be `played`; under them, for the figure stands over that end of the scale, where the reference
+/// computer's smooth ones end.
 pub fn battle_gauge(painter: &Painter, rect: Rect, smooth: f32, played: f32) {
-    marked_lights(painter, rect, sized(ta_config::benchmark::REFERENCE_BATTLE as f32), |works, lights| {
+    marked_lights(painter, rect, sized(ta_config::benchmark::REFERENCE_BATTLE as f32), true, |works, lights| {
         works.lights_by(lights, |k, count| {
             let on = |share: f32| (share * count as f32 - k as f32).clamp(0.0, 1.0);
             if on(smooth) > 0.0 { (Lamp::Green, on(smooth), 0.0) } else { (Lamp::Amber, on(played), 0.0) }
@@ -216,17 +217,18 @@ pub fn round_lights(ui: &Ui, area: Rect, rounds: &[Stats], widest: f32, come: f3
     ui.painter().add(works.done());
 }
 
-/// Lights in a slim frame (`add`), and over them, so far `along`, where the reference computer is.
-fn marked_lights(painter: &Painter, rect: Rect, along: f32, add: impl FnOnce(&mut Works, Rect)) {
+/// Lights in a slim frame (`add`), and over them or `under` them, so far `along`, where the reference computer is.
+fn marked_lights(painter: &Painter, rect: Rect, along: f32, under: bool, add: impl FnOnce(&mut Works, Rect)) {
     let mut works = Works::new(painter.ctx(), 0.62);
     works.of(rect).fill(rect.shrink(2.0), SLOT);
     let lights = rect.shrink(steel::SLIM_INSET - 0.5);
     add(&mut works, lights);
     works.slim(rect);
     painter.add(works.done());
-    let tip = pos2(egui::lerp(lights.x_range(), along), rect.min.y + 1.5);
+    let (edge, out) = if under { (rect.max.y - 1.5, 5.5) } else { (rect.min.y + 1.5, -5.5) };
+    let tip = pos2(egui::lerp(lights.x_range(), along), edge);
     for (off, colour) in [(Vec2::splat(1.0), Color32::from_black_alpha(200)), (Vec2::ZERO, CREAM_BRIGHT)] {
-        painter.add(Shape::convex_polygon([vec2(0.0, 0.0), vec2(-3.6, -5.5), vec2(3.6, -5.5)].map(|corner| tip + corner + off).to_vec(), colour, Stroke::NONE));
+        painter.add(Shape::convex_polygon([vec2(0.0, 0.0), vec2(-3.6, out), vec2(3.6, out)].map(|corner| tip + corner + off).to_vec(), colour, Stroke::NONE));
     }
 }
 
@@ -627,6 +629,26 @@ mod tests {
         assert_eq!((sized(0.0), sized(60_000.0)), (0.0, 1.0));
         assert_eq!([Some(Battle::Under(1_250)), Some(Battle::About(7_400)), Some(Battle::Over(20_000)), None].map(battle_words), ["under 1,250", "7,400", "20,000+", "–"]);
         assert!(battle_share(None) == 0.0 && battle_share(Some(Battle::Under(1_250))) < battle_share(Some(Battle::About(1_250))) && battle_share(Some(Battle::Over(20_000))) == 1.0);
+    }
+
+    /// Where the reference computer is stands clear of the figures over the lights: over them on a score's scale, where
+    /// it lies well short of the figure; under them on the scale of battles, where it comes to lie beneath it.
+    #[test]
+    fn the_references_mark_stays_out_of_the_figure() {
+        let rect = Rect::from_min_size(pos2(100.0, 100.0), vec2(320.0, 14.0));
+        let marks = |draw: &dyn Fn(&Painter)| {
+            let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| draw(ui.painter()));
+            output.textures_delta.clear();
+            let marks: Vec<Rect> = output.shapes.iter().filter_map(|shape| match &shape.shape { Shape::Path(path) if path.points.len() == 3 => Some(Rect::from_points(&path.points)), _ => None }).collect();
+            assert_eq!(marks.len(), 2, "the mark and its shadow");
+            marks
+        };
+        for mark in marks(&|painter| gauge(painter, rect, 0.5, GREEN)) {
+            assert!(mark.min.y < rect.min.y && mark.max.y < rect.center().y && mark.max.x < rect.min.x + 0.8 * rect.width(), "{mark:?}");
+        }
+        for mark in marks(&|painter| battle_gauge(painter, rect, 0.5, 0.7)) {
+            assert!(mark.max.y > rect.max.y && mark.min.y > rect.center().y, "{mark:?}");
+        }
     }
 
     #[test]

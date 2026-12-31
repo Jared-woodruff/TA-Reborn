@@ -10,7 +10,7 @@ every map of your install. The duels and team maps are point-symmetric, every ba
 its metal close by, and on land maps a tank can drive from every base to every other.
 
 <p align="center">
-  <img src="../media/worlds.jpg" alt="Nine of TA Reborn's own worlds: the red mesas of Redstone Mesas, the lava lake of Furnace Caldera at dusk, Greenmantle's rainforest lake in the rain, Starfall Expanse's rocks over a planet, The World's Europe and Greenland from high, Hammerfall Works' metal decks, the Crescent Keys' islands, First Light Peaks' snowy clock-tower village and Timberline's river and lake" width="100%">
+  <img src="../media/worlds.jpg" alt="Nine of TA Reborn's own worlds in a frame of steel: Redstone Mesas' banded cliffs, a strait of Stormbreak Archipelago, Frostfall Hollow's village round its fir, a river of lava by night on Cinder Basin, a battle on Highland Rift, an oasis in Sunscar Dunes, Foundry Deck's armoured decks, Europe and Africa on The World, and Lagrange Station in space" width="100%">
 </p>
 
 | Kind | Maps |
@@ -27,14 +27,14 @@ its metal close by, and on land maps a tank can drive from every base to every o
 ## Places as they are
 
 <p align="center">
-  <img src="../media/australia.webp" alt="A squadron of twelve Arm bombers flies north over TA Reborn's Australia map, crossing the south coast above Spencer Gulf with the whole continent ahead, Cape York and New Guinea on the horizon" width="100%">
+  <img src="../media/australia.webp" alt="A squadron of twelve Arm bombers flies north over TA Reborn's Australia, crossing the south coast at Spencer Gulf with the whole continent ahead: red desert, salt lakes, green coasts, and New Guinea on the horizon" width="100%">
   <br><sub><b>Australia</b>, 28 x 24 for eight players, its bases at its cities, crossed by a bomber squadron</sub>
 </p>
 
 ## Places nobody has been
 
 <p align="center">
-  <img src="../media/space.webp" alt="Twelve Arm bombers fly in over a glowing planet towards Lagrange Station, six rocks adrift in space round a central one, joined by gantries, under stars and a violet nebula" width="100%">
+  <img src="../media/space.webp" alt="Twelve Arm bombers fly in over the rim of a planet towards Lagrange Station: rocks adrift in space round a central one, joined by long gantries, under stars and a violet nebula" width="100%">
   <br><sub><b>Lagrange Station</b>: six rocks round a station, a planet far below</sub>
 </p>
 
@@ -42,11 +42,11 @@ its metal close by, and on land maps a tank can drive from every base to every o
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="../media/ford.webp" alt="At first light, an Arm column of tanks and kbots wades across a shallow ford in single file, seen from downstream as the rising sun over a wooded hill turns the river to gold around them" width="100%"><br><sub><b>Time of day</b>: an Arm column fords the river at first light</sub></td>
-    <td width="50%" align="center" valign="top"><img src="../media/rain.webp" alt="A shower sweeps over a tank battle at dusk: as the rain thickens under a darkening sky, Arm tanks roll in on a Core column, lightning strikes among the Core tanks and lights up the wet field, and the fight erupts in fire and sparks" width="100%"><br><sub><b>Weather</b>: a storm breaks over a tank battle on Sherwood</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/ford.webp" alt="At first light on Highland Rift, an Arm column of Peewees and Hammers wades across a shallow river, mirrored in water the sunrise has turned to rose" width="100%"><br><sub><b>Time of day</b>: an Arm column fords the river at first light</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/rain.webp" alt="A storm over Highland Rift at dusk: in the rain an Arm line of kbots and tanks holds against a Core column, lightning strikes among them, and burning wreckage flies out of the smoke" width="100%"><br><sub><b>Weather</b>: a storm breaks over a battle on Highland Rift</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="../media/lava.webp" alt="At night on a lava world, Core laser towers fire across a glowing channel of molten rock at an Arm column of Zeus kbots and Bulldog tanks; the column bursts into fire and sparks while the lava's veins glow under a starry sky" width="100%"><br><sub><b>Lava worlds</b>: lasers across a molten channel by night</sub></td>
+    <td align="center"><img src="../media/lava.webp" alt="Night on Cinder Basin: Core towers fire across glowing rock at an Arm column, which bursts into fire and sparks under a starry sky" width="100%"><br><sub><b>Lava worlds</b>: a siege by night on Cinder Basin</sub></td>
     <td>
 
 **The hour.** Dawn, TA's own noon, dusk, a moonlit night, or a full day and night that goes round
@@ -68,8 +68,8 @@ looks like acid.
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="../media/christmas.webp" alt="At dusk in Hollyridge's snowy village, a patrol of Arm Peewees walks into the square and gathers round the great fir, lit with lights and a star, by snowmen, presents and lanterns" width="100%"><br><sub><b>Hollyridge at Christmas</b>: a patrol gathers round the great fir at dusk</sub></td>
-    <td width="50%" align="center" valign="top"><img src="../media/newyear.webp" alt="Fireworks burst in every colour over Midnight Square's clock tower as the camera rises over the snowy town at midnight, the Arm's and the Core's Commanders standing together in the square" width="100%"><br><sub><b>Midnight Square</b>: fireworks at New Year</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/christmas.webp" alt="At dusk in Hollyridge's snowy village, a patrol of Arm Peewees walks into the square and gathers round the great fir, lit with lights and a star, among snowmen and lanterns" width="100%"><br><sub><b>Hollyridge at Christmas</b>: a patrol gathers round the great fir at dusk</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/newyear.webp" alt="Midnight in Midnight Square: fireworks burst in every colour over the clock tower as the camera rises, while the Arm still holds the snowy village below against the Core" width="100%"><br><sub><b>Midnight Square</b>: fireworks at New Year, truce or no truce</sub></td>
   </tr>
 </table>
 

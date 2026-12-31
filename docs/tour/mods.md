@@ -19,18 +19,20 @@ https://github.com/user-attachments/assets/b44fe6a3-aee2-45a2-9089-c0c89a3972f6
 ## Supreme Commander, from your own copy
 
 <p align="center">
-  <img src="../media/supcom.webp" alt="Forged Alliance's four factions fighting in TA Reborn on Seton's Clutch: behind a Cybran Monkeylord and a Seraphim Ythotha, rows of missile launchers fire tactical missiles in high arcs at UEF and Aeon armies under shield domes, until the Monkeylord explodes" width="100%">
-  <br><sub>Forged Alliance's factions in a TA Reborn battle, all made from your copy</sub>
+  <img src="../media/supcom.webp" alt="Forged Alliance's experimentals in TA Reborn: an Aeon Czar hangs over a Cybran base on Greenmantle and its beam comes down in a storm of sparks; then a Cybran Soul Ripper hovers over a hill at dusk while an Arm base burns under its fire" width="100%">
+  <br><sub>Forged Alliance's experimentals in TA Reborn's battles, all made from your copy</sub>
 </p>
 
 Own Supreme Commander: Forged Alliance, and the launcher's SUPREME COMMANDER… brings it in, in one go.
 None of it ships with TA Reborn: it is all made on your computer, from the game you own (GOG's Gold
-Edition or Steam's; the original Supreme Commander alone will not do).
+Edition or Steam's; the original Supreme Commander alone will not do). A stage shows what each part brings
+before you import it, LISTEN plays the soundtrack's theme, and all four take about five minutes on a fast
+computer.
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="../media/supcom-import.jpg" alt="The launcher's Supreme Commander wizard has found the GOG copy of Forged Alliance. It offers four parts, each made into a mod: the factions (4 factions, 367 units), the music (21 tracks), the menus' look and 54 skirmish maps" width="100%"><br><sub><b>One import</b>: the factions, the music, the menus' look and the maps</sub></td>
-    <td width="50%" align="center" valign="top"><img src="../media/supcom-menus.jpg" alt="TA Reborn's Single Player menu in Supreme Commander: Forged Alliance's look: its steel panels and colours over its picture of a planet beneath a holographic star map" width="100%"><br><sub><b>MENU THEME</b>: TA Reborn's menus in Forged Alliance's look</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/supcom-import.jpg" alt="The launcher's Supreme Commander import: its stage shows the four factions' commanders, each before its gate of light, and under it stand the four parts to choose, each with its size and how long it takes: factions, music, menus and maps" width="100%"><br><sub><b>One import</b>: the factions, the music, the menus' look and the maps</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/supcom-menus.jpg" alt="TA Reborn's skirmish page in Supreme Commander: Forged Alliance's look: lines of light and dark glass before a starry sky, that game's lettering, six players in two teams on Redstone Mesas" width="100%"><br><sub><b>MENU THEME</b>: TA Reborn's menus in Forged Alliance's look</sub></td>
   </tr>
 </table>
 
@@ -39,7 +41,7 @@ Edition or Steam's; the original Supreme Commander alone will not do).
 | **[Four factions](../SUPCOM_UNITS.md)** | The UEF, the Cybran, the Aeon and the Seraphim: 367 units with their own models, paint, sounds, weapons, shields, transports and abilities, a side each in skirmish |
 | **[Its maps](../SUPCOM_MAPS.md)** | Their land, painted ground and cliffs that still stop tanks, mass points as metal; your downloaded and Forged Alliance Forever maps too |
 | **[Its soundtrack](../SUPCOM_MUSIC.md)** | In TA's place, beside it, or by side |
-| **[Its menus' look](../SUPCOM_MENUS.md)** | On the menus and the modern HUD |
+| **[Its menus' look](../SUPCOM_MENUS.md)** | On the menus, the loading screens and the battle, in the light of your side, with the film of its main menu behind the title |
 
 When a later TA Reborn makes them better, UPDATE ALL makes them again. Online, everyone in a battle with
 the factions needs them, made by the same version of TA Reborn.
@@ -47,7 +49,7 @@ the factions needs them, made by the same version of TA Reborn.
 ## A first mod, in three commands
 
 <p align="center">
-  <img src="../media/kit.webp" alt="The modder's kit: a terminal in brass and gunmetal types ta-tools mod new, soak and mod pack, with what each one answers, while the new mod's own Sprinters race over the dunes below it, firing at Core Kbots" width="100%">
+  <img src="../media/kit.webp" alt="The modder's kit: in a frame of steel, ta-tools mod new, soak and mod pack are typed one after another, each with its answer and a lamp that goes green, while the new mod's own Sprinters race over the dunes below, firing at Core kbots" width="100%">
 </p>
 
 ```
@@ -91,7 +93,7 @@ skirmish page lists at once.
 ## Checked before it breaks
 
 <p align="center">
-  <img src="../media/info.jpg" alt="TA's F1 page on Forged Alliance's Seraphim Ythotha in TA Reborn: an experimental assault bot's health, cost, build time and sight, and its four weapons, each with its damage, range and rate of fire; the bot itself stands behind it" width="100%">
+  <img src="../media/info.jpg" alt="TA's F1 page on Forged Alliance's Seraphim Ythotha in TA Reborn: an experimental assault bot's health, cost, build time and sight, and its four weapons, each with its damage, range and rate of fire; the bot itself stands beside it" width="100%">
   <br><sub><b>F1 on any unit</b>: everything TA's data says about it, mods' units too</sub>
 </p>
 
