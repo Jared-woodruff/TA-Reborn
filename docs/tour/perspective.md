@@ -13,7 +13,7 @@ along while it goes on with its orders: the mouse looks round, the wheel magnifi
 ## Then take the controls
 
 <p align="center">
-  <img src="../media/drive.webp" alt="Taking the controls of a Core Goliath at sunset on a red canyon floor: IN CONTROL on the vision port, the tank rolls on where its driver looks and its heavy cannon fires on the sight, Arm tanks bursting apart ahead under the mesas while the dials, radar and gun panel glow below" width="100%">
+  <img src="../media/drive.webp" alt="Taking the controls of an Arm Panther on a red plain at dusk: the camera dives into the tank, IN CONTROL lights up over the vision port, it rolls on where its driver looks, and its lightning gun fires on the sight; Core tanks and kbots burst apart ahead while the dials, radar and gun panel glow below" width="100%">
   <br><sub><b>Drive where you look</b>, the guns on your sight</sub>
 </p>
 
@@ -32,8 +32,8 @@ where you look:
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="../media/cockpit-fighter.webp" alt="From a Hawk's canopy at sunset, low over the sea: the helmet display locks on to a flight of Core bombers, missiles streak in, one bomber blows apart and the fighter banks hard over the glittering water" width="100%"><br><sub><b>A fighter's helmet display</b>: locked on, low over the sea</sub></td>
-    <td width="50%" align="center" valign="top"><img src="../media/cockpit-mech.webp" alt="Inside the Arm Commander's helmet on a lava field at dusk: the sight locks on to a Core Goliath, the D-gun's disintegrator ball erupts on it and the tank flies apart, the Commander's energy, weapons and kill count ticking on the dash below" width="100%"><br><sub><b>The Commander's helmet</b>: the D-gun on the sight</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/cockpit-fighter.webp" alt="From a Hawk's canopy at sunset, low over the sea: the helmet display marks a flight of Core bombers, missiles go out, and a bomber crosses close overhead" width="100%"><br><sub><b>A fighter's helmet display</b>: among Core bombers, low over the sea</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/cockpit-mech.webp" alt="Inside the Arm Commander's helmet in the snow at dusk: the sight rests on a Core squad, the D-gun's ball rolls out over the ground and the squad flies apart, the Commander's energy, weapons and kill count on the dash below" width="100%"><br><sub><b>The Commander's helmet</b>: the D-gun on the sight</sub></td>
   </tr>
 </table>
 

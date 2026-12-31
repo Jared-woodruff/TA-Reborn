@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-31
+
+TA Reborn looks like the game it comes from: the launcher, the menus and the battle's screen are
+cold steel, dark green screens and letters of scuffed metal. EXPERIENCE sets everything to CLASSIC
+TA or to TA REBORN with one click. The land has rock, shores and worlds of metal, and TA Reborn's
+own 29 maps are made anew. Large battles run at more than twice the frame rate, and battles with TA:
+Escalation load in half the time. Factories give the units they make their standing orders, mods'
+transports and amphibians do what their makers meant them to, and a campaign goes on after a mission
+won with cheats. Games saved with 1.1.6 can't be resumed, and 1.1.6 and 1.2.0 can't play together;
+replays recorded with 1.1.6 still play, but may turn out differently.
 
 ### Added
 - EXPERIENCE on the launcher's Play page: CLASSIC TA or TA REBORN, in one click. CLASSIC TA is the

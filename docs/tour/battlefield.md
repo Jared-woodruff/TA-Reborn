@@ -6,32 +6,32 @@
 # The Battlefield
 
 **TA's worlds, lit as they never were.** Every world has a sky and a light of its own. Hills throw
-long shadows, and steep faces stand as walls of rock. Surf breaks on the shores and ships leave
-wakes. And from TA's usual height, the art stays exactly as it was painted.
+long shadows, cliffs stand in relief, each world's in its own stone, and waves run up the beaches.
+And TA's own view, a key away (<kbd>F5</kbd>), shows the land exactly as it was painted.
 
 ## Twenty thousand units, one battle
 
 <p align="center">
-  <img src="../media/swarm.webp" alt="Twenty thousand units fight along a front that runs to the horizon by night; the camera climbs from the Arm's ranks until the front is a river of fire across the plain" width="100%">
-  <br><sub>By night on Plains and Passes: the camera climbs from the Arm's ranks until the front is a river of fire</sub>
+  <img src="../media/swarm.webp" alt="Twenty thousand units fight on Reactor Grid, a metal world under the stars: the camera climbs from the Arm's ranks until the front is a river of fire across the plates" width="100%">
+  <br><sub>On Reactor Grid, a metal world in space: the camera climbs from the Arm's ranks until the front is a river of fire</sub>
 </p>
 
 Ten thousand a side, each running its own 1997 script, each shot a real shot that flies, drops and
-hits what is in its way.
+hits what is in its way. On our reference computer (a Ryzen 9 5950X with an RTX 4080, at 1920 × 1080) a battle of 20,000 units runs at some 90 frames a second.
 
 ## Sea, air and fire
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="../media/sea.webp" alt="Among palm-fringed islands on a bright morning, an Arm destroyer and a Millennium battleship steam past a Core battle line at close range, guns flashing: shells throw up white spouts, bow waves curl along the hulls, and Core ships burn on the water" width="100%"><br><sub><b>War at sea</b>: a morning broadside among the Hundred Isles</sub></td>
-    <td width="50%" align="center" valign="top"><img src="../media/thunders.webp" alt="Out of the setting sun over the Painted Desert, a formation of Arm Thunder bombers sweeps onto a Core outpost: bombs walk through it in fire and flying debris while its missile towers and flak answer, and a Thunder breaks apart in the smoke" width="100%"><br><sub><b>The air war</b>: Thunders out of the setting sun</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/sea.webp" alt="At sunset off a green coast, the Arm's battleships, cruisers and destroyers trade broadsides with the Core's at close range: shells burst on the hulls, missiles climb and come down, and the fires stand in the water" width="100%"><br><sub><b>War at sea</b>: broadsides at sunset in Stormbreak Archipelago</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/thunders.webp" alt="Eight Arm Thunders come in low over a Core base out of the setting sun: bombs walk through its plants and towers, flak bursts among them, and a Thunder breaks apart in the air" width="100%"><br><sub><b>The air war</b>: Thunders out of the setting sun</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="../media/wildfire.webp" alt="Under a full moon, Core Pyros stand at the edge of a burning wood with their flamethrowers roaring into the trees; the whole forest is ablaze and sparks stream up into the starry sky" width="100%"><br><sub><b>Fire</b>: Pyros set a wood ablaze under a full moon</sub></td>
+    <td align="center"><img src="../media/wildfire.webp" alt="Under a full moon, Core Pyros turn their flamethrowers on the edge of a wood: the trees catch one after another, and sparks stream up into the starry sky" width="100%"><br><sub><b>Fire</b>: Pyros set a wood ablaze under a full moon</sub></td>
     <td>
 
-**Water.** Surf and whitecaps, shallows graded by depth with light playing on the bed, bow waves and
-wakes, hulls and wading legs seen through the water.
+**Water.** Waves that break and run up the sand, white water at the foot of the cliffs, shallows graded
+by depth with light playing on the bed, bow waves and wakes, hulls and wading legs seen through it.
 
 **Fire.** A wood catches from tree to tree and scorches whoever stands in it. Embers rise, smoke
 drifts, and what burned stays black.
@@ -45,10 +45,21 @@ over.
   </tr>
 </table>
 
+## Rock, sand and steel
+
+<p align="center">
+  <img src="../media/new-land.webp" alt="Three flights over the land: along the banded cliffs of a red mesa, low over a beach where waves run up the sand, and over the armoured decks of a metal world with lit windows" width="66%">
+</p>
+
+Broken crags with moss or snow on their ledges, a canyon's jointed beds, columns of basalt on the lava
+worlds, and plates, pipes and ribs down the walls of a metal one. Metal deposits are metal: silver that
+breaks through the ground in the shape TA painted it. Geothermal vents steam, so you see where a plant
+can stand. Battles leave scorches, tank tracks and footprints on the ground, and time wears them away.
+
 ## Where the map ends
 
 <p align="center">
-  <img src="../media/new-edge.webp" alt="The camera flies over a coast to the map's edge, where the land runs on a little way and sinks into dark clouds" width="66%">
+  <img src="../media/new-edge.webp" alt="Arm Hawks fly out over the coast of Stormbreak Archipelago to the map's edge, where the sea runs on a little way and goes down into dark clouds" width="66%">
 </p>
 
 The land runs on past the map's edge for a little way, then sinks into the clouds, so the
@@ -58,12 +69,12 @@ battlefield ends where it ends. The metal worlds hang in space, with stars below
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="../media/krogoth.webp" alt="At dusk on a polar snowfield, a Krogoth strides through an Arm outpost with the camera keeping pace at its feet: missiles climb from its back and lasers flash as the towers and tanks around it burst apart" width="100%"><br><sub><b>Experimentals</b>: a Krogoth strides through an outpost on Polar Range</sub></td>
-    <td width="50%" align="center" valign="top"><img src="../media/nukes.webp" alt="A nuclear missile falls past the moon onto a Core island base; the blast's dust front rolls to the shore and the island burns, reflected in the sea" width="100%"><br><sub><b>Nuclear strikes</b>: the dust front rolls to the shore</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/krogoth.webp" alt="At dusk on Cinder Basin's plain, a Krogoth walks through the Arm's fire towards the camera: a missile climbs from its shoulder, and what stood beside it goes up in smoke and flying steel" width="100%"><br><sub><b>Experimentals</b>: a Krogoth comes out of the dusk on Cinder Basin</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/nukes.webp" alt="A nuclear missile comes down on a Core island base at sunset: a white flash, a dust front that rolls to the shore, and a column of fire mirrored in the sea" width="100%"><br><sub><b>Nuclear strikes</b>: the dust front rolls to the shore</sub></td>
   </tr>
   <tr>
     <td align="center" valign="top"><img src="../media/shock.webp" alt="A Commander dies in the middle of a fight on a meadow, in slow motion: a white flash, then a ring of dust races out over the grass to the edge of the woods while a column of fire stands where it fell" width="100%"><br><sub><b>Shockwaves</b>: a ring of dust off the ground, in its colour, lit by the sun</sub></td>
-    <td align="center" valign="top"><img src="../media/impacts.webp" alt="Shells strike a Core solar collector and a Goliath on a frozen river at dusk: the sparks jet on the way each shell was flying, until the tank blows apart" width="100%"><br><sub><b>Impacts</b>: the sparks fly on the way the shot was going</sub></td>
+    <td align="center" valign="top"><img src="../media/impacts.webp" alt="Shells strike a Core solar collector and the tanks beside it on a snowfield at dusk: the sparks jet on the way each shell was flying, until a tank blows apart" width="100%"><br><sub><b>Impacts</b>: the sparks fly on the way the shot was going</sub></td>
   </tr>
 </table>
 
@@ -72,13 +83,15 @@ their units back, and big blasts shove the units round them. Walkers walk in ste
 and leave prints the shape of their feet. Gunships strafe round what they fire on, aircraft fall
 trailing smoke, and ships list and go under.
 
-## Two art styles, nineteen skins
+## Two styles, nineteen skins
 
 <p align="center">
-  <img src="../media/art-styles.jpg" alt="A Bulldog and a Raider side by side in the two art styles: Enhanced Classic on the left with TA's painted tracks, Reborn on the right with worn, matte paint, bare steel and real road wheels" width="100%">
-  <br><sub>A Bulldog and a Raider on Metal Heck: Enhanced Classic keeps TA's own models and paint; Reborn, which is how units come, paints every unit anew, mods' too: worn, matte paint over cold steel, true curves and real road wheels</sub>
+  <img src="../media/art-styles.jpg" alt="A Bulldog, a Zeus, a Thud and a Raider before a red cliff on Redstone Mesas, the same four twice: on the left TA's own paint, before a cliff as TA painted it; on the right worn, matte paint over bare steel, before the cliff in relief" width="100%">
+  <br><sub>The same four units before the same cliff. On the left Enhanced Classic, TA's own models and paint; on the right Reborn, as the game comes: every unit painted anew, mods' too, in worn, matte paint over cold steel, with true curves and real road wheels</sub>
 </p>
 
+- **UNIT STYLE and WORLD STYLE** (Options, Graphics) are two settings, so TA's own units can fight on
+  Reborn's ground, or the other way round.
 - **Skins for your army, the enemy or both**: Reborn's own; Heritage's battle-worn TA as it was;
   desert, winter, woodland, navy, urban, tiger and night camouflage; Christmas, Halloween and parade
   dress; and the colours of seven nations. [Make your own](../UNIT_SKINS.md) in the launcher's editor.

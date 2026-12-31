@@ -12,7 +12,7 @@ show, and the credits name everyone who made the game, read from your install.
 ## A bedroom, 1997
 
 <p align="center">
-  <img src="../media/room.webp" alt="A bedroom late at night: moonlight through the blinds on the posters, a lava lamp glowing on the desk; the old monitor flicks on in a burst of rainbow colours, and the camera comes in to the desk as a battle plays on its curved screen" width="100%"><br>
+  <img src="../media/room.webp" alt="A bedroom late at night: moonlight through the blinds on the posters, a lava lamp glowing on the desk; the old monitor flicks on, and the camera comes in to the desk as a battle plays on its curved screen" width="100%"><br>
   <sub>The tube shows a TA Reborn battle here; in the game it plays TA's own movies, from your copy</sub>
 </p>
 
@@ -25,7 +25,7 @@ on New Year's Eve and Day the room holds a party.
 ## The Galactic War
 
 <p align="center">
-  <img src="../media/timeline.webp" alt="The Galactic War's chronicle: chapter 11, The Krogoth, over a painting of the galaxy in the year 4003, then the last chapter, Reborn, typed out line by line as the archive's golden beam sweeps the stars" width="100%">
+  <img src="../media/timeline.webp" alt="The Galactic War's chronicle: chapter 11, The Krogoth, under a painting of the galaxy in the year 4003, then the last chapter, Reborn, typed out line by line" width="100%">
 </p>
 
 TA's story in twelve chapters, each over a painting of the galaxy as it stood then: CORE's worlds in the
@@ -36,7 +36,7 @@ assessment), and every campaign's missions lie on their worlds, ready to play.
 ## Every unit on show
 
 <p align="center">
-  <img src="../media/units.webp" alt="The unit viewer: a Krogoth fires its cannon on a lava world, its costs, weapons and builders listed beside it" width="100%">
+  <img src="../media/units.webp" alt="The unit viewer: a Krogoth stands on a lava world and fires as the view goes round it, its costs, weapons and builders listed beside it" width="100%">
 </p>
 
 The encyclopaedia lists every unit by side and kind, mods' too, beside everything TA's <kbd>F1</kbd>
@@ -46,10 +46,14 @@ page tells and the build chain that makes it. WALLPAPER saves the very picture y
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="../media/menu.webp" alt="The title screen over three scenes in turn: a Commander building at sunset, battle lines at sea by night, and a Krogoth walking out of the dusk, with NEXT MISSION at the top of the menu" width="100%"><br><sub><b>The title screen</b>: short scenes staged live on TA Reborn's worlds, each with its own light, weather and camera</sub></td>
-    <td width="50%" align="center" valign="top"><img src="../media/credits.webp" alt="The credits on the Foundry Deck: the original team's names laid on the steel by nanolathes, among units at work" width="100%"><br><sub><b>The credits</b>: a battle across six worlds, timed to their own song, a nuke on its loudest bar</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/menu.webp" alt="The title menu before its wall of steel, the logo bolted to it; then before its film: kbots wading a river at first light, and a Krogoth walking out of the dusk, with NEXT MISSION lit in the menu's first row" width="100%"><br><sub><b>The title menu</b>: a wall of steel or, as you choose, scenes staged live on TA Reborn's worlds</sub></td>
+    <td width="50%" align="center" valign="top"><img src="../media/credits.webp" alt="The credits: Hadal Static's name stands on the battlefield in letters of steel and is blown apart into green lattice; hundreds of kbots drawn up as words light up one after another, HAVE A NICE DAY; and the same words shine on the old monitor in the room the film began in" width="100%"><br><sub><b>The credits</b>: from a dark room in 1997 into the war and back, cut to “The War Reborn”</sub></td>
   </tr>
 </table>
+
+The credits begin with Total Annihilation on a screen in 1997 and go through the glass. The names of
+everyone who made the game, then and now, stand on the battlefield in letters of steel, blown apart and
+rebuilt on the beat, on six worlds from first light to high noon. The armies have the last word.
 
 **A jukebox** plays TA's soundtrack by its parts with your own music beside it.
 

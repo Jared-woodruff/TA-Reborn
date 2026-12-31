@@ -26,7 +26,7 @@ war.
 ## They talk
 
 <p align="center">
-  <img src="../media/transmission.webp" alt="An enemy transmission: Warden Hex, a Core machine intelligence met before, comes in at the top left with ‘Again, Commander. This time the outcome has been calculated.’ while our Commander builds on snowy Frostfall Hollow at night" width="100%">
+  <img src="../media/transmission.webp" alt="An enemy transmission: Warden Hex, a Core machine intelligence met before, comes in at the top left with “Familiar opponent detected. Outcome: repeating.” while our Commander builds on Redstone Mesas" width="66%">
 </p>
 
 Each enemy is a persona with a name and a title: an Arm field commander, a Core machine intelligence,
@@ -39,7 +39,7 @@ And they remember you. An enemy Commander you have fought before greets you by w
 ## Two to choose from, and more from mods
 
 <p align="center">
-  <img src="../media/new-ta42.webp" alt="A seat's list of computer players opens on the skirmish page: Reborn AI is changed for TA42 AI, whose difficulty and styles appear, and Rush is chosen" width="100%">
+  <img src="../media/new-ta42.webp" alt="A seat's list of computer players opens on the skirmish page: Reborn AI is changed for TA42 AI, and its difficulty for Hard" width="66%">
 </p>
 
 - **Reborn AI** is TA Reborn's own.
