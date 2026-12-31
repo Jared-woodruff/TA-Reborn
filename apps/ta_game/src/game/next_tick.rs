@@ -1,7 +1,7 @@
 //! The battle's next tick, stepped ahead of its time while the frame before it draws.
 //!
 //! A tick needs nothing of the frame but the players' orders, and on most ticks they give none. So
-//! once a frame's ticks are done, the next one is stepped on a thread of its own, on a copy of the
+//! once a frame's ticks are done, the next one is stepped on threads of its own, on a copy of the
 //! battle, with the orders known by then ([`NextTick::look_ahead`]): a replay's, a multiplayer
 //! bundle's, those given so far, and the computer players' as they think them ahead (`ahead.rs`).
 //! When its time comes and its orders are just those, the copy takes the battle's place
@@ -17,8 +17,13 @@
 //! that and makes the step under way unwanted ([`NextTick::unwanted`]; `Game::sim_mut`). A player's
 //! order given once the step has begun does too, and it is begun again with it, if there is time.
 //!
+//! The step shares its work among threads kept for it ([`pool`]), not among those the frame shares its
+//! own with: there each part of the frame's waited in line behind the step's, a third of the time a
+//! frame of a great battle took.
+//!
 //! `TA_STEP_AHEAD=0` steps every tick when it comes, to compare; `=check` steps each ahead and again
-//! when it comes, and stops the game if the two differ.
+//! when it comes, and stops the game if the two differ. `TA_STEP_THREADS=<n>` steps on that many
+//! threads.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, OnceLock, mpsc};
@@ -37,8 +42,6 @@ pub(crate) enum Orders {
 /// The next tick of a battle, under way or waiting for its time.
 #[derive(Default)]
 pub(crate) struct NextTick {
-    /// Where the thread that steps takes its work from: it ends with the battle.
-    stepper: Option<mpsc::Sender<Work>>,
     /// The battle some ticks ago, whose memory the next copy takes.
     spare: Option<Arc<Sim>>,
     ahead: Option<Ahead>,
@@ -115,8 +118,33 @@ pub(crate) struct Took {
     pub(crate) frame: f32,
 }
 
-/// The stack of the thread that steps: as the computer players' (`ahead.rs`), twice the main thread's.
+/// The stack of a thread that steps: as the computer players' (`ahead.rs`), twice the main thread's.
 const STACK: usize = 32 << 20;
+
+/// How many threads a battle is stepped ahead on: `TA_STEP_THREADS`, else what a computer that runs
+/// `at_once` threads gives it ([`share`]).
+fn threads() -> usize {
+    let asked = std::env::var("TA_STEP_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0);
+    asked.unwrap_or_else(|| share(std::thread::available_parallelism().map_or(1, |n| n.get())))
+}
+
+/// Three quarters of the threads a computer runs at once, two at least and no more than sixteen. (A
+/// battle growing to twenty thousand units played on 32, 8 and 4 of them: with half of eight the steps
+/// came late, and past sixteen they came no sooner.)
+fn share(at_once: usize) -> usize {
+    (at_once - at_once / 4).clamp(2, 16)
+}
+
+/// The threads the steps ahead run on, theirs alone (none when the system gives none: every tick is
+/// stepped when it comes).
+fn pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let built = rayon::ThreadPoolBuilder::new().num_threads(threads()).stack_size(STACK).thread_name(|_| "next tick".into()).build();
+        built.map_err(|e| log::warn!("no threads to step the battle ahead on ({e}): every tick is stepped when it comes")).ok()
+    })
+    .as_ref()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Way {
@@ -199,20 +227,18 @@ impl NextTick {
         self.ahead.as_ref().is_some_and(|a| !a.unwanted && a.read == battle.tick && a.given == given)
     }
 
-    /// Begins the tick after `battle` on the stepping thread, with the players' orders `given` and the
+    /// Begins the tick after `battle` on the threads that step, with the players' orders `given` and the
     /// computer players'. Not while a step that is no longer wanted still runs: a later frame begins it.
     pub(crate) fn look_ahead(&mut self, battle: &Arc<Sim>, given: Vec<Command>, computers: Orders) {
         if !self.is_free() {
             return;
         }
+        let Some(pool) = pool() else { return };
         let (copied, was_copied) = mpsc::sync_channel(1);
         let (back, comes_back) = mpsc::sync_channel(1);
-        let ahead = Ahead { read: battle.tick, given: given.clone(), unwanted: false, copied: was_copied, back: comes_back };
+        self.ahead = Some(Ahead { read: battle.tick, given: given.clone(), unwanted: false, copied: was_copied, back: comes_back });
         let work = Work { battle: Arc::clone(battle), spare: self.spare.take(), given, computers, copied, back };
-        let Some(stepper) = self.stepper() else { return };
-        if stepper.send(work).is_ok() {
-            self.ahead = Some(ahead);
-        }
+        pool.spawn(move || work.done());
     }
 
     /// Whether a step can begin: none under way, or one that is over and was not wanted (or not with
@@ -286,23 +312,6 @@ impl NextTick {
         if let Ok(stepped) = stepped {
             self.spare = Some(stepped.battle);
         }
-    }
-
-    /// The thread that steps, started for the battle's first (none when the system gives none: every
-    /// tick is stepped when it comes).
-    fn stepper(&mut self) -> Option<&mpsc::Sender<Work>> {
-        if self.stepper.is_none() {
-            let (give, take) = mpsc::channel::<Work>();
-            let started = std::thread::Builder::new().name("next tick".into()).stack_size(STACK).spawn(move || take.into_iter().for_each(Work::done));
-            match started {
-                Ok(_) => self.stepper = Some(give),
-                Err(e) => {
-                    static TOLD: std::sync::Once = std::sync::Once::new();
-                    TOLD.call_once(|| log::warn!("no thread to step the battle ahead on ({e}): every tick is stepped when it comes"));
-                }
-            }
-        }
-        self.stepper.as_ref()
     }
 }
 
@@ -615,6 +624,12 @@ pub(crate) mod tests {
         }
         assert_eq!((rested, sim.tick), (3, 3));
         assert!(next.leaves(1.1, 0.0, 20.0, 1000.0));
+    }
+
+    /// Three quarters of the threads a computer runs at once, two at least and sixteen at most.
+    #[test]
+    fn a_step_leaves_threads_to_the_frame() {
+        assert_eq!([1, 2, 4, 6, 8, 12, 16, 24, 32, 128].map(share), [2, 2, 3, 5, 6, 9, 12, 16, 16, 16]);
     }
 
     /// A battle left while its next tick is stepped takes it along.

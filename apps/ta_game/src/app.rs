@@ -8041,11 +8041,9 @@ impl State {
         let foliage_sight = self.perspective.as_ref().filter(|p| p.chase).map(|p| (p.centre, SIGHT_RADIUS)).or(showroom_sight);
         renderer.prepare_ore(self.game.features.deposits());
         let (decals, billboards, lying) = self.game.features.sprites();
-        // Map decals (metal patches, painted shadows) under the battle's scorch marks.
-        let mut all_decals = Vec::with_capacity(decals.len() + self.game.effects.decals.len());
-        all_decals.extend_from_slice(decals);
-        all_decals.extend_from_slice(&self.game.effects.decals);
-        renderer.prepare_sprites(&all_decals, billboards, &self.game.effects.additive, &self.game.effects.smoke_sprites, lying);
+        renderer.prepare_sprites(decals, billboards, &self.game.effects.additive, &self.game.effects.smoke_sprites, lying);
+        // (The scorch marks and tread marks, over the map's own decals: its metal patches and painted shadows.)
+        renderer.prepare_marks(&[&self.game.effects.scorches, &self.game.effects.tracks], time);
         renderer.prepare_features(&foliage, time, self.game.features.foliage(), foliage_sight);
         renderer.prepare_beams(&self.game.effects.beams);
         // (The selection's rings, and the effects': ripples on the water; under them the big

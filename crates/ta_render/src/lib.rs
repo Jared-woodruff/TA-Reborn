@@ -64,6 +64,7 @@ mod land_beyond;
 pub mod letters;
 pub mod ore;
 pub mod lights;
+pub mod marks;
 pub mod map_preview;
 pub mod model;
 pub mod occlusion;
@@ -235,6 +236,7 @@ pub use gpu_particles::{ParticleBurst, ParticleKind, ParticleSettings, ParticleS
 pub use heat::HeatSource;
 pub use land_beyond::LandBeyond;
 pub use lights::{MAX_LIGHTS, PointLight};
+pub use marks::{Mark, Marks};
 pub use model::{DrawInstance, ModelId, ModelRenderer, TextureLibrary};
 pub use beams::{BeamInstance, BeamRenderer};
 pub use rings::RingInstance;
@@ -1936,6 +1938,13 @@ impl Renderer {
         }
     }
 
+    /// The marks on the ground this frame shows (scorches, tread marks: see [`marks`]), `now` game
+    /// seconds in: `kinds` of them, each lying over those before it and over the decals. Called after
+    /// [`Renderer::prepare_sprites`] by every frame that shows them.
+    pub fn prepare_marks(&mut self, kinds: &[&Marks], now: f32) {
+        self.sprites.show_marks(&self.gpu.device, &self.gpu.queue, kinds, now);
+    }
+
     /// Adds a source of hot air to this frame's heat haze (perspective camera; strength set by
     /// [`post::PostSettings::heat_haze`]): a soft column rising from `position`, `radius` wide
     /// and about twice as high, at `strength` (1 = a big explosion's fireball, 0.3 = a
@@ -2208,10 +2217,16 @@ impl Renderer {
             self.occluders.clear();
             if let Some(models) = &self.models {
                 self.occlusion.upload_masks(&self.gpu.queue, models.library.models.iter().map(|m| &m.footprint));
-                for &(model, root, build) in &models.occluder_roots {
-                    if let Some(info) = models.library.models.get(model as usize) {
-                        self.occluders.extend(info.footprint.occluder(&root, ground, strength * build, self.occlusion.mask_uv(model)));
-                    }
+                let (occlusion, library) = (&self.occlusion, &models.library.models);
+                let shade = |&(model, root, build): &(model::ModelId, Mat4, f32)| {
+                    let info = library.get(model as usize)?;
+                    info.footprint.occluder(&root, ground, strength * build, occlusion.mask_uv(model))
+                };
+                // (An army's on every core.)
+                if models.occluder_roots.len() >= model::PARALLEL_INSTANCES {
+                    ta_crew::crew().pick(&models.occluder_roots, 64, &mut self.occluders, shade);
+                } else {
+                    self.occluders.extend(models.occluder_roots.iter().filter_map(shade));
                 }
             }
             fx.contact_region = perspective;
@@ -3303,10 +3318,11 @@ impl Renderer {
             // (the blasts' scorch marks) and everything that stands on it.
             self.ore.draw_beds(&mut pass, &self.terrain_pipeline.detail);
             self.world_text.draw(&mut pass);
-            for layer in [SpriteLayer::Decal, SpriteLayer::Lying] {
-                self.draw_kept(&mut pass, layer);
-                self.sprites.draw(&mut pass, layer);
-            }
+            self.draw_kept(&mut pass, SpriteLayer::Decal);
+            self.sprites.draw(&mut pass, SpriteLayer::Decal);
+            self.sprites.draw_marks(&mut pass);
+            self.draw_kept(&mut pass, SpriteLayer::Lying);
+            self.sprites.draw(&mut pass, SpriteLayer::Lying);
             // Big blasts' shock fronts running out over the ground, and the selected units' rings
             // over them (and on the water), under what stands on them.
             self.shocks.draw(&mut pass);

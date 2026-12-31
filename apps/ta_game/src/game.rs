@@ -1427,14 +1427,16 @@ impl Game {
 
     /// How the viewer perceives a unit (fog of war).
     pub fn seen(&self, u: &Unit) -> Seen {
-        match self.viewer() {
-            // (The +radar cheat: everything else on radar; a scenario's last enemies too.)
-            Some(p) => match self.sim.seen_by(u, p) {
-                Seen::Hidden if self.view_cheats.reveal == crate::chat::Reveal::Radar && !self.spectator => Seen::Radar,
-                Seen::Hidden if self.last_enemies.contains(&u.id) => Seen::Radar,
-                s => s,
-            },
-            None => Seen::Visible,
+        self.sight().of(u)
+    }
+
+    /// What [`Game::seen`] goes by, for a pass over many units on every core (`many`).
+    pub fn sight(&self) -> Sight<'_> {
+        Sight {
+            sim: &self.sim,
+            viewer: self.viewer(),
+            all_on_radar: self.view_cheats.reveal == crate::chat::Reveal::Radar && !self.spectator,
+            last_enemies: &self.last_enemies,
         }
     }
 
@@ -2540,14 +2542,14 @@ impl Game {
         let (o, d) = camera.screen_ray(screen);
         let alpha = self.alpha();
         let helps_frames = self.helps_frames();
-        let mut hits: Vec<Hit> = Vec::new();
+        let (sim, scene, sight, me) = (&self.sim, &self.scene, self.sight(), self.local_player);
         // (Whether the pointer is on it first: the viewer's sight is asked of those only.)
-        for u in self.sim.units() {
+        let mut hits: Vec<Hit> = crate::many::of_units(sim, |u| {
             if u.carried_by.is_some() {
-                continue;
+                return None;
             }
-            let t = self.sim.unit_type(u);
-            let Some(p) = self.scene.unit_position(u.id, alpha) else { continue };
+            let t = sim.unit_type(u);
+            let p = scene.unit_position(u.id, alpha)?;
             let h = t.model.height.to_f32().max(8.0);
             let r = (t.radius.to_f32()).max(h * 0.5).max(10.0);
             let c = p + Vec3::Y * h * 0.5;
@@ -2556,40 +2558,38 @@ impl Game {
             let b = oc.dot(d);
             let disc = b * b - (oc.length_squared() - r * r);
             if disc < 0.0 {
-                continue;
+                return None;
             }
             let t_hit = -b - disc.sqrt();
-            if t_hit > 0.0 && self.seen(u) == Seen::Visible {
-                let made_in = u.factory.filter(|_| helps_frames && !u.is_complete() && self.sim.allied(u.owner, self.local_player));
-                let off = (oc.length_squared() - b * b).max(0.0).sqrt();
-                hits.push(Hit { along: t_hit, id: u.id, centre: c, radius: r, finished: u.is_complete(), off, made_in });
+            if t_hit <= 0.0 || sight.of(u) != Seen::Visible {
+                return None;
             }
-        }
+            let made_in = u.factory.filter(|_| helps_frames && !u.is_complete() && sim.allied(u.owner, me));
+            let off = (oc.length_squared() - b * b).max(0.0).sqrt();
+            Some(Hit { along: t_hit, id: u.id, centre: c, radius: r, finished: u.is_complete(), off, made_in })
+        });
         let best = pick_hit(&mut hits);
         if best.is_some() || crate::strategic::amount(camera, self.ppp) < 0.25 {
             return best;
         }
         // Far out, where units are a pixel or two: the strategic icon under the pointer.
-        let mut nearest: Option<(f32, UnitId)> = None;
-        let view_proj = camera.view_proj();
-        for u in self.sim.units() {
+        let (view_proj, viewport, ppp) = (camera.view_proj(), camera.viewport, self.ppp);
+        let near = crate::many::of_units(sim, |u| {
             if u.carried_by.is_some() {
-                continue;
+                return None;
             }
-            let Some(p) = self.scene.unit_position(u.id, alpha) else { continue };
+            let p = scene.unit_position(u.id, alpha)?;
             let c = view_proj * (p + Vec3::Y * 8.0).extend(1.0);
             if c.w <= 0.0 {
-                continue;
+                return None;
             }
             let ndc = c.xy() / c.w;
-            let s = Vec2::new((ndc.x + 1.0) * 0.5 * camera.viewport.x, (1.0 - ndc.y) * 0.5 * camera.viewport.y);
-            let (_, size) = crate::strategic::icon_of(self.sim.unit_type(u));
+            let s = Vec2::new((ndc.x + 1.0) * 0.5 * viewport.x, (1.0 - ndc.y) * 0.5 * viewport.y);
+            let (_, size) = crate::strategic::icon_of(sim.unit_type(u));
             let d = s.distance(screen);
-            if d <= size * self.ppp * 0.5 + 3.0 && nearest.is_none_or(|(nd, _)| d < nd) && self.seen(u) == Seen::Visible {
-                nearest = Some((d, u.id));
-            }
-        }
-        nearest.map(|(_, id)| id)
+            (d <= size * ppp * 0.5 + 3.0 && sight.of(u) == Seen::Visible).then_some((d, u.id))
+        });
+        near.into_iter().reduce(|best, next| if next.0 < best.0 { next } else { best }).map(|(_, id)| id)
     }
 
     pub(crate) fn screen_of(camera: &Camera, p: Vec3) -> Option<Vec2> {
@@ -2605,17 +2605,17 @@ impl Game {
     /// finished and not carried; watching, any that may be picked.
     pub(crate) fn boxed(&self, camera: &Camera, lo: Vec2, hi: Vec2) -> Vec<UnitId> {
         let alpha = self.alpha();
-        self.sim
-            .units()
-            .filter(|u| (self.spectator || u.owner == self.local_player) && u.is_complete() && u.carried_by.is_none())
-            .filter(|u| {
-                let p = self.scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
-                Self::screen_of(camera, p).is_some_and(|s| s.cmpge(lo).all() && s.cmple(hi).all())
-            })
-            // (A beaten player watching their team picks what the team sees.)
-            .filter(|u| !self.spectator || self.may_pick_watching(u))
-            .map(|u| u.id)
-            .collect()
+        let (scene, spectator, me) = (&self.scene, self.spectator, self.local_player);
+        let mut boxed = crate::many::of_units(&self.sim, |u| {
+            if !(spectator || u.owner == me) || !u.is_complete() || u.carried_by.is_some() {
+                return None;
+            }
+            let p = scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
+            Self::screen_of(camera, p).is_some_and(|s| s.cmpge(lo).all() && s.cmple(hi).all()).then_some(u)
+        });
+        // (A beaten player watching their team picks what the team sees.)
+        boxed.retain(|u| !spectator || self.may_pick_watching(u));
+        boxed.into_iter().map(|u| u.id).collect()
     }
 
     /// Losing focus cancels unfinished pointer gestures, rather than treating the cleared
@@ -5676,6 +5676,31 @@ pub(crate) fn footprint_rect(t: &ta_sim::UnitType, pos: ta_sim::FxVec3) -> (i32,
     (x0, z0, x0 + t.footprint.0 as i32, z0 + t.footprint.1 as i32)
 }
 
+/// How the viewer perceives the battle's units ([`Game::seen`]): what it goes by, apart from the
+/// rest of the game, so that a pass over all of them can ask it on every core.
+#[derive(Clone, Copy)]
+pub struct Sight<'a> {
+    sim: &'a Sim,
+    viewer: Option<u8>,
+    /// The +radar cheat: everything out of sight on radar.
+    all_on_radar: bool,
+    /// A scenario's last enemies, on radar too.
+    last_enemies: &'a [UnitId],
+}
+
+impl Sight<'_> {
+    /// How the viewer perceives `u`.
+    pub fn of(&self, u: &Unit) -> Seen {
+        match self.viewer {
+            Some(p) => match self.sim.seen_by(u, p) {
+                Seen::Hidden if self.all_on_radar || self.last_enemies.contains(&u.id) => Seen::Radar,
+                s => s,
+            },
+            None => Seen::Visible,
+        }
+    }
+}
+
 /// A unit the pointer's ray passes through (`Game::unit_at_screen`): how far along the ray it
 /// meets its sphere, and the sphere.
 #[derive(Clone, Copy, Debug)]
@@ -5959,6 +5984,28 @@ mod tests {
         assert!((at - Vec3::new(100.0, 100.0, 500.0)).length() < 0.01, "{at}");
         assert_eq!(on_the_water(from, way, bed, 20.0), None);
         assert_eq!(on_the_water(Vec3::new(100.0, 90.0, 490.0), way, bed, 100.0), None);
+    }
+
+    /// How the viewer perceives a unit: their own side's and those it sees, plain; an enemy out of its
+    /// sight not at all, but on radar with the +radar cheat and as one of a scenario's last enemies;
+    /// with no viewer, everything plain.
+    #[test]
+    fn a_viewer_perceives_each_unit_by_its_sight() {
+        let mut yard = clicks::tests::Yard::new();
+        // (Far apart: what an ally sees, the viewer sees.)
+        let (mine, allied, enemy, last) = (yard.put("TANK", 0, 60, true), yard.put("TANK", 1, 300, true), yard.put("TANK", 2, 700, true), yard.put("TANK", 2, 980, true));
+        yard.sim.step(&[]);
+        let sim = &yard.sim;
+        let perceived = |viewer: Option<u8>, all_on_radar: bool, last_enemies: &[UnitId]| {
+            let sight = Sight { sim, viewer, all_on_radar, last_enemies };
+            [mine, allied, enemy, last].map(|id| sight.of(sim.unit(id).unwrap()))
+        };
+        use Seen::{Hidden, Radar, Visible};
+        assert_eq!(perceived(Some(0), false, &[]), [Visible, Visible, Hidden, Hidden]);
+        assert_eq!(perceived(Some(0), false, &[last]), [Visible, Visible, Hidden, Radar]);
+        assert_eq!(perceived(Some(0), true, &[]), [Visible, Visible, Radar, Radar]);
+        assert_eq!(perceived(Some(2), false, &[]), [Hidden, Hidden, Visible, Visible]);
+        assert_eq!(perceived(None, false, &[]), [Visible; 4]);
     }
 
     #[test]

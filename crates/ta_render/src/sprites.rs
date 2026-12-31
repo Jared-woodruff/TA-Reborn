@@ -1,22 +1,23 @@
 //! GAF sprite atlas and instanced sprite drawing (feature billboards, decals, effects).
 
 use bytemuck::{Pod, Zeroable};
-use rayon::prelude::*;
 use ta_formats::gaf::{GafFrame, ReducedFrame};
 use ta_formats::image::Palette;
 
 use crate::compiling::Pipelines as _;
 use crate::kept::{Draws, FoliageView, HandOver, KeptFeatures};
+use crate::marks::{KeptMarks, Marks};
 use crate::util::{DEPTH_FORMAT, depth_state};
 
 /// The most cells of the ground that pictures are laid on in a frame (four megabytes of them): a
 /// battle's four hundred scorch marks come to some twenty thousand.
-const MOST_LAID: usize = 1 << 19;
+pub(crate) const MOST_LAID: usize = 1 << 19;
 
-/// From so many on the flat pictures (scorch marks by the thousand) are laid on every core, so many at a
-/// time; and from so many translucent ones on a frame's order and the reflection's are found side by side.
-const LAID_AT_A_TIME: usize = 512;
-const MANY_TRANSLUCENT: usize = 4096;
+/// So many flat pictures (painted shadows come by the thousand) are laid by a thread at a time, where there are
+/// more than twice as many; and from so many translucent ones on a frame's order and the reflection's are found
+/// side by side.
+const LAID_AT_A_TIME: usize = 128;
+const MANY_TRANSLUCENT: usize = 1024;
 
 /// Side the atlas starts at; it grows as big mods fill it (see [`SpriteAtlas::grow`]).
 const ATLAS_START: u32 = 4096;
@@ -159,20 +160,17 @@ fn lay_on_ground(sprites: &[SpriteInstance], of: std::ops::Range<u32>, frames: &
             });
         }
     };
-    if of.len() <= LAID_AT_A_TIME {
+    if of.len() <= LAID_AT_A_TIME * 2 {
         return lay(of, cells);
     }
-    let end = of.end;
-    let parts: Vec<Vec<LaidCell>> = of
-        .into_par_iter()
-        .step_by(LAID_AT_A_TIME)
-        .map(|from| {
-            let mut cells = Vec::new();
-            lay(from..(from + LAID_AT_A_TIME as u32).min(end), &mut cells);
-            cells
-        })
-        .collect();
-    parts.iter().for_each(|part| cells.extend_from_slice(part));
+    let crew = ta_crew::crew();
+    let parts = crew.map(of.len().div_ceil(LAID_AT_A_TIME), |part| {
+        let from = of.start + (part * LAID_AT_A_TIME) as u32;
+        let mut cells = Vec::new();
+        lay(from..(from + LAID_AT_A_TIME as u32).min(of.end), &mut cells);
+        cells
+    });
+    crew.gather(parts, cells);
     cells.truncate(MOST_LAID);
 }
 
@@ -714,7 +712,7 @@ fn bleed_from(w: i32, h: i32, rgba: &mut [u8], rings: i32, from: u8) {
 
 /// What a kept feature's painting hands over to its model by (`Sight` in sprite.wgsl; see
 /// [`crate::kept`]): where the eye is, whatever is drawn (the reflection's frame has its mirror
-/// image), and the game's clock.
+/// image), and the game's clock, which the marks on the ground fade by ([`crate::marks`]).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 pub(crate) struct Sight {
@@ -724,10 +722,16 @@ pub(crate) struct Sight {
     close_low: f32,
     /// Tenths of a second.
     tenths: u32,
-    /// Whether the pictures are kept ones at all (1), or the frame's own (0): those come with
-    /// their share worked out.
+    /// Whether the pictures are the kept features' (1), the marks on the ground (2), or the frame's
+    /// own (0): those come with their share worked out.
     kept: u32,
+    /// Game seconds.
+    now: f32,
+    unused: [f32; 3],
 }
+
+/// `Sight::kept` for the marks on the ground.
+const MARKS: u32 = 2;
 
 pub struct SpriteRenderer {
     pub atlas: SpriteAtlas,
@@ -740,13 +744,16 @@ pub struct SpriteRenderer {
     frame_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
-    /// What the frame's own pictures and the kept features' hand over by ([`Sight`]); and the one
-    /// hand-over the frame's own have between them, none.
-    sights: [wgpu::Buffer; 2],
+    /// What the frame's own pictures and the kept features' hand over by, and the marks on the ground
+    /// fade by ([`Sight`]); and the one hand-over the frame's own have between them, none.
+    sights: [wgpu::Buffer; 3],
     no_over: wgpu::Buffer,
     /// The bind group of the kept features' pictures, for those of that serial
     /// (`KeptFeatures::serial`).
     kept_group: Option<(u64, wgpu::BindGroup)>,
+    /// The marks on the ground, kind by kind, and whether this frame shows them.
+    marks: Vec<KeptMarks>,
+    marks_shown: bool,
     /// The classic camera's decals; and what the perspective camera lays on the ground, decals and
     /// features painted lying.
     decal: wgpu::RenderPipeline,
@@ -926,7 +933,7 @@ impl SpriteRenderer {
         let ground = (nowhere.create_view(&Default::default()), [0; 2]);
         // (Zeroed, as every new buffer is: not kept, and no hand-over.)
         let zeroed = |label: &str, size: usize, usage: wgpu::BufferUsages| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let sights = ["sprites' sight", "kept features' sight"].map(|label| zeroed(label, size_of::<Sight>(), wgpu::BufferUsages::UNIFORM));
+        let sights = ["sprites' sight", "kept features' sight", "marks' sight"].map(|label| zeroed(label, size_of::<Sight>(), wgpu::BufferUsages::UNIFORM));
         let no_over = zeroed("sprites' hand-over, none", size_of::<HandOver>(), wgpu::BufferUsages::STORAGE);
         let bind_group = Self::make_bind_group(device, &layout, [&frame_buffer, &instance_buffer, &sights[0], &no_over], &texture, &sampler, &ground.0);
         SpriteRenderer {
@@ -941,6 +948,8 @@ impl SpriteRenderer {
             sights,
             no_over,
             kept_group: None,
+            marks: Vec::new(),
+            marks_shown: false,
             decal,
             laid,
             cutout,
@@ -1032,6 +1041,7 @@ impl SpriteRenderer {
     fn rebind(&mut self, device: &wgpu::Device) {
         self.bind_group = Self::make_bind_group(device, &self.layout, [&self.frame_buffer, &self.instance_buffer, &self.sights[0], &self.no_over], &self.texture, &self.sampler, &self.ground.0);
         self.kept_group = None;
+        self.marks.iter_mut().for_each(|m| m.group = None);
     }
 
     /// The size in cells of the ground there is.
@@ -1042,11 +1052,46 @@ impl SpriteRenderer {
     /// The kept features' pictures as this frame draws them: seen from `view`, `time` game seconds
     /// in.
     pub(crate) fn sight_kept(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, kept: &KeptFeatures, view: &FoliageView, time: f32) {
-        let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths: (time * 10.0) as u32, kept: 1 };
+        let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths: (time * 10.0) as u32, kept: 1, ..Default::default() };
         queue.write_buffer(&self.sights[1], 0, bytemuck::bytes_of(&sight));
         if self.kept_group.as_ref().is_none_or(|(serial, _)| *serial != kept.serial) {
             let group = Self::make_bind_group(device, &self.layout, [&self.frame_buffer, &kept.pictures, &self.sights[1], &kept.overs], &self.texture, &self.sampler, &self.ground.0);
             self.kept_group = Some((kept.serial, group));
+        }
+    }
+
+    /// The marks on the ground this frame shows, `now` game seconds in: `kinds` of them, each over
+    /// those before it. (Not shown in a frame that is not told of them after [`SpriteRenderer::prepare`].)
+    pub(crate) fn show_marks(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, kinds: &[&Marks], now: f32) {
+        self.marks_shown = true;
+        self.marks.truncate(kinds.len());
+        for (k, marks) in kinds.iter().enumerate() {
+            match self.marks.get_mut(k) {
+                Some(kept) if kept.fits(marks) => {}
+                Some(kept) => *kept = KeptMarks::new(device, marks, self.ground.1),
+                None => self.marks.push(KeptMarks::new(device, marks, self.ground.1)),
+            }
+            self.marks[k].follow(queue, marks, &self.atlas.frames, self.ground.1);
+        }
+        if self.marks.iter().all(KeptMarks::is_empty) {
+            return;
+        }
+        queue.write_buffer(&self.sights[2], 0, bytemuck::bytes_of(&Sight { kept: MARKS, now, ..Default::default() }));
+        for kept in &mut self.marks {
+            if kept.group.is_none() {
+                let [pictures, fading] = kept.buffers();
+                kept.group = Some(Self::make_bind_group(device, &self.layout, [&self.frame_buffer, pictures, &self.sights[2], fading], &self.texture, &self.sampler, &self.ground.0));
+            }
+        }
+    }
+
+    /// Draws the marks on the ground, over the decals.
+    pub(crate) fn draw_marks<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        for kept in self.marks.iter().filter(|m| self.marks_shown && !m.is_empty()) {
+            let Some(group) = &kept.group else { continue };
+            pass.set_pipeline(if self.draped { &self.laid[0] } else { &self.decal });
+            pass.set_bind_group(1, group, &[]);
+            if self.draped { kept.draw_laid(pass) } else { kept.draw_flat(pass) }
         }
     }
 
@@ -1127,6 +1172,7 @@ impl SpriteRenderer {
             queue.write_buffer(&self.frame_buffer, 0, bytemuck::cast_slice(&self.atlas.frames));
             self.atlas.dirty = false;
         }
+        self.marks_shown = false;
         self.staging.clear();
         let mut batches = [(0u32, 0u32); 5];
         for (i, list) in [decals, billboards, effects, smoke, lying].iter().enumerate() {
@@ -1162,6 +1208,9 @@ impl SpriteRenderer {
     /// camera (`perspective` false) the decals are drawn flat, as TA's are.
     pub(crate) fn lay(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, perspective: bool, view: (glam::Vec2, glam::Vec2)) {
         self.draped = perspective;
+        if perspective && self.marks_shown {
+            self.marks.iter_mut().for_each(|m| m.lay(device, queue, view));
+        }
         self.cells.clear();
         for (batch, layer) in [0usize, 4].into_iter().enumerate() {
             let start = self.cells.len();
@@ -1223,7 +1272,7 @@ impl SpriteRenderer {
         let [seen, mirrored] = &mut self.in_order;
         match reflected {
             Some(reflected) if layers[0].len() + layers[1].len() >= MANY_TRANSLUCENT => {
-                rayon::join(|| seen.put(layers, depth), || mirrored.put(layers, reflected));
+                ta_crew::crew().join(|| seen.put(layers, depth), || mirrored.put(layers, reflected));
             }
             Some(reflected) => {
                 seen.put(layers, depth);
@@ -1564,19 +1613,23 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
             })
             .collect();
         let overs: Vec<HandOver> = all.iter().map(|&(over, count, first)| over.in_turn(count as u16, first as u16)).collect();
-        let (frames, overs) = (storage(bytemuck::cast_slice(&frames)), storage(bytemuck::cast_slice(&overs)));
+        // (And marks on the ground in the features' place: some not made yet, some gone.)
+        let mut marks = Marks::new(60.0, 0.6, COUNT);
+        (0..COUNT).for_each(|_| marks.add(crate::Mark { picture: SpriteInstance::new([0.0; 3], SpriteId(0)), born: dice.within(30.0, 130.0) }));
+        let fading: Vec<HandOver> = marks.iter().map(|m| marks.fading(m)).collect();
+        let (frames, overs, fading) = (storage(bytemuck::cast_slice(&frames)), storage(bytemuck::cast_slice(&overs)), storage(bytemuck::cast_slice(&fading)));
         let size = (COUNT * 16) as u64;
         let results = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let (mut same, mut partly, mut gone) = (0, 0, 0);
-        for (round, (kept, close, up)) in [(1, 1.0, 60.0), (1, 0.62, 300.0), (1, 0.3, 700.0), (1, 1.0, 2500.0), (0, 1.0, 60.0)].into_iter().enumerate() {
+        for (round, (kept, close, up)) in [(1, 1.0, 60.0), (1, 0.62, 300.0), (1, 0.3, 700.0), (1, 1.0, 2500.0), (0, 1.0, 60.0), (MARKS, 1.0, 60.0)].into_iter().enumerate() {
             let view = FoliageView { eye: glam::Vec3::new(40.0, up, 90.0), close, close_flat: close * 0.9, scale: 1500.0, ..Default::default() };
             let tenths = 1234 + round as u32 * 7;
-            let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths, kept };
+            let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths, kept, now: 123.4, ..Default::default() };
             let sight = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&sight), usage: wgpu::BufferUsages::UNIFORM });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &pipeline.get_bind_group_layout(0),
-                entries: &[(0, &frames), (5, &sight), (6, &overs), (7, &results)].map(|(binding, buffer)| wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }),
+                entries: &[(0, &frames), (5, &sight), (6, if kept == MARKS { &fading } else { &overs }), (7, &results)].map(|(binding, buffer)| wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }),
             });
             let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -1592,6 +1645,17 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
             device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
             let bytes = read.get_mapped_range(..).unwrap();
             let values: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
+            if kept == MARKS {
+                let mut ended = 0;
+                for (mark, &[left, drawn, depth, u]) in marks.iter().zip(values) {
+                    let want = marks.left(mark, 123.4);
+                    assert!((left - want).abs() < 1e-5, "{left} left of {mark:?}, not {want}");
+                    ended += usize::from(left == 0.0);
+                    assert!(if left > 0.0 { (drawn, u) == (left, 3.0 / 16.0) } else { depth > 1.0 }, "drawn as strong as that, or not at all");
+                }
+                assert!((1000..2000).contains(&ended), "{ended} gone");
+                continue;
+            }
             for (&(over, count, first), &[left, drawn, depth, u]) in all.iter().zip(values) {
                 if kept == 0 {
                     assert_eq!((left, drawn, u), (1.0, 1.0, 3.0 / 16.0), "the frame's own, as it comes");

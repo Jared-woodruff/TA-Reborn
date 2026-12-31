@@ -10,7 +10,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Vec2, Vec3};
 use ta_render::sprites::{SpriteId, SpriteInstance};
-use ta_render::{BeamInstance, LandBeyond};
+use ta_render::{BeamInstance, LandBeyond, Mark};
 use ta_render::{ParticleBurst as Burst, ParticleKind as Kind};
 use ta_sim::{Fx, Locomotion, Sim, UnitId};
 
@@ -180,16 +180,12 @@ fn angle_between(a: f32, b: f32) -> f32 {
     (b - a + PI).rem_euclid(TAU) - PI
 }
 
-/// A piece of tread mark on the ground, or a walker's footprint.
-pub(super) struct Track {
-    pos: Vec3,
-    rotation: f32,
-    scale: f32,
-    born: f32,
-    /// The picture it is drawn with (the tread's, or a sole of its proportions).
-    sprite: SpriteId,
-    /// How deep it is pressed (its opacity, about 1).
-    depth: f32,
+/// A piece of tread mark on the ground at `at`, or a walker's footprint, along the way `d`: `picture` is
+/// the tread's, or a sole of its proportions, at `scale`; `depth` how deep it is pressed (its opacity,
+/// about 1).
+fn track(at: Vec3, d: Vec3, picture: SpriteId, scale: f32, depth: f32, now: f32) -> Mark {
+    let picture = SpriteInstance::new([at.x, at.y + 0.1, at.z], picture).scale(scale).alpha(depth).rotation((-d.x).atan2(d.z));
+    Mark { picture, born: now }
 }
 
 /// Ambience state kept by [`Effects`].
@@ -205,7 +201,6 @@ pub struct Ambient {
     pub(super) wind_speed: f32,
     pub(super) wind_synced: bool,
     pub(super) motes: Vec<Mote>,
-    pub(super) tracks: VecDeque<Track>,
     /// Where each tank last laid a track, and when each hovercraft ashore last raised dust.
     pub(super) last_track: rustc_hash::FxHashMap<UnitId, Vec3>,
     pub(super) last_wake: rustc_hash::FxHashMap<UnitId, f32>,
@@ -255,7 +250,136 @@ pub struct Ambient {
     pub(super) thunder: Vec<(f32, &'static str, Vec3, f32)>,
 }
 
+/// What a unit on its way leaves behind it this frame ([`Ambient::trail_of`]), for
+/// `Effects::update_wakes_and_tracks` to lay.
+struct Trail<'a> {
+    u: &'a ta_sim::Unit,
+    /// Where it is.
+    p: Vec3,
+    /// Paralyzed, and crackling.
+    crackles: bool,
+    leaves: Leaves,
+}
+
+/// What of its trail is due.
+enum Leaves {
+    Nothing,
+    /// Dust off both sides of a hovercraft's stern, ashore. (On the water their wakes are drawn on
+    /// it: see `follow_wakes`.)
+    Dust,
+    /// A vehicle's treads, and the dust off them (its tint) at speed, on dry worlds.
+    Treads { tread: SpriteId, from: Laid, dust: Option<[f32; 3]> },
+    /// A walker seen on its way for the first time: its steps are counted from here.
+    SetsOff,
+    /// A foot of a walker comes down, this one of its feet, a stride `from` where the last did; with
+    /// a little dust at speed, on dry worlds.
+    Step { from: Vec3, foot: usize, dust: Option<[f32; 3]> },
+    /// An aircraft's vapour, flying fast and high: from where its trails reached (none yet: they
+    /// begin here).
+    Vapour(Option<Vec3>),
+    /// An aircraft that left some down, or slow.
+    VapourEnds,
+}
+
+/// How far a vehicle's treads lie.
+enum Laid {
+    /// As far as they can yet.
+    Lies,
+    /// Not at all: they begin here (carried off or warped, a new trail).
+    Begins,
+    /// To here, with room for more.
+    From(Vec3),
+}
+
+/// How far apart the pieces of a vehicle's treads are laid (`track_pixels`: 32 wide, 16 long): at
+/// even steps along the way it went since the last one, however far it went in the frame, so the
+/// trail runs on without gaps at any frame rate or game speed.
+fn tread_step(t: &ta_sim::UnitType) -> f32 {
+    let width = t.footprint.0.min(t.footprint.1) as f32 * 14.0;
+    width * 16.0 / 32.0 * TRACK_OVERLAP
+}
+
 impl Ambient {
+    /// How a walker of this type leaves its prints (from the feet its model stands on, else its size).
+    fn gait_of(&self, sim: &Sim, u: &ta_sim::Unit, t: &ta_sim::UnitType) -> std::sync::Arc<Gait> {
+        match self.gaits.get(&u.type_id) {
+            Some(gait) => gait.clone(),
+            None => std::sync::Arc::new(Gait::of(None, t.footprint, class_footprint(sim, t))),
+        }
+    }
+
+    /// What `u` leaves behind it at `now`: of the units in the ground in view (`lo`..`hi`, with a
+    /// margin) that the viewer sees, those that leave something; none of the others.
+    fn trail_of<'a>(&self, sim: &Sim, u: &'a ta_sim::Unit, now: f32, detail: &super::Detail, viewer: Option<u8>, (lo, hi): (Vec2, Vec2)) -> Option<Trail<'a>> {
+        let margin = 120.0;
+        let p = Vec3::from_array(u.pos.to_f32());
+        if p.x < lo.x - margin || p.x > hi.x + margin || p.z < lo.y - margin || p.z > hi.y + margin {
+            return None;
+        }
+        if u.carried_by.is_some() || u.dead || viewer.is_some_and(|pl| sim.seen_by(u, pl) != ta_sim::Seen::Visible) {
+            return None;
+        }
+        let crackles = u.paralyzed_until > sim.tick;
+        let leaves = self.leaves(sim, u, p, now, detail);
+        (crackles || !matches!(leaves, Leaves::Nothing)).then_some(Trail { u, p, crackles, leaves })
+    }
+
+    fn leaves(&self, sim: &Sim, u: &ta_sim::Unit, p: Vec3, now: f32, detail: &super::Detail) -> Leaves {
+        // (Driven astern from a unit's eyes, its speed is below nought: it leaves its trail
+        // too, the way it goes.)
+        if u.speed.abs() <= Fx::from_ratio(1, 4) {
+            return Leaves::Nothing;
+        }
+        let t = sim.unit_type(u);
+        let sea = sim.world.sea_level.to_f32();
+        let since = |last: &rustc_hash::FxHashMap<UnitId, f32>| now - last.get(&u.id).copied().unwrap_or(0.0);
+        match t.locomotion {
+            Locomotion::Hover => {
+                let on_water = Effects::ground(sim, p.x, p.z) < sea - 1.0;
+                if since(&self.last_wake) >= WAKE_EVERY && !on_water { Leaves::Dust } else { Leaves::Nothing }
+            }
+            Locomotion::Ground => {
+                // Walkers (kbots, the Commander) leave footprints, vehicles treads (see
+                // `scene::walks`).
+                let walker = crate::scene::walks(t);
+                let tracked = !walker && matches!(t.def.tedclass.as_str(), "TANK" | "CNSTR");
+                let Some(tread) = self.track_sprite else { return Leaves::Nothing };
+                if !detail.tracks || p.y < sea || !(tracked || walker && detail.prints) {
+                    return Leaves::Nothing;
+                }
+                let dust = self.dust.filter(|_| u.speed.to_f32() > t.max_speed.to_f32() * 0.5);
+                if tracked {
+                    let step = tread_step(t);
+                    let from = match self.last_track.get(&u.id) {
+                        Some(&q) if q.distance_squared(p) < step * step => Laid::Lies,
+                        // (Carried off or warped: a new trail.)
+                        Some(&q) if q.distance_squared(p) > (step * 8.0).powi(2) => Laid::Begins,
+                        Some(&q) => Laid::From(q),
+                        None => Laid::Begins,
+                    };
+                    let dust = dust.filter(|_| since(&self.last_dust) >= DUST_EVERY);
+                    return if matches!(from, Laid::Lies) && dust.is_none() { Leaves::Nothing } else { Leaves::Treads { tread, from, dust } };
+                }
+                match self.last_step.get(&u.id) {
+                    Some(&(from, foot)) => {
+                        let stride = self.gaits.get(&u.type_id).map_or_else(|| Gait::of(None, t.footprint, class_footprint(sim, t)).stride, |gait| gait.stride);
+                        if from.distance_squared(p) < stride * stride { Leaves::Nothing } else { Leaves::Step { from, foot, dust } }
+                    }
+                    None => Leaves::SetsOff,
+                }
+            }
+            Locomotion::Air => {
+                let altitude = p.y - Effects::ground(sim, p.x, p.z).max(sea);
+                if u.landed || altitude < 40.0 || u.speed.to_f32() < t.max_speed.to_f32() * 0.6 {
+                    return if self.last_vapour.contains_key(&u.id) { Leaves::VapourEnds } else { Leaves::Nothing };
+                }
+                let from = self.last_vapour.get(&u.id).copied().filter(|q| q.distance_squared(p) < 200.0 * 200.0);
+                if from.is_some_and(|q| q.distance(p) < VAPOUR_SPACING) { Leaves::Nothing } else { Leaves::Vapour(from) }
+            }
+            _ => Leaves::Nothing,
+        }
+    }
+
     /// How hard it rains at game time `now` (see [`Effects::rain_strength`]).
     fn rain_strength(&self, now: f32) -> f32 {
         if self.weather != Weather::Rain || self.dry {
@@ -302,7 +426,6 @@ impl Ambient {
     /// Forgets the tread marks, wakes, the weather in the air and lightning (see
     /// `Effects::clear_battle`): a battle sought back has its clock behind theirs.
     pub(super) fn clear_marks(&mut self) {
-        self.tracks.clear();
         self.last_track.clear();
         self.last_step.clear();
         self.last_wake.clear();
@@ -383,8 +506,11 @@ fn strike_light(since: f32) -> f32 {
     let light = pulse(0.0, 1.0, 0.04) + pulse(0.1, 0.7, 0.09);
     if (0.0..0.5).contains(&since) { light.min(1.0) } else { 0.0 }
 }
-const TRACKS_MAX: usize = 12_000;
-const TRACK_LIFE: f32 = 45.0;
+/// How many tread marks and footprints are kept at once, how long they last (seconds) and how they fade
+/// (by what is left of that time, to this power).
+pub(super) const TRACKS_MAX: usize = 12_000;
+pub(super) const TRACK_LIFE: f32 = 45.0;
+pub(super) const TRACK_FADE: f32 = 0.7;
 /// Tread mark pieces are laid this fraction of their length apart (they fade in and out at
 /// their ends, see `track_pixels`).
 const TRACK_OVERLAP: f32 = 0.5;
@@ -1198,24 +1324,15 @@ impl Effects {
     }
 
     fn update_wakes_and_tracks(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2) {
-        let sea = sim.world.sea_level.to_f32();
-        let margin = 120.0;
+        // (Every unit asked, on every core in a great battle; most leave nothing in most frames.)
+        let (ambient, detail, viewer) = (&self.ambient, self.detail, self.viewer);
+        let trails = crate::many::of_units(sim, |u| ambient.trail_of(sim, u, now, &detail, viewer, (lo, hi)));
         let mut wakes = Vec::new();
         let mut new_tracks = Vec::new();
-        for u in sim.units() {
-            let p = Vec3::from_array(u.pos.to_f32());
-            if p.x < lo.x - margin || p.x > hi.x + margin || p.z < lo.y - margin || p.z > hi.y + margin {
-                continue;
-            }
-            if u.carried_by.is_some() || u.dead {
-                continue;
-            }
-            if self.viewer.is_some_and(|pl| sim.seen_by(u, pl) != ta_sim::Seen::Visible) {
-                continue;
-            }
+        for Trail { u, p, crackles, leaves } in trails {
             let t = sim.unit_type(u);
             // Paralyzed units crackle: little arcs flash over the hull and throw blue sparks.
-            if u.paralyzed_until > sim.tick {
+            if crackles {
                 let r = t.radius.to_f32();
                 for _ in 0..(dt * 14.0 + self.rand()).floor() as u32 {
                     let at = p + Vec3::new((self.rand() - 0.5) * r * 1.6, 4.0 + self.rand() * t.model.height.to_f32().max(8.0), (self.rand() - 0.5) * r * 1.6);
@@ -1224,129 +1341,82 @@ impl Effects {
                     self.burst(Burst::new(Kind::Spark, at.to_array(), 4).radius(2.0).spread(PI).speed(50.0, 160.0).life(0.06, 0.2).size(1.8, 0.6).color(blue).intensity(9.0).gravity(0.0).drag(3.0).collide(false).cold());
                 }
             }
-            // (Driven astern from a unit's eyes, its speed is below nought: it leaves its trail
-            // too, the way it goes.)
-            if u.speed.abs() <= Fx::from_ratio(1, 4) {
-                continue;
-            }
-            match t.locomotion {
-                // (On the water their wakes are drawn on it: see `follow_wakes`.)
-                Locomotion::Hover => {
-                    let on_water = Self::ground(sim, p.x, p.z) < sea - 1.0;
-                    let last = self.ambient.last_wake.get(&u.id).copied().unwrap_or(0.0);
-                    if now - last >= WAKE_EVERY && !on_water {
-                        self.ambient.last_wake.insert(u.id, now);
-                        let heading = u.heading as f32 * std::f32::consts::TAU / 65536.0;
-                        let fwd = Vec3::new(heading.sin(), 0.0, heading.cos()) * u.speed.to_f32().signum();
-                        wakes.push((p, fwd, t.radius.to_f32(), u.speed.to_f32().abs()));
+            let size = t.footprint.0.min(t.footprint.1) as f32;
+            match leaves {
+                Leaves::Nothing => {}
+                Leaves::Dust => {
+                    self.ambient.last_wake.insert(u.id, now);
+                    let heading = u.heading as f32 * std::f32::consts::TAU / 65536.0;
+                    let fwd = Vec3::new(heading.sin(), 0.0, heading.cos()) * u.speed.to_f32().signum();
+                    wakes.push((p, fwd, t.radius.to_f32(), u.speed.to_f32().abs()));
+                }
+                Leaves::Treads { tread, from, dust } => {
+                    let width = size * 14.0;
+                    let step = tread_step(t);
+                    match from {
+                        Laid::Lies => {}
+                        Laid::Begins => {
+                            self.ambient.last_track.insert(u.id, p);
+                        }
+                        Laid::From(q) => {
+                            let d = p - q;
+                            let way = d.normalize_or_zero();
+                            let steps = (d.length() / step) as usize;
+                            for k in 1..=steps {
+                                let at = q + way * (step * k as f32);
+                                let ground = Self::ground(sim, at.x, at.z);
+                                // (A little each way in depth, so the trail is not too even.)
+                                let depth = 0.85 + 0.3 * self.rand();
+                                new_tracks.push(track(Vec3::new(at.x, ground, at.z), way, tread, width / 32.0, depth, now));
+                            }
+                            self.ambient.last_track.insert(u.id, q + way * (step * steps as f32));
+                        }
+                    }
+                    if let Some(tint) = dust {
+                        self.ambient.last_dust.insert(u.id, now);
+                        let heading = u.heading as f32 * TAU / 65536.0;
+                        let fwd = Vec3::new(heading.sin(), 0.0, heading.cos());
+                        let side = Vec3::new(fwd.z, 0.0, -fwd.x) * width * 0.3 * if self.rand() < 0.5 { 1.0 } else { -1.0 };
+                        let at = p - fwd * t.radius.to_f32() * 0.8 + side;
+                        self.dust_puff(at, -fwd * (6.0 + u.speed.to_f32() * 4.0), size * 5.0, tint, now);
                     }
                 }
-                Locomotion::Ground => {
-                    // Walkers (kbots, the Commander) leave footprints, vehicles treads (see
-                    // `scene::walks`).
-                    let walker = crate::scene::walks(t);
-                    let tracked = !walker && matches!(t.def.tedclass.as_str(), "TANK" | "CNSTR");
-                    let Some(tread) = self.ambient.track_sprite else { continue };
-                    if !self.detail.tracks || p.y < sea || !(tracked || walker && self.detail.prints) {
-                        continue;
-                    }
-                    let size = t.footprint.0.min(t.footprint.1) as f32;
-                    let fast = u.speed.to_f32() > t.max_speed.to_f32() * 0.5;
-                    if tracked {
-                        // Pieces (`track_pixels`: 32 wide, 16 long) laid at even steps along the
-                        // way the tank went since the last one, however far it went in the frame,
-                        // so the trail runs on without gaps at any frame rate or game speed.
-                        let width = size * 14.0;
-                        let step = width * 16.0 / 32.0 * TRACK_OVERLAP;
-                        match self.ambient.last_track.get(&u.id) {
-                            Some(&q) if q.distance_squared(p) < step * step => {}
-                            // (Carried off or warped: a new trail.)
-                            Some(&q) if q.distance_squared(p) > (step * 8.0).powi(2) => {
-                                self.ambient.last_track.insert(u.id, p);
-                            }
-                            Some(&q) => {
-                                let d = p - q;
-                                let way = d.normalize_or_zero();
-                                let steps = (d.length() / step) as usize;
-                                for k in 1..=steps {
-                                    let at = q + way * (step * k as f32);
-                                    let ground = Self::ground(sim, at.x, at.z);
-                                    // (A little each way in depth, so the trail is not too even.)
-                                    let depth = 0.85 + 0.3 * self.rand();
-                                    new_tracks.push(Track { pos: Vec3::new(at.x, ground, at.z), rotation: (-way.x).atan2(way.z), scale: width / 32.0, born: now, sprite: tread, depth });
-                                }
-                                self.ambient.last_track.insert(u.id, q + way * (step * steps as f32));
-                            }
-                            None => {
-                                self.ambient.last_track.insert(u.id, p);
-                            }
+                Leaves::SetsOff => {
+                    self.ambient.last_step.insert(u.id, (p, 0));
+                }
+                // A foot down every stride, one after another (left and right in turn), each in
+                // its own place under the walker and as big as the sole of its model's foot
+                // (see `Gait::of`).
+                Leaves::Step { from: q, foot: next, dust } => {
+                    let gait = self.ambient.gait_of(sim, u, t);
+                    let d = (p - q).normalize_or_zero();
+                    let side = Vec3::new(d.z, 0.0, -d.x);
+                    for pad in gait.feet[next % gait.feet.len()].iter().copied() {
+                        let at = p + side * pad.at[0] + d * pad.at[1];
+                        let ground = Self::ground(sim, at.x, at.z);
+                        let depth = 0.85 + 0.3 * self.rand();
+                        // (A little bigger than the sole: it presses the ground beyond itself.)
+                        let (width, length) = (pad.size[0] * FOOT_PRESS, pad.size[1] * FOOT_PRESS);
+                        if let Some((sprite, scale)) = foot_sprite_for(&self.ambient.foot_sprites, length / width, pad.round, width) {
+                            new_tracks.push(track(Vec3::new(at.x, ground, at.z), d, sprite, scale, depth, now));
                         }
-                        // Dust off the treads at speed, on dry worlds.
-                        if let Some(tint) = self.ambient.dust
-                            && fast
-                            && now - self.ambient.last_dust.get(&u.id).copied().unwrap_or(0.0) >= DUST_EVERY
-                        {
-                            self.ambient.last_dust.insert(u.id, now);
-                            let heading = u.heading as f32 * TAU / 65536.0;
-                            let fwd = Vec3::new(heading.sin(), 0.0, heading.cos());
-                            let side = Vec3::new(fwd.z, 0.0, -fwd.x) * width * 0.3 * if self.rand() < 0.5 { 1.0 } else { -1.0 };
-                            let at = p - fwd * t.radius.to_f32() * 0.8 + side;
-                            self.dust_puff(at, -fwd * (6.0 + u.speed.to_f32() * 4.0), size * 5.0, tint, now);
-                        }
-                        continue;
-                    }
-                    // A foot down every stride, one after another (left and right in turn), each in
-                    // its own place under the walker and as big as the sole of its model's foot
-                    // (see `Gait::of`).
-                    let gait = match self.ambient.gaits.get(&u.type_id) {
-                        Some(gait) => gait.clone(),
-                        None => std::sync::Arc::new(Gait::of(None, t.footprint, class_footprint(sim, t))),
-                    };
-                    let stride = gait.stride;
-                    match self.ambient.last_step.get(&u.id).copied() {
-                        Some((q, _)) if q.distance_squared(p) < stride * stride => {}
-                        Some((q, next)) => {
-                            let d = (p - q).normalize_or_zero();
-                            let side = Vec3::new(d.z, 0.0, -d.x);
-                            for pad in gait.feet[next % gait.feet.len()].iter().copied() {
-                                let at = p + side * pad.at[0] + d * pad.at[1];
-                                let ground = Self::ground(sim, at.x, at.z);
-                                let depth = 0.85 + 0.3 * self.rand();
-                                // (A little bigger than the sole: it presses the ground beyond itself.)
-                                let (width, length) = (pad.size[0] * FOOT_PRESS, pad.size[1] * FOOT_PRESS);
-                                if let Some((sprite, scale)) = foot_sprite_for(&self.ambient.foot_sprites, length / width, pad.round, width) {
-                                    new_tracks.push(Track { pos: Vec3::new(at.x, ground, at.z), rotation: (-d.x).atan2(d.z), scale, born: now, sprite, depth });
-                                }
-                                // A little dust where the foot came down, on dry worlds.
-                                if let Some(tint) = self.ambient.dust
-                                    && fast
-                                {
-                                    self.dust_puff(Vec3::new(at.x, ground, at.z), Vec3::ZERO, width * 1.6, tint, now);
-                                }
-                            }
-                            self.ambient.last_step.insert(u.id, (p, next + 1));
-                        }
-                        None => {
-                            self.ambient.last_step.insert(u.id, (p, 0));
+                        // A little dust where the foot came down, on dry worlds.
+                        if let Some(tint) = dust {
+                            self.dust_puff(Vec3::new(at.x, ground, at.z), Vec3::ZERO, width * 1.6, tint, now);
                         }
                     }
+                    self.ambient.last_step.insert(u.id, (p, next + 1));
+                }
+                // (A new trail starts where it takes up speed again.)
+                Leaves::VapourEnds => {
+                    self.ambient.last_vapour.remove(&u.id);
+                }
+                Leaves::Vapour(None) => {
+                    self.ambient.last_vapour.insert(u.id, p);
                 }
                 // Vapour trails off the wingtips of aircraft flying fast and high.
-                Locomotion::Air => {
-                    let altitude = p.y - Self::ground(sim, p.x, p.z).max(sea);
-                    if u.landed || altitude < 40.0 || u.speed.to_f32() < t.max_speed.to_f32() * 0.6 {
-                        // (A new trail starts where it takes up speed again.)
-                        self.ambient.last_vapour.remove(&u.id);
-                        continue;
-                    }
-                    let Some(q) = self.ambient.last_vapour.get(&u.id).copied().filter(|q| q.distance_squared(p) < 200.0 * 200.0) else {
-                        self.ambient.last_vapour.insert(u.id, p);
-                        continue;
-                    };
+                Leaves::Vapour(Some(q)) => {
                     let gap = q.distance(p);
-                    if gap < VAPOUR_SPACING {
-                        continue;
-                    }
                     self.ambient.last_vapour.insert(u.id, p);
                     let heading = u.heading as f32 * TAU / 65536.0;
                     let fwd = Vec3::new(heading.sin(), 0.0, heading.cos());
@@ -1376,15 +1446,9 @@ impl Effects {
                         }
                     }
                 }
-                _ => {}
             }
         }
-        for tr in new_tracks {
-            if self.ambient.tracks.len() >= TRACKS_MAX {
-                self.ambient.tracks.pop_front();
-            }
-            self.ambient.tracks.push_back(tr);
-        }
+        new_tracks.into_iter().for_each(|mark| self.tracks.add(mark));
         // Dust off both sides of the stern of hovercraft on land.
         for (p, fwd, radius, speed) in wakes {
             let side = Vec3::new(fwd.z, 0.0, -fwd.x);
@@ -1444,21 +1508,6 @@ impl Effects {
             rotation,
         });
     }
-
-    /// Tread marks and footprints as ground decals, fading out.
-    pub(super) fn track_decals(&mut self, now: f32) {
-        while self.ambient.tracks.front().is_some_and(|t| now - t.born > TRACK_LIFE) {
-            self.ambient.tracks.pop_front();
-        }
-        let view = self.view;
-        for t in &self.ambient.tracks {
-            if let Some((lo, hi)) = view && (t.pos.x < lo.x || t.pos.x > hi.x || t.pos.z < lo.y || t.pos.z > hi.y) {
-                continue;
-            }
-            let fade = (1.0 - (now - t.born) / TRACK_LIFE).clamp(0.0, 1.0).powf(0.7);
-            self.decals.push(SpriteInstance::new([t.pos.x, t.pos.y + 0.1, t.pos.z], t.sprite).scale(t.scale).alpha(fade * t.depth).rotation(t.rotation));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1479,6 +1528,140 @@ mod visual_tests {
         ambient.clear_marks();
         assert!(ambient.motes.is_empty());
         assert_eq!(ambient.next_bolt, 0.0, "the next strike not held off until the clock is back there");
+    }
+
+    /// A battle of a tank, a kbot, a hovercraft and an aircraft of ours at sixty over a sea at twenty,
+    /// each at its place in a row, and an enemy's tank none of them sees.
+    fn trail_makers() -> (Sim, [ta_sim::Unit; 5]) {
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        for (name, more) in [
+            ("TANK", "TEDClass=TANK; CanMove=1; MaxVelocity=2; FootprintX=2; FootprintZ=2;"),
+            ("KBOT", "TEDClass=KBOT; CanMove=1; MaxVelocity=2; FootprintX=2; FootprintZ=2;"),
+            ("HOVER", "TEDClass=TANK; CanMove=1; CanHover=1; MaxVelocity=2; FootprintX=2; FootprintZ=2;"),
+            ("PLANE", "TEDClass=VTOL; CanMove=1; CanFly=1; MaxVelocity=6; FootprintX=2; FootprintZ=2;"),
+        ] {
+            let text = format!("[UNITINFO] {{ UnitName={name}; MaxDamage=1000; {more} }}");
+            data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(&text).sections[0]).unwrap());
+        }
+        let data = std::sync::Arc::new(data);
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 128, height: 64, sea_level: 20, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; 128 * 64], features: vec![ta_formats::tnt::FEATURE_NONE; 128 * 64], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players = [0u8, 1].map(|i| ta_sim::PlayerSetup { side: "ARM".into(), color: i, start: ta_sim::FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: false });
+        let mut sim = Sim::new(types, data, &map, &Default::default(), 0, &players, 7);
+        sim.step(&[]);
+        let made = [(0, 0, 100), (1, 0, 200), (2, 0, 300), (3, 0, 400), (0, 1, 1900)].map(|(kind, owner, x)| {
+            let id = sim.spawn_unit(kind, owner, ta_sim::FxVec3::from_ints(x, 60, 500), 0, true).unwrap();
+            let mut u = sim.unit(id).unwrap().clone();
+            u.speed = sim.unit_type(&u).max_speed;
+            u.landed = false;
+            u
+        });
+        (sim, made)
+    }
+
+    /// What a unit leaves behind it: a vehicle its treads from where they lie, a walker a step at every
+    /// stride, a hovercraft its dust ashore, an aircraft its vapour, at the times each is due; one that
+    /// stands nothing, but the crackling of a stunned one; none out of view, carried or out of sight.
+    #[test]
+    fn a_unit_leaves_its_trail_when_it_is_due() {
+        let (sim, [tank, kbot, hover, plane, theirs]) = trail_makers();
+        let everywhere = (Vec2::splat(-1.0e4), Vec2::splat(1.0e4));
+        let mut ambient = Ambient { track_sprite: Some(SpriteId(3)), ..Default::default() };
+        let detail = super::super::Detail::default();
+        let place = |u: &ta_sim::Unit| Vec3::from_array(u.pos.to_f32());
+        let of = |ambient: &Ambient, u: &ta_sim::Unit, now: f32| ambient.trail_of(&sim, u, now, &detail, None, everywhere).map(|t| (t.crackles, t.leaves));
+        let none = |left: Option<(bool, Leaves)>| left.is_none();
+
+        // The tank's treads: they begin, lie as far as they can, go on, and begin anew after a leap.
+        let step = tread_step(sim.unit_type(&tank));
+        assert!(matches!(of(&ambient, &tank, 9.0), Some((false, Leaves::Treads { tread: SpriteId(3), from: Laid::Begins, dust: None }))));
+        for (away, due) in [(0.9, "lie"), (1.1, "go on"), (7.9, "go on"), (8.1, "begin")] {
+            let q = place(&tank) - Vec3::X * step * away;
+            ambient.last_track.insert(tank.id, q);
+            let left = of(&ambient, &tank, 9.0);
+            assert!(match due {
+                "lie" => none(left),
+                "go on" => matches!(left, Some((false, Leaves::Treads { from: Laid::From(from), .. })) if from == q),
+                _ => matches!(left, Some((false, Leaves::Treads { from: Laid::Begins, .. }))),
+            }, "{away} steps on: {due}");
+        }
+        // Driven astern it leaves them too; none where it wades.
+        ambient.last_track.clear();
+        let mut astern = tank.clone();
+        astern.speed = -tank.speed;
+        assert!(matches!(of(&ambient, &astern, 9.0), Some((false, Leaves::Treads { from: Laid::Begins, .. }))));
+        let mut wading = tank.clone();
+        wading.pos.y = sim.world.sea_level - Fx::ONE;
+        assert!(none(of(&ambient, &wading, 9.0)));
+        // Dust off them at speed on a dry world, every so often, whether they go on or not.
+        ambient.last_track.insert(tank.id, place(&tank));
+        ambient.dust = Some([1.0, 0.8, 0.6]);
+        assert!(matches!(of(&ambient, &tank, 9.0), Some((false, Leaves::Treads { from: Laid::Lies, dust: Some(_), .. }))));
+        ambient.last_dust.insert(tank.id, 9.0 - DUST_EVERY * 0.5);
+        assert!(none(of(&ambient, &tank, 9.0)), "too soon after the last");
+        let mut slow = tank.clone();
+        slow.speed = Fx::from_ratio(1, 2);
+        ambient.last_dust.clear();
+        assert!(none(of(&ambient, &slow, 9.0)), "none at a crawl");
+
+        // The kbot's steps: counted from where it sets off, one a stride.
+        assert!(matches!(of(&ambient, &kbot, 9.0), Some((false, Leaves::SetsOff))));
+        let stride = ambient.gait_of(&sim, &kbot, sim.unit_type(&kbot)).stride;
+        ambient.last_step.insert(kbot.id, (place(&kbot) - Vec3::X * stride * 0.9, 4));
+        assert!(none(of(&ambient, &kbot, 9.0)));
+        ambient.last_step.insert(kbot.id, (place(&kbot) - Vec3::X * stride * 1.1, 4));
+        assert!(matches!(of(&ambient, &kbot, 9.0), Some((false, Leaves::Step { foot: 4, dust: Some(_), .. }))));
+
+        // The hovercraft's dust, ashore alone.
+        assert!(matches!(of(&ambient, &hover, 9.0), Some((false, Leaves::Dust))));
+        ambient.last_wake.insert(hover.id, 9.0 - WAKE_EVERY * 0.5);
+        assert!(none(of(&ambient, &hover, 9.0)));
+        ambient.last_wake.clear();
+        let mut flooded = sim.clone();
+        flooded.world.sea_level = hover.pos.y + Fx::from_int(5);
+        assert!(none(ambient.trail_of(&flooded, &hover, 9.0, &detail, None, everywhere).map(|t| (t.crackles, t.leaves))), "its wake is drawn on the water");
+
+        // The aircraft's vapour: high and fast, and an end to it when it is not.
+        let mut high = plane.clone();
+        high.pos.y = Fx::from_int(160);
+        assert!(matches!(of(&ambient, &high, 9.0), Some((false, Leaves::Vapour(None)))));
+        assert!(none(of(&ambient, &plane, 9.0)), "low down");
+        ambient.last_vapour.insert(plane.id, place(&high));
+        assert!(matches!(of(&ambient, &plane, 9.0), Some((false, Leaves::VapourEnds))));
+        assert!(none(of(&ambient, &high, 9.0)), "it has not gone on");
+        for (away, from) in [(VAPOUR_SPACING * 1.1, true), (199.0, true), (201.0, false)] {
+            ambient.last_vapour.insert(plane.id, place(&high) - Vec3::X * away);
+            assert!(matches!(of(&ambient, &high, 9.0), Some((false, Leaves::Vapour(q))) if q.is_some() == from), "{away} on");
+        }
+
+        // One that stands leaves nothing; a stunned one crackles.
+        let ambient = Ambient { track_sprite: Some(SpriteId(3)), ..Default::default() };
+        let mut stands = tank.clone();
+        stands.speed = Fx::ZERO;
+        assert!(none(of(&ambient, &stands, 9.0)));
+        stands.paralyzed_until = sim.tick + 30;
+        assert!(matches!(of(&ambient, &stands, 9.0), Some((true, Leaves::Nothing))));
+        // One carried, dead or out of the ground in view (but for a margin) leaves nothing either.
+        let mut aboard = tank.clone();
+        aboard.carried_by = Some(plane.id);
+        let mut dead = tank.clone();
+        dead.dead = true;
+        assert!(none(of(&ambient, &aboard, 9.0)) && none(of(&ambient, &dead, 9.0)));
+        let beside = |away: f32| {
+            let p = place(&tank);
+            let view = (Vec2::new(p.x + away, p.z - 10.0), Vec2::new(p.x + 900.0, p.z + 10.0));
+            ambient.trail_of(&sim, &tank, 9.0, &detail, None, view).is_some()
+        };
+        assert!(beside(100.0) && !beside(130.0));
+        // The viewer's own, and what they see.
+        let seen_by = |u: &ta_sim::Unit, viewer| ambient.trail_of(&sim, u, 9.0, &detail, viewer, everywhere).is_some();
+        assert!(seen_by(&tank, Some(0)) && !seen_by(&theirs, Some(0)) && seen_by(&theirs, Some(1)) && seen_by(&theirs, None));
+        // Marks on the ground switched off: none of either kind; footprints alone too.
+        for (tracks, prints, treads, steps) in [(false, true, false, false), (true, false, true, false), (true, true, true, true)] {
+            let detail = super::super::Detail { tracks, prints, ..detail };
+            let left = |u| ambient.trail_of(&sim, u, 9.0, &detail, None, everywhere).is_some();
+            assert_eq!((left(&tank), left(&kbot)), (treads, steps));
+        }
     }
 
     /// A map's own weather takes its world's place: clear stops the showers and the snow (not a

@@ -14,6 +14,8 @@ path = "src/main.rs"
 [dependencies]
 rustc-hash.workspace = true
 rayon.workspace = true
+ta_crew.workspace = true
+ta_heap.workspace = true
 ta_formats.workspace = true
 ta_vfs.workspace = true
 ta_render.workspace = true

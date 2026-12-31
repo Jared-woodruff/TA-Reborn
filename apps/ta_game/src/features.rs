@@ -753,11 +753,11 @@ impl FeatureView {
         self.flames.clear();
         let ground = Ground::of(&sim.world);
         let look = Look { sim, known, ground: &ground, time, view_min, view_max, view, waiting };
-        // (Weighed a batch to a core, the batches put back together in their order: what each
-        // feature gives is its own.)
+        // (Many weighed a batch to a thread, the batches put back together in their order: what
+        // each feature gives is its own.)
         let this = &*self;
         let found: Vec<Found> = if this.loose.len() > FEATURE_BATCH {
-            this.loose.par_chunks(FEATURE_BATCH).map(|chunk| this.look_over(chunk, &look)).collect()
+            ta_crew::crew().parts(&this.loose, FEATURE_BATCH / 4, |chunk| this.look_over(chunk, &look))
         } else {
             vec![this.look_over(&this.loose, &look)]
         };

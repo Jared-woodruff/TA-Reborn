@@ -2719,10 +2719,11 @@ impl MendStats {
 /// unit.wgsl): it casts no shadow before then (placement ghosts and plans never do).
 const HOLOGRAM_SHADOWLESS: f32 = 0.5;
 
-/// Instances from which their level of detail is chosen on all cores.
-const PARALLEL_INSTANCES: usize = 512;
+/// Instances from which what is each one's own (its level of detail, its place in the upload, its
+/// shade on the ground) is worked out on all cores.
+pub(crate) const PARALLEL_INSTANCES: usize = 256;
 /// Piece matrices from which they are written on all cores.
-const PARALLEL_MATRICES: usize = 8192;
+const PARALLEL_MATRICES: usize = 4096;
 
 /// One model instance to draw this frame.
 pub struct DrawInstance<'a> {
@@ -2773,6 +2774,49 @@ fn rows(m: &Mat4) -> Rows {
     [t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]
 }
 
+/// How `inst` shades the ground around it, with `models` models there are: its model, its root's place and how much of it
+/// is built. Whole, visible models do, nanoframes as far as they are built (placement ghosts, at zero, not at all); debris
+/// and cloaked units never.
+fn occludes(inst: &DrawInstance<'_>, models: usize) -> Option<(ModelId, Mat4, f32)> {
+    if inst.piece.is_some() || inst.flags & (FLAG_CLOAKED | FLAG_REMEMBERED) != 0 || inst.model as usize >= models {
+        return None;
+    }
+    let built = if inst.flags & FLAG_BUILDING != 0 { inst.build.clamp(0.0, 1.0) } else { 1.0 };
+    (built > 0.0).then(|| inst.pieces.first().map(|root| (inst.model, *root, built))).flatten()
+}
+
+/// `inst` as the shaders have it, its pieces' matrices from `matrix_base` on.
+fn instance_of(inst: &DrawInstance<'_>, matrix_base: u32) -> InstanceData {
+    InstanceData {
+        matrix_base,
+        team: inst.team,
+        flags: inst.flags,
+        build: inst.build,
+        damage: inst.damage,
+        travel: inst.travel,
+        playing: [inst.playing as u32, (inst.playing >> 32) as u32],
+    }
+}
+
+/// Lays out whole models, those of `list` in `order` (an army's on many cores): what the shaders have of each goes to the
+/// end of `out`, where its pieces' matrices begin into `starts`, one's after another's. How many matrices there are.
+fn lay_out(list: &[DrawInstance<'_>], order: &[u32], starts: &mut Vec<u32>, out: &mut Vec<InstanceData>) -> usize {
+    let mut total = 0usize;
+    starts.clear();
+    starts.extend(order.iter().map(|&k| {
+        let start = total as u32;
+        total += list[k as usize].pieces.len();
+        start
+    }));
+    if order.len() >= PARALLEL_INSTANCES * 4 {
+        let starts = &*starts;
+        ta_crew::crew().fill(order.len(), 256, out, |i| instance_of(&list[order[i] as usize], starts[i]));
+    } else {
+        out.extend(order.iter().zip(&*starts).map(|(&k, &start)| instance_of(&list[k as usize], start)));
+    }
+    total
+}
+
 /// What the ray tracer knows of an instance's `piece` beside its paint (raytrace.rs
 /// `TracedInstance::state`): bit 0, its animated textures play; bits 8-15, how far its unit's
 /// lights are out.
@@ -2782,36 +2826,34 @@ fn traced_state(inst: &InstanceData, piece: u32) -> u32 {
 }
 
 /// Writes a frame's model matrices into `out` (each a 3×4 matrix's rows, as bytes): the whole
-/// models' first, in `order`, each its run of `list[k].pieces` (on all cores for an army), then
-/// the single pieces' at their places past `total`, the gaps zero.
-fn write_matrices(out: wgpu::WriteOnly<'_, [[u8; 48]]>, order: &[u32], list: &[DrawInstance<'_>], single: &[(usize, &Mat4)], total: usize) {
-    use rayon::prelude::*;
+/// models' first, in `order`, each its run of `list[k].pieces` from its place in `starts` on (on
+/// all cores for an army), then the single pieces' at their places past `total`, the gaps zero.
+fn write_matrices(out: wgpu::WriteOnly<'_, [[u8; 48]]>, order: &[u32], starts: &[u32], list: &[DrawInstance<'_>], single: &[(usize, &Mat4)], total: usize) {
     let matrix = |m: &Mat4| bytemuck::cast::<Rows, [u8; 48]>(rows(m));
     let (mut rest, mut tail) = out.split_at(total);
     if total >= PARALLEL_MATRICES {
-        // A write-only slice of the upload is not `Send`: each thread is given the place of its
-        // run instead, the runs one after another in `rest`.
-        struct Run(std::ptr::NonNull<[u8; 48]>, usize);
-        // SAFETY: the runs are disjoint parts of `rest`, which lives on (untouched) until all
-        // are written, each run by one thread alone.
-        unsafe impl Send for Run {}
-        let base = rest.as_raw_element_ptr();
-        let mut at = 0;
-        let runs: Vec<(&[Mat4], Run)> = order
-            .iter()
-            .map(|&k| {
-                let pieces = list[k as usize].pieces;
-                // SAFETY: `at + pieces.len()` stays within `rest`, `total` long (the runs fill it).
-                let run = Run(unsafe { base.add(at) }, pieces.len());
-                at += pieces.len();
-                (pieces, run)
-            })
-            .collect();
-        debug_assert_eq!(at, total);
-        runs.into_par_iter().with_min_len(64).for_each(|(pieces, Run(start, len))| {
-            // SAFETY: as above: valid for writes, aligned (bytes), no one else's while written.
-            let out = unsafe { wgpu::WriteOnly::new(std::ptr::NonNull::slice_from_raw_parts(start, len)) };
-            out.write_iter(pieces.iter().map(matrix));
+        // A write-only slice of the upload is not `Send`: each core is given the place of its
+        // runs instead, the runs one after another in `rest`.
+        struct Base(std::ptr::NonNull<[u8; 48]>);
+        // SAFETY: only used to write the runs, each by one core alone (below).
+        unsafe impl Sync for Base {}
+        impl Base {
+            /// SAFETY: `start..start + len` within what this is the base of, no one else's while it is written.
+            unsafe fn run(&self, start: usize, len: usize) -> wgpu::WriteOnly<'_, [[u8; 48]]> {
+                // SAFETY: as the caller says; aligned (bytes).
+                unsafe { wgpu::WriteOnly::new(std::ptr::NonNull::slice_from_raw_parts(self.0.add(start), len)) }
+            }
+        }
+        let base = Base(rest.as_raw_element_ptr());
+        assert_eq!(order.len(), starts.len());
+        const AT_A_TIME: usize = 32;
+        ta_crew::crew().each(order.len().div_ceil(AT_A_TIME), |part| {
+            for i in part * AT_A_TIME..order.len().min((part + 1) * AT_A_TIME) {
+                let pieces = list[order[i] as usize].pieces;
+                // SAFETY: `starts` has the runs one after another, each as long as its instance has
+                // pieces, `total` in all: `rest`, which lives on (untouched) until all are written.
+                unsafe { base.run(starts[i] as usize, pieces.len()) }.write_iter(pieces.iter().map(matrix));
+            }
         });
     } else {
         for &k in order {
@@ -2850,6 +2892,8 @@ pub struct ModelRenderer {
     /// (model, single piece or the whole model, first instance, instance count).
     batches: Vec<(ModelId, Option<u32>, u32, u32)>,
     whole_groups: batching::InstanceGroups,
+    /// Where the matrices of each whole instance start, in the groups' order.
+    starts: Vec<u32>,
     matrix_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
@@ -3170,6 +3214,7 @@ impl ModelRenderer {
             instances: Vec::new(),
             batches: Vec::new(),
             whole_groups: batching::InstanceGroups::default(),
+            starts: Vec::new(),
             matrix_buffer,
             instance_buffer,
             bind_group,
@@ -3198,6 +3243,7 @@ impl ModelRenderer {
             instances: Vec::new(),
             batches: Vec::new(),
             whole_groups: batching::InstanceGroups::default(),
+            starts: Vec::new(),
             bind_group,
             occluder_roots: Vec::new(),
             far_last: Default::default(),
@@ -3337,8 +3383,8 @@ impl ModelRenderer {
         view: Option<(&crate::camera::Camera, bool)>,
         traced: bool,
     ) {
-        use rayon::prelude::*;
         use std::sync::atomic::{AtomicBool, Ordering};
+        let crew = ta_crew::crew();
         self.library.upload(device);
         let mut list: Vec<DrawInstance<'a>> = instances.into_iter().collect();
         // Each instance's model by its size on screen (Reborn's detail up close; a lighter model
@@ -3368,7 +3414,7 @@ impl ModelRenderer {
             }
         };
         if list.len() >= PARALLEL_INSTANCES {
-            list.par_iter_mut().with_min_len(128).for_each(detail);
+            crew.parts_mut(&mut list, 64, |_, part| part.iter_mut().for_each(&detail));
         } else {
             list.iter_mut().for_each(detail);
         }
@@ -3414,53 +3460,28 @@ impl ModelRenderer {
         self.whole_groups.build(models, list.iter().map(|inst| inst.piece.is_none().then_some(inst.model as usize)));
         let mut by_piece: std::collections::BTreeMap<(ModelId, u32), Vec<u32>> =
             Default::default();
+        let occludes = |inst: &DrawInstance<'a>| occludes(inst, models);
         self.occluder_roots.clear();
+        if list.len() >= PARALLEL_INSTANCES {
+            crew.pick(&list, 128, &mut self.occluder_roots, occludes);
+        } else {
+            self.occluder_roots.extend(list.iter().filter_map(occludes));
+        }
         for (k, inst) in list.iter().enumerate() {
-            // Whole, visible models occlude the ground around them; nanoframes as far as they
-            // are built (placement ghosts, at zero, not at all); debris and cloaked units never.
-            if inst.piece.is_none() && inst.flags & (FLAG_CLOAKED | FLAG_REMEMBERED) == 0 && (inst.model as usize) < models {
-                let built = if inst.flags & FLAG_BUILDING != 0 {
-                    inst.build.clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                if let (Some(root), true) = (inst.pieces.first(), built > 0.0) {
-                    self.occluder_roots.push((inst.model, *root, built));
-                }
-            }
-            match inst.piece {
-                Some(p) if (inst.model as usize) < models => {
-                    by_piece.entry((inst.model, p)).or_default().push(k as u32)
-                }
-                Some(_) => {}
-                None => {}
+            if let Some(p) = inst.piece.filter(|_| (inst.model as usize) < models) {
+                by_piece.entry((inst.model, p)).or_default().push(k as u32);
             }
         }
         self.instances.clear();
         self.batches.clear();
         // Whole models, model by model: where each instance's matrices go.
-        let mut total = 0usize;
-        for (model, group) in self.whole_groups.groups().enumerate() {
-            if group.is_empty() {
-                continue;
-            }
-            let first = self.instances.len() as u32;
-            for &k in group {
-                let inst = &list[k as usize];
-                self.instances.push(InstanceData {
-                    matrix_base: total as u32,
-                    team: inst.team,
-                    flags: inst.flags,
-                    build: inst.build,
-                    damage: inst.damage,
-                    travel: inst.travel,
-                    playing: [inst.playing as u32, (inst.playing >> 32) as u32],
-                });
-                total += inst.pieces.len();
-            }
-            self.batches
-                .push((model as ModelId, None, first, group.len() as u32));
+        let mut first = 0;
+        for (model, group) in self.whole_groups.groups().enumerate().filter(|(_, group)| !group.is_empty()) {
+            self.batches.push((model as ModelId, None, first, group.len() as u32));
+            first += group.len() as u32;
         }
+        let order = &self.whole_groups.order;
+        let total = lay_out(&list, order, &mut self.starts, &mut self.instances);
         // Single pieces: one matrix each. The vertex shader indexes matrices by the vertex's
         // piece number, so the base is set that far before the matrix (the gap left blank).
         let mut single: Vec<(usize, &Mat4)> = Vec::new();
@@ -3473,15 +3494,7 @@ impl ModelRenderer {
                 };
                 len = len.max(piece as usize);
                 single.push((len, m));
-                self.instances.push(InstanceData {
-                    matrix_base: len as u32 - piece,
-                    team: inst.team,
-                    flags: inst.flags,
-                    build: inst.build,
-                    damage: inst.damage,
-                    travel: inst.travel,
-                    playing: [inst.playing as u32, (inst.playing >> 32) as u32],
-                });
+                self.instances.push(instance_of(inst, len as u32 - piece));
                 len += 1;
             }
             let count = self.instances.len() as u32 - first;
@@ -3505,8 +3518,8 @@ impl ModelRenderer {
         // The matrices (hundreds of thousands with an army in view): written straight into the
         // upload's memory, unless ray tracing reads them back this frame (`traced`), which keeps
         // a copy. (An army's 11 MB were written twice a frame: into the copy, then the upload.)
-        let order = &self.whole_groups.order;
-        let write = |out: wgpu::WriteOnly<'_, [[u8; 48]]>| write_matrices(out, order, &list, &single, total);
+        let (order, starts) = (&self.whole_groups.order, &self.starts);
+        let write = |out: wgpu::WriteOnly<'_, [[u8; 48]]>| write_matrices(out, order, starts, &list, &single, total);
         if traced {
             self.matrices.resize(len, [[0.0; 4]; 3]);
             write(wgpu::WriteOnly::from(bytemuck::cast_slice_mut::<Rows, [u8; 48]>(&mut self.matrices)));
@@ -3653,6 +3666,62 @@ mod tests {
         assert_eq!(traced_state(&inst, 32), 1 | 200 << 8);
         let lit = InstanceData { flags: 0, ..inst };
         assert_eq!(traced_state(&lit, 33), 0);
+    }
+
+    fn drawn(model: ModelId, pieces: &[Mat4]) -> DrawInstance<'_> {
+        DrawInstance { model, pieces, team: 0, flags: 0, build: 1.0, damage: 0.0, piece: None, travel: [0.0; 2], playing: 0, key: 0 }
+    }
+
+    /// An army laid out for the card is as each of its units by itself would be, on many cores as on one: in the order it is
+    /// drawn in, each with its own pieces' matrices, one's after another's.
+    #[test]
+    fn an_army_is_laid_out_in_order() {
+        let places: Vec<Vec<Mat4>> = (0..9u8).map(|kind| (0..=kind).map(|piece| Mat4::from_translation(glam::Vec3::new(f32::from(kind), f32::from(piece), 0.5))).collect()).collect();
+        for many in [0usize, 7, PARALLEL_INSTANCES * 8 + 33] {
+            let list: Vec<DrawInstance> = (0..many).map(|k| DrawInstance { team: k as u32, playing: (k as u64) << 31, ..drawn(0, &places[k * 5 % 9]) }).collect();
+            // (Every third of them left out, the others from the last to the first.)
+            let order: Vec<u32> = (0..many as u32).rev().filter(|k| k % 3 != 0).collect();
+            let (mut starts, mut out) = (vec![77], Vec::new());
+            let total = lay_out(&list, &order, &mut starts, &mut out);
+            assert_eq!((out.len(), starts.len()), (order.len(), order.len()));
+            assert!(many < 1000 || order.len() >= PARALLEL_INSTANCES * 4 && total >= PARALLEL_MATRICES, "as many as many cores share");
+            // (And one piece by itself behind them, a place left free before it.)
+            let alone = Mat4::from_translation(glam::Vec3::splat(-3.0));
+            let mut matrices = vec![[0xAAu8; 48]; total + 2];
+            write_matrices(wgpu::WriteOnly::from(&mut matrices[..]), &order, &starts, &list, &[(total + 1, &alone)], total);
+            let mut at = 0;
+            for (&k, inst) in order.iter().zip(&out) {
+                let of = &list[k as usize];
+                assert_eq!((inst.matrix_base as usize, inst.team, inst.playing), (at, k, [(of.playing & 0xFFFF_FFFF) as u32, (of.playing >> 32) as u32]));
+                for piece in of.pieces {
+                    assert_eq!(matrices[at], bytemuck::cast::<Rows, [u8; 48]>(rows(piece)), "unit {k}");
+                    at += 1;
+                }
+            }
+            assert_eq!(at, total);
+            assert_eq!(matrices[total..], [[0; 48], bytemuck::cast::<Rows, [u8; 48]>(rows(&alone))]);
+        }
+    }
+
+    /// What stands there to be seen shades the ground, a frame as far as it is built; no ghost of a plan, nothing cloaked
+    /// or remembered, no flying piece, no model that is not there.
+    #[test]
+    fn what_shades_the_ground() {
+        let place = [Mat4::from_translation(glam::Vec3::ONE)];
+        let whole = drawn(4, &place);
+        let shades = |inst: DrawInstance| occludes(&inst, 5).map(|(model, root, built)| (model, root == place[0], built));
+        assert_eq!(shades(DrawInstance { build: 0.3, ..whole }), Some((4, true, 1.0)));
+        assert_eq!(shades(DrawInstance { flags: FLAG_BUILDING | FLAG_SELECTED, build: 0.3, ..whole }), Some((4, true, 0.3)));
+        for none in [
+            DrawInstance { flags: FLAG_BUILDING, build: 0.0, ..whole },
+            DrawInstance { flags: FLAG_CLOAKED, ..whole },
+            DrawInstance { flags: FLAG_REMEMBERED, ..whole },
+            DrawInstance { piece: Some(0), ..whole },
+            DrawInstance { model: 5, ..whole },
+            DrawInstance { pieces: &[], ..whole },
+        ] {
+            assert_eq!(shades(none), None);
+        }
     }
 
     /// A square quad twice `half` across lying flat on its piece's origin, its one face down (as

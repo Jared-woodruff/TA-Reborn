@@ -34,6 +34,9 @@ crates/
   ta_render     wgpu renderer (terrain, water, units, sprites, beams, lights, shadows, fog of war, HDR/bloom)
   ta_relief     a map read for the sand table (`ta_render::sand_table`), the trees and rocks on it told
                 by their paintings (`looks`): the game's pages' and the launcher's
+  ta_crew       a few threads kept awake while a frame is worked out, which share its many small passes
+  ta_heap       the heap the game runs on: the system's, but that big blocks given back are kept for a
+                moment
   ta_audio      audio engine (own mixer on cpal, symphonia MP3, spatial, music moods)
   ta_video      the films' decoders: Smacker (.ZRB, TA's cutscenes) and MPEG-1 (Supreme Commander's,
                 behind the menus in its theme and in the launcher's import)
@@ -1509,7 +1512,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   px across: their paintings and painted shadows, the ground cells those lie on, their 3D models and
   their shade on the ground. A frame then draws the stretches of those buffers whose squares are in
   view, in the water or in the ground's contact occlusion (`KeptFeatures::draws`), and picks the
-  models that show (`KeptFeatures::see`, on every core where there are many).
+  models that show (`KeptFeatures::see`, by the crew where there are many).
   * **What changes from frame to frame** is worked out where it is drawn: the sprites' shader finds
     how far a painting has handed over to its model (`handed_over`) and which of the pictures shown
     in turn is due, `HandOver::shown` the same for the model, both in 256ths, so the two always
@@ -1867,6 +1870,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (`ground_mesh.wgsl`) and finds the picture for them, and what of a cell lies past the picture's
   edge is left out. (Draped by corners of their own they cut into every slope that bends under
   them, a scorch mark on a hillside in hard-edged shards.)
+* **The battle's marks on the ground** (`marks.rs`: scorches, tread marks, footprints, up to 12,400 of
+  them) stay on the card while they fade. The game says only what is new (`Marks::add`, `fade`,
+  `clear`); each one's picture lies in a ring there (`KeptMarks`), and the shader works out how much
+  is left of it from when it was made (`faded` in sprite.wgsl). The cells of the ground under each
+  are found once, as it is taken in, and a frame picks those in its view, if the view or the marks
+  have changed. Made, copied and laid anew for every frame they took longer than all the units of a
+  big battle did.
 * **Metal deposits** (`ore.rs`, `ore/assay.rs`, `ore/grow.rs`, `shaders/ore.wgsl`; the game's
   `ore.rs`): under the perspective camera, over a world drawn as Reborn draws it, a deposit richer
   than the plain ground is native metal breaking through the ground, grown at load from its own
@@ -3140,9 +3150,10 @@ it (`AiCopy`). What changes the battle between ticks outside the players' orders
 staged scene's events, the tutorial's) reaches them on their next turn. `TA_THINK_AHEAD=0` thinks
 every turn on its tick, as `TA_AI_DEBUG` does (the frame draws their marks).
 
-The next tick itself is stepped ahead as well (`game/next_tick.rs`), on a thread of its own while
-the frame draws. That thread copies the battle, lets go of it, and steps the copy with the orders
-known for the tick: the players' (a replay's; a multiplayer bundle's as far as it has come,
+The next tick itself is stepped ahead as well (`game/next_tick.rs`), on threads of its own while
+the frame draws (a pool of three quarters of those the computer runs at once, 16 at most,
+`TA_STEP_THREADS=<n>` that many). One of them copies the battle, lets go of it, and steps the copy,
+its larger passes shared with the others, with the orders known for the tick: the players' (a replay's; a multiplayer bundle's as far as it has come,
 `Session::coming`; those given so far) and the computer players' as they think them. When the tick
 comes and its orders are just those, the copy takes the battle's place, and the battle left behind
 is the memory the next copy is made in. When they are not (an order given since, the duty officer's),
@@ -3162,11 +3173,31 @@ comes, to compare. What a tick takes is then no longer what a frame spends on it
 the benchmark's `tick_ms` are the tick's own work, on whichever thread, `Game::frame_held_ms` and the
 benchmark's `held_ms` the frame's time, which the battle's clock and `Stats::pace` go by.
 
+**How a frame's work is shared.** What a frame does for every unit, model or picture in view is little
+work each time, some 20 to 500 microseconds, a dozen or more times over. Rayon's threads sleep between
+two such passes, and waking them costs the thread that asks 90 microseconds with 16 of them and 175
+with 32, however little there is to do. So these passes go to a crew (`ta_crew::crew`): threads (half
+as many as the computer runs at once, 7 at most) that stay awake for 0.2 ms after a pass, looking for
+the next, while the asking thread works along with whoever is awake. A pass then costs
+some three microseconds, 17 where they had gone to rest. `Crew::each` does each piece of a pass once;
+`map`, `pick`, `parts_mut` and `fill` put what comes of it in the order it was asked for, so that a
+frame is the same on any number of cores. `many.rs` has the passes over all of a battle's units with
+it: the lamps by night, the icons, what leaves a trail, what is to be heard, what the pointer is on.
+A pass over few is done on the spot and wakes nobody. Long work (loading a map or a mod) stays
+rayon's. `TA_CREW=<threads>[,<microseconds awake>]` makes it another crew, `0` none, to compare.
+
+**The heap** (`ta_heap`, the game's `#[global_allocator]`) is the system's, but that blocks of 16 KB to
+32 MB given back lie on a shelf for the next that asks for one as large. A frame makes its lists anew
+and lets them go; the system takes each big one back at once and gives out another, whose pages must be
+cleared and found again as they are written to. What nobody has needed for a second goes back to the
+system, never more than 256 MB is kept, and a computer whose memory is full gets all of it back before
+anything is refused. `TA_KEEP_BLOCKS=0` keeps nothing, to compare.
+
 The viewer's fog of war hides enemy units, effects
 and projectiles outside sight; radar contacts show as blips, and the enemy structures seen
 before stand where they were as ghosts (`fog.rs`). `scene.rs` interpolates poses
 and the scripts' piece states between ticks and poses only units inside the view (its
-visuals kept by unit slot, followed after a tick and posed on all cores in big battles). What
+visuals kept by unit slot, followed after a tick and posed by the crew in big battles). What
 stands on the ground is drawn on the drawn ground (the drawn heights taken once for the whole
 pass, `terrain::drawn_field`), vehicles tilted with it as the simulation tilts them with its
 own (over a pad's bank they ride the bank); buildings on land stand at their base, on the pads

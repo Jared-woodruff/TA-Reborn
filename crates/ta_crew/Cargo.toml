@@ -1,0 +1,8 @@
+[package]
+name = "ta_crew"
+description = "A few threads kept awake while a frame is worked out, to share its many small passes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
