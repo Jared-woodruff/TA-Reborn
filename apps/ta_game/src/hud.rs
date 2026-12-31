@@ -1395,7 +1395,7 @@ impl Hud {
                 // The time left, small and dim over the bars, for what we and our allies are
                 // building (not far out, where the strategic icons are, and not in photo mode:
                 // the interface is not drawn there).
-                if close && eta_strength > 0.0 && game.may_inspect(u.owner) {
+                if game.unit_marks && close && eta_strength > 0.0 && game.may_inspect(u.owner) {
                     let paces = paces.get_or_insert_with(|| eta::builder_paces(&game.sim));
                     let done = (u.build_work as f64 / game.sim.unit_type(u).build_work.max(1) as f64) as f32;
                     if let Some(left) = self.etas.of(u.id, game.sim.tick, done, paces.get(&u.id).copied().unwrap_or(0.0), clock) {
@@ -1582,20 +1582,6 @@ impl Hud {
                 footprint_cells(&painter, &project, &ground_at, crate::game::footprint_rect(t, crate::game::fx_vec(at)), cells, ok);
             }
         }
-        // (The words over a building being placed: over its ghost, and clear of its cells, above
-        // the highest of their corners on the screen.)
-        let label_at = |pos: Vec3, t: &ta_sim::UnitType| -> Option<Pos2> {
-            let p = project(pos + Vec3::Y * (t.model.height.to_f32() + 14.0))?;
-            let (x0, z0, x1, z1) = crate::game::footprint_rect(t, crate::game::fx_vec(pos));
-            let top = [(x0, z0), (x1, z0), (x0, z1), (x1, z1)]
-                .iter()
-                .filter_map(|&(x, z)| {
-                    let (x, z) = (x as f32 * 16.0, z as f32 * 16.0);
-                    project(Vec3::new(x, ground_at(x, z) + 1.5, z))
-                })
-                .fold(f32::INFINITY, |top, c| top.min(c.y));
-            Some(Pos2::new(p.x, p.y.min(top - 3.0)))
-        };
         // Placing an extractor: the deposits around, and what this site would yield. (Its words, as the
         // card, over the ranges.)
         let mut ghost: Option<(Pos2, Vec<(String, f32, Color32)>)> = None;
@@ -1663,7 +1649,8 @@ impl Hud {
                 let [r, g, b, _] = crate::palette::cleared_rgba();
                 words.push((clearing_words(worth), 13.0, Color32::from_rgb(r, g, b)));
             }
-            ghost = label_at(pos, t).map(|p| (p, words));
+            let cells = crate::game::footprint_rect(t, crate::game::fx_vec(pos));
+            ghost = words_over(&project, &ground_at, free, (pos, t.model.height.to_f32()), cells).map(|p| (p, words));
         }
         // A circle on the ground, following the terrain, a point every few screen points of what
         // is in view however large it is (`ground_line`: a weapon reaching across the map seen
@@ -1841,6 +1828,9 @@ impl Hud {
     /// bar keeps counting them. Where the lamps stand.
     fn idle_alerts(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, camera: &Camera, view: Rect, painter: &egui::Painter) -> Vec<Rect> {
         let mut lamps = Vec::new();
+        if !game.unit_marks {
+            return lamps;
+        }
         let now = ctx.input(|i| i.time) as f32;
         let due = self.idle_alerts.update(game.idle_builders().into_iter().chain(game.idle_factories()), now);
         if due[0].is_none() {
@@ -2520,6 +2510,22 @@ fn placing_colour(cell: SiteCell) -> Color32 {
         SiteCell::Barred => (crate::palette::blocked_rgba(), 135),
     };
     Color32::from_rgba_unmultiplied(r, g, b, alpha)
+}
+
+/// Where the words over a building being placed stand: over its ghost (at `pos`, `tall` px high) and clear of the `cells` it
+/// takes, above the highest of their corners on the screen. None where none of it lies in the `field`, held behind a panel
+/// with the pointer on that: they would stand at the field's edge, over nothing.
+fn words_over(project: &impl Fn(Vec3) -> Option<Pos2>, ground_at: &impl Fn(f32, f32) -> f32, field: Rect, (pos, tall): (Vec3, f32), cells: (i32, i32, i32, i32)) -> Option<Pos2> {
+    let (x0, z0, x1, z1) = cells;
+    let mut taken = Rect::NOTHING;
+    for (x, z) in [(x0, z0), (x1, z0), (x0, z1), (x1, z1)] {
+        let (x, z) = (x as f32 * 16.0, z as f32 * 16.0);
+        if let Some(corner) = project(Vec3::new(x, ground_at(x, z) + 1.5, z)) {
+            taken.extend_with(corner);
+        }
+    }
+    let over = project(pos + Vec3::Y * (tall + 14.0))?;
+    field.intersects(taken).then(|| Pos2::new(over.x, over.y.min(taken.top() - 3.0)))
 }
 
 /// The words over a building being placed: a line each (its words, its size, its colour), the
@@ -3512,6 +3518,25 @@ mod tests {
         // (The short one still over the building where only the long one has to move.)
         let near = lines(Pos2::new(260.0, 400.0), &words);
         assert!((near[0].center().x - 260.0).abs() < 1.0 && near[1].center().x > 270.0, "{near:?}");
+    }
+
+    /// The words over a building being placed stand over its ghost and clear of its cells, and only while some of it is in
+    /// the field: with the pointer on the panel beside, the building is held behind that.
+    #[test]
+    fn a_building_behind_a_panel_says_nothing() {
+        let field = Rect::from_min_max(Pos2::new(200.0, 40.0), Pos2::new(1000.0, 700.0));
+        // (Seen from straight above, a point a pixel; what stands high, further up the screen. A building of four cells by four.)
+        let at = |x: f32, z: f32, tall: f32| {
+            let first = |v: f32| ((v - 32.0) / 16.0) as i32;
+            let cells = (first(x), first(z), first(x) + 4, first(z) + 4);
+            words_over(&|p| (p.x >= 0.0).then(|| Pos2::new(p.x, p.z - p.y)), &|_, _| 0.0, field, (Vec3::new(x, 0.0, z), tall), cells)
+        };
+        assert_eq!(at(608.0, 400.0, 100.0), Some(Pos2::new(608.0, 286.0)), "over the building");
+        assert_eq!(at(608.0, 400.0, 0.0), Some(Pos2::new(608.0, 363.5)), "a flat one's cells are clear of them");
+        assert_eq!(at(192.0, 400.0, 100.0), Some(Pos2::new(192.0, 286.0)), "some of it is in view");
+        assert_eq!(at(608.0, 64.0, 100.0), Some(Pos2::new(608.0, -50.0)), "its top out of view, and it is not");
+        assert_eq!((at(144.0, 400.0, 100.0), at(608.0, 752.0, 100.0)), (None, None), "behind the panels");
+        assert_eq!(at(-96.0, 400.0, 100.0), None, "behind the camera");
     }
 
     /// A building being placed shows the cells it will take, each a square of its own on the

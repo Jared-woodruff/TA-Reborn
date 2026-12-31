@@ -518,7 +518,8 @@ fn worn_plate(ctx: &Context, rect: Rect, hot: f32, down: bool, tint: Color32) ->
 /// A button's lettering, centred on `center` in `color`, its edge black on the glass. On a button pressed (`down`: its
 /// glass alight) it is dark instead.
 pub fn slab_text(painter: &Painter, center: Pos2, galley: Arc<Galley>, color: Color32, down: bool) {
-    let pos = (center - galley.size() / 2.0).round();
+    // (Lines laid out about their middle lie to either side of nought.)
+    let pos = (center - galley.rect.center().to_vec2()).round();
     if down {
         painter.galley_with_override_text_color(pos + vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha(46));
         painter.galley_with_override_text_color(pos, galley, pal().on_live);

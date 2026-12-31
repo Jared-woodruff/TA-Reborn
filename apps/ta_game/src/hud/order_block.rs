@@ -326,6 +326,11 @@ fn word_places(room: Rect, count: usize) -> Vec<Rect> {
     (0..count).map(|i| at(if i + 1 == count { 2 * rows - 1 } else { i })).collect()
 }
 
+/// An order's name on its plate where its own would not go on a line of it (the hint has that one).
+fn short_name(kind: Kind) -> Option<&'static str> {
+    matches!(kind, Kind::Mode(CommandMode::AreaMex)).then(|| t(n("EXTRACTORS")))
+}
+
 /// The order the plates in words go in: moving first, then what stands beside it in the column.
 fn in_words(offered: &[Def]) -> Vec<Def> {
     const FIRST: [&str; 6] = ["move", "stop", "guard", "patrol", "attack", "fight"];
@@ -556,7 +561,7 @@ impl Hud {
         if let Some(room) = words {
             let offered = in_words(&orders.offered);
             let destruct = orders.states.iter().find(|s| s.what == Standing::Destruct);
-            let names: Vec<String> = offered.iter().map(|def| ta_ui::i18n::upper(def.name(game))).chain([match destruct {
+            let names: Vec<String> = offered.iter().map(|def| short_name(def.kind).map_or_else(|| ta_ui::i18n::upper(def.name(game)), str::to_string)).chain([match destruct {
                 Some(s) if s.warn => s.label.clone(),
                 _ => t(n("SELF-D")).to_string(),
             }]).collect();
@@ -788,6 +793,26 @@ mod tests {
                 assert!((last.right() - room.right()).abs() < 0.5 && places.iter().all(|r| r.top() <= last.top()), "{w}x{h}, {words}: {last:?}");
             }
         }
+    }
+
+    /// The extractors' plate has a name of its own, short enough for a line of it in every language: "Extractors in an area" is
+    /// for the hint, and stood there in two lines of the smallest letters.
+    #[test]
+    fn the_extractors_name_goes_on_a_line() {
+        assert_eq!(short_name(Kind::Mode(CommandMode::Repair)), None);
+        let name = || short_name(Kind::Mode(CommandMode::AreaMex)).unwrap();
+        crate::hud::languages::each("hud::order_block::tests::the_extractors_name_goes_on_a_line", &crate::hud::languages::ALL, |code| {
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            for (w, h) in WINDOWS {
+                let asked = frame::Asked { aspect: 1.0, chosen: true, orders: true, stances: 4, words: 13, ..Default::default() };
+                let within = word_places(frame::Frame::of(screen(w, h), &asked).words.unwrap(), 13)[0].width() - 14.0;
+                ctx.run_ui(Default::default(), |ui| {
+                    let set = hud_icons::lettering(ui.painter(), name(), WORDS.1, within, egui::Color32::WHITE);
+                    assert_eq!(set.rows.len(), 1, "{code}, {w}x{h}: {within} points");
+                }).drop_without_applying_deltas();
+            }
+        });
     }
 
     /// Moving, stopping, guarding and fighting come first, two by two as they stand; what else there is after them.

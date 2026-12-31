@@ -85,6 +85,9 @@
   does, or to give it to the action waiting for one. A volume is heard as you set it.
 - Geothermal vents steam (issue 373), in a battle until a plant stands on them, and in the map editor. Some
   have no picture of their own, on TA's green worlds and on Mossvale: the steam shows where they are.
+- MARKS OVER UNITS (Settings, INTERFACE) turns off what stands over units in battle to help you: IDLE over
+  constructors and factories with nothing to do, and the time left over what is being built. CLASSIC TA has
+  it off.
 - UNLOCK ALL MISSIONS, a switch among the CHEATS (or `+missions` on the chat line), opens every mission of
   every campaign (issue 341). What you have won stays as it is, a mission you win out of turn counts by
   itself, and the campaign goes on from there. Your battle keeps its XP, and you can switch it off again.
@@ -356,6 +359,10 @@
   over every ring. Rings ran through their words where several units' ranges met, and names lay on the
   tags of units on duty, on "IDLE" and on the words over a building being placed. The name of a shot's
   blast stands over the pointer, which hid it.
+- An enemy's building on a hillside no longer levels the ground there before you have seen it: the slope went
+  flat in the fog and told you where it stood.
+- A building held over the interface, about to be placed, leaves no words at the battlefield's edge. What it
+  would make and use stood there, over nothing.
 - Ctrl with + or - (or 0) no longer makes the whole screen jump for a moment, in the game and in the
   launcher. INTERFACE SCALE in the settings sets the size of the interface, as before.
 - A unit is said to use energy only where it does. The campaigns' Galactic Gate said "Uses 3000 energy

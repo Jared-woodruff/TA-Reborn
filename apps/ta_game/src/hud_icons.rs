@@ -407,7 +407,7 @@ pub fn word_plate(ui: &mut Ui, rect: Rect, id: Id, words: &str, size: f32, key: 
         let painter = ui.painter();
         painter.add(metal::slab_slim(ui.ctx(), rect, kind, hot, !active && down));
         flashed(painter, rect, flash);
-        let galley = lettering(painter, words, size, rect.width() - 12.0, Color32::WHITE);
+        let galley = middled(painter, words, size, rect.width() - 12.0);
         // (The name in the middle of what the key leaves, no further off the plate's own than it must be.)
         let cap = cap_width(painter, key);
         let spare = (rect.width() - galley.size().x) / 2.0;
@@ -456,6 +456,17 @@ pub fn lettering(painter: &Painter, text: &str, size: f32, room: f32, color: Col
     if galley.size().x <= room { galley } else { painter.layout(text.to_string(), strong(size), color, room) }
 }
 
+/// [`lettering`] in white for the middle of a plate: on several lines, each is in the middle too.
+fn middled(painter: &Painter, text: &str, size: f32, room: f32) -> std::sync::Arc<egui::Galley> {
+    let galley = lettering(painter, text, size, room, Color32::WHITE);
+    if galley.rows.len() < 2 {
+        return galley;
+    }
+    let mut job = egui::text::LayoutJob::simple(text.to_string(), strong(size), Color32::WHITE, room);
+    job.halign = egui::Align::Center;
+    painter.layout_job(job)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,6 +493,33 @@ mod tests {
         })
         .drop_without_applying_deltas();
         set_battle_palette(Palette::REBORN);
+    }
+
+    /// A name too long for a line of its plate stands there on two, both in the middle, as one on a single line does.
+    #[test]
+    fn a_long_name_stands_in_the_middle_of_its_plate() {
+        let ctx = Context::default();
+        crate::theme::install_compact(&ctx);
+        let plate = Rect::from_min_size(pos2(40.0, 60.0), Vec2::new(120.0, 34.0));
+        // (Its lines, each from where to where, and the middle of them all.)
+        let drawn = |words: &str| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                word_plate(ui, plate, Id::new("a plate"), words, 11.0, "", false, false, 0.0);
+            });
+            out.textures_delta.clear();
+            let text = out.shapes.iter().filter_map(|clipped| if let egui::Shape::Text(text) = &clipped.shape { Some(text) } else { None }).next_back().unwrap();
+            let lines: Vec<Rect> = text.galley.rows.iter().map(|row| row.rect().translate(text.pos.to_vec2())).collect();
+            let all = lines.iter().fold(Rect::NOTHING, |all, line| all.union(*line));
+            (lines, all.center())
+        };
+        for (words, count) in [("MOVE", 1), ("EXTRACTORS IN A LARGE AREA", 2)] {
+            let (lines, middle) = drawn(words);
+            assert_eq!(lines.len(), count, "{words}");
+            assert!((middle.y - plate.center().y).abs() <= 1.0, "{words}: {middle:?} in {plate:?}");
+            for line in &lines {
+                assert!((line.center().x - plate.center().x).abs() <= 1.0 && plate.x_range().contains(line.left()) && plate.x_range().contains(line.right()), "{words}: {line:?} in {plate:?}");
+            }
+        }
     }
 
     /// The glyphs' texture is known once one of them has been drawn, for a menu theme to have them in its colours.

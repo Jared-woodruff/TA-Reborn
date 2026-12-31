@@ -7143,6 +7143,7 @@ impl State {
         self.game.team_markers = self.settings.gameplay.team_markers;
         // (A benchmark's scenes have their icons or not as each was staged, whatever the player's.)
         self.game.strategic_icons = self.settings.gameplay.strategic_icons || crate::benchmark::running();
+        self.game.unit_marks = self.settings.gameplay.unit_marks;
         self.game.cursor_scale = self.settings.gameplay.cursor_scale;
         self.game.high_contrast_cursor = self.settings.gameplay.high_contrast_cursor;
         self.game.message_duration = self.settings.gameplay.message_duration;
@@ -7901,9 +7902,10 @@ impl State {
         if let Some(hours) = self.credits_hours() {
             stage_hours = Some(hours);
         }
-        // The ground levelled under the buildings put down since the last frame (before anything
-        // is set on it).
-        let levelled = self.renderer.add_ground_pads(&self.game.scene.take_pads());
+        // The ground levelled under the buildings put down since the last frame, or seen first in
+        // it (before anything is set on it).
+        let viewer = self.game.viewer();
+        let levelled = self.renderer.add_ground_pads(&self.game.scene.take_pads(&self.game.sim, viewer));
         // What stands on it, as it is now (before anything asks for its lamps or its fireworks).
         self.game.features.modern = self.camera.mode == ta_render::CameraMode::Perspective;
         self.game.features.reborn = art_styles(&self.settings.graphics).1;

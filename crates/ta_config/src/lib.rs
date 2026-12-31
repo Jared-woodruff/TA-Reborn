@@ -1765,6 +1765,9 @@ pub struct Gameplay {
     /// Far out, each unit also shows as an icon in its owner's colour (strategic zoom); off: the
     /// units alone at every height.
     pub strategic_icons: bool,
+    /// What stands over units in battle to help: IDLE over constructors and factories with nothing to do (an arrow to
+    /// those out of view), the time left over what is being built.
+    pub unit_marks: bool,
     /// TA's own animated cursors in battle (off: the system cursor).
     pub ta_cursors: bool,
     /// TA's 1997 in-game interface (side panel, resource bar, build menus) in place of
@@ -1888,6 +1891,7 @@ impl Default for Gameplay {
             range_overlays: RangeOverlays::All,
             build_tooltips: BuildTooltips::Instant,
             strategic_icons: true,
+            unit_marks: true,
             ta_cursors: true,
             classic_interface: false,
             minimalist_first_person: false,

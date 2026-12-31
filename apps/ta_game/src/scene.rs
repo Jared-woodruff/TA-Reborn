@@ -879,9 +879,11 @@ pub struct Scene {
     /// never again (those already there as a battle is loaded, not at all).
     frames_met: rustc_hash::FxHashSet<UnitId>,
     flaring: HashMap<UnitId, u32>,
-    /// The ground levelled under the buildings put down since the renderer last took them (see
-    /// [`ground_pad`], [`Scene::take_pads`]).
-    pads: Vec<ta_render::GroundPad>,
+    /// The buildings whose ground the renderer has not levelled yet (see [`ground_pad`]): those put down since it last took
+    /// them, and those the viewer has not seen ([`Scene::take_pads`]).
+    unpadded: Vec<UnitId>,
+    /// The tick it last took them at, and whose eyes the view used; none while there may be more.
+    padded: Option<(u64, Option<u8>)>,
     /// What [`Scene::drawn_muzzle`] posed a unit in last, and which unit, at which tick and
     /// `alpha` (its other shots of the frame read the same pose).
     muzzle_pieces: Vec<Mat4>,
@@ -1276,7 +1278,7 @@ impl Scene {
         let skin_viewer = self.skin_viewer;
         let tick = sim.tick;
         let ground = Ground::of(&sim.world);
-        let follow = |slot: usize, visual: &mut Option<Visual>| -> Option<usize> {
+        let follow = |slot: usize, visual: &mut Option<Visual>| -> Option<UnitId> {
             let u = slots.get(slot).and_then(|u| u.as_ref())?;
             let t = sim.types.get(u.type_id);
             // (A building on land stands on its pad: the drawn ground levelled at its base.)
@@ -1337,10 +1339,13 @@ impl Scene {
             let (s, c) = v.cur.heading.sin_cos();
             v.travel[1][0] += (v.cur.pos - v.prev.pos).dot(Vec3::new(s, 0.0, c));
             v.travel[1][1] += wrap(v.cur.heading - v.prev.heading);
-            (new && padded).then_some(slot)
+            (new && padded).then_some(u.id)
         };
-        let built: Vec<usize> = many::of_each(&mut self.visuals, FOLLOWED, follow);
-        self.pads.extend(built.into_iter().filter_map(|slot| ground_pad(sim, slots.get(slot)?.as_ref()?)));
+        let built: Vec<UnitId> = many::of_each(&mut self.visuals, FOLLOWED, follow);
+        if !built.is_empty() {
+            self.unpadded.extend(built);
+            self.padded = None;
+        }
     }
 
     /// Jolts from a tick's events (after [`Scene::after_tick`]; for the eye alone): a gun kicks
@@ -1400,9 +1405,23 @@ impl Scene {
     }
 
     /// The ground levelled under the buildings put down since this was last asked, for the
-    /// renderer (`Renderer::add_ground_pads`).
-    pub fn take_pads(&mut self) -> Vec<ta_render::GroundPad> {
-        std::mem::take(&mut self.pads)
+    /// renderer (`Renderer::add_ground_pads`). One the `viewer` does not see yet, an enemy's in the
+    /// fog, waits until they do: a hillside gone flat there would tell of it. (No viewer: all is seen.)
+    pub fn take_pads(&mut self, sim: &Sim, viewer: Option<u8>) -> Vec<ta_render::GroundPad> {
+        let mut pads = Vec::new();
+        // (Nobody sees more before the next tick.)
+        if self.padded.replace((sim.tick, viewer)) == Some((sim.tick, viewer)) {
+            return pads;
+        }
+        self.unpadded.retain(|&id| {
+            let Some(u) = sim.unit(id) else { return false };
+            let unseen = viewer.is_some_and(|player| sim.seen_by(u, player) != ta_sim::Seen::Visible);
+            if !unseen {
+                pads.extend(ground_pad(sim, u));
+            }
+            unseen
+        });
+        pads
     }
 
     /// The game went back (see `Game::restore`) to `sim`, the copy of it at its tick: what was
@@ -1411,8 +1430,8 @@ impl Scene {
     /// game caught up, fast-forwarded) were laid with the tick they were seen at, which the
     /// renderer takes up with those laid after it.
     pub fn forget_pads_after(&mut self, sim: &Sim) {
-        self.pads.retain(|p| p.tick <= sim.tick);
-        self.pads.extend(sim.units().filter_map(|u| ground_pad(sim, u)));
+        self.unpadded = sim.units().filter(|u| levels_ground(sim, u, sim.unit_type(u))).map(|u| u.id).collect();
+        self.padded = None;
     }
 
     /// What the scene last showed of a unit that died at the last tick, if it was in view.
@@ -2301,7 +2320,7 @@ mod tests {
         ];
         let mut scene = Scene::default();
         scene.after_tick(&sim);
-        let pads = scene.take_pads();
+        let pads = scene.take_pads(&sim, Some(0));
         assert_eq!(pads.len(), 1, "one pad, the frame's on land: {pads:?}");
         let u = sim.unit(plant).unwrap();
         let (x0, z0) = u.occupied_origin.unwrap();
@@ -2313,7 +2332,53 @@ mod tests {
             assert!(ground_pad(&sim, sim.unit(w).unwrap()).is_none());
         }
         scene.after_tick(&sim);
-        assert!(scene.take_pads().is_empty(), "laid once");
+        assert!(scene.take_pads(&sim, Some(0)).is_empty(), "laid once");
+    }
+
+    /// The ground tells nothing of a building the viewer has not seen: an enemy's lies as it was until they see it there. Then
+    /// it is levelled, once, and one gone before they saw it never levels any.
+    #[test]
+    fn the_ground_tells_of_no_building_unseen() {
+        use ta_sim::{Fx, FxVec3};
+        let unit = |name: &str, keys: &str| (format!("units/{}.fbi", name.to_ascii_lowercase()), format!("[UNITINFO]\n{{\nUnitName={name};\nObjectname={name};\nMaxDamage=1000;\nBuildTime=100;\nFootprintX=4;\nFootprintZ=3;\n{keys}\n}}\n"));
+        let files = [unit("PLANT", ""), unit("SCOUT", "SightDistance=300;CanMove=1;MaxVelocity=1;")];
+        let data = std::sync::Arc::new(data_of(&files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>()));
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let cells = 128 * 128;
+        let heights = (0..cells).map(|i| (200 - (i % 128) as i32) as u8).collect();
+        let map = ta_formats::tnt::TntMap { width: 128, height: 128, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights, features: vec![ta_formats::tnt::FEATURE_NONE; cells], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let player = |color: u8| ta_sim::PlayerSetup { side: "ARM".into(), color, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false };
+        let mut sim = Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &[player(0), player(1)], 7);
+        let put = |sim: &mut Sim, name: &str, owner: u8, x: i64, z: i64| {
+            let kind = sim.types.id(name).unwrap();
+            sim.spawn_unit(kind, owner, FxVec3::from_ints(x, 0, z), 0, true).unwrap()
+        };
+        let mine = put(&mut sim, "PLANT", 0, 300, 300);
+        let (theirs, lost) = (put(&mut sim, "PLANT", 1, 1600, 1600), put(&mut sim, "PLANT", 1, 1600, 400));
+        let corner = |sim: &Sim, id: UnitId| sim.unit(id).unwrap().occupied_origin.unwrap();
+        let (my_corner, their_corner) = (corner(&sim, mine), corner(&sim, theirs));
+        let mut scene = Scene::default();
+        let laid = |scene: &mut Scene, sim: &mut Sim, viewer: Option<u8>| {
+            sim.step(&[]);
+            scene.after_tick(sim);
+            scene.take_pads(sim, viewer).iter().map(|p| (p.cells[0], p.cells[1])).collect::<Vec<_>>()
+        };
+        assert_eq!(laid(&mut scene, &mut sim, Some(0)), [my_corner], "theirs are out of sight");
+        assert!((0..20).all(|_| laid(&mut scene, &mut sim, Some(0)).is_empty()));
+        sim.remove_unit(lost);
+        put(&mut sim, "SCOUT", 0, 1500, 1500);
+        let seen: Vec<_> = (0..20).flat_map(|_| laid(&mut scene, &mut sim, Some(0))).collect();
+        assert_eq!(seen, [their_corner], "the scout sees it");
+        assert!(scene.unpadded.is_empty(), "the lost one is waited for no more");
+        // (The game gone back: all that stands is laid again, as it is seen.)
+        scene.forget_pads_after(&sim);
+        assert_eq!(scene.take_pads(&sim, Some(0)).len(), 2);
+        // Whoever sees everything sees the ground as it lies, and so does the building's own side.
+        for viewer in [None, Some(1)] {
+            let mut scene = Scene::default();
+            scene.after_tick(&sim);
+            assert!(scene.take_pads(&sim, viewer).iter().any(|p| (p.cells[0], p.cells[1]) == their_corner), "{viewer:?}");
+        }
     }
 
     #[test]

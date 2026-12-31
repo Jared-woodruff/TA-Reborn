@@ -3661,13 +3661,18 @@ preview = \"media/moving.gif\"
         app.refresh_mods();
         assert_eq!(app.mods.previous.get("navy").map(String::as_str), Some("1.0"));
         app.show_mod_details("navy");
-        let shown = settle(&ctx, &mut app);
-        let link = at(&shown, "ROLL BACK TO 1.0").expect("offered in its details");
+        // (What it changes is worked out beside the page, and the link moves as that is told above it.)
+        for _ in 0..400 {
+            if at(&settle(&ctx, &mut app), "Working it out…").is_none() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(at(&settle(&ctx, &mut app), "ROLL BACK TO 1.0").is_some(), "offered in its details");
         crate::library::menu::open(&ctx, mod_menu_id(), "navy", Pos2::new(300.0, 300.0), None);
         assert_eq!(buttons(&settle(&ctx, &mut app), "ROLL BACK TO 1.0"), 2, "and in its menu");
         whole_frame(&ctx, &mut app, vec![key(egui::Key::Escape, Default::default())]);
-        assert_eq!(buttons(&settle(&ctx, &mut app), "ROLL BACK TO 1.0"), 1, "its menu closed");
-        for events in click(link) { whole_frame(&ctx, &mut app, events); }
+        let shown = settle(&ctx, &mut app);
+        assert_eq!(buttons(&shown, "ROLL BACK TO 1.0"), 1, "its menu closed");
+        for events in click(at(&shown, "ROLL BACK TO 1.0").unwrap()) { whole_frame(&ctx, &mut app, events); }
         assert_eq!(app.confirm_roll_back.as_deref(), Some("navy"), "asked first");
         let shown = settle(&ctx, &mut app);
         assert!(at(&shown, "Navy goes back to the version its last update replaced (1.0). The version installed now (2.0) goes to the Recycle Bin.").is_some(), "{shown:?}");
