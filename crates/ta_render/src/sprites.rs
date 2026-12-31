@@ -80,6 +80,17 @@ impl SpriteInstance {
         self
     }
 
+    /// Effects: a thing, not a light: a square of its tint, as large as its frame, that hides what
+    /// lies behind it under either camera, near the ground as well (the nanolathe's spray).
+    pub fn solid(mut self) -> Self {
+        self.tint[3] = -1.0;
+        self
+    }
+
+    pub fn is_solid(&self) -> bool {
+        self.tint[3] < 0.0
+    }
+
     /// Billboards: how much (0..1) the sprite sways in the wind, as a tree does (perspective
     /// camera; 0 = standing still, the default).
     pub fn sway(mut self, s: f32) -> Self {
