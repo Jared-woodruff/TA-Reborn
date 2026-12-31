@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- On Linux and macOS, a mod's download that had been broken off could start over instead of going on
+  from where it was, if a program was being started at that very moment.
+
 ## 1.2.0 — 2026-12-31
 
 TA Reborn looks like the game it comes from: the launcher, the menus and the battle's screen are

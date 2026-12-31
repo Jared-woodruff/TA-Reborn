@@ -7998,18 +7998,25 @@ name = \"{}\"
             for shape in &output.shapes { text_shapes(&shape.shape, &mut shown); }
             shown
         };
-        // (It is no package: looked into, then installed as a mod, which fails. The tray says so in one row.)
+        // (Being looked into until it has been seen so: the look may be done before the next frame is.)
+        let looked = app.drops[0].kept_back();
         let (mut on_chip, mut most) = (false, 0);
-        let failed = |app: &LauncherApp| app.drops.is_empty() && !app.installer.stages.is_empty() && app.installer.stages.values().all(|stage| matches!(stage, crate::getmods::Stage::Failed(_)));
         let until = Instant::now() + crate::PATIENCE;
+        while !on_chip && Instant::now() < until {
+            on_chip = texts(&frame(&ctx, &mut app, RawInput::default())).iter().any(|(text, rect)| text == "Big Mod.zip" && rect.min.y > 680.0);
+            most = most.max(app.tray.rows());
+        }
+        assert!(on_chip, "by its name in the footer");
+        looked();
+        // (It is no package: installed as a mod, which fails. The tray says so in one row.)
+        let failed = |app: &LauncherApp| app.drops.is_empty() && !app.installer.stages.is_empty() && app.installer.stages.values().all(|stage| matches!(stage, crate::getmods::Stage::Failed(_)));
         let mut after = 0;
         while after < 30 && Instant::now() < until {
-            let shown = texts(&frame(&ctx, &mut app, RawInput::default()));
-            on_chip |= shown.iter().any(|(text, rect)| text == "Big Mod.zip" && rect.min.y > 680.0);
+            frame(&ctx, &mut app, RawInput::default()).drop_without_applying_deltas();
             most = most.max(app.tray.rows());
             if failed(&app) { after += 1; } else { std::thread::sleep(Duration::from_millis(2)); }
         }
-        assert!(on_chip && most == 1, "by its name in the footer, one row from first to last: {on_chip} {most}");
+        assert_eq!(most, 1, "one row from first to last");
         let shown = texts(&frame(&ctx, &mut app, RawInput::default()));
         for words in ["INSTALL FAILED", "Big Mod", "TRY AGAIN"] { assert!(shown.iter().any(|(text, _)| text == words), "{words}: {shown:?}"); }
         drop(app);

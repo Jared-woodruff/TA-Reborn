@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use ta_vfs::package::FileLock;
+
 use crate::catalogue::{self, Entry};
 use crate::gate::{Gate, Refused, Swap};
 use crate::moddb::{self, FeedItem};
@@ -1142,7 +1144,7 @@ const INSTALL: &str = "install";
 /// A private workspace keeps concurrent launcher instances and cancelled installs apart. Its
 /// `.held` locked while it lasts: no other run's sweep takes it (`sweep_stale`).
 #[derive(Debug)]
-struct InstallWorkspace(PathBuf, Option<std::fs::File>);
+struct InstallWorkspace(PathBuf, Option<FileLock>);
 
 impl InstallWorkspace {
     fn create(parent: &Path) -> Result<Self, String> {
@@ -1157,7 +1159,7 @@ impl InstallWorkspace {
             let path = parent.join(format!("{prefix}-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
             match std::fs::create_dir(&path) {
                 Ok(()) => {
-                    let held = std::fs::File::create(path.join(HELD)).ok().filter(|file| file.lock().is_ok());
+                    let held = std::fs::File::create(path.join(HELD)).ok().and_then(|file| FileLock::wait(file).ok());
                     return Ok(Self(path, held));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {},
@@ -1299,7 +1301,7 @@ fn manual_install_message() -> String {
 struct KeptDownload {
     folder: PathBuf,
     /// Its lock ([`HELD`]): no other run of the launcher downloads into it or sweeps it away.
-    held: Option<std::fs::File>,
+    held: Option<FileLock>,
     /// While another run has it: a working folder of this one's own in its place.
     own: Option<InstallWorkspace>,
 }
@@ -1308,7 +1310,7 @@ impl KeptDownload {
     fn of(id: &str, file: &catalogue::File, cache: &Path) -> Result<KeptDownload, String> {
         let folder = kept_folder(id, file, cache);
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(HELD)).ok().filter(|held| held.try_lock().is_ok());
+        let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(HELD)).ok().and_then(FileLock::now);
         if held.is_some() { return Ok(KeptDownload { folder, held, own: None }); }
         let own = InstallWorkspace::create(&cache.join("catalogue"))?;
         Ok(KeptDownload { folder: own.0.clone(), held: None, own: Some(own) })
@@ -2636,8 +2638,7 @@ mod tests {
         // (Another run working in its own, a long download: its lock held.)
         let working = dir.join(format!("install-{}-5", std::process::id().wrapping_add(2)));
         std::fs::create_dir_all(&working).unwrap();
-        let held = std::fs::File::create(working.join(HELD)).unwrap();
-        held.lock().unwrap();
+        let held = FileLock::wait(std::fs::File::create(working.join(HELD)).unwrap()).unwrap();
         // (Too young: left, a setup may be reading it.)
         sweep_stale(&dir, "install", Duration::from_secs(600));
         assert!(theirs.is_dir());
