@@ -1953,7 +1953,7 @@ mod tests {
         for name in ["ahead-a", "ahead-b"] { pictures.prefetch(name.into(), make(name, order.clone())); }
         for name in ["shown-a", "shown-b", "shown-c"] { pictures.request(name.into(), make(name, order.clone())); }
         hold.send(()).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while !pictures.idle() && std::time::Instant::now() < deadline {
             pictures.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));

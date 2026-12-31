@@ -1631,7 +1631,7 @@ mod tests {
             preview.worker = Some(worker);
             let started = std::time::Instant::now();
             drop(preview);
-            assert!(started.elapsed() < Duration::from_secs(2));
+            assert!(started.elapsed() < KEPT / 2);
         }
     }
     #[test]

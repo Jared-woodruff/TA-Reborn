@@ -447,7 +447,7 @@ pub(crate) mod tests {
             if reels.ready() {
                 return;
             }
-            assert!(began.elapsed() < Duration::from_secs(30), "{} still under way", reels.under_way);
+            assert!(began.elapsed() < crate::PATIENCE, "{} still under way", reels.under_way);
             std::thread::sleep(Duration::from_millis(2));
         }
     }

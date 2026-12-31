@@ -1032,7 +1032,7 @@ mod tests {
             frame(app, 0.1, Default::default());
             assert!(app.game.is_running(), "{:?}", app.game);
             assert_eq!(app.config.mods.enabled, [id]);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             while app.game.is_running() && std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 frame(app, 0.01, Default::default());

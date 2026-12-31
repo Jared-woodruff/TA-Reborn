@@ -11952,7 +11952,7 @@ mod tests {
             let mut host = ta_net::Host::bind(0, 42).expect("loopback host");
             let address = ta_net::resolve(&format!("127.0.0.1:{}", host.port)).unwrap();
             let mut client = ta_net::Client::connect(address, "Returning player", 42).expect("loopback client");
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + crate::PATIENCE;
             while client.peer.is_none() && Instant::now() < deadline {
                 host.poll();
                 client.poll();
@@ -11964,7 +11964,7 @@ mod tests {
             assert!(connection.is_some(), "starting a battle must retain its network session");
             transition.leave_network_for_menu(&mut connection);
             assert!(connection.is_none(), "menu warm-up must own no network session");
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + crate::PATIENCE;
             let mut departed = false;
             while !departed && Instant::now() < deadline {
                 departed = host.poll().into_iter().any(|event| matches!(event, ta_net::HostEvent::Left(id, _) if id == peer));

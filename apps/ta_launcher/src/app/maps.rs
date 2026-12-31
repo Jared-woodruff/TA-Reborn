@@ -236,7 +236,7 @@ mod tests {
         let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", root.join("config.toml").to_str().unwrap()]);
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
         app.skins.shutdown();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         app.supcom.factions.pretend_importing();
         assert!(!app.switch_profile(&second.id), "the factions are turned on for the commander who asked");
         app.supcom.factions.stop();
@@ -301,7 +301,7 @@ mod tests {
         app.maps_action(Action::Import(input.clone()), &eframe::Frame::_new_kittest());
         assert!(app.maps.importing());
         assert!(!app.switch_profile(&second.id), "profile handover cannot redirect a pending import");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while app.maps.busy() && std::time::Instant::now() < deadline {
             app.maps_tick(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -418,14 +418,14 @@ mod tests {
         assert!(app.work_at_risk().is_empty(), "a look through the maps is no work at risk: {:?}", app.work_at_risk());
         let output = frame(&ctx, &mut app, close());
         assert!(!sent(&output, &egui::ViewportCommand::CancelClose) && !app.confirm_close, "the window closes, nothing asked");
-        // (Let go of in ten seconds whatever happens: the exit must not take that long.)
+        // (Let go of in the end whatever happens: the exit must not take that long.)
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(10));
+            std::thread::sleep(crate::PATIENCE);
             drop(hold);
         });
         let started = std::time::Instant::now();
         eframe::App::on_exit(&mut app, None);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "the exit waited {:?} for the look", started.elapsed());
+        assert!(started.elapsed() < crate::PATIENCE / 2, "the exit waited {:?} for the look", started.elapsed());
         assert!(!app.maps.busy());
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -459,7 +459,7 @@ mod tests {
             app.notice = None;
             app.notices.clear();
             app.supcom.pretend_import_ending(outcome);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             while app.supcom.importing() && std::time::Instant::now() < until {
                 frame(&ctx, app, egui::RawInput::default());
             }

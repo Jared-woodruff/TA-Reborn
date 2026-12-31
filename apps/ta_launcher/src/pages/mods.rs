@@ -2135,7 +2135,7 @@ pub(in crate::pages) mod tests {
         let actions = std::mem::take(&mut app.actions);
         assert!(matches!(actions.as_slice(), [Action::AddGameFolderMod(id)] if id == "escalation"), "{actions:?}");
         app.apply(Action::AddGameFolderMod("escalation".into()), &eframe::Frame::_new_kittest());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while app.installer.stages.get("escalation").is_some_and(Stage::active) && std::time::Instant::now() < deadline {
             app.installer.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -3177,7 +3177,7 @@ preview = \"media/moving.gif\"
         // mods may still be.)
         let since = std::time::Instant::now();
         while let Err(error) = std::fs::rename(&extra, dir.join("unplugged")) {
-            assert!(since.elapsed() < std::time::Duration::from_secs(20), "{error}");
+            assert!(since.elapsed() < crate::PATIENCE, "{error}");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         app.refresh_mods();

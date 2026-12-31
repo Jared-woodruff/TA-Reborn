@@ -143,7 +143,7 @@ fn what_lies_over_what() {
         }
         let began = std::time::Instant::now();
         driven.settle();
-        while (driven.app.working() || !driven.app.supcom.capture_ready() || (*page == Page::Profile && !driven.app.profile_read())) && began.elapsed().as_secs() < 20 {
+        while (driven.app.working() || !driven.app.supcom.capture_ready() || (*page == Page::Profile && !driven.app.profile_read())) && began.elapsed() < crate::PATIENCE {
             driven.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(3));
         }

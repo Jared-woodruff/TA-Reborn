@@ -1208,7 +1208,7 @@ mod tests {
         assert!(app.supcom.open && app.supcom.tab == Tab::Maps && app.page == Page::Maps && !app.tray.open);
         app.supcom.open = false;
         app.supcom.stop();
-        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while (app.supcom.importing() || app.maps.busy()) && std::time::Instant::now() < until {
             run.frame(&mut app, Vec::new());
             std::thread::sleep(Duration::from_millis(2));
@@ -1227,7 +1227,7 @@ mod tests {
         run.rest(&mut app);
         let ends = |run: &mut Run, app: &mut LauncherApp, hold: std::sync::mpsc::Sender<()>| {
             drop(hold);
-            let until = std::time::Instant::now() + Duration::from_secs(10);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             while app.maps.busy() && std::time::Instant::now() < until {
                 // (Its last frames, however slow this computer, are no time of the test's.)
                 run.time -= 1.0 / 60.0;

@@ -1591,7 +1591,7 @@ pub(crate) mod tests {
         library.catalogue.entries = (0..700).map(|at| Entry { key: format!("base|copy{at}"), picture: format!("{}|copy{at}", one.picture), ..one.clone() }).collect();
         library.prefetch();
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while !library.thumbs.idle() && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -1718,7 +1718,7 @@ pub(crate) mod tests {
         assert_eq!(library.visible(&preferences).len(), 2);
         library.prefetch();
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while !library.thumbs.idle() && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1759,7 +1759,7 @@ pub(crate) mod tests {
         library.cache = Some(cache.clone());
         library.scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None });
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while (library.busy() || !library.thumbs.idle()) && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1786,15 +1786,15 @@ pub(crate) mod tests {
         let hold = library.pretend_scanning();
         assert!(library.busy() && !library.importing());
         let started = std::time::Instant::now();
-        // (Let go of in ten seconds whatever happens: no wait must take that long.)
-        std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(10)); drop(hold); });
+        // (Let go of in the end whatever happens: no wait must take that long.)
+        std::thread::spawn(move || { std::thread::sleep(crate::PATIENCE); drop(hold); });
         assert!(library.finish(&ctx).is_empty());
         assert!(!library.busy());
         let mut dropped = Library::default();
         let hold = dropped.pretend_scanning();
-        std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(10)); drop(hold); });
+        std::thread::spawn(move || { std::thread::sleep(crate::PATIENCE); drop(hold); });
         drop(dropped);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "waited {:?}", started.elapsed());
+        assert!(started.elapsed() < crate::PATIENCE / 2, "waited {:?}", started.elapsed());
     }
 
     #[test]
@@ -2100,7 +2100,7 @@ name = \"Moon pack\"
         // Every accepted operation runs in turn as frames come, and every successful pack is
         // handed over for the pinned profile to enable.
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while library.busy() && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));

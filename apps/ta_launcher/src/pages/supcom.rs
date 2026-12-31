@@ -1549,7 +1549,7 @@ mod tests {
         // (What the tab asked the copy for has come first: there is none, and that would take the theme's place.)
         let began = std::time::Instant::now();
         while !app.supcom.reels.ready() {
-            assert!(began.elapsed() < std::time::Duration::from_secs(20), "the copy is still being read");
+            assert!(began.elapsed() < crate::PATIENCE, "the copy is still being read");
             std::thread::sleep(std::time::Duration::from_millis(2));
             words(&mut app);
         }
@@ -1603,7 +1603,7 @@ mod tests {
                 if app.supcom.reels.ready() && next >= std::time::Duration::from_secs(1) {
                     break;
                 }
-                assert!(began.elapsed() < std::time::Duration::from_secs(20), "{tab:?}: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
+                assert!(began.elapsed() < crate::PATIENCE, "{tab:?}: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         }
@@ -2375,7 +2375,7 @@ mod tests {
         app.supcom.stop();
         // (Stopped as asked: the pretend import ends at once; a real one makes the map in hand.)
         assert!(app.supcom.stopping());
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while app.supcom.importing() && std::time::Instant::now() < until {
             app.supcom.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -2393,7 +2393,7 @@ mod tests {
         let texts = painted(&mut app);
         assert!(has(&texts, "Installing the factions…") && has(&texts, "SHOW"), "the maps' tab tells of the factions' import: {:?}", texts_of(&texts));
         done.store(true, std::sync::atomic::Ordering::Relaxed);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while app.supcom.factions.importing() && std::time::Instant::now() < until {
             frame(&ctx, &mut app, size, Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(2));

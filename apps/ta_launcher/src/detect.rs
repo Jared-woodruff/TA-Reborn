@@ -331,7 +331,7 @@ mod tests {
     fn until(seeker: &mut Seeker, what: Sight) {
         let since = Instant::now();
         while seeker.sees() != what {
-            assert!(since.elapsed() < Duration::from_secs(20), "{:?} is all it sees", seeker.sight);
+            assert!(since.elapsed() < crate::PATIENCE, "{:?} is all it sees", seeker.sight);
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -411,7 +411,7 @@ mod tests {
         drop(seeker);
         let since = Instant::now();
         while std::sync::Arc::strong_count(&held) > 1 {
-            assert!(since.elapsed() < Duration::from_secs(20), "it looks on");
+            assert!(since.elapsed() < crate::PATIENCE, "it looks on");
             std::thread::sleep(Duration::from_millis(1));
         }
         let _ = std::fs::remove_dir_all(root);

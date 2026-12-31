@@ -703,7 +703,7 @@ mod tests {
         fn until(&mut self, what: &str, done: impl Fn(&Page) -> bool) {
             let since = Instant::now();
             while !done(self) {
-                assert!(since.elapsed() < Duration::from_secs(30), "{what}");
+                assert!(since.elapsed() < crate::PATIENCE, "{what}");
                 self.frame(0.02);
                 std::thread::sleep(Duration::from_millis(2));
             }

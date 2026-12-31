@@ -953,7 +953,7 @@ mod tests {
     }
 
     fn wait(download: &mut Download) -> Step {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while Instant::now() < until {
             download.poll();
             if matches!(download.step, Step::Ready(_) | Step::Failed(_)) {
@@ -1036,7 +1036,7 @@ mod tests {
     }
 
     fn wait_for_download_worker(download: &Download) {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while Arc::strong_count(&download.workspace) > 1 {
             assert!(Instant::now() < until, "the download worker never finished");
             std::thread::sleep(Duration::from_millis(20));
