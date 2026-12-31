@@ -537,7 +537,7 @@ mod tests {
             if !pictures.loading() {
                 return;
             }
-            assert!(start.elapsed().as_secs() < 30, "they never came");
+            assert!(start.elapsed() < crate::PATIENCE, "they never came");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }

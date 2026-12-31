@@ -125,6 +125,11 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 
+/// How long a test waits for another thread, or another player on this computer, to do something: longer than any of it takes
+/// on the slowest computer the tests run on, all its cores busy. Only a test that fails uses it up.
+#[cfg(test)]
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
 #[derive(Parser, Debug, Clone)]
 #[command(name = "ta-reborn", about = "Total Annihilation Reborn")]
 #[command(group(clap::ArgGroup::new("sided").args(["map", "skin_in_battle"]).multiple(true)))]

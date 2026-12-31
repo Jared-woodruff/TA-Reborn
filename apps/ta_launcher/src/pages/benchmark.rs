@@ -923,7 +923,7 @@ mod tests {
             }
         }
         // (Their pictures were asked for, from that install.)
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while app.stills.loading() && std::time::Instant::now() < until {
             ctx.run_ui(egui::RawInput::default(), |ui| app.benchmark_page(ui)).drop_without_applying_deltas();
             std::thread::sleep(std::time::Duration::from_millis(10));

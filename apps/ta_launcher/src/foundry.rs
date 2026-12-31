@@ -252,7 +252,7 @@ mod tests {
         assert!(foundry.struck.is_empty() && !foundry.idle(&ctx) && badges::idle(&ctx));
         let start = std::time::Instant::now();
         while foundry.struck.is_empty() {
-            assert!(start.elapsed().as_secs() < 30, "the piece is never struck");
+            assert!(start.elapsed() < crate::PATIENCE, "the piece is never struck");
             std::thread::sleep(std::time::Duration::from_millis(5));
             frame(&mut foundry, Piece::Insignia(3));
         }

@@ -1408,7 +1408,7 @@ mod tests {
         // one screen pixel to one of TA's, stretched).
         let first = console.atlas(4.5, Look::Smooth, 0);
         assert!(first.scale == 1.0 || first.scale == 4.5, "{}", first.scale);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while console.atlas(4.5, Look::Smooth, 1).scale != 4.5 {
             assert!(std::time::Instant::now() < deadline, "the letters at 4.5 were never made");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1416,7 +1416,7 @@ mod tests {
         // Art made at the size it is shown, and kept while it is.
         let side = art.frames(&vfs, &palette, "armint", "PANELSIDE").unwrap();
         let _ = side[0].texture(&ctx, [288, 1080], Look::Smooth);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         let made = || side[0].made.lock().unwrap().iter().find_map(|m| m.texture.get().map(TextureHandle::id));
         while made().is_none() {
             assert!(std::time::Instant::now() < deadline, "the panel at 1080 lines was never made");

@@ -263,7 +263,7 @@ impl Driven {
     pub fn until(&mut self, what: impl Fn(&Driven) -> bool) {
         let start = std::time::Instant::now();
         while !what(self) {
-            assert!(start.elapsed().as_secs() < 60, "it never came");
+            assert!(start.elapsed() < crate::PATIENCE, "it never came");
             self.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -329,7 +329,7 @@ impl Driven {
             if next.as_secs() >= 1 {
                 return Ok(());
             }
-            if start.elapsed().as_secs() > 15 {
+            if start.elapsed() > crate::PATIENCE {
                 return Err(format!("the next frame after {next:?}, asked for by {:?}", self.ctx.repaint_causes()));
             }
             std::thread::sleep(std::time::Duration::from_millis(2));

@@ -2062,7 +2062,7 @@ mod tests {
     }
 
     fn wait(installer: &mut Installer, id: &str) -> Stage {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while Instant::now() < until {
             installer.poll();
             if let Some(stage) = installer.stages.get(id).filter(|s| !s.active()) {
@@ -2573,7 +2573,7 @@ mod tests {
 
     /// Waits until the install of `id` has come to `stage`.
     fn until(installer: &mut Installer, id: &str, stage: &Stage) {
-        let end = Instant::now() + Duration::from_secs(30);
+        let end = Instant::now() + crate::PATIENCE;
         while Instant::now() < end {
             installer.poll();
             if installer.stages.get(id) == Some(stage) { return; }
@@ -2600,7 +2600,7 @@ mod tests {
         let mut installer = Installer::new(mods.clone(), dir.join("cache"));
         installer.start(Source::Package { path: source.clone(), id: "myunits".into(), name: "My units".into() });
         let staging = mods.join(".myunits.installing");
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while !staging.exists() && Instant::now() < until { std::thread::sleep(Duration::from_millis(1)); }
         assert!(staging.exists(), "being laid out");
         installer.set_game_running(true);
@@ -2666,21 +2666,21 @@ mod tests {
         // (Another mod's swap under way, held up.)
         let held = gate.swap(true).unwrap();
         installer.start(Source::Package { path: source, id: "testmod".into(), name: "Test".into() });
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while !mods.join(".testmod.installing/mod.toml").is_file() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(mods.join(".testmod.installing/mod.toml").is_file(), "staging must not hold the publication gate");
         let (closed_tx, closed_rx) = channel();
         let closer = std::thread::spawn(move || { installer.shutdown(); closed_tx.send(()).unwrap(); });
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while !gate.closing() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(gate.closing());
         assert!(matches!(closed_rx.try_recv(), Err(TryRecvError::Empty)), "shutdown waits for the publication gate");
         drop(held);
-        closed_rx.recv_timeout(Duration::from_secs(30)).expect("the install gives up at once: publication cannot start after shutdown");
+        closed_rx.recv_timeout(crate::PATIENCE).expect("the install gives up at once: publication cannot start after shutdown");
         closer.join().unwrap();
         assert_eq!(std::fs::read(mods.join("testmod/canary")).unwrap(), b"previous version");
         assert!(!mods.join(".testmod.installing").exists());
@@ -3061,8 +3061,8 @@ mod tests {
         let mut media = Media::new();
         media.poll(&ctx); // Register before starting, then do not poll until woken.
         media.start(dir.clone(), true);
-        rx.recv_timeout(Duration::from_secs(30)).expect("worker wakes the idle UI without mouse input");
-        let until = Instant::now() + Duration::from_secs(30);
+        rx.recv_timeout(crate::PATIENCE).expect("worker wakes the idle UI without mouse input");
+        let until = Instant::now() + crate::PATIENCE;
         while media.updates.is_some() && Instant::now() < until {
             media.poll(&ctx);
             std::thread::sleep(Duration::from_millis(5));

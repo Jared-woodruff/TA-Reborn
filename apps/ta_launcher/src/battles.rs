@@ -579,7 +579,7 @@ mod tests {
         assert!(battles.next_asked.is_none(), "which is looked for again");
         assert_eq!(battles.save.as_ref().map(|save| save.title.as_str()), Some("Coast To Coast"), "the battle just saved is there at once");
         // (The photo deleted meanwhile: gone once the folder has been looked in.)
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while battles.backdrop.is_some() && std::time::Instant::now() < until {
             battles.take_refresh(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -816,7 +816,7 @@ mod tests {
         image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 255])).save(pictures.join("Wallpapers").join("Krogoth 4K.png")).unwrap();
         let mut battles = Battles::scan(&dir, pictures.clone());
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while battles.loading() && std::time::Instant::now() < until {
             battles.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -867,7 +867,7 @@ mod tests {
         let ctx = egui::Context::default();
         let settle = |battles: &mut Battles, events: Vec<egui::Event>| {
             let mut events = Some(events);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             loop {
                 let raw = egui::RawInput { events: events.take().unwrap_or_default(), ..Default::default() };
                 let mut output = ctx.run_ui(raw, |ui| { battles.poll(ui.ctx()); });
@@ -909,7 +909,7 @@ mod tests {
         std::fs::write(dir.join("broken.png"), b"not an image").unwrap();
         let mut battles = Battles::scan(&dir, dir.clone());
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while battles.loading() && std::time::Instant::now() < until {
             battles.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));

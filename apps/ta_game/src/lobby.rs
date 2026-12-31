@@ -991,7 +991,7 @@ mod tests {
         let host = Host::bind(0, 7).unwrap();
         let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", 7).unwrap();
         let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test", &Default::default());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::PATIENCE;
         while client.peer.is_none() {
             lobby.pump(&assets);
             client.poll();
@@ -1026,7 +1026,7 @@ mod tests {
         let host = Host::bind(0, 7).unwrap();
         let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", 7).unwrap();
         let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test", &Default::default());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::PATIENCE;
         // (The guest's lobby, once it has one whose name is `title`.)
         let mut told = |lobby: &mut NetLobby, title: &str| loop {
             lobby.pump(&assets);
@@ -1102,7 +1102,7 @@ mod tests {
 
     /// Both lobbies read the network until `done` (at most five seconds).
     fn settle(host: &mut NetLobby, host_assets: &Assets, guest: &mut NetLobby, guest_assets: &Assets, done: impl Fn(&NetLobby, &NetLobby) -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while !done(host, guest) {
             assert!(std::time::Instant::now() < deadline, "the lobbies never got there");
             assert!(host.pump(host_assets).is_none() && guest.pump(guest_assets).is_none(), "nobody leaves or starts");
@@ -1173,7 +1173,7 @@ mod tests {
         ] {
             let mut host = bind_host(0, host_assets).unwrap();
             let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", guest_assets.network_hash()).unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + crate::PATIENCE;
             while client.rejected.is_none() {
                 assert!(std::time::Instant::now() < deadline, "no answer");
                 host.poll();
@@ -1212,7 +1212,7 @@ mod tests {
         assert_eq!(none.network_hash(), none.compatibility.network(), "without any, as it always was");
         let mut host = bind_host(0, &host_assets).unwrap();
         let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", other.network_hash()).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while client.rejected.is_none() {
             assert!(std::time::Instant::now() < deadline, "no answer");
             host.poll();

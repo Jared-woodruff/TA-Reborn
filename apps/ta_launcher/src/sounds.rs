@@ -812,7 +812,7 @@ pub(crate) mod tests {
             output.textures_delta.clear();
             output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
         };
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         next_frame(&mut sounds);
         while sounds.length.known.is_none() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));

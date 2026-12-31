@@ -1347,7 +1347,7 @@ mod tests {
     fn until(mut done: impl FnMut() -> bool) {
         let since = Instant::now();
         while !done() {
-            assert!(since.elapsed() < Duration::from_secs(20), "it never came");
+            assert!(since.elapsed() < crate::PATIENCE, "it never came");
             std::thread::sleep(Duration::from_millis(2));
         }
     }

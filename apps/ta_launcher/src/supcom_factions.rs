@@ -734,7 +734,7 @@ mod tests {
         factions.stop();
         assert!(!factions.stopping(), "not asked: it cannot stop now");
         done.store(true, Ordering::Relaxed);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         let outcome = loop {
             if let Some(outcome) = factions.poll(&ctx, true) {
                 break outcome;

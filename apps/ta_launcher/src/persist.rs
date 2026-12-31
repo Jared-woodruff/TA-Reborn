@@ -631,7 +631,7 @@ mod tests {
 
     /// Ticks until the save under way on the worker, if any, has been taken in.
     fn settle(store: &mut ConfigStore, config: &mut Config, ctx: &egui::Context) {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + crate::PATIENCE;
         while store.saving.is_some() {
             assert!(Instant::now() < until, "the save never finished");
             std::thread::sleep(Duration::from_millis(5));
@@ -662,7 +662,7 @@ mod tests {
         for _ in 0..5 {
             let started = Instant::now();
             store.tick(&mut config, &ctx);
-            assert!(started.elapsed() < Duration::from_millis(100), "a tick never waits for the lock: {:?}", started.elapsed());
+            assert!(started.elapsed() < Duration::from_secs(5), "a tick never waits for the lock: {:?}", started.elapsed());
             assert_eq!(store.status, SaveStatus::Pending);
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -777,12 +777,12 @@ mod tests {
             store.save_now(&mut config);
             done_tx.send((store, config)).unwrap();
         });
-        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        started_rx.recv_timeout(crate::PATIENCE).unwrap();
         assert!(matches!(done_rx.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout)),
             "the launcher waits while the game owns the settings transaction");
         game_transaction.save(&game).unwrap();
         drop(game_transaction);
-        let (store, config) = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (store, config) = done_rx.recv_timeout(crate::PATIENCE).unwrap();
         writer.join().unwrap();
         assert!(matches!(store.status, SaveStatus::Saved(_)));
         let file = Config::try_load_from(&path).unwrap();

@@ -714,7 +714,7 @@ mod tests {
     }
 
     fn finish(library: &mut Library) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::PATIENCE;
         while library.busy() {
             library.poll();
             assert!(Instant::now() < deadline, "skin worker did not finish");
