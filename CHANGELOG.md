@@ -15,6 +15,8 @@
     game had stopped had no address to come back to.
 - A spectator whose computer loads slowly is no longer cut off before the battle has come up, and a
   lobby lets people in and answers them while its host's menus load after a battle.
+- A battle that stands still because its host is loading it still, or has lost its connection, says
+  whom it waits for, as it does of everyone else. It said nothing.
 - A lobby whose host has lost its power or its network closes after three minutes without a word from
   it. Its guests sat in it for good.
 - The list of games on your network says FULL · YOU CAN WATCH only of a lobby that is full. It said so

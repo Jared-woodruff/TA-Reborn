@@ -214,9 +214,12 @@ pub const ALLY_PREFIX: &str = "\u{E001}ally ";
 /// How long a client in a battle hears nothing from its host (whose pings come every
 /// [`PING_INTERVAL`]) before it takes the connection as lost ([`Client::poll`]).
 pub const HOST_SILENT: std::time::Duration = std::time::Duration::from_secs(45);
-/// The same in the lobby and until a battle's first word, where the host may be busy: loading the
+/// The same in the lobby and until a battle's first tick, where the host may be busy: loading the
 /// battle, or its menus after one (up to 1.2.0 a host says nothing while it does).
 pub const HOST_BUSY: std::time::Duration = std::time::Duration::from_secs(180);
+/// How long a battle that should go on has no tick from its host before a guest says that it waits
+/// for the host ([`Session::waiting_for_host`]): as long as anyone may be behind ([`MAX_LEAD`]).
+pub const HOST_WAITED: std::time::Duration = std::time::Duration::from_millis(MAX_LEAD * 1000 / 30);
 /// How often the host measures every peer's round trip ([`Msg::Ping`]) and tells everyone
 /// the latest ([`Msg::Pings`]).
 pub const PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
@@ -1130,9 +1133,16 @@ impl Session {
         !self.paused && self.waiting_for.is_empty()
     }
 
+    /// Client: the battle waits for its host, who cannot say so: it is loading it still, or its
+    /// connection has gone quiet. (`waiting_for` names everyone else.)
+    pub fn waiting_for_host(&self) -> bool {
+        let Role::Client(client) = &self.role else { return false };
+        client.without_ticks() >= HOST_WAITED && self.backlog() == 0 && !self.paused && self.waiting_for.is_empty() && !self.host_lost && !self.rematch
+    }
+
     /// How long the game has been waiting for slow players (zero when it is not).
     pub fn waiting_secs(&mut self) -> f32 {
-        if self.waiting_for.is_empty() {
+        if self.waiting_for.is_empty() && !self.waiting_for_host() {
             self.waiting_since = None;
             return 0.0;
         }

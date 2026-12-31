@@ -132,6 +132,30 @@ fn the_host_can_go_on_without_a_stuck_peer() {
     assert_eq!(commands, [ta_sim::Command::Abandon { player: 1 }]);
 }
 
+/// A guest whose computer loads sooner than the host's is told whom the battle waits for: it stood
+/// still without a word, the host telling of everyone who is behind but itself.
+#[test]
+fn a_guest_is_told_that_the_host_is_waited_for() {
+    let (mut host, mut client) = connected_pair();
+    assert!(!client.waiting_for_host(), "not from the first moment");
+    until(|| {
+        host.poll();
+        client.poll();
+        client.waiting_for_host()
+    });
+    client.waiting_secs();
+    until(|| client.waiting_secs() > 0.0);
+    // Its battle is up, and on it goes.
+    host.produce_tick();
+    until(|| {
+        host.poll();
+        client.poll();
+        client.backlog() > 0
+    });
+    assert!(!client.waiting_for_host());
+    assert_eq!(client.waiting_secs(), 0.0);
+}
+
 /// A player whose game stops while the battle loads has the whole of their time from its first tick:
 /// the host hears the others as its own loads, and nobody's time runs out behind a loading screen.
 #[test]

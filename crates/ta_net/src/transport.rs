@@ -396,8 +396,10 @@ pub struct Client {
     /// and when we last looked ([`Client::silent`]).
     quiet: Duration,
     looked: Instant,
-    /// Something has come from the host since the battle, or the lobby, we are in with it began.
-    talking: bool,
+    /// How long no tick of the battle has come, counted as `quiet` is ([`Client::without_ticks`]).
+    still: Duration,
+    /// The battle we are in with the host has begun there: its first tick has come.
+    begun: bool,
 }
 
 impl Client {
@@ -416,7 +418,7 @@ impl Client {
     }
 
     fn over(conn: Connection) -> Client {
-        Client { conn, peer: None, rejected: None, history: Vec::new(), pending: VecDeque::new(), reconnect: None, history_bytes: 0, in_game: false, pings: Vec::new(), removed: false, quiet: Duration::ZERO, looked: Instant::now(), talking: false }
+        Client { conn, peer: None, rejected: None, history: Vec::new(), pending: VecDeque::new(), reconnect: None, history_bytes: 0, in_game: false, pings: Vec::new(), removed: false, quiet: Duration::ZERO, looked: Instant::now(), still: Duration::ZERO, begun: false }
     }
 
     /// Waits up to `timeout` for the host's answer to our hello: a welcome (left, with what
@@ -465,7 +467,12 @@ impl Client {
     /// battle it has begun, [`crate::HOST_SILENT`]; else [`crate::HOST_BUSY`], as it may well be
     /// there: loading the battle, or its menus after one.
     fn silent(&self) -> bool {
-        self.quiet >= if self.in_game && self.talking { crate::HOST_SILENT } else { crate::HOST_BUSY }
+        self.quiet >= if self.in_game && self.begun { crate::HOST_SILENT } else { crate::HOST_BUSY }
+    }
+
+    /// How long the battle's ticks have not come, since it began or a pause or a wait of its ended.
+    pub(crate) fn without_ticks(&self) -> Duration {
+        self.still
     }
 
     /// Save this credential when welcomed to support reconnecting after a process restart.
@@ -475,7 +482,7 @@ impl Client {
 
     pub(crate) fn enter_game(&mut self) {
         if !self.in_game {
-            (self.in_game, self.talking) = (true, false);
+            (self.in_game, self.begun, self.still) = (true, false, Duration::ZERO);
         }
     }
 
@@ -513,10 +520,11 @@ impl Client {
         self.pending.extend(self.conn.poll());
         // (Of a while nobody looked, our computer asleep or our own battle loading, a second counts:
         // it is our silence, not the host's.)
-        self.quiet = if self.pending.len() > before { Duration::ZERO } else { self.quiet + self.looked.elapsed().min(Duration::from_secs(1)) };
+        let passed = self.looked.elapsed().min(Duration::from_secs(1));
+        self.quiet = if self.pending.len() > before { Duration::ZERO } else { self.quiet + passed };
+        self.still += passed;
         self.looked = Instant::now();
         while let Some(mut m) = self.pending.pop_front() {
-            self.talking = true;
             if !crate::validation::host_message(&m) {
                 self.disconnect();
                 break;
@@ -546,10 +554,13 @@ impl Client {
                     self.pings = table;
                     continue;
                 }
+                Msg::Tick { .. } => (self.begun, self.still) = (true, Duration::ZERO),
+                // (A pause or a wait begins, or is over: the ticks have yet to come again.)
+                Msg::Pace { .. } | Msg::Waiting(_) => self.still = Duration::ZERO,
                 Msg::Removed => self.removed = true,
                 // Back to the lobby: the battle (and what it sent ahead of a return) is over.
                 Msg::Rematch(_) => {
-                    (self.in_game, self.talking) = (false, false);
+                    self.in_game = false;
                     self.history.clear();
                     self.history_bytes = 0;
                 }
@@ -584,14 +595,14 @@ impl Client {
                     }
                     let mut all = std::mem::take(&mut self.history);
                     self.history_bytes = 0;
-                    (self.in_game, self.talking) = (true, false);
+                    self.enter_game();
                     all.extend(history);
                     msgs.push(Msg::Resume { start, player, upto, history: all, paused, speed });
                     break;
                 }
                 Msg::Start(start) => {
                     if self.in_game || !self.history.is_empty() { self.disconnect(); break; }
-                    (self.in_game, self.talking) = (true, false);
+                    self.enter_game();
                     msgs.push(Msg::Start(start));
                     break;
                 }
@@ -1164,12 +1175,6 @@ mod tests {
             client.poll();
             (Session::client(client, 1), peer)
         };
-        // Before the battle's first word: it may be loading still.
-        let (mut session, _peer) = begin();
-        assert!(!quiet_for(&mut session, crate::HOST_SILENT));
-        assert!(quiet_for(&mut session, crate::HOST_BUSY));
-        assert!(session.link_failed, "a failed connection, to come back from");
-        // Heard in the battle, if only its pings: sooner.
         let hear = |session: &mut Session, peer: &mut TcpStream, msg: Msg| {
             peer.write_all(&encode(&msg)).unwrap();
             let Role::Client(client) = &mut session.role else { unreachable!() };
@@ -1184,8 +1189,15 @@ mod tests {
                 thread::sleep(Duration::from_millis(1));
             }
         };
+        // Before the battle's first tick it may be loading still, its pings coming now and then.
         let (mut session, mut peer) = begin();
         hear(&mut session, &mut peer, Msg::Ping(1));
+        assert!(!quiet_for(&mut session, crate::HOST_SILENT));
+        assert!(quiet_for(&mut session, crate::HOST_BUSY));
+        assert!(session.link_failed, "a failed connection, to come back from");
+        // In the battle: sooner.
+        let (mut session, mut peer) = begin();
+        hear(&mut session, &mut peer, Msg::Tick { tick: 1, commands: Vec::new() });
         assert!(!quiet_for(&mut session, crate::HOST_SILENT / 2));
         assert!(quiet_for(&mut session, crate::HOST_SILENT));
         // Gone back to its lobby after the battle: its menus may be loading (nothing was read or sent
@@ -1197,7 +1209,7 @@ mod tests {
         assert!(quiet_for(&mut session, crate::HOST_BUSY));
         // In its lobby, no battle begun: the same.
         let (mut client, _peer) = client_with(Vec::new());
-        (client.quiet, client.talking) = (crate::HOST_SILENT, true);
+        (client.quiet, client.begun) = (crate::HOST_SILENT, true);
         client.poll();
         assert!(client.is_connected());
         client.quiet = crate::HOST_BUSY;
@@ -1210,6 +1222,47 @@ mod tests {
             client.poll();
             assert!(client.quiet <= Duration::from_secs(1) && client.is_connected());
         }
+    }
+
+    /// The host is waited for like anyone else, only that it cannot say so: once its ticks have not
+    /// come for a while, none is left to play, and the battle neither is paused nor waits for another.
+    #[test]
+    fn a_host_whose_ticks_do_not_come_is_waited_for() {
+        let (mut client, _peer) = client_with(vec![Msg::Start(start())]);
+        client.poll();
+        let mut session = Session::client(client, 1);
+        // (Whether it is waited for once `messages` have come, and when nothing more does for a while.)
+        let mut after = |messages: Vec<Msg>, played: Option<u64>| {
+            let Role::Client(client) = &mut session.role else { unreachable!() };
+            client.pending.extend(messages);
+            client.still = crate::HOST_WAITED;
+            session.poll();
+            assert!(played.is_none_or(|tick| session.take_tick(tick).is_some()));
+            let at_once = session.waiting_for_host();
+            let Role::Client(client) = &mut session.role else { unreachable!() };
+            client.still = crate::HOST_WAITED;
+            session.waiting_secs();
+            assert_eq!(session.waiting_since.is_some(), session.waiting_for_host() || !session.waiting_for.is_empty(), "a wait is timed");
+            (at_once, session.waiting_for_host())
+        };
+        let tick = |tick| Msg::Tick { tick, commands: Vec::new() };
+        let pace = |paused| Msg::Pace { paused, speed: 100, by: "Ann".into() };
+        assert_eq!(after(vec![], None), (true, true), "it loads the battle still");
+        assert_eq!(after(vec![tick(1), tick(2)], Some(1)), (false, false), "a tick is left to play");
+        assert_eq!(after(vec![], Some(2)), (true, true), "none is, and none comes");
+        assert_eq!(after(vec![pace(true)], None), (false, false), "paused, for as long as they like");
+        assert_eq!(after(vec![pace(false)], None), (false, true), "the ticks have yet to come again");
+        assert_eq!(after(vec![Msg::Waiting(vec!["Ann".into()])], None), (false, false), "someone else is waited for");
+        assert_eq!(after(vec![Msg::Waiting(Vec::new())], None), (false, true));
+        assert_eq!(after(vec![Msg::Rematch(crate::Lobby::default())], None), (false, false), "the battle is over");
+        // Back in a battle, the ticks played without us still to catch up with: it is us who are behind.
+        let (mut client, _peer) = client_with(vec![Msg::Start(start())]);
+        client.poll();
+        client.still = crate::HOST_WAITED;
+        let mut session = Session::resumed(client, 1, 1, Vec::new(), false, 100);
+        assert!(!session.waiting_for_host());
+        assert!(session.take_tick(1).is_some());
+        assert!(session.waiting_for_host());
     }
 
     #[test]

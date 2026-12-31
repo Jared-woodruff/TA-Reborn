@@ -5222,9 +5222,12 @@ TOOLTIPS), its words made for the picture pointed at alone.
   lobby while still at the last battle's result is neither: `Session::removed_from_lobby`.)
   A computer without power or network closes no connection, so silence counts as a failed one
   (`Client::poll`; the host pings every `PING_INTERVAL`, 2 s): 45 s of it in a battle that has
-  begun (`HOST_SILENT`), three minutes in the lobby and before the battle's first word
+  begun (`HOST_SILENT`), three minutes in the lobby and before the battle's first tick
   (`HOST_BUSY`: the host may be loading). A while nobody looked, our own computer asleep or
-  loading, counts for a second at most. Whoever is let go hears why whatever goes out to
+  loading, counts for a second at most. Before that, and while the host loads the battle still,
+  a guest's battle says that it waits for the host (`Session::waiting_for_host`, after
+  `HOST_WAITED`, 2.5 s without a tick), as the host says of everyone else who is behind
+  (`Msg::Waiting`). Whoever is let go hears why whatever goes out to
   everyone in the same frame: a connection let go is left to its writer, which finishes what it
   was given (`Connection::send_frame`).
 * **LAN discovery** (`lan.rs`): a hosting lobby broadcasts a small UDP announcement (port
