@@ -157,6 +157,8 @@ pub fn launch(game_dir: &Path, log_dir: &Path, profile_root: &Path, profile_id: 
         Ok(command) => command,
         Err(e) => return failed(ta_ui::i18n::tf("Could not start {exe}: {error}", &[("exe", &exe.display()), ("error", &e)])),
     };
+    #[cfg(test)]
+    if let Some(instead) = stand_in::that_runs_on() { command = instead; }
     let log = match open_log(log_dir) {
         Some((file, path)) => match file.try_clone() {
             Ok(copy) => {
@@ -404,10 +406,12 @@ pub fn crash_report(log_dir: &Path, since: SystemTime) -> Option<Crash> {
 /// A program in the game's place, for tests of all that a start does (none is built beside them).
 #[cfg(test)]
 pub(crate) mod stand_in {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
+    use std::process::{Command, Stdio};
 
     thread_local!(pub(super) static GAME: RefCell<Option<PathBuf>> = const { RefCell::new(None) });
+    thread_local!(static RUNS_ON: Cell<bool> = const { Cell::new(false) });
 
     /// This thread's starts run one of the system's programs from here on, which takes whatever
     /// it is given and ends at once: `well`, or with an error.
@@ -419,12 +423,31 @@ pub(crate) mod stand_in {
             ["/bin", "/usr/bin"].iter().map(|dir| PathBuf::from(dir).join(name)).find(|program| program.is_file()).unwrap()
         };
         GAME.set(Some(program));
+        RUNS_ON.set(false);
+    }
+
+    /// The same with a game that runs until it is ended ([`super::GameState::end`]): the one that ends at once is
+    /// over, on a quick computer, by the frame after its start.
+    pub(crate) fn game_that_runs_on() {
+        game_that_ends(true);
+        RUNS_ON.set(true);
+    }
+
+    /// What is started in the game's place, where it is to run on.
+    pub(super) fn that_runs_on() -> Option<Command> {
+        RUNS_ON.get().then(runs_on)
+    }
+
+    fn runs_on() -> Command {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) { ("ping", &["-n", "60", "127.0.0.1"]) } else { ("sleep", &["60"]) };
+        let mut command = Command::new(program);
+        command.args(args).stdin(Stdio::null());
+        command
     }
 
     /// One that runs until it is ended ([`super::GameState::end`]), as if it had just been started.
     pub(crate) fn game_running() -> super::GameState {
-        let (program, args): (&str, &[&str]) = if cfg!(windows) { ("ping", &["-n", "60", "127.0.0.1"]) } else { ("sleep", &["60"]) };
-        let child = std::process::Command::new(program).args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let child = runs_on().stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         super::GameState::Running { child, since: std::time::Instant::now(), started: std::time::SystemTime::now(), log: None, api: None }
     }
 }

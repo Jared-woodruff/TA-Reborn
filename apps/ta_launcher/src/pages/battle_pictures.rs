@@ -199,7 +199,7 @@ mod tests {
             fn end(&mut self) { self.0.fetch_add(1, Ordering::Relaxed); }
         }
         let mut launcher = launcher("battle_pictures_play");
-        crate::launch::stand_in::game_that_ends(true);
+        crate::launch::stand_in::game_that_runs_on();
         let (started, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (starts, ends) = (started.clone(), ended.clone());
         let start: Start = Arc::new(move |order| {
@@ -222,7 +222,9 @@ mod tests {
         launcher.click_at(play);
         assert_eq!(launcher.app.scenes.under_way(), None);
         launcher.until(|_| ended.load(Ordering::Relaxed) == 1);
-        assert_eq!(started.load(Ordering::Relaxed), 1);
+        launcher.wait(SETTLED + 1.0);
+        assert_eq!((launcher.app.scenes.under_way(), started.load(Ordering::Relaxed)), (None, 1), "nor again while the player's game runs");
+        launcher.app.game.end();
         launcher.done();
     }
 }
