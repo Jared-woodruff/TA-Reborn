@@ -33,7 +33,7 @@ The sounds come from your own copy of the game through `ta-tools cat` (the one i
 are the game's owners'); sounds TA Reborn makes itself (the wind) come from the WAV the log names
 beside it. Needs numpy; ffmpeg for compressed sounds.
 """
-import argparse, json, math, os, pathlib, subprocess, sys, tempfile, wave
+import argparse, hashlib, json, math, os, pathlib, subprocess, sys, tempfile, wave
 
 import numpy as np
 
@@ -145,6 +145,23 @@ def decode(path: pathlib.Path, game_file: bool = True):
     return rate, declick(rate, s) if game_file else s
 
 
+def kept_for(mods):
+    """The name of the folder these mods' sounds are kept in: another for each other set of them, in their order, and
+    for each state of their files (a sound its maker has changed is taken out again)."""
+    said = hashlib.sha256()
+    for mod in mods:
+        files = [f.stat() for f in pathlib.Path(mod).rglob("*") if f.is_file()]
+        said.update(f"{mod}|{len(files)}|{max((f.st_mtime_ns for f in files), default=0)}\n".encode())
+    return "+".join(pathlib.Path(m).name for m in mods)[:80] + "-" + said.hexdigest()[:16]
+
+
+def log_ends(voices):
+    """When the last thing the log tells of is over: three seconds after the last start or change, for what sounds on
+    from there, and not before the last stop has faded out."""
+    last = max([v.start for v in voices] + [c[0] for v in voices for c in v.changes] + [0.0])
+    return max([last + 3.0] + [sum(v.stop) for v in voices if v.stop is not None])
+
+
 class Sounds:
     """The game's sounds by VFS path, each taken out of its archives once."""
 
@@ -152,7 +169,7 @@ class Sounds:
         self.log_dir, self.tools, self.memo = log_dir, tools, {}
         # (A mod's sounds come from the game with it mounted, kept apart from the game's own.)
         self.mods = [str(pathlib.Path(m).resolve()) for m in mods]
-        self.cache = CACHE / "mods" / "+".join(pathlib.Path(m).name for m in self.mods) if self.mods else CACHE
+        self.cache = CACHE / "mods" / kept_for(self.mods) if self.mods else CACHE
 
     def get(self, path: str, file: str | None):
         key = file or path
@@ -419,8 +436,7 @@ def main(argv=None):
     if not header:
         print(f"{a.log}: no header line; taking t as the clock", file=sys.stderr)
     fps = header.get("fps")
-    last = max([v.start for v in voices] + [c[0] for v in voices for c in v.changes] + [0.0])
-    seconds = a.seconds if a.seconds is not None else max(0.0, last + 3.0 - a.start)
+    seconds = a.seconds if a.seconds is not None else max(0.0, log_ends(voices) - a.start)
     # The output: the span at the picture's pace (tape: at the capture's, stretched afterwards).
     pace = 1.0 if a.tape else a.slowmo
     n_out = max(0, round(seconds * pace * RATE))

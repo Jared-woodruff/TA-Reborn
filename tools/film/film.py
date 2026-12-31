@@ -17,7 +17,7 @@ clip. --silent leaves them out. The game films with settings of its own, kept in
 everything at its finest, no seasonal decorations, no mods. --profile <folder> takes another's, --mods the mods on in it.
 
 Needs the game with ta-tools beside it (built in target/release, or --game <the installed ta-reborn>), your own copy of
-Total Annihilation, ffmpeg, and numpy for the sound. On Windows the game's window is not shown while it films; elsewhere
+Total Annihilation, Python 3.11 or newer, ffmpeg, and numpy for the sound. On Windows the game's window is not shown while it films; elsewhere
 it is there until the clip is done."""
 import argparse
 import os
@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORK = pathlib.Path(tempfile.gettempdir()) / "ta-reborn-film"
@@ -72,6 +73,25 @@ def the_game(named):
         if place.is_file():
             return place.resolve()
     sys.exit(f"no game at {', '.join(map(str, places))}: build it (cargo build --release -p ta_game -p ta_tools) or give --game")
+
+
+def players_copy():
+    """Where the player's own settings say the original is: a copy the game finds nowhere by itself, chosen in the
+    launcher once."""
+    if os.name == "nt":
+        top = pathlib.Path(os.environ.get("APPDATA", "")) / "TA Reborn"
+    else:
+        top = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "ta-reborn"
+
+    def read(file):
+        try:
+            return tomllib.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+    # (Each commander has settings of their own; the one chosen last goes first.)
+    chosen = read(top / "profiles.toml").get("active")
+    places = [top / "profiles" / chosen / "config.toml"] if isinstance(chosen, str) else []
+    return next((said for said in (read(f).get("game_dir") for f in [*places, top / "config.toml"]) if said), None)
 
 
 def settings_in(folder):
@@ -197,6 +217,10 @@ def main():
     env = {**os.environ, "TA_TIPS": "0", "TA_CAPTURE_FPS": f"{clock:g}", "TA_LANG": os.environ.get("TA_LANG", "en")}
     # (Written down whatever is wanted: it keeps the game off the speakers.)
     env["TA_SOUND_LOG"] = str(sounds)
+    # (A profile that names a copy of its own keeps it: the game asks its settings first.)
+    copy = players_copy()
+    if copy:
+        env["TA_REBORN_GAME_DIR"] = copy
     env.update(settings_in(a.profile.resolve() if a.profile else WORK / "profile"))
     if not a.still:
         env.update(TA_SHOTS=str(count), TA_SHOT_STEP=str(a.fast))

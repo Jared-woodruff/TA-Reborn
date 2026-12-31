@@ -31,7 +31,7 @@ The game has cameras of its own; nothing needs to be installed.
 
 For a trailer you want the same shot ten times, a little better each time. A **scene** is a text file: which units stand where, what
 they do and when, the light, the blasts on cue, and where the camera goes. The game plays it by itself, and
-[`tools/film/film.py`](../tools/film/film.py) films it, every picture drawn in full however slow the computer (it needs Python and
+[`tools/film/film.py`](../tools/film/film.py) films it, every picture drawn in full however slow the computer (it needs Python 3.11 and
 ffmpeg; the rest stands at its top):
 
 ```

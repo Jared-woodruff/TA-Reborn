@@ -156,7 +156,7 @@ def address(template, words, film=None, blank=False):
 
 def render(template, out, words=None, size=None, scale=1, film=None, fps=60, blank=False):
     """`template` (its name, or a file) with `words` as the picture or the film `out`."""
-    template = pathlib.Path(template) if str(template).endswith(".html") else HERE / f"{template}.html"
+    template = pathlib.Path(template).resolve() if str(template).endswith(".html") else HERE / f"{template}.html"
     out = pathlib.Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     page = Page(*(size or size_of(template)), scale)
