@@ -1556,8 +1556,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // waterline falls short of the painted shore), which the water pass cannot draw: it is drawn
     // here, as the surface is (see `lava_melt`), not left as red paint smeared over the bank.
     var dry_melt = 0.0;
-    if (molten() && water_on && frame.shore_land.a > 0.0 && in_beyond <= 0.0 && depth <= 0.0 && depth > -12.0) {
-        dry_melt = lava_melt(in.art_px, depth, footprint);
+    // (Just beyond the map's edges too, where its land and its painting are mirrored: a lake that runs into the
+    // edge ended there in red paint.)
+    if (molten() && water_on && frame.shore_land.a > 0.0 && shown.far < 0.25 && depth <= 0.0 && depth > -12.0) {
+        dry_melt = lava_melt(shown.px, depth, footprint) * (1.0 - smoothstep(0.0, 0.25, shown.far));
     }
     let painted_albedo = albedo;
     // How close the eye is to TA's paint (Reborn), by how large one of its pixels looks on a screen of 1080 lines (on a finer
@@ -2313,7 +2315,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let v = view_dir(in.world);
         let at = vec3<f32>(in.world.xz + v.xz * (depth / max(v.y, 0.05)), frame.world.y).xzy;
         // (The art coordinate's change across a pixel: the ground's, (x, z - y/2).)
-        let rim = lava_rim(in.art_px, art.dwx.xz - vec2<f32>(0.0, 0.5 * art.dwx.y), art.dwy.xz - vec2<f32>(0.0, 0.5 * art.dwy.y));
+        let rim = lava_rim(shown.px, art.dwx.xz - vec2<f32>(0.0, 0.5 * art.dwx.y), art.dwy.xz - vec2<f32>(0.0, 0.5 * art.dwy.y));
         let layer = lava_layer(at, shore_distance(at.xz), melt_here, rim * (1.0 - wall), shadow, footprint, t);
         lit = lit * (1.0 - layer.a) + layer.rgb;
     }

@@ -949,7 +949,7 @@ fn lava_surface(xz: vec2<f32>, t: f32, footprint: f32, shore: f32) -> LavaSample
 // deep under the level melt, well above it rock; without a measured shore the heightmap alone.
 // The water pass and the terrain pass share it, so their melt meets without a seam.
 fn lava_melt(art_px: vec2<f32>, depth: f32, footprint: f32) -> f32 {
-    let wet = smoothstep(0.0, 2.0, depth);
+    let wet = smoothstep(0.0, 0.4, depth);
     if (frame.shore_land.a <= 0.0) {
         return wet;
     }

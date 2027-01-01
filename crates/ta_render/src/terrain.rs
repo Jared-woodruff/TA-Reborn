@@ -55,12 +55,19 @@ pub struct HeightField {
     pub height: u32,
     /// TA's heights (whole units), as the simulation has them.
     pub heights: Vec<u8>,
+    /// The level its sea is drawn at: its own, or a little over it (see [`crate::water::drawn_sea`]).
     pub sea_level: f32,
     /// The heights the ground is drawn at (see [`crate::terrain_surface`]); empty: TA's.
     pub display: Vec<f32>,
 }
 
 impl HeightField {
+    /// The sea's level as the map has it, a whole number as its heights are. (By that the land further out beyond the map
+    /// has its seas: a lake of lava that only lies at the level would be one there.)
+    pub(crate) fn level(&self) -> f32 {
+        self.sea_level.floor()
+    }
+
     /// Whether the ground of tile position (`tx`, `ty`), two cells a side, stands above the sea on average.
     pub(crate) fn tile_on_land(&self, tx: usize, ty: usize) -> bool {
         let h: f32 = (0..4).map(|k| self.heights.get((ty * 2 + k / 2) * self.width as usize + tx * 2 + k % 2).copied().unwrap_or(0) as f32).sum();
@@ -1055,7 +1062,8 @@ impl TerrainGpu {
         Ok(())
     }
 
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &TerrainPipeline, map: &TntMap, palette: &Palette) -> Self {
+    /// `map`'s ground, its sea drawn at the level `sea` (see [`crate::water::drawn_sea`]).
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &TerrainPipeline, map: &TntMap, palette: &Palette, sea: f32) -> Self {
         let lut = srgb_to_linear_lut();
         let tiles_x = map.width / 2;
         let tiles_y = map.height / 2;
@@ -1188,7 +1196,6 @@ impl TerrainGpu {
         let average_color = cur.first().copied().unwrap_or([0.0; 3]);
         // The heights the ground is drawn at (see terrain_surface.rs; a metal or urban world's
         // squarer ones are set by `set_built`).
-        let sea = map.sea_level as f32;
         let started = std::time::Instant::now();
         let display = crate::terrain_surface::display_heights(map.width, map.height, &map.heights, sea, false);
         log::info!("terrain surface smoothed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -1238,13 +1245,13 @@ impl TerrainGpu {
             &occlusion_texels,
         );
 
-        let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: map.sea_level as f32, display };
+        let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: sea, display };
         let (land_key, land_balance) = land_key(&field, &shown, &levels[5]);
         set_drawn(&field);
         // The ground beyond the map mirrors the map's next to it, seas and all; further out its
         // seas are those round the map's edges.
         let sea_beyond = map.heights.iter().any(|&h| (h as f32) < sea);
-        let surroundings = crate::surroundings::Surroundings::measure(map.width, map.height, &field.display, sea, &avg_store[0].2);
+        let surroundings = crate::surroundings::Surroundings::measure(map.width, map.height, &field.display, field.level(), &avg_store[0].2);
         let around = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor {
             label: Some("surroundings"),
             contents: bytemuck::bytes_of(&surroundings),
@@ -1795,7 +1802,7 @@ impl TerrainGpu {
     /// Measures what lies round the map again (see surroundings.rs), after its heights or its
     /// tiles changed.
     fn measure_surroundings(&mut self, queue: &wgpu::Queue) {
-        let around = crate::surroundings::Surroundings::measure(self.field.width, self.field.height, &self.field.display, self.field.sea_level, &self.edit.avg_levels[0].2);
+        let around = crate::surroundings::Surroundings::measure(self.field.width, self.field.height, &self.field.display, self.field.level(), &self.edit.avg_levels[0].2);
         queue.write_buffer(&self.around, 0, bytemuck::bytes_of(&around));
         self.around_shape = around.shape;
     }

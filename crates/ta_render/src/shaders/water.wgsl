@@ -310,8 +310,8 @@ fn lava_fragment(p: vec3<f32>, depth: f32, dxz: vec2<f32>, dyz: vec2<f32>, t: f3
     // Where the melt is: a little in from the bank, and near the waterline where TA painted it
     // (`lava_melt`; the painted rock it covered shows, the terrain draws the melt the
     // heightmap left above the level); beyond the map, where the art is a reflection, the
-    // heightmap's.
-    var melt = smoothstep(0.0, 2.0, depth);
+    // heightmap's (whole at once: lava lying at its very level is drawn half a unit deep).
+    var melt = smoothstep(0.0, 0.4, depth);
     if (frame.shore_land.a > 0.0 && far < 1.0) {
         let art_px = surface_art_px(p.xz, p.y);
         rim = lava_rim(art_px, dxz, dyz) * (1.0 - far);

@@ -1500,8 +1500,9 @@ impl Renderer {
             log::error!("{e}");
         }
         self.forget_features();
-        let terrain = TerrainGpu::new(&self.gpu.device, &self.gpu.queue, &self.terrain_pipeline, map, palette);
-        self.water = WaterSurface::new(&self.gpu.device, &terrain.field, map, palette);
+        let (sea, painted) = water::drawn_sea(map, palette);
+        let terrain = TerrainGpu::new(&self.gpu.device, &self.gpu.queue, &self.terrain_pipeline, map, palette, sea);
+        self.water = WaterSurface::new(&self.gpu.device, &terrain.field, painted);
         self.plated_land = None;
         // (No wakes of the last map's ships until the game gives this one's.)
         self.wakes.prepare(&self.gpu.device, &self.gpu.queue, &[], &[]);

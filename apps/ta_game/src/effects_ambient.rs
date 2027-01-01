@@ -782,13 +782,18 @@ fn highest_climb(b: &Burst) -> f32 {
 }
 
 impl Effects {
+    /// What the map's sea is drawn as: blasts throw up molten rock where it is lava. (Not by the planet's name: some of the
+    /// maps made from Supreme Commander's have water on a lava planet.)
+    pub fn set_sea(&mut self, fluid: Option<ta_render::Fluid>) {
+        self.lava_world = fluid == Some(ta_render::Fluid::Lava);
+    }
+
     /// Picks the weather for the map's planet and a prevailing wind direction.
     pub fn set_world(&mut self, planet: &str, seed: u64) {
         self.ambient.weather = Weather::for_planet(planet);
         self.ambient.dust = dust_for_planet(planet);
         self.ambient.steady_rain = false;
         self.ambient.dry = false;
-        self.lava_world = self.ambient.weather == Weather::Embers;
         let a = (seed % 6283) as f32 / 1000.0;
         self.ambient.wind_dir = Vec2::new(a.cos(), a.sin());
         self.ambient.rain_phase = (seed / 7 % 1000) as f32 / 1000.0;

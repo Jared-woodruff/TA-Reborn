@@ -150,7 +150,8 @@ impl View {
         let Some(terrain) = renderer.terrain.as_ref() else { return };
         let wet = ta_render::water::wet_chunks(&terrain.field);
         if wet != self.wet {
-            renderer.water = ta_render::WaterSurface::new(&renderer.gpu.device, &terrain.field, &doc.tnt, palette);
+            let painted = ta_render::PaintedSea::measure(&doc.tnt, palette, &terrain.field);
+            renderer.water = ta_render::WaterSurface::new(&renderer.gpu.device, &terrain.field, painted);
             self.wet = wet;
         }
     }

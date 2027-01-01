@@ -195,7 +195,8 @@ pub use transport::{Client, Host, HostEvent};
 /// (`Command::SetAutoSwitch`).
 /// 182: simulation 170, factories that give the units they make their standing orders
 /// (`Command::SetMadeOrder`).
-pub const PROTOCOL: u32 = 182;
+/// 183: simulation 171, lava that begins at its level.
+pub const PROTOCOL: u32 = 183;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
