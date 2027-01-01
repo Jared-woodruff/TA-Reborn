@@ -1322,7 +1322,7 @@ impl App {
                     (Some(film), _) => Of::Film(film),
                     (None, Some(orbit)) => Of::Orbit(Making::There(orbit.clone())),
                     (None, None) => {
-                        let (making, work) = Making::begin(&host_device);
+                        let (making, work) = Making::begin(&host_device, &host_queue);
                         first = work;
                         Of::Orbit(making)
                     }

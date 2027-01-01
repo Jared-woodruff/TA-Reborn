@@ -1301,7 +1301,10 @@ pub(crate) mod tests {
     struct Temp(PathBuf);
     impl Temp {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("ta-map-library-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            // (Two tests begun at the same tick of the clock are given two folders.)
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!("ta-map-library-{}-{}-{serial}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
             std::fs::create_dir_all(&root).unwrap();
             // macOS temp_dir can begin with /var, an OS-owned symlink to
             // /private/var. Exercise map imports from an ordinary fixture root.

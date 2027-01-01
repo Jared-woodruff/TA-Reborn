@@ -1641,8 +1641,11 @@ number = 1
     /// The audio logs what it plays.
     fn sounding() -> (std::path::PathBuf, GameAudio, Sim) {
         use ta_sim::{Fx, FxVec3, PlayerSetup, UnitTypes};
+        // (Two tests begun at the same tick of the clock are given two folders.)
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("ta-unit-sounds-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ta-unit-sounds-{}-{nanos}-{serial}", std::process::id()));
         std::fs::create_dir_all(dir.join("gamedata")).unwrap();
         std::fs::write(dir.join("gamedata/sound_test.tdf"), "[MOVER]\n{\nstartmove=go;\nstopmove=halt;\nmoveloop=engine;\ndeath=BOOMSET;\ncrash=wreck;\nok1=yes;\narrived1=there;\n}\n\
             [WORKER]\n{\nbuildloop=drill;\nbuildstop=drilled;\n}\n[DISH]\n{\nactiveloop=hum;\nopen=unfold;\nclose=fold;\ndonebuilt=done;\n}\n\

@@ -72,11 +72,11 @@ impl Making {
     /// Begins to make it for `device`: on a thread of its own, or, where the graphics driver makes one
     /// thing at a time (`orbit::may_be_made_aside`), by the thread that makes the rest: the work to be
     /// done there first comes back with it.
-    pub fn begin(device: &wgpu::Device) -> (Making, Option<Work>) {
+    pub fn begin(device: &wgpu::Device, queue: &wgpu::Queue) -> (Making, Option<Work>) {
         let (made, coming) = mpsc::channel();
-        let device = device.clone();
+        let (device, queue) = (device.clone(), queue.clone());
         let work = move || {
-            let orbit = Orbit::new(&device).map(Arc::new);
+            let orbit = Orbit::new(&device, &queue).map(Arc::new);
             let clouds = orbit.as_ref().ok().cloned();
             made.send(orbit).ok();
             // (Its picture is up before the clouds it falls through at the end are made.)
