@@ -16,7 +16,7 @@ use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, rotate_z, sin, wrap_angle};
 use crate::host::script_angle;
 use crate::sim::{Feature, Sim};
-use crate::unit::{AltFire, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Quarry, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
+use crate::unit::{AltFire, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Quarry, Sighting, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
 use crate::world::{CELL, Occupant, World};
 
 mod projectiles;
@@ -51,6 +51,8 @@ const AIM_AHEAD: u32 = 5;
 /// TA's bombers) a bomber on patrol or attack-move looks for targets its side sees (px): far enough
 /// to line up on one ahead, near its way.
 const BOMBER_LOOKOUT_PAST_LEAD: i64 = 160;
+/// In how many places an aircraft looks for a target it has lost (`Sim::look_further`).
+const AIR_LOOKS: u8 = 3;
 /// How long automatic targeting passes over a target the ground hides (ticks).
 const BLOCKED_TICKS: u64 = 60;
 /// Ticks a look for friends in the way of a shot at a target holds for.
@@ -809,11 +811,13 @@ impl Sim {
         // Cloaking can happen after this unit's order phase but before its weapon phase.
         let forced = forced.filter(|&target| self.attack_follows(id, target, owner));
         // A plane whose target was lost, coming round for a run at where it was last seen
-        // (`Sim::seek_quarry`): its bombs go there as they went for the target.
-        let last_seen = match u.orders.front() {
-            front @ Some(Order::Fight(_)) if t.is_plane() => u.quarry.filter(|q| q.is_of(front)).map(|q| Target::Ground(q.at)),
-            _ => None,
-        };
+        // (`Sim::seek_quarry`): its bombs go there as they went for the target. (Not where it only
+        // looks for it after that.)
+        let quarry = u.quarry.filter(|q| t.is_plane() && q.is_of(u.orders.front()));
+        let last_seen = quarry.filter(|q| q.lost && !q.on_the_way && q.looks == 0).map(|q| Target::Ground(q.at));
+        // And what it came upon on a way of its own, gone out of its sight as it flew past
+        // (`Sim::come_round`).
+        let passed = quarry.filter(|q| q.on_the_way).map(|q| Target::Ground(q.at));
         let forced = forced.or(last_seen);
         // The order is a command to its script (`UnitType::script_weapon`): its first weapon's alone,
         // wherever that points.
@@ -950,6 +954,9 @@ impl Sim {
                     target = found;
                 }
             }
+            if target.is_none() && roving_bombs && available[slot] {
+                target = passed;
+            }
             if target != current && let Some(u) = self.unit_mut(id) {
                 u.retarget(slot, target);
             }
@@ -1063,7 +1070,7 @@ impl Sim {
                 // as in TA), shots at the ground, at one's own units, at missiles.
                 let deliberate = w.command_fire && !(roving_bombs && forced != Some(target))
                     || dgun[slot] && forced == Some(target)
-                    || matches!(target, Target::Ground(_) | Target::Projectile(_))
+                    || matches!(target, Target::Ground(_) | Target::Projectile(_)) && !(roving_bombs && forced != Some(target))
                     || matches!(target, Target::Unit(tid) if self.unit(tid).is_some_and(|tu| self.allied(tu.owner, owner)));
                 if !deliberate && !self.clear_of_friends(id, slot, owner, from, tp, w, pitch, target) {
                     if forced != Some(target) && let Target::Unit(tid) = target {
@@ -2949,7 +2956,7 @@ impl Sim {
     /// Attack-move: advance on `dest`, but halt while any weapon has a target in range.
     pub(crate) fn update_fight_order(&mut self, id: UnitId, t: &crate::defs::UnitType, dest: FxVec3) {
         // To where the target of an attack was last seen, in that order's place: as it may find it.
-        if let Some(q) = self.unit(id).and_then(|u| u.quarry.filter(|q| q.is_of(u.orders.front()))) {
+        if let Some(q) = self.unit(id).and_then(|u| u.quarry.filter(|q| !q.on_the_way && q.is_of(u.orders.front()))) {
             self.seek_quarry(id, t, q);
             return;
         }
@@ -2974,13 +2981,18 @@ impl Sim {
                 .weapons
                 .iter()
                 .zip(u.weapon_slots(t).iter())
-                .find_map(|(ws, w)| w.and(ws.target))
-                .filter(|&tg| self.target_known(tg, u.owner) || self.held_building(tg, u.owner))
-                .and_then(|tg| self.target_point(tg));
-            if let Some(tp) = engaged {
+                .enumerate()
+                .find_map(|(slot, (ws, w))| w.and(ws.target).filter(|tg| matches!(tg, Target::Unit(_))).map(|tg| (slot, tg)))
+                .filter(|&(_, tg)| self.target_known(tg, u.owner) || self.held_building(tg, u.owner));
+            if let Some((slot, tg)) = engaged && let Some(tp) = self.target_point(tg) {
+                self.came_upon(id, t, slot, tg);
                 self.air_attack_pass(id, tp);
                 return false;
             }
+            if self.come_round(id) {
+                return false;
+            }
+            let Some(u) = self.unit(id) else { return false };
             if u.air_pass {
                 if let Some(u) = self.unit_mut(id) {
                     u.air_pass = false;
@@ -3027,22 +3039,73 @@ impl Sim {
         false
     }
 
+    /// What is known of `target`, a unit that can move, to `owner`, who has it in sight or on radar:
+    /// where it is, on the ground or the water under it, and the way it goes. `None` for anything else.
+    fn sighting(&self, target: Target, owner: u8) -> Option<Sighting> {
+        let Target::Unit(unit) = target else { return None };
+        let tu = self.unit(unit).filter(|tu| self.types.get(tu.type_id).locomotion != Locomotion::Static && self.target_known(target, owner))?;
+        let at = FxVec3::new(tu.pos.x, self.world.height_at(tu.pos.x, tu.pos.z).max(self.world.sea_level), tu.pos.z);
+        Some(Sighting { unit, at, going: heading_vector(tu.heading).scale(tu.speed) })
+    }
+
+    /// Where the targets of unit `id`'s attack orders are as far as its side knows, kept for when their
+    /// turn comes ([`Sim::lose_contact`]): an area attack, or targets queued with Shift, sent the unit at
+    /// the first, and the others it let go if the scout that had found them was gone by then. Those no
+    /// order is about any more are forgotten.
+    pub(crate) fn keep_sightings(&mut self, id: UnitId) {
+        let Some(u) = self.unit(id) else { return };
+        let owner = u.owner;
+        let mut kept = Vec::new();
+        for order in &u.orders {
+            let (Order::Attack(target @ Target::Unit(unit)) | Order::ManualFire(target @ Target::Unit(unit))) = order else { continue };
+            if kept.iter().any(|s: &Sighting| s.unit == *unit) {
+                continue;
+            }
+            kept.extend(self.sighting(*target, owner).or_else(|| u.sightings.iter().find(|s| s.unit == *unit).copied()));
+        }
+        if let Some(u) = self.unit_mut(id) {
+            u.sightings = kept;
+        }
+    }
+
+    /// Unit `id` is given an attack order on `target`: where that is, if it can move, is noted for when its
+    /// turn comes ([`Sim::keep_sightings`]).
+    pub(crate) fn note_sighting(&mut self, id: UnitId, target: Target) {
+        let Some(u) = self.unit(id) else { return };
+        if self.types.get(u.type_id).locomotion == Locomotion::Static {
+            return;
+        }
+        let Some(sighting) = self.sighting(target, u.owner) else { return };
+        if let Some(u) = self.unit_mut(id) {
+            u.sightings.retain(|s| s.unit != sighting.unit);
+            u.sightings.push(sighting);
+        }
+    }
+
     /// An attack order's target is dead, or gone from its side's sight and radar as no building is
     /// ([`Sim::attack_keeps`]): the order is over, those queued after it stay. But one that can move
-    /// is not far, as a rule, from where it was last seen ([`Quarry`]), and a unit that can move goes
-    /// on there, on an attack-move in the order's place ([`Sim::seek_quarry`]): a plane, whose own run
-    /// carries it out of sight of what it attacks (TA's see 350 px, and run out 330 to 1,120 past it),
-    /// halted there, over the enemy's base, and landed. Never on to where the target is by then, which
-    /// its side does not know: an order whose turn comes with its target hidden has nowhere to go, and
-    /// ends.
+    /// is not far, as a rule, from where it was last seen ([`Quarry`], or by a [`Sighting`] when the
+    /// order's turn has only come), and a unit that can move goes on there, on an attack-move in the
+    /// order's place ([`Sim::seek_quarry`]): a plane, whose own run carries it out of sight of what it
+    /// attacks (TA's see 350 px, and run out 330 to 1,120 past it), halted there, over the enemy's base,
+    /// and landed. Never on to where the target is by then, which its side does not know: an order on
+    /// one that was hidden when it was given has nowhere to go, and ends.
     fn lose_contact(&mut self, id: UnitId, target: Target) {
         let Some(u) = self.unit(id) else { return };
         let t = self.types.get(u.type_id);
         let manual = matches!(u.orders.front(), Some(Order::ManualFire(_)));
         let last = u
             .quarry
-            .filter(|q| target == Target::Unit(q.unit) && t.locomotion != Locomotion::Static && self.unit(q.unit).is_some_and(|tu| !tu.dead))
-            .map(|q| Quarry { lost: true, manual, ..q });
+            .filter(|q| target == Target::Unit(q.unit))
+            .map(|q| (q.unit, q.at, q.going))
+            .or_else(|| u.sightings.iter().find(|s| target == Target::Unit(s.unit)).map(|s| (s.unit, s.at, s.going)))
+            .filter(|&(unit, ..)| t.locomotion != Locomotion::Static && self.unit(unit).is_some_and(|tu| !tu.dead))
+            .map(|(unit, seen, going)| {
+                // (A plane is there soon enough to make for where it would be by then, going on as it
+                // was: the bombs of a strike on a column fell behind it.)
+                let at = if t.is_plane() { self.going_on(seen, going, u.pos.distance_xz(seen) / t.max_speed.max(Fx::ONE)) } else { seen };
+                Quarry { unit, at, first: at, going, lost: true, run_in: false, manual, looks: 0, on_the_way: false }
+            });
         // (A plane past it flies its run out, and comes round from there.)
         if !(last.is_some() && t.is_plane()) {
             self.halt(id);
@@ -3066,12 +3129,25 @@ impl Sim {
         }
     }
 
+    /// Where something last seen at `at`, going `going` a tick, would be `ticks` on, if it went on as it
+    /// was: ten seconds of its way at the most, on the map.
+    fn going_on(&self, at: FxVec3, going: FxVec3, ticks: Fx) -> FxVec3 {
+        self.on_the_ground(at + going.scale(ticks.clamp(Fx::ZERO, Fx::from_int(10 * TICKS_PER_SECOND as i64))))
+    }
+
+    /// The place on the map, on the ground or the water there, nearest to `p`.
+    fn on_the_ground(&self, p: FxVec3) -> FxVec3 {
+        let (w, h) = self.world.size_px();
+        let (x, z) = (p.x.clamp(Fx::ZERO, w), p.z.clamp(Fx::ZERO, h));
+        FxVec3::new(x, self.world.height_at(x, z).max(self.world.sea_level), z)
+    }
+
     /// The attack-move to where the target of an attack order was last seen ([`Sim::lose_contact`]).
     /// Found on the way, in sight or on radar, it is attacked again, by the order as it was. Not
     /// found, the unit fights what it comes upon, as on any attack-move, and once there takes up its
-    /// next order. A plane makes one more run at the place, its bombs let go on it (`update_weapons`):
-    /// a bomber sees nothing that it could still bomb on that run, its bombs' way ahead longer than
-    /// its sight.
+    /// next order, or looks further ([`Sim::look_further`]). A plane makes one more run at the place,
+    /// its bombs let go on it (`update_weapons`): a bomber sees nothing that it could still bomb on that
+    /// run, its bombs' way ahead longer than its sight.
     fn seek_quarry(&mut self, id: UnitId, t: &crate::defs::UnitType, q: Quarry) {
         let Some(u) = self.unit(id) else { return };
         let target = Target::Unit(q.unit);
@@ -3092,28 +3168,101 @@ impl Sim {
                     self.air_attack_pass(id, tp);
                     false
                 }
-                None => {
-                    let was_out = u.air_pass && u.pass_runout;
-                    self.air_attack_pass(id, q.at);
-                    let out = self.unit(id).is_some_and(|u| u.pass_runout);
-                    if !out && let Some(q) = self.unit_mut(id).and_then(|u| u.quarry.as_mut()) {
-                        q.run_in = true;
-                    }
-                    // (Over it on its way in, as the run out after it begins. One it only had behind
-                    // it when it was lost, it first flies out from.)
-                    q.run_in && out && !was_out
-                }
+                None => self.look_run(id, q),
             }
         } else {
             self.advance_engaging(id, t, q.at, None)
         };
         if there {
-            self.halt(id);
+            self.look_further(id, t, q);
+        }
+    }
+
+    /// A plane's run at the place where it looks for `q`. Returns true once it is over it on its way in,
+    /// as the run out after it begins. (One it only had behind it when it was lost, it first flies out
+    /// from.)
+    fn look_run(&mut self, id: UnitId, q: Quarry) -> bool {
+        let was_out = self.unit(id).is_some_and(|u| u.air_pass && u.pass_runout);
+        self.air_attack_pass(id, q.at);
+        let out = self.unit(id).is_some_and(|u| u.pass_runout);
+        if !out && let Some(q) = self.unit_mut(id).and_then(|u| u.quarry.as_mut()) {
+            q.run_in = true;
+        }
+        q.run_in && out && !was_out
+    }
+
+    /// A unit looking for the target it lost ([`Sim::seek_quarry`]) has been where that was last seen and
+    /// has not found it. With more to do it takes up its next order. With nothing else to do it looks
+    /// further: an aircraft on either side of the place as well ([`AIR_LOOKS`] in all), anything else, unless
+    /// it is to hold its position, ten seconds of its way on along the way it was going. Then it is given up:
+    /// an aircraft flies back to where it was sent from ([`crate::Unit::post`]), where it stopped in the air
+    /// over the place and landed there, as often as not in the middle of the enemy's base; anything else
+    /// stays.
+    fn look_further(&mut self, id: UnitId, t: &crate::defs::UnitType, q: Quarry) {
+        let Some(u) = self.unit(id) else { return };
+        let flies = t.locomotion == Locomotion::Air;
+        // (A drone goes back to the unit that keeps it, `sim/drones.rs`.)
+        let more = u.orders.len() > 1 || u.drone_of.is_some();
+        let next = if more {
+            None
+        } else if flies && q.looks + 1 < AIR_LOOKS {
+            // (Across the way it came in over the first place; then as far the other way from that.)
+            let ahead = heading_vector(u.heading);
+            let side = if q.looks == 0 { FxVec3::new(-ahead.z, Fx::ZERO, ahead.x).scale(t.sight * 3 / 2) } else { q.first - q.at };
+            Some(self.on_the_ground(q.first + side))
+        } else if !flies && u.move_state != 0 && q.looks == 0 && q.going != FxVec3::ZERO {
+            Some(self.going_on(q.at, q.going, Fx::from_int(10 * TICKS_PER_SECOND as i64)))
+        } else {
+            None
+        };
+        if let Some(at) = next {
             if let Some(u) = self.unit_mut(id) {
-                u.orders.pop_front();
-                u.air_pass = false;
+                u.quarry = Some(Quarry { at, run_in: false, looks: q.looks + 1, ..q });
+                if let Some(front) = u.orders.front_mut() {
+                    *front = Order::Fight(at);
+                }
+            }
+            return;
+        }
+        self.halt(id);
+        if let Some(u) = self.unit_mut(id) {
+            u.orders.pop_front();
+            u.air_pass = false;
+            if flies && !more && let Some(post) = u.post {
+                u.orders.push_back(Order::Move(post));
             }
         }
+    }
+
+    /// A plane on an attack-move or a patrol goes for `target`, which the weapon in `slot` found: kept in
+    /// mind for when it is out of sight past it ([`Sim::come_round`]). Not a bad target of that weapon's,
+    /// which it fires on in passing.
+    fn came_upon(&mut self, id: UnitId, t: &crate::defs::UnitType, slot: usize, target: Target) {
+        let Target::Unit(unit) = target else { return };
+        let Some(owner) = self.unit(id).map(|u| u.owner) else { return };
+        let Some(tu) = self.unit(unit).filter(|_| self.target_known(target, owner)) else { return };
+        let bad = self.bad_target(t.id, slot, tu) && !self.players.get(owner as usize).is_some_and(|p| p.shoot_all);
+        let quarry = (!bad).then(|| Quarry { unit, at: self.on_the_ground(tu.pos), first: FxVec3::ZERO, going: FxVec3::ZERO, lost: false, run_in: false, manual: false, looks: 0, on_the_way: true });
+        if let Some(u) = self.unit_mut(id) {
+            u.quarry = quarry;
+        }
+    }
+
+    /// A plane on an attack-move or a patrol comes round once for what it came upon ([`Sim::came_upon`])
+    /// and then flew past, out of its own sight: TA's bombers see no farther than 350 px and let go
+    /// their bombs 400 to 600 px short, and dropped none at all on anything that could move unless
+    /// another unit saw it for them. Found again on that run, it is engaged again; not, the plane goes on
+    /// its way. (To where its weapon last had it, and no further: a fighter on patrol would follow what
+    /// the radar shows across the map.) Returns whether it is about that.
+    fn come_round(&mut self, id: UnitId) -> bool {
+        let Some(q) = self.unit(id).and_then(|u| u.quarry.filter(|q| q.on_the_way && q.is_of(u.orders.front()))) else { return false };
+        if self.unit(q.unit).is_some_and(|tu| !tu.dead) && !self.look_run(id, q) {
+            return true;
+        }
+        if let Some(u) = self.unit_mut(id) {
+            u.quarry = None;
+        }
+        false
     }
 
     /// How near its target an attack order brings a unit of type `t` that has nothing to fire at it: as
@@ -3132,15 +3281,8 @@ impl Sim {
             self.lose_contact(id, target);
             return;
         };
-        // (One that can move: where its side has it now, on the ground or the water under it, for when
-        // it loses it.)
-        let quarry = match target {
-            Target::Unit(tid) if known => self.unit(tid).filter(|tu| types.get(tu.type_id).locomotion != Locomotion::Static).map(|tu| {
-                let at = FxVec3::new(tu.pos.x, self.world.height_at(tu.pos.x, tu.pos.z).max(self.world.sea_level), tu.pos.z);
-                Quarry { unit: tid, at, lost: false, run_in: false, manual: false }
-            }),
-            _ => None,
-        };
+        // (One that can move: where its side has it now, for when it loses it.)
+        let quarry = self.sighting(target, owner).map(|s| Quarry { unit: s.unit, at: s.at, first: FxVec3::ZERO, going: s.going, lost: false, run_in: false, manual: false, looks: 0, on_the_way: false });
         if let Some(u) = self.unit_mut(id) {
             u.quarry = quarry;
         }

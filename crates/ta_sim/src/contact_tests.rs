@@ -1,5 +1,6 @@
 //! What becomes of an attack order whose target goes out of its side's sight and radar, without
-//! original assets: buildings are kept, what can move is looked for where it was last seen.
+//! original assets: buildings are kept, what can move is looked for where it was last seen. And of what a
+//! bomber finds for itself, and flies past.
 
 use super::*;
 
@@ -7,7 +8,7 @@ use super::*;
 /// all but a BOMBER, whose bombs fall farther ahead of it than it sees, as TA's do), under TA's own
 /// gravity.
 fn field() -> Sim {
-    let data = data_of(&[
+    let mut data = data_of(&[
         unit("BOMBER", "CanFly=1; CanMove=1; MaxVelocity=8; Acceleration=0.5; BrakeRate=1; TurnRate=500; CruiseAlt=150; StandingFireOrder=0; SightDistance=250; Weapon1=BOMB; FootprintX=1; FootprintZ=1;"),
         unit("GUNSHIP", "CanFly=1; CanMove=1; HoverAttack=1; MaxVelocity=4; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; SightDistance=500; Weapon1=GUN; FootprintX=1; FootprintZ=1;"),
         unit("TANK", "CanMove=1; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=2048; SightDistance=500; Weapon1=GUN; FootprintX=2; FootprintZ=2;"),
@@ -17,10 +18,16 @@ fn field() -> Sim {
         unit("SCOUT", "CanMove=1; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=2048; SightDistance=500; FootprintX=1; FootprintZ=1;"),
         unit("ROVER", "CanMove=1; MaxVelocity=6; Acceleration=3; BrakeRate=3; TurnRate=4096; FootprintX=2; FootprintZ=2;"),
         unit("FACTORY", "MaxDamage=100000; FootprintX=6; FootprintZ=6;"),
-        weapon_file("BOMB", "range=1280; reloadtime=6; dropped=1; commandfire=1; areaofeffect=128;"),
+        unit("LORRY", "CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; SightDistance=100; MaxDamage=300; FootprintX=2; FootprintZ=2;"),
+        unit("TAKER", "CanMove=1; CanCapture=1; CanReclamate=1; BuildDistance=100; WorkerTime=100; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=2048; SightDistance=300; FootprintX=1; FootprintZ=1;"),
+        // (A stick of ten, the first let go to land short, as TA's are.)
+        weapon_file("BOMB", "range=1280; reloadtime=6; burst=10; burstrate=0.1; dropped=1; commandfire=1; areaofeffect=128;"),
         weapon_file("GUN", "range=300; turret=1;"),
         weapon_file("NUKE", "range=3000; stockpile=1; commandfire=1; targetable=1; reloadtime=1000;"),
     ]);
+    // (A bomb is enough for a LORRY.)
+    let bomb = data.weapon_id("BOMB").unwrap();
+    data.weapons[bomb].default_damage = 400.0;
     let data = Arc::new(data);
     let types = Arc::new(UnitTypes::compile(&data, &|_| None));
     let cells = 192 * 192;
@@ -185,7 +192,7 @@ fn a_target_found_again_is_attacked_again() {
     }
 }
 
-/// An attack queued on a unit that is out of sight and radar once its turn comes ends there: where
+/// An attack given on a unit that is out of sight and radar already ends as its turn comes: where
 /// that unit is its owner does not know, and is not shown. Nor does a unit that cannot move look.
 #[test]
 fn an_attack_on_a_hidden_unit_gives_nothing_away() {
@@ -211,6 +218,185 @@ fn an_attack_on_a_hidden_unit_gives_nothing_away() {
     assert!(orders(&sim, tower).is_empty() && sim.unit(tower).unwrap().quarry.is_none(), "a tower cannot go and look");
 }
 
+/// The targets of a queue (an area attack's, or those given with Shift) are each gone for where they were
+/// last seen, though the scout that found them is gone before the second's turn: the unit went for the
+/// first, and let the others go.
+#[test]
+fn queued_targets_are_kept_out_of_sight() {
+    for name in ["TANK", "GUNSHIP", "BOMBER"] {
+        let mut sim = field();
+        let lorries: Vec<UnitId> = [(1700, 700), (2300, 1500), (1700, 2300)].iter().map(|&(x, z)| put(&mut sim, "LORRY", 1, x, z)).collect();
+        let scouts: Vec<UnitId> = lorries.iter().map(|&l| { let p = place(&sim, l); put(&mut sim, "SCOUT", 0, p.x.to_int() + 60, p.z.to_int()) }).collect();
+        let unit = put(&mut sim, name, 0, 500, 700);
+        for _ in 0..12 { sim.step(&[]); }
+        let attacks: Vec<Order> = lorries.iter().map(|&l| Order::Attack(Target::Unit(l))).collect();
+        told(&mut sim, unit, &attacks);
+        // (The last of them drives on a little while it is still seen: where it is then is what counts.)
+        let on = FxVec3::from_ints(1850, 60, 2300);
+        told(&mut sim, lorries[2], &[Order::Move(on)]);
+        for _ in 0..120 { sim.step(&[]); }
+        for scout in scouts { sim.remove_unit(scout); }
+        assert_eq!(sim.unit(unit).unwrap().sightings.len(), if name == "TANK" { 3 } else { sim.unit(unit).unwrap().sightings.len() }, "{name}");
+        let mut ticks = 0;
+        while lorries.iter().any(|&l| sim.unit(l).is_some_and(|u| !u.dead)) {
+            sim.step(&[]);
+            ticks += 1;
+            assert!(ticks < 30 * 150 && !orders(&sim, unit).is_empty(), "{name} let go of {:?} after {ticks} ticks", lorries.iter().map(|&l| sim.unit(l).is_some()).collect::<Vec<_>>());
+        }
+        for _ in 0..20 { sim.step(&[]); }
+        assert!(sim.unit(unit).unwrap().sightings.is_empty(), "{name}: none of them is kept in mind");
+    }
+}
+
+/// An aircraft whose target has got away looks for it in three places, where it was last seen (a plane:
+/// where it would be by then, going on as it was) and to either side, and then flies back to where it
+/// was sent from and lands there: it stopped in the air over the first of them, and landed in the
+/// enemy's base. Anything else goes on a little along the way its target was going, and stays.
+#[test]
+fn an_aircraft_that_has_looked_in_vain_flies_home() {
+    for name in ["BOMBER", "GUNSHIP", "TANK"] {
+        let mut sim = field();
+        let post = FxVec3::from_ints(500, 60, 500);
+        let unit = put(&mut sim, name, 0, 500, 500);
+        for _ in 0..200 { sim.step(&[]); }
+        let lorry = put(&mut sim, "LORRY", 1, 1900, 1500);
+        let scout = put(&mut sim, "SCOUT", 0, 1900, 1600);
+        told(&mut sim, lorry, &[Order::Move(FxVec3::from_ints(2900, 60, 1500))]);
+        for _ in 0..30 { sim.step(&[]); }
+        told(&mut sim, unit, &[Order::Attack(Target::Unit(lorry))]);
+        for _ in 0..3 { sim.step(&[]); }
+        let seen = place(&sim, lorry);
+        sim.remove_unit(scout);
+        // (It is gone, and stays where it is.)
+        let l = sim.unit_mut(lorry).unwrap();
+        l.pos = FxVec3::from_ints(200, 60, 2900);
+        l.orders.clear();
+        sim.halt(lorry);
+        let mut looked: Vec<FxVec3> = Vec::new();
+        let mut home = false;
+        for _ in 0..30 * 90 {
+            sim.step(&[]);
+            match orders(&sim, unit)[..] {
+                [Order::Fight(p)] if looked.last() != Some(&p) => looked.push(p),
+                [Order::Move(p)] => {
+                    assert_eq!(p, post, "{name} is on its way to where it was sent from");
+                    home = true;
+                }
+                [] => break,
+                _ => {}
+            }
+        }
+        assert!(orders(&sim, unit).is_empty(), "{name}: {:?}", orders(&sim, unit));
+        let ahead = looked.iter().map(|p| (p.x - seen.x).to_int()).collect::<Vec<_>>();
+        if name == "TANK" {
+            assert_eq!(looked.len(), 2, "where it was seen, and on along its way: {looked:?}");
+            assert!(looked[0].within_xz(seen, Fx::from_int(24)) && (540..=640).contains(&ahead[1]), "{looked:?} from {seen:?}");
+            assert!(!home && place(&sim, unit).within_xz(looked[1], Fx::from_int(80)), "and stays there");
+        } else {
+            assert_eq!(looked.len(), 3, "{looked:?}");
+            let first = if name == "BOMBER" { 300..=480 } else { -16..=16 };
+            assert!(first.contains(&ahead[0]) && (looked[0].z - seen.z).abs() < Fx::from_int(16), "{name}: {looked:?} from {seen:?}");
+            let sides: Vec<FxVec3> = looked[1..].iter().map(|&p| p - looked[0]).collect();
+            assert!(sides.iter().all(|s| s.length_xz() > Fx::from_int(250)) && sides[0].x * sides[1].x + sides[0].z * sides[1].z < Fx::ZERO, "on either side of that: {looked:?}");
+            assert!(home);
+            for _ in 0..30 * 12 { sim.step(&[]); }
+            assert!(sim.unit(unit).unwrap().landed && place(&sim, unit).within_xz(post, Fx::from_int(200)), "landed at {:?}", place(&sim, unit));
+        }
+    }
+}
+
+/// Sent on an attack-move or a patrol with fire at will over what nobody else sees, a bomber comes round
+/// for a lorry it has flown past, as it does for a building, until it is destroyed: it sees nothing that
+/// it could still bomb on the same run. A lorry that is gone by then it comes round for once.
+#[test]
+fn a_bomber_comes_round_for_what_it_flew_past() {
+    for patrol in [false, true] {
+        for gone in [false, true] {
+            let mut sim = field();
+            let lorry = put(&mut sim, "LORRY", 1, 1500, 1500);
+            let bomber = put(&mut sim, "BOMBER", 0, 400, 1500);
+            let to = FxVec3::from_ints(2700, 60, 1500);
+            sim.step(&[Command::SetStates { player: 0, units: vec![bomber], fire: Some(2), movement: None }]);
+            told(&mut sim, bomber, &[if patrol { Order::Patrol(to) } else { Order::Fight(to) }]);
+            let (mut sticks, mut last, mut rounds, mut west) = (0, 0, 0, false);
+            for tick in 1..30 * 60 {
+                sim.step(&[]);
+                if sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == bomber)) {
+                    sticks += (sticks == 0 || tick - last > 30) as i32;
+                    last = tick;
+                }
+                let at = place(&sim, bomber).x;
+                let after = sim.unit(bomber).unwrap().quarry;
+                assert!(after.is_none_or(|q| q.on_the_way && !q.lost && q.unit == lorry), "{after:?}");
+                if gone && at > Fx::from_int(1560) && sim.unit(lorry).is_some_and(|l| l.pos.x < Fx::from_int(2000)) {
+                    sim.unit_mut(lorry).unwrap().pos = FxVec3::from_ints(2900, 60, 200);
+                }
+                let back = at < Fx::from_int(1480) && rounds > 0 || at > Fx::from_int(1560);
+                if back && (at < Fx::from_int(1480)) != west || rounds == 0 && at > Fx::from_int(1560) {
+                    west = at < Fx::from_int(1480);
+                    rounds += 1;
+                }
+                if sim.unit(lorry).is_none_or(|l| l.dead) || orders(&sim, bomber).is_empty() { break; }
+            }
+            if gone {
+                assert!(sticks <= 1 && (patrol || orders(&sim, bomber).is_empty()), "patrol {patrol}: {sticks} sticks of bombs, {:?}", orders(&sim, bomber));
+                assert!(patrol || (2..=3).contains(&rounds), "one more look and on its way: {rounds}");
+            } else {
+                assert!(sticks > 0 && sim.unit(lorry).is_none_or(|l| l.dead), "patrol {patrol}: {sticks} sticks of bombs, and it stands there yet");
+                assert!(!orders(&sim, bomber).is_empty(), "and it goes on its way");
+            }
+        }
+    }
+}
+
+/// Its bombs on where it last saw a unit spare its own side there, as its bombs on what it sees do.
+#[test]
+fn a_bomber_coming_round_spares_its_own() {
+    let mut sim = field();
+    let lorry = put(&mut sim, "LORRY", 1, 1500, 1500);
+    let bomber = put(&mut sim, "BOMBER", 0, 400, 1500);
+    sim.step(&[Command::SetStates { player: 0, units: vec![bomber], fire: Some(2), movement: None }]);
+    told(&mut sim, bomber, &[Order::Fight(FxVec3::from_ints(2700, 60, 1500))]);
+    let mut ours = None;
+    for _ in 0..30 * 40 {
+        sim.step(&[]);
+        assert!(!sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == bomber)), "on its own {:?}", ours);
+        if ours.is_none() && place(&sim, bomber).x > Fx::from_int(1560) {
+            // (It has flown past. One of ours, blind, stands where it saw the other, that one gone.)
+            sim.remove_unit(lorry);
+            ours = Some(put(&mut sim, "ROVER", 0, 1500, 1500));
+            let gone = put(&mut sim, "LORRY", 1, 200, 2900);
+            let u = sim.unit_mut(bomber).unwrap();
+            let q = u.quarry.expect("what it flew past");
+            u.quarry = Some(crate::Quarry { unit: gone, ..q });
+        }
+        if orders(&sim, bomber).is_empty() { break; }
+    }
+    assert!(ours.is_some() && orders(&sim, bomber).is_empty());
+}
+
+/// A building is captured and taken apart though nobody sees it as the unit sets out: it stopped as the
+/// scout that had found it was gone. What can move is let go, as before.
+#[test]
+fn work_on_an_enemy_building_goes_on_out_of_sight() {
+    for work in [Order::Capture as fn(UnitId) -> Order, Order::ReclaimUnit] {
+        for (what, goes_on) in [("FACTORY", true), ("LORRY", false)] {
+            let mut sim = field();
+            let theirs = put(&mut sim, what, 1, 1800, 1500);
+            let scout = put(&mut sim, "SCOUT", 0, 1800, 1650);
+            let taker = put(&mut sim, "TAKER", 0, 700, 1500);
+            for _ in 0..12 { sim.step(&[]); }
+            told(&mut sim, taker, &[work(theirs)]);
+            sim.remove_unit(scout);
+            for _ in 0..200 { sim.step(&[]); }
+            assert_eq!(!orders(&sim, taker).is_empty(), goes_on, "{what}: {:?}", orders(&sim, taker));
+            if goes_on {
+                assert!(place(&sim, taker).x > Fx::from_int(1000), "it is on its way: {:?}", place(&sim, taker));
+            }
+        }
+    }
+}
+
 /// Of two games alike but for where a target was last seen, or that it is lost, the checksums
 /// differ.
 #[test]
@@ -230,6 +416,10 @@ fn the_checksum_covers_where_a_target_was_last_seen() {
         Some(crate::Quarry { lost: true, ..quarry }),
         Some(crate::Quarry { run_in: true, ..quarry }),
         Some(crate::Quarry { manual: true, ..quarry }),
+        Some(crate::Quarry { first: FxVec3::from_ints(1, 0, 0), ..quarry }),
+        Some(crate::Quarry { going: FxVec3::from_ints(1, 0, 0), ..quarry }),
+        Some(crate::Quarry { looks: 1, ..quarry }),
+        Some(crate::Quarry { on_the_way: true, ..quarry }),
     ] {
         let mut other = sim.clone();
         other.unit_mut(tank).unwrap().quarry = change;
