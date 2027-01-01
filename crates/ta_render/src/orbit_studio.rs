@@ -19,7 +19,7 @@ impl OrbitStudio {
     /// Opens the graphics card and makes the world's pipelines: a few tenths of a second, on a worker.
     pub fn new() -> Result<OrbitStudio> {
         let (device, queue) = crate::preview::headless("world from orbit")?;
-        let orbit = { let _alone = crate::preview::making_pipelines(); Orbit::new(&device)? };
+        let orbit = { let _alone = crate::preview::making_pipelines(); Orbit::new(&device, &queue)? };
         Ok(OrbitStudio { device, queue, orbit, pictures: None })
     }
 

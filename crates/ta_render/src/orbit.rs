@@ -3,39 +3,47 @@
 //! show. The loading brings the sun up: a thread of blue along the limb at first, then fire in the
 //! air over it, and its disc clear of the ground as the game is ready.
 //!
-//! It is the space scenes' world (`space.rs`) made small: one picture out of one full-screen shader
-//! (`shaders/orbit.wgsl`), whose pipelines are made in a few tenths of a second on a thread of their
-//! own while the game's are, with no texture, no star catalogue and nothing to read, so that the
-//! screen is never held up for it. The air is lit as there (single scattering marched along each pixel's ray);
-//! the cities, the clouds, the fronts and the guns are noise on the ground's own plane, and the
-//! missiles that cross it ribbons over it. The clouds the eye falls through at the end are a deck of
-//! their own over it all, marched through, and a pipeline of their own, made after the rest
-//! ([`Orbit::make_clouds`]).
+//! It is the space scenes' world (`space.rs`) made small: its weather, its lands and its cities' lights are
+//! painted (`tools/orbit/world.py`, `orbit/art.rs`), its clouds marched through as they stand over the ground, and
+//! the air is lit as there (single scattering marched along each pixel's ray), all of it one full-screen shader
+//! (`shaders/orbit.wgsl`). The war (`orbit/war.rs`) is ribbons of smoke and fire and the clouds of fire where its
+//! warheads come down (`shaders/orbit_war.wgsl`), laid over it in light itself; the last of them makes that the picture
+//! that is shown. The pictures are read while the pipelines are made, a few tenths of a second on threads of their own,
+//! so that the screen is never held up for it. The clouds the eye falls through at the end are a deck of their own over
+//! it all, marched through, and a pipeline of their own, made after the rest ([`Orbit::make_clouds`]).
 //!
 //! [`View::sunrise`] is the shot: where the eye is, how high the sun and what flies, for how far the
 //! loading has come and how long it has been going ([`Shot`]).
+
+mod art;
+mod war;
 
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat3, Vec3, Vec4};
+use glam::{Vec2, Vec3, Vec4};
 
 use crate::compiling::Pipelines as _;
 use crate::daylight::Daylight;
 use crate::util::Target;
+use war::{Corner, HITS, War};
 
-/// The most missiles there are at once (as in the shader).
-const STRIKES: usize = 10;
-/// The picture's format: the interface's own colours as displayed (as the sand table's picture).
+/// The picture's format: the interface's own colours as displayed (as the sand table's picture); and that of the light
+/// it is made from.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// How high over the world the eye is (its radii), and how wide it sees (up and down).
 const HIGH: f32 = 0.075;
 const FOV: f32 = 40.0 * PI / 180.0;
 /// How fast the ground goes by under it (radians a second: it is in orbit, and hurries a little).
 const SPEED: f32 = 0.0042;
+/// The pictures' square on the ground, which repeats (radians; as in the shader): how wide it is, and where its corner
+/// lies, to the right of the eye's course and along it from half way to the limb.
+const SIDE: f32 = 0.64;
+const CORNER: Vec2 = Vec2::new(-0.31, -0.115);
 /// The sun's light, how much brighter than it its disc is, and its disc's radius.
 const LIGHT: Vec3 = Vec3::new(3.1, 2.98, 2.80);
 const DISC: f32 = 26.0;
@@ -51,32 +59,19 @@ const MOON: Vec3 = Vec3::new(-0.262, 0.105, -0.959);
 /// How far through the clouds the eye is as there is nothing else to be seen: what was over them is gone
 /// from there on.
 pub const CLOSED: f32 = 0.5;
+/// The moment of the war that stands still with reduced motion (seconds into it).
+const STILL: f32 = 21.0;
 /// How far the eye falls in the dive at the end: how much of its height, and how far it tips down.
 const FALL: f32 = 0.58;
 const TIP: f32 = 13.0 * PI / 180.0;
 
-/// A missile on its way across the world.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Strike {
-    from: Vec3,
-    to: Vec3,
-    /// How high it goes (the world's radii).
-    high: f32,
-    /// How far on its way it ends: where it comes down (1), or before it, shot down in space.
-    ends: f32,
-    /// How far it is: 0 to `ends` on its way, more after it.
-    come: f32,
-    /// How long ago it ended (seconds; under 0: it is still to).
-    landed: f32,
-}
-
-impl Strike {
-    /// Where it is `s` of its way along (as the shader's `on_its_way`).
-    fn at(&self, s: f32) -> Vec3 {
-        let whole = self.from.dot(self.to).clamp(-1.0, 1.0).acos();
-        let there = (self.from * ((1.0 - s) * whole).sin() + self.to * (s * whole).sin()) / whole.sin().max(1e-4);
-        there.normalize() * (1.0 + self.high * 4.0 * s * (1.0 - s))
-    }
+/// How the pictures' square lies on the ground.
+#[derive(Clone, Copy, Debug)]
+struct Lies {
+    corner: Vec2,
+    side: f32,
+    /// How far along the eye's course the place under it is from where the square is measured from (radians).
+    gone: f32,
 }
 
 /// The light of what is under the clouds, which they part in.
@@ -124,7 +119,7 @@ pub struct Shot {
     pub under: Under,
     /// With reduced motion only the sun moves.
     pub still: bool,
-    /// With reduced flashes nothing flashes: guns and storms glow.
+    /// With reduced flashes nothing flashes: what comes down glows.
     pub gentle: bool,
 }
 
@@ -136,8 +131,7 @@ pub struct View {
     up: Vec3,
     ahead: Vec3,
     sun: Vec3,
-    east: Vec3,
-    north: Vec3,
+    gone: f32,
     time: f32,
     exposure: f32,
     glare: f32,
@@ -145,15 +139,7 @@ pub struct View {
     flashes: f32,
     clouds: f32,
     under: Under,
-    strikes: [Option<Strike>; STRIKES],
-}
-
-/// A number of `k`'s own, 0 to 1: the `nth` of as many as it needs.
-fn own(k: i32, nth: u32) -> f32 {
-    let mut h = (k as u32).wrapping_mul(0x8da6_b343) ^ nth.wrapping_mul(0xcb1a_b31f);
-    h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
-    h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
-    ((h ^ (h >> 15)) & 0xff_ffff) as f32 / 16_777_216.0
+    fought: War,
 }
 
 /// How far under the level the limb is, from an eye so `high` over the ground.
@@ -166,7 +152,7 @@ impl View {
     pub fn sunrise(shot: &Shot) -> View {
         let come = shot.come.clamp(0.0, 1.0);
         let dive = shot.dive.clamp(0.0, 1.0);
-        let going = if shot.still { 0.0 } else { shot.time };
+        let going = if shot.still { STILL } else { shot.time };
         // Over the world's north pole, looking along -z and down at the limb, which lies across the
         // picture under its middle (lower in a narrow window, where the words are over it).
         let high = HIGH * (1.0 - FALL * dive);
@@ -185,10 +171,10 @@ impl View {
         let height = -dip(high) + (-6.2 + 8.1 * come).to_radians();
         let aside = 9.5f32.to_radians();
         let sun = Vec3::new(aside.sin() * height.cos(), height.sin(), -aside.cos() * height.cos());
-        // The ground comes towards the eye, laid out on a plane that touches it half way to the limb.
-        let ground = Mat3::from_rotation_x(SPEED * going);
-        let north = ground * Mat3::from_rotation_x(-0.5 * dip(HIGH)) * Vec3::NEG_Z;
-        View { eye, right, up, ahead, sun, east: Vec3::X, north, time: going, exposure: 1.15, glare: 1.0, war: 1.0, flashes: if shot.gentle { 0.0 } else { 1.0 }, clouds: shot.clouds.clamp(0.0, 1.0), under: shot.under, strikes: strikes(going, ground) }
+        // The ground comes towards the eye, measured from half way to the limb.
+        let gone = SPEED * going - 0.5 * dip(HIGH);
+        let fought = war::war(going, Lies { corner: CORNER, side: SIDE, gone });
+        View { eye, right, up, ahead, sun, gone, time: going, exposure: 1.15, glare: 1.0, war: 1.0, flashes: if shot.gentle { 0.0 } else { 1.0 }, clouds: shot.clouds.clamp(0.0, 1.0), under: shot.under, fought }
     }
 
     /// Where `p` is in a picture `width` × `height` (pixels), how many of its pixels a radius of the
@@ -250,37 +236,7 @@ fn through_the_air(o: Vec3, d: Vec3) -> Vec3 {
     Vec3::new((-depth.x).exp(), (-depth.y).exp(), (-depth.z).exp())
 }
 
-/// The missiles in the sky `time` seconds in, over ground that lies as `ground` turns it: one after
-/// another without an end, up from beyond the limb on one side and down on the lands on the other for
-/// the most part, some the other way, and one in four shot down high over it all. The war was on before
-/// anybody looked.
-fn strikes(time: f32, ground: Mat3) -> [Option<Strike>; STRIKES] {
-    /// Seconds between two of them.
-    const APART: f32 = 0.78;
-    let place = |aside: f32, off: f32| {
-        let (s, c) = off.to_radians().sin_cos();
-        let (across, along) = aside.to_radians().sin_cos();
-        ground * Vec3::new(across * s, c, -along * s)
-    };
-    let mut out = [None; STRIKES];
-    let last = (time / APART).floor() as i32;
-    for k in last - STRIKES as i32 + 1..=last {
-        let takes = 3.0 + 1.3 * own(k, 1);
-        let since = time - k as f32 * APART - 0.4 * own(k, 2);
-        if since < 0.0 {
-            continue;
-        }
-        let side = if own(k, 9) < 0.5 { -1.0 } else { 1.0 };
-        let far = place(side * (4.0 + 32.0 * own(k, 3)), 21.8 + 5.0 * own(k, 4));
-        let near = place(-side * (2.0 + 26.0 * own(k, 5)), 9.0 + 10.0 * own(k, 6).sqrt());
-        let (from, to) = if own(k, 7) < 0.26 { (near, far) } else { (far, near) };
-        let ends = if own(k, 10) < 0.27 { 0.42 + 0.30 * own(k, 11) } else { 1.0 };
-        out[k.rem_euclid(STRIKES as i32) as usize] = Some(Strike { from, to, high: 0.034 + 0.044 * own(k, 8), ends, come: since / takes, landed: since - takes * ends });
-    }
-    out
-}
-
-/// Mirrors `Orbit` in `shaders/orbit.wgsl`.
+/// Mirrors `Orbit` in `shaders/orbit_common.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Uniform {
@@ -294,30 +250,34 @@ struct Uniform {
     haze: [f32; 4],
     seen: [f32; 4],
     size: [f32; 4],
-    east: [f32; 4],
-    north: [f32; 4],
-    from: [[f32; 4]; STRIKES],
-    to: [[f32; 4]; STRIKES],
-    came: [[f32; 4]; STRIKES],
-    burst: [[f32; 4]; STRIKES],
+    gone: [f32; 4],
     moon: [f32; 4],
     shade: [f32; 4],
     lit: [f32; 4],
+    hits: [[f32; 4]; HITS],
+    great: [[f32; 4]; HITS],
 }
+
+/// The most corners of ribbons there are at once.
+const CORNERS: usize = 24 * 1024;
 
 /// What draws it.
 pub struct Orbit {
     world: wgpu::RenderPipeline,
-    trails: wgpu::RenderPipeline,
+    fire: wgpu::RenderPipeline,
+    bursts: wgpu::RenderPipeline,
+    shown: wgpu::RenderPipeline,
     /// The clouds' march, and what takes its grain out of their picture.
     clouds: OnceLock<[wgpu::RenderPipeline; 2]>,
-    shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
-    /// The latter's, which reads the march's picture.
+    /// The latter's, which reads the march's picture (and that of what makes the light the picture shown).
     evens: wgpu::PipelineLayout,
     grainy: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
+    corners: wgpu::Buffer,
     group: wgpu::BindGroup,
+    /// The world's pictures.
+    art: wgpu::BindGroup,
 }
 
 /// Whether its pipelines may be made on a thread of their own while the game's are made elsewhere (see
@@ -337,6 +297,9 @@ pub fn shows(clouds: f32) -> (bool, bool) {
 pub struct Pictures {
     pub world: Target,
     pub clouds: Target,
+    /// The world's light before it is the picture that is shown, and that as the shader reads it.
+    light: Target,
+    lit: wgpu::BindGroup,
     /// The clouds as their march leaves them, grain and all, and that picture as the shader reads it.
     grainy: Target,
     march: wgpu::BindGroup,
@@ -350,36 +313,18 @@ impl Pictures {
 }
 
 impl Orbit {
-    /// Makes its pipelines: a few tenths of a second, on a thread of its own where it can be
+    /// Makes its pipelines and reads its pictures: a few tenths of a second, on a thread of its own where it can be
     /// ([`may_be_made_aside`]). An error where the graphics card refuses them: the screen goes on
     /// without.
-    pub fn new(device: &wgpu::Device) -> Result<Orbit> {
-        crate::sand_table::checked(device, "the world from orbit", || {
-            let shader = crate::util::shader_standalone(device, "orbit", crate::wgsl!("orbit.wgsl"));
-            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("orbit"),
-                entries: &[wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }],
-            });
-            let grainy = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("orbit: the clouds' march"),
-                entries: &[wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None }],
-            });
-            let laid = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("orbit"), bind_group_layouts: groups, immediate_size: 0 });
-            let (pipeline_layout, evens) = (laid(&[Some(&layout)]), laid(&[Some(&layout), Some(&grainy)]));
-            let uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("orbit"), size: std::mem::size_of::<Uniform>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("orbit"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }] });
-            Orbit {
-                world: pipeline(device, &shader, &pipeline_layout, "orbit: the world", "vs_whole", "fs_orbit", None),
-                // (Light added to what is there: see `fs_arc`.)
-                trails: pipeline(device, &shader, &pipeline_layout, "orbit: missiles' trails", "vs_arc", "fs_arc", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
-                clouds: OnceLock::new(),
-                shader,
-                layout: pipeline_layout,
-                evens,
-                grainy,
-                uniform,
-                group,
-            }
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Orbit> {
+        let packed = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        std::thread::scope(|threads| {
+            let reading: Vec<_> = (0..art::NAMES.len()).map(|nth| threads.spawn(move || art::read(nth, packed))).collect();
+            let made = crate::sand_table::checked(device, "the world from orbit", || Made::new(device));
+            let pictures = reading.into_iter().map(|r| r.join().map_err(|_| anyhow::anyhow!("the world's pictures"))?).collect::<Result<Vec<_>>>()?;
+            let made = made?;
+            let art = crate::sand_table::checked(device, "the pictures of the world from orbit", || made.hang(device, queue, &pictures, packed))?;
+            Ok(made.done(art))
         })
     }
 
@@ -388,8 +333,11 @@ impl Orbit {
         let picture = |w: u32, h: u32| crate::sand_table::picture(device, w.max(1), h.max(1));
         let (w, h) = (width.div_ceil(2), height.div_ceil(2));
         let grainy = picture(w, h)?;
-        let march = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("orbit: the clouds' march"), layout: &self.grainy, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&grainy.view) }] });
-        Ok(Pictures { world: picture(width, height)?, clouds: picture(w, h)?, grainy, march })
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let light = crate::sand_table::checked(device, "the world's light", || Target::new(device, "orbit: light", width.max(1), height.max(1), LIGHT_FORMAT, 1, usage))?;
+        let read = |label: &str, of: &Target| device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout: &self.grainy, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&of.view) }] });
+        let (march, lit) = (read("orbit: the clouds' march", &grainy), read("orbit: the world's light", &light));
+        Ok(Pictures { world: picture(width, height)?, clouds: picture(w, h)?, light, lit, grainy, march })
     }
 
     /// Makes what draws the clouds the eye falls through. It takes a graphics driver as long again as all
@@ -397,9 +345,10 @@ impl Orbit {
     /// not wait for it, so it is made after, on the same thread ([`may_be_made_aside`]).
     pub fn make_clouds(&self, device: &wgpu::Device) -> Result<()> {
         let made = crate::sand_table::checked(device, "the clouds over the world", || {
+            let shader = shader(device, "orbit: the clouds", crate::wgsl!("orbit_deck.wgsl"));
             [
-                pipeline(device, &self.shader, &self.layout, "orbit: the clouds", "vs_veil", "fs_clouds", None),
-                pipeline(device, &self.shader, &self.evens, "orbit: the clouds made even", "vs_veil", "fs_even", None),
+                pipeline(device, &shader, &self.layout, "orbit: the clouds", ["vs_veil", "fs_clouds"], FORMAT, &[], None),
+                pipeline(device, &shader, &self.evens, "orbit: the clouds made even", ["vs_veil", "fs_even"], FORMAT, &[], None),
             ]
         })?;
         self.clouds.set(made).ok();
@@ -429,27 +378,22 @@ impl Orbit {
         u.haze = HAZE.extend(0.0).to_array();
         u.seen = view.sun_seen().extend(view.glare).to_array();
         u.size = [w, h, view.exposure, view.war];
-        u.east = view.east.extend(view.clouds).to_array();
-        u.north = view.north.extend(0.0).to_array();
+        u.gone = [view.gone, 0.0, 0.0, view.clouds];
         u.moon = MOON.normalize().extend(view.flashes).to_array();
         u.shade = view.under.shade.extend(0.0).to_array();
         u.lit = view.under.lit.extend(0.0).to_array();
-        for (k, strike) in view.strikes.iter().enumerate() {
-            let Some(s) = strike else {
-                (u.from[k], u.came[k]) = ([0.0, 1.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 1.0]);
-                u.to[k] = [0.0, 0.0, -1.0, 0.0];
-                continue;
-            };
-            u.from[k] = s.from.extend(s.come).to_array();
-            u.to[k] = s.to.extend(s.high).to_array();
-            // (The trail thins out behind it once it is down.)
-            let bright = (s.come * 7.0).clamp(0.0, 1.0) * (1.0 - s.landed.max(0.0) / 1.9).clamp(0.0, 1.0).powi(2);
-            u.came[k] = [s.landed, bright, if s.ends < 1.0 { 1.0 } else { 0.0 }, s.ends];
-            let (x, y, scale, seen) = view.seen_at(s.at(s.ends), w, h);
-            u.burst[k] = [x, y, scale, if seen { 1.0 } else { 0.0 }];
+        u.hits = [[0.0, 1.0, 0.0, -1.0]; HITS];
+        for (k, hit) in view.fought.hits.iter().enumerate() {
+            u.hits[k] = hit.at.extend(hit.age).to_array();
+            u.great[k] = [hit.great, hit.own, if hit.aloft { 1.0 } else { 0.0 }, 0.0];
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let (world, clouds) = shows(view.clouds);
+        let mut corners = if world { view.fought.ribbons(view, (w, h)) } else { Vec::new() };
+        corners.truncate(CORNERS);
+        if !corners.is_empty() {
+            queue.write_buffer(&self.corners, 0, bytemuck::cast_slice(&corners));
+        }
         let clouds = self.clouds.get().filter(|_| clouds);
         let (begins, ends) = times.as_ref().map_or((None, None), |t| (t.beginning_of_pass_write_index, t.end_of_pass_write_index));
         let mut pass = |label: &str, picture: &Target, first: bool, last: bool| {
@@ -467,12 +411,25 @@ impl Orbit {
             pass
         };
         if world {
-            let mut pass = pass("orbit", &pictures.world, true, clouds.is_none());
-            pass.set_pipeline(&self.world);
+            let mut light = pass("orbit", &pictures.light, true, false);
+            light.set_pipeline(&self.world);
+            light.set_bind_group(1, &self.art, &[]);
+            light.draw(0..3, 0..1);
+            if !corners.is_empty() {
+                light.set_pipeline(&self.fire);
+                light.set_vertex_buffer(0, self.corners.slice(..));
+                light.draw(0..corners.len() as u32, 0..1);
+            }
+            light.set_pipeline(&self.bursts);
+            // (The oldest first: the newest stand before them.)
+            for k in (0..view.fought.hits.len() as u32).rev() {
+                light.draw(0..4, k..k + 1);
+            }
+            drop(light);
+            let mut pass = pass("orbit: as it is shown", &pictures.world, false, clouds.is_none());
+            pass.set_pipeline(&self.shown);
+            pass.set_bind_group(1, &pictures.lit, &[]);
             pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.trails);
-            // (Its steps, and one more that rounds the missile's light off.)
-            pass.draw(0..57 * 6, 0..STRIKES as u32);
         }
         if let Some([march, even]) = clouds {
             let mut marched = pass("orbit: the clouds", &pictures.grainy, !world, false);
@@ -487,16 +444,98 @@ impl Orbit {
     }
 }
 
-/// One of its pipelines.
-fn pipeline(device: &wgpu::Device, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, label: &str, vertex: &str, fragment: &str, blend: Option<wgpu::BlendState>) -> wgpu::RenderPipeline {
+/// Its pipelines and its layouts, before its pictures are there.
+struct Made {
+    pipelines: [wgpu::RenderPipeline; 4],
+    layout: wgpu::PipelineLayout,
+    evens: wgpu::PipelineLayout,
+    grainy: wgpu::BindGroupLayout,
+    hung: wgpu::BindGroupLayout,
+    uniform: wgpu::Buffer,
+    corners: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
+impl Made {
+    fn new(device: &wgpu::Device) -> Made {
+        use wgpu::{BindGroupLayoutEntry as Entry, BindingType as Type, ShaderStages as Stages};
+        let of = |label: &str, entries: &[Entry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries });
+        let texture = |binding: u32, filterable: bool| Entry { binding, visibility: Stages::FRAGMENT, ty: Type::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None };
+        let uniforms = of("orbit", &[Entry { binding: 0, visibility: Stages::VERTEX_FRAGMENT, ty: Type::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }]);
+        let grainy = of("orbit: a picture of its own", &[texture(0, false)]);
+        let mut entries = vec![Entry { binding: 0, visibility: Stages::FRAGMENT, ty: Type::Sampler(wgpu::SamplerBindingType::Filtering), count: None }];
+        entries.extend((1..=art::NAMES.len() as u32).map(|n| texture(n, true)));
+        let hung = of("orbit: the world's pictures", &entries);
+        let laid = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("orbit"), bind_group_layouts: groups, immediate_size: 0 });
+        let (layout, evens, pictured) = (laid(&[Some(&uniforms)]), laid(&[Some(&uniforms), Some(&grainy)]), laid(&[Some(&uniforms), Some(&hung)]));
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("orbit"), size: std::mem::size_of::<Uniform>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let corners = device.create_buffer(&wgpu::BufferDescriptor { label: Some("orbit: smoke and fire"), size: (CORNERS * std::mem::size_of::<Corner>()) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("orbit"), layout: &uniforms, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }] });
+        let (world, war) = (shader(device, "orbit", crate::wgsl!("orbit.wgsl")), shader(device, "orbit: the war", crate::wgsl!("orbit_war.wgsl")));
+        // (Light added to what is there, and smoke before it.)
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let corner = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Corner>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4] }];
+        let pipelines = [
+            pipeline(device, &world, &pictured, "orbit: the world", ["vs_whole", "fs_orbit"], LIGHT_FORMAT, &[], None),
+            pipeline(device, &war, &layout, "orbit: smoke and fire", ["vs_fire", "fs_fire"], LIGHT_FORMAT, &corner, over),
+            pipeline(device, &war, &layout, "orbit: where warheads come down", ["vs_burst", "fs_burst"], LIGHT_FORMAT, &[], over),
+            pipeline(device, &war, &evens, "orbit: as it is shown", ["vs_whole", "fs_shown"], FORMAT, &[], None),
+        ];
+        Made { pipelines, layout, evens, grainy, hung, uniform, corners, group }
+    }
+
+    /// Its pictures on the graphics card.
+    fn hang(&self, device: &wgpu::Device, queue: &wgpu::Queue, pictures: &[art::Read], packed: bool) -> wgpu::BindGroup {
+        let format = if packed { wgpu::TextureFormat::Bc4RUnorm } else { wgpu::TextureFormat::R8Unorm };
+        let views: Vec<wgpu::TextureView> = pictures.iter().zip(art::NAMES).map(|(picture, name)| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(name), size: wgpu::Extent3d { width: picture.side, height: picture.side, depth_or_array_layers: 1 }, mip_level_count: picture.levels.len() as u32, sample_count: 1,
+                dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+            });
+            for (level, texels) in picture.levels.iter().enumerate() {
+                let side = picture.side >> level;
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    texels,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(if packed { side * 2 } else { side }), rows_per_image: None },
+                    wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+                );
+            }
+            texture.create_view(&Default::default())
+        }).collect();
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("orbit: the world's pictures"), address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: 8, ..Default::default()
+        });
+        let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Sampler(&sampler) }];
+        entries.extend(views.iter().enumerate().map(|(n, view)| wgpu::BindGroupEntry { binding: n as u32 + 1, resource: wgpu::BindingResource::TextureView(view) }));
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("orbit: the world's pictures"), layout: &self.hung, entries: &entries })
+    }
+
+    fn done(self, art: wgpu::BindGroup) -> Orbit {
+        let [world, fire, bursts, shown] = self.pipelines;
+        Orbit { world, fire, bursts, shown, clouds: OnceLock::new(), layout: self.layout, evens: self.evens, grainy: self.grainy, uniform: self.uniform, corners: self.corners, group: self.group, art }
+    }
+}
+
+/// One of its shaders, what they share before it.
+fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+    crate::util::shader_standalone(device, label, &[crate::wgsl!("orbit_common.wgsl"), source].concat())
+}
+
+/// One of its pipelines: its vertex and its fragment stage's names, what it draws into and from.
+#[allow(clippy::too_many_arguments)]
+fn pipeline(device: &wgpu::Device, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, label: &str, [vertex, fragment]: [&str; 2], format: wgpu::TextureFormat, buffers: &[wgpu::VertexBufferLayout<'_>], blend: Option<wgpu::BlendState>) -> wgpu::RenderPipeline {
+    let topology = if vertex == "vs_burst" { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList };
+    let buffers: Vec<Option<wgpu::VertexBufferLayout<'_>>> = buffers.iter().cloned().map(Some).collect();
     device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
-        vertex: wgpu::VertexState { module: shader, entry_point: Some(vertex), buffers: &[], compilation_options: Default::default() },
-        primitive: wgpu::PrimitiveState::default(),
+        vertex: wgpu::VertexState { module: shader, entry_point: Some(vertex), buffers: &buffers, compilation_options: Default::default() },
+        primitive: wgpu::PrimitiveState { topology, ..Default::default() },
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState { module: shader, entry_point: Some(fragment), targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+        fragment: Some(wgpu::FragmentState { module: shader, entry_point: Some(fragment), targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
         multiview_mask: None,
         cache: None,
     })
@@ -531,33 +570,38 @@ mod tests {
         assert!(b.1 < a.1 - 0.1 && (0.55..0.85).contains(&b.0), "{a:?} to {b:?}");
     }
 
-    /// The war never lets up: at any moment something flies, everything of it over the ground or on it,
-    /// and what ended did so where it was going, or high over it all where it was shot down.
-    #[test]
-    fn there_is_always_something_in_the_sky() {
-        let mut shot_down = 0;
-        for step in 0..600 {
-            let view = View::sunrise(&shot(0.3, step as f32 * 0.05));
-            let flying = view.strikes.iter().flatten().filter(|s| s.landed < 0.0).count();
-            assert!((2..=7).contains(&flying), "{flying} at {step}");
-            for s in view.strikes.iter().flatten() {
-                assert!((s.at(0.0).length() - 1.0).abs() < 1e-3 && (s.at(1.0).length() - 1.0).abs() < 1e-3);
-                assert!((s.at(0.0) - s.from).length() < 1e-3 && (s.at(1.0) - s.to).length() < 1e-3);
-                assert_eq!(s.landed >= 0.0, s.come >= s.ends, "{s:?}");
-                assert!(s.ends == 1.0 || s.at(s.ends).length() > 1.025, "shot down in space: {s:?}");
-                shot_down += usize::from(s.ends < 1.0);
-            }
-        }
-        assert!(shot_down > 0);
-    }
-
     /// With reduced motion nothing goes by and nothing flies about: the sun alone comes up.
     #[test]
     fn with_reduced_motion_only_the_sun_moves() {
         let still = |come: f32, time: f32| View::sunrise(&Shot { still: true, ..shot(come, time) });
         let (a, b) = (still(0.2, 0.5), still(0.8, 7.0));
-        assert_eq!((a.north, a.time, a.strikes), (b.north, b.time, b.strikes));
+        assert_eq!((a.gone, a.time, a.fought), (b.gone, b.time, b.fought));
         assert!(b.sun.y > a.sun.y);
+    }
+
+    /// Each of its shaders is whole, and has the same measures as this file.
+    #[test]
+    fn its_shaders_are_sound() {
+        use wgpu::naga;
+        let common = include_str!("shaders/orbit_common.wgsl");
+        let stages: [(&str, &[&str]); 3] = [
+            (include_str!("shaders/orbit.wgsl"), &["vs_whole", "fs_orbit"]),
+            (include_str!("shaders/orbit_war.wgsl"), &["vs_whole", "vs_fire", "fs_fire", "vs_burst", "fs_burst", "fs_shown"]),
+            (include_str!("shaders/orbit_deck.wgsl"), &["vs_veil", "fs_clouds", "fs_even"]),
+        ];
+        for (source, names) in stages {
+            let source = &[common, source].concat();
+            let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+            let size = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Orbit")).map(|(_, t)| t.inner.size(module.to_ctx()));
+            assert_eq!(size, Some(std::mem::size_of::<Uniform>() as u32), "the shaders' Orbit is this file's Uniform");
+            assert!(names.iter().all(|n| module.entry_points.iter().any(|e| e.name == *n)), "{names:?}");
+        }
+        let world = include_str!("shaders/orbit.wgsl");
+        assert!(world.contains(&format!("const SIDE = {SIDE};")) && world.contains(&format!("const CORNER = vec2<f32>({}, {});", CORNER.x, CORNER.y)), "the pictures' square lies where the war has it");
+        for (n, name) in art::NAMES.iter().enumerate() {
+            assert!(world.contains(&format!("@group(1) @binding({}) var {name}: texture_2d<f32>;", n + 1)), "{name}");
+        }
     }
 
     /// The dive goes down towards the ground, and the ground fills the picture by its end.
@@ -639,7 +683,7 @@ mod tests {
         let card = crate::sand_table::tests::card();
         let (device, queue, _) = &card;
         let started = std::time::Instant::now();
-        let orbit = Orbit::new(device).unwrap();
+        let orbit = Orbit::new(device, queue).unwrap();
         println!("its pipelines in {:.1} ms", started.elapsed().as_secs_f64() * 1e3);
         let started = std::time::Instant::now();
         orbit.make_clouds(device).unwrap();
@@ -663,7 +707,7 @@ mod tests {
     #[ignore = "requires a GPU"]
     fn the_clouds_close_and_open() {
         let (device, queue, _) = &crate::sand_table::tests::card();
-        let orbit = Orbit::new(device).unwrap();
+        let orbit = Orbit::new(device, queue).unwrap();
         assert!(!orbit.has_clouds());
         orbit.make_clouds(device).unwrap();
         assert!(orbit.has_clouds());
@@ -714,7 +758,7 @@ mod tests {
     #[ignore = "requires a GPU"]
     fn the_clouds_have_no_grain() {
         let (device, queue, _) = &crate::sand_table::tests::card();
-        let orbit = Orbit::new(device).unwrap();
+        let orbit = Orbit::new(device, queue).unwrap();
         orbit.make_clouds(device).unwrap();
         let pictures = orbit.pictures(device, 960, 540).unwrap();
         // (Once they have closed there is no edge of theirs left for it to show on.)

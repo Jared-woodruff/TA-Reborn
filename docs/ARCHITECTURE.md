@@ -2444,19 +2444,36 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   loading screen has it by night: columns of light at the starts, and each side's light running out
   over the land as far as the loading has come (`Gathering`). `sand_table/stance.rs` is how it stands
   under the player's hand; `table_studio.rs` draws it without a window, for the launcher.
-* **The world from orbit** (`orbit.rs`, `orbit.wgsl`; the game's own loading screen): a world at war
-  by night, the sun coming up over its edge. Everything on it is worked out for each pixel, with no
-  texture and nothing to read, so that it stands before anything else does: its cities, its storms,
-  the fronts and their guns are noise on the ground's own plane, the air is single scattering marched
-  along the pixel's ray, and the missiles are ribbons over it. `View::sunrise` says where everything
-  is for how far the loading has come (`Shot`). The clouds the eye falls through at the end
-  (`fs_clouds`) are a deck marched in a measure of its own: heaps lit by the dawn from over it, then
+* **The world from orbit** (`orbit.rs`, `orbit/`, `shaders/orbit*.wgsl`; the game's own loading
+  screen): a world at war by night, the sun coming up over its edge. `View::sunrise` says where
+  everything is for how far the loading has come (`Shot`).
+  * Its weather, its lands and its cities' lights are six pictures of one channel each, a square that
+    repeats (`crates/ta_render/orbit/*.jpg`, 7 MB, original art made by `tools/orbit/world.py`): how high
+    the clouds stand, how the moon and the first sun light them, each other's shadows with it, how the
+    moon lights the lands, how far the shore is, how thick the lights are; `places.txt` is where the
+    towns are. `orbit/art.rs` reads them on threads of their own while the pipelines are made, and packs
+    them to four bits a texel (BC4) where the card takes that: the screen waits for neither.
+  * `fs_orbit` marches each pixel's ray down through the clouds as high as they stand (fourteen steps,
+    and where it comes into one looked for once more between two of them), so that they stand before one
+    another and before the limb; the air over them is single scattering along the same ray. Hits light
+    the clouds round them, blow them open and send a ring through them.
+  * The war (`orbit/war.rs`) follows from the clock alone: `war` says what flies and what has come down
+    at a moment, from town to town over ground that goes by. Smoke, flames and warheads are ribbons laid
+    out by the processor (`War::ribbons`, `fs_fire`): smoke is a thread in the thick of the air and
+    opens into a bell over it, where the sun still has it. Each hit is a cloud marched in a square of its
+    own (`fs_burst`).
+  * All of that is light, in a picture of its own (`Rgba16Float`). `fs_shown` makes the one that is seen:
+    the clouds' edges made even, the sun's glare, the darker corners, the tone curve.
+
+  The clouds the eye falls through at the end
+  (`fs_clouds`) are a deck marched in a measure of its own: heaps in the moonlight from over it, then
   the thick of it, then sheets of shreds that part in the light of what is under them (`Under::of` a
   time of day); from `CLOSED` on nothing else is drawn (`shows`). They are the dearer by far, and
   soft: drawn half as large each way, in a picture of their own (`Pictures`), from which a second pass
   takes the grain of the march (`fs_even`). Their pipelines are made
   after the world's picture is up (`make_clouds`). `TA_ORBIT="come,seconds[,dive[,clouds]];..."`
-  pictures any moment (`a_world_from_orbit`, an ignored test).
+  pictures any moment (`a_world_from_orbit`, an ignored test); `TA_ORBIT_ART=<folder>` reads the pictures
+  from there, `TA_SHADERS=<folder>` the shaders.
 
 ## Skirmish AI (`ta_ai`)
 

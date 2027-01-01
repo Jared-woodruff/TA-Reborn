@@ -47,6 +47,12 @@
 - Battles of thousands run smoother, and play out exactly as before. With 20,000 units in close fight a frame takes
   15.5 ms on average where it took 20.2, and the slowest take 22 where they took 32 (on a Ryzen 9 5950X with an
   RTX 4080). Smaller battles gain in their slowest frames.
+- The world the game opens over, and comes back to after a battle, is made anew: a great storm with its
+  eye, clouds that stand over each other in the moonlight, the lights of cities and the roads between
+  them, and the dawn that reddens the farthest of it first. Missiles climb out of the cities on smoke that
+  opens wide in the thin air and catches the sun. Some are met on their way; the warheads of the rest come
+  back in as streaks of fire, light the clouds from above, and blow them open where they land. The
+  launcher's page for a computer without the game looks out on the same world.
 - The launcher's LOAD ORDER is a rack with a drawer for each mod that is on: its picture, its name
   and its number, stamped into the handle it is dragged by. Two mods stand as high as the library's
   rows, a dozen as close as before. A drawer says which other mods change the same files and who

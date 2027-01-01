@@ -68,10 +68,10 @@ starts = [[0.45, 0.62, "arm", 1.2]]
 # middle), and how much brighter it is made; its size, for one that is no poster (no edges darkened).
 [[orbit]]
 name = "multiplayer"
-come = 0.2
-time = 6.0
-crop = [0.60, 0.44, 0.60]
-gain = 1.55
+come = 0.28
+time = 10.3
+crop = [0.60, 0.40, 0.60]
+gain = 1.35
 
 # (Behind the pages that have no map of the player's own to show: no game found yet, and About.)
 [[orbit]]
