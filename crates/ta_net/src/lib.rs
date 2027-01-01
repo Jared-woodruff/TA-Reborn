@@ -195,10 +195,7 @@ pub use transport::{Client, Host, HostEvent};
 /// (`Command::SetAutoSwitch`).
 /// 182: simulation 170, factories that give the units they make their standing orders
 /// (`Command::SetMadeOrder`).
-/// 183: simulation 171, a fresh aim clears the old ready answer, and fixed guns respect Tolerance
-/// against the hull's heading.
-/// 184: simulation 172, turrets track moving targets within a tick.
-pub const PROTOCOL: u32 = 184;
+pub const PROTOCOL: u32 = 182;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
