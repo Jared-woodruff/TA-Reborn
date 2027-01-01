@@ -1044,7 +1044,7 @@ impl Hud {
                     ta_sim::Order::Build { pos, .. } => (Some(pos.to_f32()), Color32::from_rgb(90, 220, 220)),
                     ta_sim::Order::Attack(ta_sim::Target::Ground(p)) | ta_sim::Order::ManualFire(ta_sim::Target::Ground(p)) => (Some(p.to_f32()), Color32::from_rgb(235, 70, 60)),
                     ta_sim::Order::Attack(ta_sim::Target::Unit(t)) | ta_sim::Order::ManualFire(ta_sim::Target::Unit(t)) | ta_sim::Order::Capture(t) => {
-                        (game.target_place(*t, u.owner), Color32::from_rgb(235, 70, 60))
+                        (game.target_place(*t, u), Color32::from_rgb(235, 70, 60))
                     }
                     ta_sim::Order::Repair(t) | ta_sim::Order::Guard(t) | ta_sim::Order::Load(t) => (game.sim.unit(*t).map(|x| x.pos.to_f32()), Color32::from_rgb(90, 220, 220)),
                     ta_sim::Order::Reclaim(f) => (game.sim.features.get(*f).map(|x| x.pos.to_f32()), Color32::from_rgb(200, 200, 90)),

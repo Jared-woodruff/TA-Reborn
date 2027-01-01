@@ -305,6 +305,9 @@ const SQUEEZE_TICKS: u64 = 90;
 /// on the nearest free cell within so many rings of cells (`Sim::step_out_of_building`).
 const BUILDING_CHECK_TICKS: u64 = 8;
 const BUILDING_ESCAPE_RINGS: i32 = 12;
+/// How often a unit's side looks where the targets of its queued attack orders are (ticks,
+/// `Sim::keep_sightings`).
+const SIGHTINGS_TICKS: u64 = 8;
 /// A construction aircraft at work faces what it builds and sways round it along an arc, out to
 /// one side and back, as TA's do (`Sim::drift_round`): this far round it (65536 angle units a
 /// turn: 45 degrees), there and back in no less than the first number of ticks and no more than
@@ -2180,6 +2183,11 @@ impl Sim {
             return;
         }
         u.idle_anchor = None;
+        // (Where an aircraft stands it is sent out from, and comes back to if it has to: up already, it
+        // is from where it last stood.)
+        if types.get(type_id).locomotion == Locomotion::Air && (u.landed || u.post.is_none()) {
+            u.post = Some(u.pos);
+        }
         // A new first order starts afresh: the last one's way is no guide to it (given again to
         // the same place, its "as near as it gets" made a build or reclaim order fail at once).
         if !queue || u.orders.is_empty() {
@@ -2187,6 +2195,9 @@ impl Sim {
         }
         if !queue {
             u.orders.clear();
+            u.sightings.clear();
+            // (What a plane was coming round for on its own way goes with that way.)
+            u.quarry = u.quarry.filter(|q| !q.on_the_way);
             u.path.clear();
             u.path_goal = None;
             u.formations.clear();
@@ -2217,6 +2228,9 @@ impl Sim {
         queue_order(&mut u.orders, order, queue, pos);
         if guess.is_some() {
             u.patrol_guess = guess;
+        }
+        if let Order::Attack(target) | Order::ManualFire(target) = order {
+            self.note_sighting(id, *target);
         }
     }
 
@@ -3102,6 +3116,9 @@ impl Sim {
         {
             u.quarry = None;
         }
+        if self.unit(id).is_some_and(|u| !u.sightings.is_empty()) && (self.tick + id.slot as u64).is_multiple_of(SIGHTINGS_TICKS) {
+            self.keep_sightings(id);
+        }
         let Some(order) = self.unit(id).and_then(|u| u.orders.front().cloned()) else {
             if Self::repairs_round(t) {
                 self.repair_round(id, t);
@@ -3207,6 +3224,13 @@ impl Sim {
         }
     }
 
+    /// Whether `owner`'s work on the enemy's unit `target` goes on: in sight or on radar, or a building
+    /// that was found ([`Sim::held_building`]).
+    fn target_or_building(&self, target: UnitId, owner: u8) -> bool {
+        let target = crate::unit::Target::Unit(target);
+        self.target_known(target, owner) || self.held_building(target, owner)
+    }
+
     /// Capturing: walk into range, aim the nano-lathe, then convert the enemy unit. The time goes
     /// by the target alone (`work_times::capture_ticks`).
     fn update_capture_order(&mut self, id: UnitId, t: &UnitType, target: UnitId) {
@@ -3222,7 +3246,8 @@ impl Sim {
         };
         let owner = self.unit(id).map_or(0, |u| u.owner);
         let types = self.types.clone();
-        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && self.is_enemy(tu.owner, owner) && tu.is_complete() && self.seen_by(tu, owner) != Seen::Hidden) else {
+        // (A building out of sight too, as an attack goes on: it is where it was found.)
+        let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && self.is_enemy(tu.owner, owner) && tu.is_complete() && self.target_or_building(target, owner)) else {
             done(self);
             return;
         };
@@ -3351,6 +3376,10 @@ impl Sim {
                 u.speed = u.speed.max(Fx::ZERO);
             }
             u.orders.clear();
+            // (What its old side had seen of its targets, and where that sent an aircraft from, are none of its new one's.)
+            u.quarry = None;
+            u.sightings.clear();
+            u.post = None;
             u.repair_trip = false;
             u.path.clear();
             u.path_goal = None;
@@ -4879,11 +4908,11 @@ impl Sim {
         let owner = self.unit(id).map_or(0, |u| u.owner);
         // (Loaded: a transport with units aboard. A building's modules go with it, as ever.)
         let loaded = |tu: &Unit| !tu.cargo.is_empty() && self.types.get(tu.type_id).carries_passengers();
-        // Ours, or an enemy's in sight, as in TA (taken apart for its metal under fire); not an
-        // ally's, nor one nothing harms (a mission's immune Gate to capture, a player's in god
+        // Ours, or an enemy's in sight, as in TA (taken apart for its metal under fire), or a building
+        // found, in sight or not; not an ally's, nor one nothing harms (a mission's immune Gate to capture, a player's in god
         // mode): its hull would go where no weapon could touch it. Nor one a mission keeps in hand:
         // Ambush!'s convoy is nobody's to take apart.
-        let takes = |tu: &Unit| tu.owner == owner || self.is_enemy(owner, tu.owner) && self.seen_by(tu, owner) != Seen::Hidden && !self.beyond_harm(tu.id, tu.owner);
+        let takes = |tu: &Unit| tu.owner == owner || self.is_enemy(owner, tu.owner) && self.target_or_building(tu.id, owner) && !self.beyond_harm(tu.id, tu.owner);
         let Some(tu) = self.unit(target).filter(|tu| !tu.dead && tu.carried_by.is_none() && takes(tu) && tu.id != id && t.def.can_reclaim && !loaded(tu) && !self.held_by_mission(tu.id)) else {
             done(self);
             return;
@@ -7224,7 +7253,23 @@ impl Sim {
                 mix(-37);
                 target(&mut mix, Some(Target::Unit(q.unit)));
                 target(&mut mix, Some(Target::Ground(q.at)));
-                mix(q.lost as i64 | (q.manual as i64) << 1 | (q.run_in as i64) << 2);
+                target(&mut mix, Some(Target::Ground(q.first)));
+                target(&mut mix, Some(Target::Ground(q.going)));
+                mix(q.lost as i64 | (q.manual as i64) << 1 | (q.run_in as i64) << 2 | (q.on_the_way as i64) << 3 | (q.looks as i64) << 4);
+            }
+            // (Where the targets of its attack orders were last seen, and where an aircraft was sent from.)
+            if !u.sightings.is_empty() {
+                mix(-38);
+                mix(u.sightings.len() as i64);
+                for s in &u.sightings {
+                    target(&mut mix, Some(Target::Unit(s.unit)));
+                    target(&mut mix, Some(Target::Ground(s.at)));
+                    target(&mut mix, Some(Target::Ground(s.going)));
+                }
+            }
+            if let Some(post) = u.post {
+                mix(-39);
+                target(&mut mix, Some(Target::Ground(post)));
             }
             mix(u.orders.len() as i64);
             for o in &u.orders { order(&mut mix, o); }
