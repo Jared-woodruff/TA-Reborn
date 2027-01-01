@@ -2,7 +2,7 @@
   <a href="../../README.md"><b>TA&nbsp;Reborn</b></a>
 </p>
 
-# The tour
+# The tour of Total Annihilation Reborn
 
 **Ten chapters in moving pictures**, all filmed in the game. [Start at the first](battlefield.md) and go on from
 picture to picture, or pick one.

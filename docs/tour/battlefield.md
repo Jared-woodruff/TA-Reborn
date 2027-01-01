@@ -3,7 +3,7 @@
   <sub><b>1&nbsp;The&nbsp;Battlefield</b> · <a href="construction.md">2&nbsp;Construction</a> · <a href="perspective.md">3&nbsp;Perspective</a> · <a href="command.md">4&nbsp;Command</a> · <a href="ways-to-play.md">5&nbsp;Ways&nbsp;to&nbsp;Play</a> · <a href="computer-players.md">6&nbsp;Someone&nbsp;to&nbsp;Fight</a> · <a href="launcher.md">7&nbsp;The&nbsp;Launcher</a> · <a href="worlds.md">8&nbsp;New&nbsp;Worlds</a> · <a href="mods.md">9&nbsp;Mods&nbsp;and&nbsp;Making</a> · <a href="archives.md">10&nbsp;The&nbsp;Archives</a></sub>
 </p>
 
-# The Battlefield
+# The Battlefield: light, weather and 20,000 units
 
 **TA's worlds, lit as they never were.** Every world has a sky and a light of its own. Hills throw
 long shadows, cliffs stand in relief, each world's in its own stone, and waves run up the beaches.

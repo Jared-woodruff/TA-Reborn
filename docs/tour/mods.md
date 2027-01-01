@@ -3,7 +3,7 @@
   <sub><a href="battlefield.md">1&nbsp;The&nbsp;Battlefield</a> · <a href="construction.md">2&nbsp;Construction</a> · <a href="perspective.md">3&nbsp;Perspective</a> · <a href="command.md">4&nbsp;Command</a> · <a href="ways-to-play.md">5&nbsp;Ways&nbsp;to&nbsp;Play</a> · <a href="computer-players.md">6&nbsp;Someone&nbsp;to&nbsp;Fight</a> · <a href="launcher.md">7&nbsp;The&nbsp;Launcher</a> · <a href="worlds.md">8&nbsp;New&nbsp;Worlds</a> · <b>9&nbsp;Mods&nbsp;and&nbsp;Making</b> · <a href="archives.md">10&nbsp;The&nbsp;Archives</a></sub>
 </p>
 
-# Mods and Making
+# Mods and Making: Total Annihilation mods, and your own
 
 **The big conversions play. Make your own.** Mods need no code. They load from folders or TA's own
 archives, and TA: Escalation, Total Mayhem and TA: Enhanced install from the launcher and play with all

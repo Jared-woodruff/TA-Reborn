@@ -1,4 +1,4 @@
-# Modding TA Reborn
+# Modding Total Annihilation with TA Reborn
 
 TA Reborn plays Total Annihilation's own data, and a mod changes that data: units, weapons, maps,
 build menus, sounds, pictures. A mod needs no code. It is a folder of TA's files or one of TA's
