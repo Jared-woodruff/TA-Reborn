@@ -794,7 +794,7 @@ mod tests {
         // (Its pictures are made on a thread of their own.)
         let start = std::time::Instant::now();
         while app.about.loading() {
-            assert!(start.elapsed().as_secs() < 30, "they never come");
+            assert!(start.elapsed() < crate::PATIENCE, "they never come");
             std::thread::sleep(std::time::Duration::from_millis(5));
             frame(&mut app, 0.1);
         }

@@ -12,7 +12,8 @@ with Heart's timbre from tools/voice/heart.wav (Kokoro's Heart saying the first 
 Every clip is heard back by Whisper (large-v3-turbo, MIT) and made again (another seed) when what
 Whisper hears is too far from the words. Each language's index.toml keeps the words each clip
 says: a clip whose words (a translation) changed is made again, clips of lines no longer spoken
-are removed. Ukrainian is not among the voice's languages: its players hear English.
+are removed. Ukrainian, Czech, Slovak, Hungarian, Romanian, Croatian and Bulgarian are not among the
+voice's languages: their players hear English.
 
 The voice says a line a sentence at a time, and after a sentence's last word it often goes on:
 a breath, a mumble, a click, half a syllable, a hiss, now and then words of its own. So each
@@ -58,11 +59,14 @@ OUT = ROOT / "assets" / "reborn" / "voice" / "tutorial"
 # The game's languages: the voice's own code for each (None: not spoken).
 VOICES = {
     "en": "en", "de": "de", "es": "es", "fr": "fr", "it": "it", "ja": "ja", "ko": "ko", "pl": "pl",
-    "pt-BR": "pt", "ru": "ru", "tr": "tr", "uk": None, "zh-Hans": "zh", "zh-Hant": "zh",
+    "pt-BR": "pt", "ru": "ru", "tr": "tr", "zh-Hans": "zh", "zh-Hant": "zh",
+    "nl": "nl", "sv": "sv", "da": "da", "nb": "no", "fi": "fi", "el": "el",
+    "uk": None, "cs": None, "sk": None, "hu": None, "ro": None, "hr": None, "bg": None,
 }
 # Whisper's names of them.
 WHISPER = {"en": "english", "de": "german", "es": "spanish", "fr": "french", "it": "italian", "ja": "japanese",
-           "ko": "korean", "pl": "polish", "pt": "portuguese", "ru": "russian", "tr": "turkish", "zh": "chinese"}
+           "ko": "korean", "pl": "polish", "pt": "portuguese", "ru": "russian", "tr": "turkish", "zh": "chinese",
+           "nl": "dutch", "sv": "swedish", "da": "danish", "no": "norwegian", "fi": "finnish", "el": "greek"}
 # How far what Whisper hears may be from the words (characters wrong in a hundred).
 MAX_ERROR = {"ja": 0.30, "zh": 0.25, "ko": 0.25}
 DEFAULT_MAX_ERROR = 0.15

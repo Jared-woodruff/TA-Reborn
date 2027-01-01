@@ -8,7 +8,10 @@ use wgpu::util::DeviceExt;
 use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
+use crate::ground_cover::{PlainTiles, Standing};
+use crate::terrain_detail::WorldLook;
 use crate::terrain_pads::GroundPad;
+use crate::terrain_painting::{SmallTile, small_tile};
 use crate::util::{linear_to_srgb, srgb_to_linear_lut};
 
 /// Cells per chunk edge; each chunk is one instance of a grid mesh drawn from the heightmap.
@@ -16,7 +19,7 @@ pub const CHUNK_CELLS: u32 = 32;
 /// Vertices a chunk is drawn with: six a cell (each cell's split is its own, see
 /// [`split_flipped`]).
 const CHUNK_VERTICES: u32 = CHUNK_CELLS * CHUNK_CELLS * 6;
-/// Atlas mip levels stored (32 px down to 2 px per tile); level 5 lives in `tile_avg`.
+/// Atlas mip levels stored (32 px down to 2 px per tile); from level 5 on the painting's (terrain_painting.rs).
 const ATLAS_LEVELS: u32 = 5;
 
 #[repr(C)]
@@ -29,6 +32,9 @@ pub(crate) struct TerrainParams {
     detail: f32,
     /// 1 where the tiles are shown as plating ([`TileLook::Plated`]): their alpha is then their height.
     plated: f32,
+    /// The art's mip that the painting put together begins with (see terrain_painting.rs).
+    painting_from: u32,
+    _pad: [u32; 3],
 }
 
 /// How the map's tiles are shown (see [`TerrainGpu::show_tiles`]).
@@ -42,29 +48,6 @@ pub(crate) enum TileLook {
     Plated,
 }
 
-/// The most used of a map's plain ground tiles (mirrors `PlainTiles` in terrain_common.wgsl).
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(crate) struct PlainTiles {
-    /// xyz = square root of the tile's mean colour (linear; the shader compares colours in that
-    /// roughly perceptual space), w unused.
-    tiles: [[f32; 4]; 16],
-    /// x = number of tiles in use.
-    count: [u32; 4],
-}
-
-impl PlainTiles {
-    /// The first 16 of `means` (linear colours, most used first).
-    fn new(means: impl IntoIterator<Item = [f32; 3]>) -> Self {
-        let mut out = PlainTiles { tiles: [[0.0; 4]; 16], count: [0; 4] };
-        for (slot, c) in out.tiles.iter_mut().zip(means) {
-            *slot = [c[0].max(0.0).sqrt(), c[1].max(0.0).sqrt(), c[2].max(0.0).sqrt(), 0.0];
-            out.count[0] += 1;
-        }
-        out
-    }
-}
-
 /// CPU copy of the heightmap for picking and placement.
 #[derive(Clone)]
 pub struct HeightField {
@@ -72,14 +55,21 @@ pub struct HeightField {
     pub height: u32,
     /// TA's heights (whole units), as the simulation has them.
     pub heights: Vec<u8>,
+    /// The level its sea is drawn at: its own, or a little over it (see [`crate::water::drawn_sea`]).
     pub sea_level: f32,
     /// The heights the ground is drawn at (see [`crate::terrain_surface`]); empty: TA's.
     pub display: Vec<f32>,
 }
 
 impl HeightField {
+    /// The sea's level as the map has it, a whole number as its heights are. (By that the land further out beyond the map
+    /// has its seas: a lake of lava that only lies at the level would be one there.)
+    pub(crate) fn level(&self) -> f32 {
+        self.sea_level.floor()
+    }
+
     /// Whether the ground of tile position (`tx`, `ty`), two cells a side, stands above the sea on average.
-    fn tile_on_land(&self, tx: usize, ty: usize) -> bool {
+    pub(crate) fn tile_on_land(&self, tx: usize, ty: usize) -> bool {
         let h: f32 = (0..4).map(|k| self.heights.get((ty * 2 + k / 2) * self.width as usize + tx * 2 + k % 2).copied().unwrap_or(0) as f32).sum();
         h >= self.sea_level * 4.0
     }
@@ -294,6 +284,25 @@ pub struct TerrainGpu {
     edit: TerrainEdit,
     /// The ground levelled under buildings (see [`TerrainGpu::add_pads`]).
     pads: crate::terrain_pads::Pads,
+    /// The ground at large (see ground_cover.rs).
+    cover: GroundCover,
+}
+
+/// What the ground at large is worked out from beside the land itself, and how much of it is to be worked
+/// out (again) before the next frame ([`TerrainGpu::lay_cover`]).
+struct GroundCover {
+    plain: PlainTiles,
+    look: WorldLook,
+    /// The world's weights for grass and snow.
+    grass: f32,
+    snow: f32,
+    /// The floor of the woods and the stones round the rocks, at each vertex.
+    woods: Vec<f32>,
+    stones: Vec<f32>,
+    /// The vertices it is out of date for, area by area (`[x0, z0, x1, z1)`), and those a building levelled, where
+    /// only what lies on the ground changes (`ground_cover::lies`).
+    stale: Vec<[u32; 4]>,
+    levelled: Vec<[u32; 4]>,
 }
 
 /// What laying or taking up pads changed (see [`TerrainGpu::add_pads`]): the ground's area
@@ -311,9 +320,10 @@ struct TerrainEdit {
     height_mips: Vec<(u32, u32, Vec<f32>)>,
     /// Whether the drawn heights are a metal or urban world's (see `set_built`).
     built: bool,
-    /// The map's void cells (TA's impassable cells, `FEATURE_VOID`), and whether they are drawn
-    /// as nothing (a world in space, see `set_space`).
+    /// The map's void cells (TA's impassable cells, `FEATURE_VOID`), whether its world is one in space (see
+    /// `set_space`), and whether any of them are drawn as nothing then.
     void: Vec<bool>,
+    sky: bool,
     space: bool,
     /// Its vertices' [`void_marks`], once it is, and whether they are those of a `built` world.
     marks: Vec<f32>,
@@ -336,10 +346,11 @@ struct TerrainEdit {
     /// `occlusion` with the shores (see `water::shores`).
     visibility: Vec<u8>,
     tile_map: wgpu::Texture,
-    tile_avg: wgpu::Texture,
+    /// The painting put together, from a quarter of its size down to one texel.
+    painting: crate::terrain_painting::Painting,
     /// Mean colour of every tile (linear RGB).
     tile_means: Vec<[f32; 3]>,
-    /// The tile-average image's levels (linear RGB) as uploaded.
+    /// The painting's levels from a texel a tile on (linear RGB) as uploaded.
     avg_levels: Vec<(u32, u32, Vec<[f32; 3]>)>,
 }
 
@@ -445,9 +456,11 @@ pub(crate) fn byte_mips(width: u32, height: u32, channels: usize, level0: &[u8])
     levels
 }
 
-/// Uploads tile `t`'s pixels (sRGB) into the atlas (`cols` tiles a row), all its levels.
-fn upload_tile(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, t: u32, pixels: &crate::terrain_strands::TilePixels) {
+/// Uploads tile `t`'s pixels (sRGB) into the atlas (`cols` tiles a row), all its levels; those of them that the
+/// painting is put together from.
+fn upload_tile(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, t: u32, pixels: &crate::terrain_strands::TilePixels) -> SmallTile {
     let lut = srgb_to_linear_lut();
+    let mut own: Vec<Vec<u8>> = Vec::with_capacity(ATLAS_LEVELS as usize);
     let mut level: Vec<[f32; 3]> = pixels.iter().map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]]).collect();
     for l in 0..ATLAS_LEVELS {
         let ts = (TILE_SIZE as u32) >> l;
@@ -464,12 +477,15 @@ fn upload_tile(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, t: u32, pi
         }
         let bytes: Vec<u8> = level.iter().flat_map(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]).collect();
         write_packed(queue, atlas, l, [(t % cols) * ts, (t / cols) * ts, (t % cols + 1) * ts, (t / cols + 1) * ts], &bytes, 4);
+        own.push(bytes);
     }
+    small_tile(|l, i| std::array::from_fn(|k| own[l as usize][i * 4 + k]))
 }
 
 /// Uploads all `count` tiles' texels (sRGB, the alpha as it is) into the atlas (`cols` tiles a row), all its
-/// levels, a row of tiles at a time on every core; their mean colours (linear).
-fn fill_atlas(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, count: usize, texels: impl Fn(usize) -> crate::terrain_plating::PlateTexels + Sync) -> Vec<[f32; 3]> {
+/// levels, a row of tiles at a time on every core; their mean colours (linear), and those of their levels that the
+/// painting is put together from.
+fn fill_atlas(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, count: usize, texels: impl Fn(usize) -> crate::terrain_plating::PlateTexels + Sync) -> (Vec<[f32; 3]>, Vec<SmallTile>) {
     use rayon::prelude::*;
     let lut = srgb_to_linear_lut();
     let (cols, tile) = (cols as usize, TILE_SIZE);
@@ -513,7 +529,19 @@ fn fill_atlas(queue: &wgpu::Queue, atlas: &wgpu::Texture, cols: u32, count: usiz
         let bytes: Vec<u8> = made.iter().flat_map(|(levels, _)| &levels[l as usize]).copied().collect();
         write_packed(queue, atlas, l, [0, 0, cols as u32 * size, rows as u32 * size], &bytes, 4);
     }
-    made.into_iter().flat_map(|(_, means)| means).collect()
+    // (Each tile's own texels out of its row's.)
+    let small = (0..count)
+        .into_par_iter()
+        .map(|t| {
+            let (levels, _) = &made[t / cols];
+            small_tile(|l, i| {
+                let size = tile >> l;
+                let at = (i / size * cols * size + t % cols * size + i % size) * 4;
+                std::array::from_fn(|k| levels[l as usize][at + k])
+            })
+        })
+        .collect();
+    (made.into_iter().flat_map(|(_, means)| means).collect(), small)
 }
 
 /// How far (cells) a change to TA's heights changes the drawn ones (the smoothing's passes and
@@ -549,6 +577,37 @@ fn rock_slab(x: i64, z: i64) -> f32 {
     let (s, t) = (s * s * (3.0 - 2.0 * s), t * t * (3.0 - 2.0 * t));
     let row = |z: i64| at(cx, z) + (at(cx + 1, z) - at(cx, z)) * s;
     22.0 + 34.0 * (row(cz) + (row(cz + 1) - row(cz)) * t) + 10.0 * at(x + 7919, z)
+}
+
+/// The patches of void of a metal world that are open, of its `void` cells (`w` x `h`): those painted `black` for the most
+/// part, as space is. TA's designers marked the rims of shafts, the slopes of walls and whole lower decks as void too, to
+/// keep units off them, and painted them in full: those are as much there as the rest of the map. (Of the void of TA's own
+/// metal worlds next to none is open.)
+fn open_void(void: &[bool], w: usize, h: usize, mut black: impl FnMut(usize) -> bool) -> Vec<bool> {
+    let mut open = void.to_vec();
+    let mut seen = vec![false; w * h];
+    let mut patch = Vec::new();
+    for from in (0..w * h).filter(|&k| void[k]) {
+        if std::mem::replace(&mut seen[from], true) {
+            continue;
+        }
+        patch.clear();
+        patch.push(from);
+        let (mut at, mut dark) = (0, 0);
+        while let Some(&k) = patch.get(at) {
+            at += 1;
+            dark += black(k) as usize;
+            for n in ground_round(|k| void[k], (k % w) as i64, (k / w) as i64, w as i64, h as i64) {
+                if !std::mem::replace(&mut seen[n], true) {
+                    patch.push(n);
+                }
+            }
+        }
+        if dark * 4 < patch.len() * 3 {
+            patch.iter().for_each(|&k| open[k] = false);
+        }
+    }
+    open
 }
 
 /// What is built across the void, as far as a map tells: ground no wider than a bridge, void on both its sides, its
@@ -631,6 +690,26 @@ fn void_marks(void: &[bool], w: usize, h: usize, metal: bool) -> Vec<f32> {
         })
         .collect()
 }
+
+/// The quarter of a tile that cell `k` of a map `w` cells wide shows (`shown`, the tile at each place of it): the tile, and
+/// which of its four.
+fn cell_quarter(shown: &[u16], w: usize, k: usize) -> Option<(usize, usize)> {
+    let (x, z) = (k % w, k / w);
+    shown.get(z / 2 * (w / 2) + x / 2).map(|&tile| (tile as usize, z % 2 * 2 + x % 2))
+}
+
+/// How light a quarter of a tile is painted: its pixels' mean, 0 to 255.
+fn quarter_light(tile: &[u8; TILE_SIZE * TILE_SIZE], quarter: usize, palette: &Palette) -> f32 {
+    const SIDE: usize = TILE_SIZE / 2;
+    let sum: u32 = (0..SIDE * SIDE)
+        .map(|i| palette.rgb(tile[(quarter / 2 * SIDE + i / SIDE) * TILE_SIZE + quarter % 2 * SIDE + i % SIDE]))
+        .map(|rgb| rgb.iter().map(|&c| c as u32).sum::<u32>())
+        .sum();
+    sum as f32 / (3 * SIDE * SIDE) as f32
+}
+
+/// Painted no lighter than this, a cell shows space: black, with a star or two.
+const BLACK: f32 = 16.0;
 
 /// The vertices round (`x`, `z`) that `ground` says are ground.
 fn ground_round(ground: impl Fn(usize) -> bool, x: i64, z: i64, w: i64, h: i64) -> impl Iterator<Item = usize> {
@@ -885,10 +964,10 @@ impl TerrainPipeline {
 
     /// The layout of the terrain's own bind group (group 1 of its pipelines and the water's).
     pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-        use wgpu::{BindingType as B, ShaderStages as S, TextureSampleType as T};
+        use wgpu::{BindingType as B, TextureSampleType as T};
         let tex = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: S::VERTEX | S::FRAGMENT,
+            visibility: crate::FRAME_STAGES,
             ty: B::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
@@ -897,7 +976,7 @@ impl TerrainPipeline {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: S::VERTEX | S::FRAGMENT,
+                    visibility: crate::FRAME_STAGES,
                     ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
@@ -908,7 +987,7 @@ impl TerrainPipeline {
                 // Vertex stage too: the extended ground samples the heightmap's mips.
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
-                    visibility: S::VERTEX | S::FRAGMENT,
+                    visibility: crate::FRAME_STAGES,
                     ty: B::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -916,22 +995,15 @@ impl TerrainPipeline {
                 // colours.
                 wgpu::BindGroupLayoutEntry {
                     binding: 6,
-                    visibility: S::VERTEX | S::FRAGMENT,
+                    visibility: crate::FRAME_STAGES,
                     ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
-                // The map's plain ground tiles (`PlainTiles`).
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: S::FRAGMENT,
-                    ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                    count: None,
-                },
-                // The terrain's ambient occlusion (sky visibility per heightmap vertex) and the
-                // shores (`water::shores`), in two layers.
+                // The terrain's ambient occlusion (sky visibility per heightmap vertex), the
+                // shores (`water::shores`) and the ground at large (ground_cover.rs), in layers.
                 wgpu::BindGroupLayoutEntry {
                     binding: 11,
-                    visibility: S::VERTEX | S::FRAGMENT,
+                    visibility: crate::FRAME_STAGES,
                     ty: B::Texture { sample_type: T::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
                     count: None,
                 },
@@ -990,7 +1062,8 @@ impl TerrainGpu {
         Ok(())
     }
 
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &TerrainPipeline, map: &TntMap, palette: &Palette) -> Self {
+    /// `map`'s ground, its sea drawn at the level `sea` (see [`crate::water::drawn_sea`]).
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, pipeline: &TerrainPipeline, map: &TntMap, palette: &Palette, sea: f32) -> Self {
         let lut = srgb_to_linear_lut();
         let tiles_x = map.width / 2;
         let tiles_y = map.height / 2;
@@ -1075,18 +1148,20 @@ impl TerrainGpu {
         // The tiles as shown: TA's unseen strip cleared of junk (see `shown_tiles`).
         let shown = shown_tiles(&map.tile_map, tiles_x as usize, tiles_y as usize, &levels[5]);
 
-        // Average-colour image indexed by map tile position (virtual mip level 5), with mips.
+        // The painting put together at a quarter of its size and smaller (see terrain_painting.rs), and
+        // from a texel a tile on (virtual mip level 5) its tiles' average colours.
+        let small: Vec<SmallTile> = (0..map.tiles.len())
+            .into_par_iter()
+            .map(|t| {
+                small_tile(|l, i| {
+                    let c = levels[l as usize][(t << (2 * (5 - l))) + i];
+                    [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255]
+                })
+            })
+            .collect();
+        let painting = crate::terrain_painting::Painting::new(device, [tiles_x, tiles_y], small);
+        painting.lay(queue, &shown, [0, 0, tiles_x, tiles_y]);
         let avg_levels = 32 - tiles_x.max(tiles_y).max(1).leading_zeros();
-        let tile_avg = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("tile averages"),
-            size: wgpu::Extent3d { width: tiles_x, height: tiles_y, depth_or_array_layers: 1 },
-            mip_level_count: avg_levels,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
         let mut cur: Vec<[f32; 3]> =
             shown.iter().map(|&t| levels[5].get(t as usize).copied().unwrap_or([0.0; 3])).collect();
         let (mut cw, mut ch) = (tiles_x, tiles_y);
@@ -1097,7 +1172,7 @@ impl TerrainGpu {
                 .par_iter()
                 .flat_map_iter(|c| [linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), 255])
                 .collect();
-            crate::util::write_texture_level(queue, &tile_avg, l, cw, ch, &rgba, 4);
+            crate::util::write_texture_level(queue, &painting.texture, painting.averages() + l, cw, ch, &rgba, 4);
             let (nw, nh) = ((cw / 2).max(1), (ch / 2).max(1));
             let mut next = vec![[0f32; 3]; (nw * nh) as usize];
             for y in 0..nh {
@@ -1121,7 +1196,6 @@ impl TerrainGpu {
         let average_color = cur.first().copied().unwrap_or([0.0; 3]);
         // The heights the ground is drawn at (see terrain_surface.rs; a metal or urban world's
         // squarer ones are set by `set_built`).
-        let sea = map.sea_level as f32;
         let started = std::time::Instant::now();
         let display = crate::terrain_surface::display_heights(map.width, map.height, &map.heights, sea, false);
         log::info!("terrain surface smoothed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -1153,11 +1227,13 @@ impl TerrainGpu {
         log::info!("terrain occlusion and shores baked in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         let mut occlusion_texels: Vec<u8> = visibility.iter().zip(&shore.lie).flat_map(|(&v, s)| [v, s[0], s[1], s[2]]).collect();
         occlusion_texels.extend(shore.strand.as_flattened());
+        // (The ground at large, once its world and what stands on it are known: `lay_cover`.)
+        occlusion_texels.resize(occlusion_texels.len() * 2, 0);
         let occlusion = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
                 label: Some("terrain occlusion"),
-                size: wgpu::Extent3d { width: map.width, height: map.height, depth_or_array_layers: 2 },
+                size: wgpu::Extent3d { width: map.width, height: map.height, depth_or_array_layers: 4 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -1169,13 +1245,13 @@ impl TerrainGpu {
             &occlusion_texels,
         );
 
-        let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: map.sea_level as f32, display };
+        let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: sea, display };
         let (land_key, land_balance) = land_key(&field, &shown, &levels[5]);
         set_drawn(&field);
         // The ground beyond the map mirrors the map's next to it, seas and all; further out its
         // seas are those round the map's edges.
         let sea_beyond = map.heights.iter().any(|&h| (h as f32) < sea);
-        let surroundings = crate::surroundings::Surroundings::measure(map.width, map.height, &field.display, sea, &avg_store[0].2);
+        let surroundings = crate::surroundings::Surroundings::measure(map.width, map.height, &field.display, field.level(), &avg_store[0].2);
         let around = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor {
             label: Some("surroundings"),
             contents: bytemuck::bytes_of(&surroundings),
@@ -1198,11 +1274,6 @@ impl TerrainGpu {
         let mut order: Vec<usize> = (0..map.tiles.len()).filter(|&t| uses[t] >= 3 && plain(t)).collect();
         order.sort_by(|&a, &b| uses[b].cmp(&uses[a]).then(a.cmp(&b)));
         let plain_tiles = PlainTiles::new(order.iter().map(|&t| levels[5][t]));
-        let plain_buf = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor {
-            label: Some("plain tiles"),
-            contents: bytemuck::bytes_of(&plain_tiles),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
         let tile_map = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
@@ -1226,6 +1297,8 @@ impl TerrainGpu {
             chunk_cells: CHUNK_CELLS,
             detail: 0.6,
             plated: 0.0,
+            painting_from: painting.from,
+            _pad: [0; 3],
         };
         let params_buf = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain params"),
@@ -1253,7 +1326,7 @@ impl TerrainGpu {
             view_formats: &[],
         });
         let height_view = view(&heightmap);
-        let tile_colors = view(&tile_avg);
+        let tile_colors = painting.texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: painting.averages(), ..Default::default() });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain"),
             layout: &pipeline.layout,
@@ -1262,10 +1335,9 @@ impl TerrainGpu {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view(&heightmap)) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view(&tile_map)) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&view(&atlas)) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view(&tile_avg)) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view(&painting.texture)) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&sampler) },
                 wgpu::BindGroupEntry { binding: 6, resource: around.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 9, resource: plain_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&view(&occlusion)) },
                 wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&view(&overlay)) },
             ],
@@ -1286,6 +1358,7 @@ impl TerrainGpu {
             height_mips,
             built: false,
             void: map.features.iter().map(|&f| f == ta_formats::tnt::FEATURE_VOID).collect(),
+            sky: false,
             space: false,
             marks: Vec::new(),
             marks_built: false,
@@ -1301,7 +1374,7 @@ impl TerrainGpu {
             occlusion,
             visibility,
             tile_map,
-            tile_avg,
+            painting,
             tile_means: levels.swap_remove(5),
             avg_levels: avg_store,
         };
@@ -1336,7 +1409,68 @@ impl TerrainGpu {
             cells: (map.width, map.height),
             edit,
             pads: crate::terrain_pads::Pads::new(map.width, map.height, sea),
+            cover: GroundCover { plain: plain_tiles, look: WorldLook::NONE, grass: 0.0, snow: 0.0, woods: Vec::new(), stones: Vec::new(), stale: vec![[0, 0, map.width, map.height]], levelled: Vec::new() },
         }
+    }
+
+    /// The map's world: its broad look, and the weights its materials have (`terrain_detail::world_weights`).
+    pub(crate) fn set_look(&mut self, look: &WorldLook, weights: &[f32; 10]) {
+        let c = &mut self.cover;
+        if c.look != *look || [c.grass, c.snow] != [weights[2], weights[5]] {
+            (c.look, c.grass, c.snow) = (*look, weights[2], weights[5]);
+            self.cover_changed([0, 0, self.field.width, self.field.height]);
+        }
+    }
+
+    /// The trees and the rocks that stand on the map, for the ground round them.
+    pub(crate) fn set_standing(&mut self, standing: &Standing) {
+        let [w, h] = [self.field.width, self.field.height];
+        (self.cover.woods, self.cover.stones) = crate::ground_cover::standing_round(standing, w, h);
+        self.cover_changed([0, 0, w, h]);
+    }
+
+    /// The ground at large is to be worked out again for the vertices of `rect` (`[x0, z0, x1, z1)`).
+    fn cover_changed(&mut self, rect: [u32; 4]) {
+        self.cover.stale.push(rect);
+    }
+
+    /// Works out the ground at large where the land, its painting, its world or what stands on it changed since
+    /// the last frame.
+    pub(crate) fn lay_cover(&mut self, queue: &wgpu::Queue) {
+        let c = &mut self.cover;
+        if c.stale.is_empty() && c.levelled.is_empty() {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let (stale, mut levelled) = (merged_rects(std::mem::take(&mut c.stale)), merged_rects(std::mem::take(&mut c.levelled)));
+        levelled.retain(|l| !stale.iter().any(|s| s[0] <= l[0] && s[1] <= l[1] && s[2] >= l[2] && s[3] >= l[3]));
+        let (e, c) = (&self.edit, &self.cover);
+        let land = crate::ground_cover::Land {
+            width: self.field.width,
+            height: self.field.height,
+            heights: &self.field.display,
+            sea: self.field.sea_level,
+            mips: &e.height_mips,
+            shown: &e.shown,
+            small: &e.painting.small,
+            means: &e.avg_levels[0].2,
+            plain: &c.plain,
+            woods: &c.woods,
+            stones: &c.stones,
+            look: &c.look,
+            grass: c.grass,
+            snow: c.snow,
+        };
+        for &rect in &stale {
+            let cover = crate::ground_cover::cover(&land, rect);
+            write_packed_layer(queue, &e.occlusion, 0, 2, rect, cover.looks.as_flattened(), 4);
+            write_packed_layer(queue, &e.occlusion, 0, 3, rect, cover.lies.as_flattened(), 4);
+        }
+        for &rect in &levelled {
+            write_packed_layer(queue, &e.occlusion, 0, 3, rect, crate::ground_cover::lies(&land, rect).as_flattened(), 4);
+        }
+        let vertices: u32 = stale.iter().chain(&levelled).map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
+        log::debug!("the ground at large over {vertices} vertices ({} areas and {} levelled) in {:.2} ms", stale.len(), levelled.len(), started.elapsed().as_secs_f64() * 1000.0);
     }
 
     /// Uploads a map overlay: one RGBA colour (straight alpha) per heightmap cell, row by row
@@ -1534,6 +1668,7 @@ impl TerrainGpu {
             let n = (rect[2] - rect[0]) as usize;
             e.visibility[at..at + n].copy_from_slice(&occlusion[row..row + n]);
         }
+        self.cover_changed(self.round(changed, crate::ground_cover::REACH));
         let shores = self.round(changed, crate::water::SHORE_SPREAD);
         self.push_shores(queue, [rect[0].min(shores[0]), rect[1].min(shores[1]), rect[2].max(shores[2]), rect[3].max(shores[3])], true);
         set_drawn(&self.field);
@@ -1574,21 +1709,49 @@ impl TerrainGpu {
         true
     }
 
-    /// Whether the map is a world in space: its void cells drawn as nothing (the sky showing
-    /// through), the edges round them as a slab's ([`rock_slab`], or [`VOID_SLAB`] thick), rather
-    /// than as their painting (the classic view still draws that). To be told after
-    /// [`Self::set_built`]. Whether it was drawn again (as there).
+    /// Whether the map is a world in space: its void cells drawn as nothing (the sky showing through;
+    /// on a metal world those that are open, [`open_void`]), the edges round them as a slab's
+    /// ([`rock_slab`], or [`VOID_SLAB`] thick), rather than as their painting (the classic view still
+    /// draws that). To be told after [`Self::set_built`]. Whether it was drawn again (as there).
     pub fn set_space(&mut self, queue: &wgpu::Queue, space: bool) -> bool {
         let e = &mut self.edit;
-        let space = space && e.void.iter().any(|&v| v);
-        let marked = !space || !e.marks.is_empty() && e.marks_built == e.built;
-        if !marked {
-            (e.marks, e.marks_built) = (void_marks(&e.void, self.field.width as usize, self.field.height as usize, e.built), e.built);
+        e.sky = space;
+        let unmarked = space && e.void.iter().any(|&v| v) && (e.marks.is_empty() || e.marks_built != e.built);
+        let marks = unmarked.then(|| self.open_marks());
+        self.open_to_sky(queue, marks)
+    }
+
+    /// The marks ([`void_marks`]) of the void cells that are open: all of them, or on a metal world those its tiles, as
+    /// they are now, are painted black on ([`open_void`]).
+    fn open_marks(&self) -> Vec<f32> {
+        let e = &self.edit;
+        let (w, h) = (self.field.width as usize, self.field.height as usize);
+        if !e.built {
+            return void_marks(&e.void, w, h, false);
         }
-        if marked && e.space == space {
+        // (Each quarter of a tile judged once: a map shows most of them over and over.)
+        let mut known = vec![None; e.tiles.len() * 4];
+        let black = |k: usize| {
+            let Some((tile, quarter)) = cell_quarter(&e.shown, w, k).filter(|&(tile, _)| tile < e.tiles.len()) else { return true };
+            *known[tile * 4 + quarter].get_or_insert_with(|| quarter_light(&e.tiles[tile], quarter, &e.palette) < BLACK)
+        };
+        void_marks(&open_void(&e.void, w, h, black), w, h, true)
+    }
+
+    /// Opens its void, or closes it, as its world is and as it is marked (`marks`, where that is found anew). Whether it
+    /// was drawn again.
+    fn open_to_sky(&mut self, queue: &wgpu::Queue, marks: Option<Vec<f32>>) -> bool {
+        let e = &mut self.edit;
+        let mut other = false;
+        if let Some(marks) = marks {
+            other = marks != e.marks;
+            (e.marks, e.marks_built) = (marks, e.built);
+        }
+        let space = e.sky && e.marks.iter().any(|&m| m > 0.0);
+        if e.space == space && !(space && other) {
             return false;
         }
-        self.edit.space = space;
+        e.space = space;
         self.redraw(queue);
         true
     }
@@ -1631,6 +1794,7 @@ impl TerrainGpu {
         self.push_shores(queue, [0, 0, w, h], true);
         self.chunk_tops = chunk_tops(&self.field, self.chunks);
         self.mark_shores([0, 0, w, h]);
+        self.cover_changed([0, 0, w, h]);
         set_drawn(&self.field);
         self.measure_surroundings(queue);
     }
@@ -1638,7 +1802,7 @@ impl TerrainGpu {
     /// Measures what lies round the map again (see surroundings.rs), after its heights or its
     /// tiles changed.
     fn measure_surroundings(&mut self, queue: &wgpu::Queue) {
-        let around = crate::surroundings::Surroundings::measure(self.field.width, self.field.height, &self.field.display, self.field.sea_level, &self.edit.avg_levels[0].2);
+        let around = crate::surroundings::Surroundings::measure(self.field.width, self.field.height, &self.field.display, self.field.level(), &self.edit.avg_levels[0].2);
         queue.write_buffer(&self.around, 0, bytemuck::bytes_of(&around));
         self.around_shape = around.shape;
     }
@@ -1662,6 +1826,11 @@ impl TerrainGpu {
         }
         let top = pads.iter().map(|p| p.height).fold(f32::MIN, f32::max);
         self.relevel(queue, rects, top)
+    }
+
+    /// The pads there are.
+    pub(crate) fn pads(&self) -> &[GroundPad] {
+        self.pads.list()
     }
 
     /// Takes up the pads laid after `tick` (the game went back to it, see [`Self::add_pads`]).
@@ -1714,8 +1883,8 @@ impl TerrainGpu {
     }
 
     /// Pushes the drawn heights of the vertices of `rect` (`[x0, z0, x1, z1)`, changed in the
-    /// height field) to the heightmap and its levels, the shores round them, the chunk bounds and
-    /// what stands on the ground.
+    /// height field) to the heightmap and its levels, the shores round them, what lies on the
+    /// ground (stones, by the slopes), the chunk bounds and what stands on it.
     fn push_drawn(&mut self, queue: &wgpu::Queue, rect: [u32; 4]) {
         let w = self.field.width;
         let [x0, z0, x1, z1] = rect;
@@ -1728,6 +1897,7 @@ impl TerrainGpu {
             write_float_region(queue, &e.heightmap, level as u32, e.height_mips[level].0, &e.height_mips[level].2, 2, r);
         }
         self.push_shores(queue, self.round(rect, crate::water::SHORE_SPREAD), false);
+        self.cover.levelled.push(self.round(rect, crate::ground_cover::ROLL as u32));
         self.bound_chunks(rect);
         update_drawn(&self.field, rect);
     }
@@ -1768,7 +1938,7 @@ impl TerrainGpu {
             e.plates = Some(crate::terrain_plating::forge(&painting));
             log::info!("{} tiles made plating in {:.1} ms", tiles.len(), started.elapsed().as_secs_f64() * 1000.0);
         }
-        let means = match e.plates.as_deref().filter(|_| plated) {
+        let (means, small) = match e.plates.as_deref().filter(|_| plated) {
             Some(plates) => fill_atlas(queue, &e.atlas, e.atlas_cols, plates.len(), |t| plates[t]),
             None => fill_atlas(queue, &e.atlas, e.atlas_cols, e.tiles.len(), |t| pixels(&e.tiles[t]).map(|[r, g, b]| [r, g, b, 255])),
         };
@@ -1776,6 +1946,8 @@ impl TerrainGpu {
         // Everything made of the tiles' mean colours, again.
         e.tile_means = means;
         let (tw, th) = (e.avg_levels[0].0, e.avg_levels[0].1);
+        e.painting.small = small;
+        e.painting.lay(queue, &e.shown, [0, 0, tw, th]);
         for (c, &t) in e.avg_levels[0].2.iter_mut().zip(&e.shown) {
             *c = e.tile_means.get(t as usize).copied().unwrap_or([0.0; 3]);
         }
@@ -1799,7 +1971,10 @@ impl TerrainGpu {
         }
         for (t, clean) in e.strands.as_deref().unwrap_or_default() {
             let shown = if combed { **clean } else { pixels(&e.tiles[*t as usize]) };
-            upload_tile(queue, &e.atlas, e.atlas_cols, *t, &shown);
+            e.painting.small[*t as usize] = upload_tile(queue, &e.atlas, e.atlas_cols, *t, &shown);
+        }
+        if e.strands.as_deref().is_some_and(|s| !s.is_empty()) {
+            e.painting.lay(queue, &e.shown, [0, 0, e.avg_levels[0].0, e.avg_levels[0].1]);
         }
     }
 
@@ -1807,13 +1982,15 @@ impl TerrainGpu {
     /// map's, row-major) into the tile map texture and the tile-average image. Tiles past
     /// [`TerrainGpu::tile_count`] show as tile 0 until the map is loaded again. TA's unseen
     /// strip shows as loading the map shows it (see `shown_tiles`): a change at its edge, or in
-    /// it, shows the whole strip again.
-    pub fn update_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) {
+    /// it, shows the whole strip again. Whether the ground was drawn again with them: what is painted over a metal
+    /// world's void says whether it is open (see [`Self::set_space`]).
+    pub fn update_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) -> bool {
         let (tw, th) = (self.edit.avg_levels[0].0, self.edit.avg_levels[0].1);
         if tile_map.len() < (tw * th) as usize {
-            return;
+            return false;
         }
-        if x1 + 1 >= tw || z1 + 5 >= th {
+        let strip = x1 + 1 >= tw || z1 + 5 >= th;
+        if strip {
             let shown = shown_tiles(tile_map, tw as usize, th as usize, &self.edit.tile_means);
             self.upload_tiles(queue, &shown, x0, z0, x1, z1);
             self.upload_tiles(queue, &shown, tw.saturating_sub(1), 0, tw, th);
@@ -1821,6 +1998,14 @@ impl TerrainGpu {
         } else {
             self.upload_tiles(queue, tile_map, x0, z0, x1, z1);
         }
+        let (e, w) = (&self.edit, self.field.width as usize);
+        let [x0, x1] = [x0, x1].map(|x| (x.min(tw) * 2) as usize);
+        let over_void = || strip || (z0.min(th) * 2..z1.min(th) * 2).any(|z| (x0..x1).any(|x| e.void[z as usize * w + x]));
+        if !(e.sky && e.built && over_void()) {
+            return false;
+        }
+        let marks = self.open_marks();
+        self.open_to_sky(queue, Some(marks))
     }
 
     fn upload_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) {
@@ -1842,6 +2027,7 @@ impl TerrainGpu {
             }
         }
         write_packed(queue, &e.tile_map, 0, [x0, z0, x1, z1], &indices, 2);
+        e.painting.lay(queue, &e.shown, [x0, z0, x1, z1]);
         self.push_means(queue, [x0, z0, x1, z1]);
     }
 
@@ -1861,12 +2047,13 @@ impl TerrainGpu {
         };
         for (level, rect) in update_color_mips(&mut e.avg_levels, [x0, z0, x1, z1]).into_iter().enumerate() {
             let (width, texels) = (e.avg_levels[level].0, &e.avg_levels[level].2);
-            write_packed(queue, &e.tile_avg, level as u32, rect, &pack(texels, width, rect), 4);
+            write_packed(queue, &e.painting.texture, e.painting.averages() + level as u32, rect, &pack(texels, width, rect), 4);
         }
         // (The shores whose land is painted there: a tile shows on ground up to eight cells further
         // down the map, by its height.)
+        let shown = self.round([x0 * 2, z0 * 2, x1 * 2, z1 * 2 + 8], 0);
+        self.cover_changed(self.round(shown, 2));
         if self.field.sea_level > 0.0 {
-            let shown = self.round([x0 * 2, z0 * 2, x1 * 2, z1 * 2 + 8], 0);
             self.push_shores(queue, self.round(shown, crate::water::SHORE_SPREAD), true);
             self.mark_shores(shown);
         }
@@ -1878,9 +2065,9 @@ impl TerrainGpu {
 /// made one (their bounding rectangle) until none do: each is drawn and pushed to the GPU on
 /// its own, a pad or a few at a time. Many at once (a game loaded, caught up, gone back in) are
 /// the one rectangle round them all.
-fn merged_rects(mut rects: Vec<[i32; 4]>) -> Vec<[i32; 4]> {
+fn merged_rects<T: Copy + Ord + Default>(mut rects: Vec<[T; 4]>) -> Vec<[T; 4]> {
     const MANY: usize = 32;
-    let union = |a: [i32; 4], b: [i32; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+    let union = |a: [T; 4], b: [T; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
     if rects.len() <= MANY {
         let mut merging = true;
         while merging {
@@ -1998,7 +2185,7 @@ fn drawn_around(width: u32, height: u32, heights: &[u8], sea: f32, built: bool, 
 }
 
 /// Uploads `packed`, the texels of `rect` (x0, y0, x1, y1) row by row, `bytes` per texel.
-fn write_packed(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, rect: [u32; 4], packed: &[u8], bytes: u32) {
+pub(crate) fn write_packed(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, rect: [u32; 4], packed: &[u8], bytes: u32) {
     write_packed_layer(queue, texture, level, 0, rect, packed, bytes);
 }
 
@@ -2528,6 +2715,104 @@ mod edit_tests {
         let map: Vec<u16> = (0..9).flat_map(|y: usize| (0..16).map(move |x: usize| u16::from(x < 14 - y.saturating_sub(3) * 2))).collect();
         assert!(TileColours::new(&means).linear_distance(0, 1) > JUNK_LINEAR, "sand and sea are far apart");
         assert_eq!(shown_tiles(&map, 16, 9, &means), map);
+    }
+
+    /// A metal world's void is open where it is painted as space is, and there alone: not along the rim of a shaft, nor on a
+    /// lower deck, dark as its shadows are.
+    #[test]
+    fn a_metal_worlds_painted_void_is_closed() {
+        const W: usize = 12;
+        let map: Vec<char> = "\
+            ............\
+            .####..vvv..\
+            .####..v.v..\
+            .####..vvv..\
+            .##b#.......\
+            ........dddd\
+            ..d.....bbbb"
+            .chars()
+            .collect();
+        // (`#` space, `b` a shadow or a star's light in it, `v` a rim, `d` a deck.)
+        let void: Vec<bool> = map.iter().map(|&c| c != '.').collect();
+        let open = open_void(&void, W, map.len() / W, |k| map[k] == '#' || map[k] == 'b' && k / W == 6);
+        for (k, &c) in map.iter().enumerate() {
+            let space = c == '#' || c == 'b' && k / W == 4;
+            assert_eq!(open[k], space, "{c} at {}, {}", k % W, k / W);
+        }
+    }
+
+    /// A quarter of a tile is found and judged by its own pixels.
+    #[test]
+    fn a_cell_shows_its_quarter_of_the_tile() {
+        let palette = Palette::parse(&(0..256u32).flat_map(|i| [i as u8, i as u8, i as u8, 0]).collect::<Vec<u8>>()).unwrap();
+        let tile: [u8; TILE_SIZE * TILE_SIZE] = std::array::from_fn(|i| [10, 60, 110, 160][i / TILE_SIZE / 16 * 2 + i % TILE_SIZE / 16]);
+        let shown = [7, 3, 5, 9];
+        assert_eq!(cell_quarter(&shown, 4, 4 * 2 + 3), Some((9, 1)));
+        assert_eq!(cell_quarter(&shown, 4, 4), Some((7, 2)));
+        assert_eq!(cell_quarter(&shown, 4, 4 * 4), None);
+        assert_eq!([0, 1, 2, 3].map(|quarter| quarter_light(&tile, quarter, &palette)), [10.0, 60.0, 110.0, 160.0]);
+    }
+
+    /// Every installed map's void that would not be open on a metal world ([`open_void`]): its patches, how high their cells
+    /// lie beside those round them, and how light they are painted (`cargo test --release -p ta_render --lib the_closed_voids -- --ignored
+    /// --nocapture`; `TA_VOID_MAPS=metal isles,...` each patch of those maps, the open ones too).
+    #[test]
+    #[ignore = "surveys every map of the install"]
+    fn the_closed_voids_of_every_installed_map() {
+        let Ok(install) = ta_vfs::install::discover(None) else { return };
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_game_dir(&install.root, "original").unwrap();
+        vfs.mount_builtin();
+        let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
+        let only = std::env::var("TA_VOID_MAPS").unwrap_or_default();
+        let mut maps = vfs.list("maps", Some("tnt"), true);
+        maps.sort();
+        for path in maps.iter().filter(|p| only.is_empty() || only.split(',').any(|o| p.contains(o))) {
+            let Ok(map) = ta_formats::tnt::TntMap::parse(&vfs.read(path).unwrap()) else { continue };
+            let (w, h) = (map.width as usize, map.height as usize);
+            let void: Vec<bool> = map.features.iter().map(|&f| f == ta_formats::tnt::FEATURE_VOID).collect();
+            let all = void.iter().filter(|&&v| v).count();
+            if all == 0 {
+                continue;
+            }
+            let tiles: Vec<[u8; TILE_SIZE * TILE_SIZE]> = map.tiles.iter().map(|t| **t).collect();
+            let light = |k: usize| cell_quarter(&map.tile_map, w, k).map_or(0.0, |(tile, quarter)| quarter_light(&tiles[tile], quarter, &palette));
+            let started = std::time::Instant::now();
+            let open = open_void(&void, w, h, |k| light(k) < BLACK);
+            let took = started.elapsed();
+            let closed = (0..w * h).filter(|&k| void[k] && !open[k]).count();
+            // (Of the open ones: how many are painted black, and how many light.)
+            let lights: Vec<f32> = (0..w * h).filter(|&k| open[k]).map(light).collect();
+            let (dark, lit) = (lights.iter().filter(|&&l| l < BLACK).count(), lights.iter().filter(|&&l| l > 40.0).count());
+            eprintln!("{path}: {closed} of {all} void cells closed, found in {took:?}; of the {} open {dark} black, {lit} light", lights.len());
+            let mut seen = vec![false; w * h];
+            let mut told = 0;
+            for from in (0..w * h).filter(|&k| void[k]) {
+                if std::mem::replace(&mut seen[from], true) {
+                    continue;
+                }
+                let (mut patch, mut round, mut at) = (vec![from], Vec::new(), 0);
+                while let Some(&k) = patch.get(at) {
+                    at += 1;
+                    for n in ground_round(|_| true, (k % w) as i64, (k / w) as i64, w as i64, h as i64) {
+                        if !void[n] {
+                            round.push(n);
+                        } else if !std::mem::replace(&mut seen[n], true) {
+                            patch.push(n);
+                        }
+                    }
+                }
+                if open[from] && only.is_empty() || told >= 60 {
+                    continue;
+                }
+                told += 1;
+                let span = |values: &mut dyn Iterator<Item = f32>| values.fold((f32::MAX, 0.0f32), |(a, b), v| (a.min(v), b.max(v)));
+                let (ours, theirs) = (span(&mut patch.iter().map(|&k| map.heights[k] as f32)), span(&mut round.iter().map(|&k| map.heights[k] as f32)));
+                let lit = span(&mut patch.iter().map(|&k| light(k)));
+                let (x, z) = (span(&mut patch.iter().map(|&k| (k % w * 16) as f32)), span(&mut patch.iter().map(|&k| (k / w * 16) as f32)));
+                eprintln!("  {} {} at {x:?}, {z:?}: high {ours:?}, round it {theirs:?}; painted {lit:?}, {} black", if open[from] { "open" } else { "closed" }, patch.len(), patch.iter().filter(|&&k| light(k) < BLACK).count());
+            }
+        }
     }
 
     /// Every installed map's unseen strip, judged as the terrain does and as it was (linear

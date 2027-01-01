@@ -1,15 +1,15 @@
 <!-- The slab: one picture of the wall, cut into plates, each a link (design/README.md). -->
 <p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/hero-still.webp"><source media="(max-width: 700px)" srcset="docs/media/hero-phone.webp"><img align="top" src="docs/media/hero.webp" width="100%" alt="Total Annihilation Reborn: the name in letters cut from armour plate, a hole shot through it, the last letter still being built by nanolathes in green light. Behind it Arm tanks and kbots hold a lava field at dusk against a Krogoth. The war you remember, rebuilt plate by plate. A new engine for the game you own. Free and open source."></picture><br><a href="#get-started"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-download-phone.webp"><img align="top" src="docs/media/deck-download.webp" width="33.33%" alt="Download 1.2.0: free, for Windows, macOS and Linux"></picture></a><a href="#trailer"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-trailer-phone.webp"><img align="top" src="docs/media/deck-trailer.webp" width="33.33%" alt="Watch the trailer: filmed in the game"></picture></a><a href="docs/tour/README.md"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-tour-phone.webp"><img align="top" src="docs/media/deck-tour.webp" width="33.34%" alt="Take the tour: ten chapters, in motion"></picture></a><br><a href="#new-in-1-2"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-new-phone.webp"><img align="top" src="docs/media/deck-new.webp" width="25%" alt="New in this release"></picture></a><a href="docs/tour/mods.md"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-mods-phone.webp"><img align="top" src="docs/media/deck-mods.webp" width="25%" alt="Mods: play them, make them"></picture></a><a href="#faq"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-questions-phone.webp"><img align="top" src="docs/media/deck-questions.webp" width="25%" alt="Questions people ask"></picture></a><a href="#build"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-build-phone.webp"><img align="top" src="docs/media/deck-build.webp" width="25%" alt="Build it from source"></picture></a></p>
 
-<h1 align="center">The 1997 war, rebuilt.</h1>
+<h1 align="center">Total Annihilation Reborn: the 1997 war, rebuilt</h1>
 
 <p align="center">
-  <b>Total Annihilation</b> rewrote the strategy game in 1997. <b>TA Reborn</b> is a new engine for it, written from scratch in Rust.<br>
+  <b>Total Annihilation</b> rewrote real-time strategy in 1997. <b>TA Reborn</b> is a free, open-source engine for it, written from scratch in Rust.<br>
   Point it at the copy you own, and its units, maps and campaigns fight in a lit, living 3D world.<br>
   Or press CLASSIC TA, and have it as it was.
 </p>
 
-<p align="center"><sub>Free, open source, on Windows, macOS, Linux and Steam Deck · <a href="https://ta-reborn.com/">ta-reborn.com</a> · <a href="https://github.com/Jared-woodruff/TA-Reborn/releases">every release</a> · <a href="CONTRIBUTING.md">lend a hand</a></sub></p>
+<p align="center"><sub>For Windows, macOS, Linux and Steam Deck · <a href="https://ta-reborn.com/">ta-reborn.com</a> · <a href="https://github.com/Jared-woodruff/TA-Reborn/releases">every release</a> · <a href="CONTRIBUTING.md">lend a hand</a></sub></p>
 
 > [!IMPORTANT]
 > **Bring your own copy.** TA Reborn contains no original game data: no units, maps, art, sound,
@@ -20,9 +20,9 @@
 
 <a id="trailer"></a>
 
-https://github.com/user-attachments/assets/f542f141-9ce3-4ba4-aaf9-663affe59809
+https://github.com/user-attachments/assets/97a90368-40b8-4999-8561-7a5fefe4dd41
 
-<p align="center"><sub>The trailer, filmed in the game: the same war in TA's 1997 look, then reborn. Music: “Road to War” by Hadal Static.</sub></p>
+<p align="center"><sub>The trailer, filmed in the game: 1997 on a bedroom's screen, then through the glass into the same war, rebuilt. Music by Hadal Static.</sub></p>
 
 <a id="then-and-now"></a>
 
@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/f542f141-9ce3-4ba4-aaf9-663affe59809
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/then-now-still.webp">
     <source media="(max-width: 700px)" srcset="docs/media/then-now-phone.webp">
-    <img src="docs/media/then-now.webp" alt="One battle shown twice in step, a steel divider sweeping across and back between the two: on the left 1997, TA's own view from above with its classic panel; on the right the same moment in TA Reborn, in the long light of late afternoon. The Arm's tanks and kbots hold a line at the foot of a striped mesa while the Core comes at them over the sand" width="100%">
+    <img src="docs/media/then-now.webp" alt="One battle shown twice in step, a steel divider sweeping across and back between the two: on the left 1997, TA's own view from above with its classic panel; on the right the same moment in TA Reborn, on a clear afternoon. The Arm's tanks and kbots hold a line at the foot of a striped mesa while the Core comes at them over the sand" width="100%">
   </picture>
 </p>
 
@@ -121,7 +121,7 @@ and go on from card to card.
 
 <a id="get-started"></a>
 
-## Get started
+## Get started on Windows, macOS, Linux or Steam Deck
 
 **1. Own Total Annihilation.** The Commander Pack has everything, both expansions included:
 [GOG](https://www.gog.com/game/total_annihilation_commander_pack) or
@@ -178,7 +178,7 @@ Settings, saves, mods, skins and downloads live in `%APPDATA%\TA Reborn` on Wind
 | <kbd>Alt</kbd>+<kbd>C</kbd> | The companion screen, on your second display |
 | <kbd>F1</kbd> on a unit | Everything TA's data says about it |
 
-## Make something
+## Make something: units, maps, mods, computer players
 
 <p align="center">
   <img src="docs/media/kit.webp" alt="The modder's kit: in a frame of steel, ta-tools mod new, soak and mod pack are typed one after another, each with its answer and a lamp that goes green, while the new mod's own Sprinters race over the dunes below, firing at Core kbots" width="100%">
@@ -208,13 +208,35 @@ them from your copy. The Commander Pack from GOG or Steam has everything it can 
 </details>
 
 <details>
+<summary><b>How do I play Total Annihilation on Windows 10 or 11?</b></summary>
+
+<br>
+
+Install your copy from GOG or Steam, install TA Reborn, press PLAY. The 1997 program is never started, so
+there is no patch, wrapper or compatibility mode to set up: TA Reborn draws the game itself, with Vulkan or
+DirectX 12, at your display's own resolution, 4K and ultrawide included.
+
+</details>
+
+<details>
+<summary><b>Does it run on a Mac, or on Linux?</b></summary>
+
+<br>
+
+Yes, natively: with Metal on Apple Silicon and Intel Macs, with Vulkan on Linux. TA itself is sold for
+Windows, but TA Reborn needs only its files. It finds them where Heroic, Wine, CrossOver, Lutris, Bottles
+or Steam put them, and a folder copied over from a Windows computer will do as well.
+
+</details>
+
+<details>
 <summary><b>Is this official?</b></summary>
 
 <br>
 
-No. It is an unofficial fan project, not affiliated with or endorsed by the game's owners: a clean-room
-reimplementation, written from the community's published research on TA's file formats and from playing
-the game, without the original's code. It is free software under the GNU GPL v3.
+No. It is an unofficial fan project, not affiliated with or endorsed by the game's owners. Nor is it a
+source port: it is a clean-room reimplementation, written from the community's published research on TA's
+file formats and from playing the game, without the original's code. It is free software under the GNU GPL v3.
 
 </details>
 
@@ -457,7 +479,7 @@ flowchart LR
   (NumPy, Pillow), its models packed with gltfpack; the installer built with NSIS
 - **Map data:** coastlines and lakes from [Natural Earth](https://www.naturalearthdata.com)
 - **Music:** by Hadal Static, used with permission: "The War Reborn", the credits' song and the
-  modding trailer's, and "Road to War", the trailer's
+  modding trailer's, and the trailer's own track
 - **Thanks:** the Total Annihilation community, whose decades of file-format research made this
   possible, and everyone who has kept Total Annihilation alive since 1997
 - **Total Annihilation:** Cavedog Entertainment, 1997. The game's credits name its teams, read from

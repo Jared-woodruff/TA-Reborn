@@ -10,6 +10,8 @@ use std::time::Duration;
 use egui::{Color32, CornerRadius, Id, Key, LayerId, Modifiers, Order, RichText, Stroke};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
+use ta_ui::rows::{Row, Rows, Under};
+use ta_ui::steel::Lamp;
 use ta_ui::tooltip::TooltipExt as _;
 
 use super::{Action, LauncherApp, ModsTab, Notice, Page};
@@ -75,7 +77,7 @@ impl UpdateWait {
     }
 }
 use crate::theme::*;
-use crate::widgets::ActionButton;
+use crate::widgets::{self, ActionButton};
 
 impl LauncherApp {
     /// The game has ended: the settings it may have changed (its options) taken in rather than
@@ -647,7 +649,7 @@ impl LauncherApp {
             self.confirm_uninstall = None;
             return;
         };
-        let (name, path) = (crate::supcom::mod_name(&entry.info.manifest).to_string(), entry.info.path.clone());
+        let name = crate::supcom::mod_name(&entry.info.manifest).to_string();
         let (needing, _) = self.mods.needed_by(&id, &self.config.mods.enabled);
         // (Those on that need it go off with it, as when it is turned off: said here.)
         let going: Vec<String> = self.mods.dependents_on(&id, &self.config.mods.enabled).iter().map(|other| self.mod_name(other)).collect();
@@ -656,7 +658,7 @@ impl LauncherApp {
         let catalogued = crate::catalogue::get(&id).is_some_and(|entry| entry.file.is_some_and(|file| file.can_download()));
         let before = self.mods.previous.get(&id).map(|version| version_shown(version));
         let title = tf("REMOVE {name}?", &[("name", &name.to_uppercase())]);
-        let mut remove = false;
+        let (mut remove, mut keep) = (false, false);
         let response = ta_ui::panel::modal(ctx, "launcher_uninstall", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).lamps(ta_ui::steel::Lamp::Red), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let text = if catalogued {
@@ -664,33 +666,33 @@ impl LauncherApp {
             } else {
                 t("It goes to the Recycle Bin and out of the load order: put it back from there if you change your mind.")
             };
-            ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
+            widgets::pretty_label(ui, RichText::new(text).color(TEXT));
             // (The version its last update replaced, kept to roll back to, goes there too.)
             if let Some(before) = &before {
-                ui.add(egui::Label::new(RichText::new(tf("The version kept from before its last update ({version}) goes with it.", &[("version", before)])).color(TEXT)).wrap());
+                widgets::pretty_label(ui, RichText::new(tf("The version kept from before its last update ({version}) goes with it.", &[("version", before)])).color(TEXT));
             }
-            // (The mods that need it: those on go off with it; the others cannot come on without it.)
-            if !going.is_empty() {
-                ui.add(egui::Label::new(RichText::new(tf("What needs it goes off with it: {mods}.", &[("mods", &crate::pages::listed(&going))])).color(WARN)).wrap());
-            }
-            if !needing.is_empty() {
-                ui.add(egui::Label::new(RichText::new(tf("What needs it cannot be turned on without it: {mods}.", &[("mods", &crate::pages::listed(&needing))])).color(STEEL)).wrap());
-            }
-            ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
+            Rows::show(ui, |ui, rows| {
+                self.mod_told(ui, rows, &id);
+                // (The mods that need it: those on go off with it; the others cannot come on without it.)
+                if !going.is_empty() {
+                    rows.row(ui, &Row::said(Lamp::Amber, true, &tf("What needs it goes off with it: {mods}.", &[("mods", &crate::pages::listed(&going))]), WARN), |_| {});
+                }
+                if !needing.is_empty() {
+                    rows.row(ui, &Row::said(Lamp::Green, false, &tf("What needs it cannot be turned on without it: {mods}.", &[("mods", &crate::pages::listed(&needing))]), STEEL), |_| {});
+                }
+            });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let blocked = self.removal_blocked_for(&id);
                 remove = ui.add_enabled(blocked.is_none(), ActionButton::danger("REMOVE")).disabled_tip(blocked.unwrap_or_default()).clicked();
-                if ui.add(ActionButton::primary("KEEP")).clicked() {
-                    self.confirm_uninstall = None;
-                }
+                keep = ui.add(ActionButton::primary("KEEP")).clicked();
             });
         });
         if remove {
             self.confirm_uninstall = None;
             self.uninstall(&id);
-        } else if response.exit {
+        } else if keep || response.exit {
             self.confirm_uninstall = None;
         }
     }
@@ -711,7 +713,8 @@ impl LauncherApp {
         let response = ta_ui::panel::modal(ctx, "launcher_roll_back", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let text = tf("{name} goes back to the version its last update replaced ({before}). The version installed now ({now}) goes to the Recycle Bin.", &[("name", &name), ("before", &before), ("now", &now)]);
-            ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
+            widgets::pretty_label(ui, RichText::new(text).color(TEXT));
+            Rows::show(ui, |ui, rows| self.mod_told(ui, rows, &id));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -749,7 +752,7 @@ impl LauncherApp {
             self.installer.start_with(question.source, question.terms);
             return;
         };
-        let (name, version, path) = (entry.info.manifest.name.clone(), version_shown(&entry.info.manifest.version), entry.info.path.clone());
+        let (name, version) = (entry.info.manifest.name.clone(), version_shown(&entry.info.manifest.version));
         let file = question.source.path().and_then(|path| path.file_name()).map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let title = tf("REPLACE {name}?", &[("name", &name.to_uppercase())]);
         let blocked = self.installer.at_work_on(question.id()).then(|| t("Wait for the mod being installed"));
@@ -764,8 +767,8 @@ impl LauncherApp {
             } else {
                 tf("{file} would take the place of the {name} installed now (version {version}): its files would be removed.", &args)
             };
-            ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
-            ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
+            widgets::pretty_label(ui, RichText::new(text).color(TEXT));
+            Rows::show(ui, |ui, rows| self.mod_told(ui, rows, question.id()));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -793,12 +796,13 @@ impl LauncherApp {
         let (mut go, mut cancel) = (false, false);
         let response = ta_ui::panel::modal(ctx, "launcher_damaged", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            let line = |ui: &mut egui::Ui, text: String, colour| { ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap()); };
-            line(ui, tf("Damaged in {file}: {archives}.", &[("file", &file), ("archives", &few(&question.damaged))]), WARN);
-            line(ui, t("The download may be incomplete: get the file again, then install it. What is whole can be installed as it is, but the mod would lack the rest.").to_string(), TEXT);
-            if let Some(path) = question.source.path() {
-                ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
-            }
+            widgets::pretty_label(ui, RichText::new(t("The download may be incomplete: get the file again, then install it. What is whole can be installed as it is, but the mod would lack the rest.")).color(TEXT));
+            Rows::show(ui, |ui, rows| {
+                if let Some(path) = question.source.path() {
+                    rows.row(ui, &Row { under: Under::Path(path), ..Row::of(Lamp::Amber, true, &file) }, |_| {});
+                }
+                rows.row(ui, &Row::said(Lamp::Amber, true, &tf("Damaged in {file}: {archives}.", &[("file", &file), ("archives", &few(&question.damaged))]), WARN), |_| {});
+            });
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
@@ -834,11 +838,14 @@ impl LauncherApp {
                 Some(tested) => tf("{file} is not the release of {name} tested here ({version}): TA Reborn has not tried it.", &[("file", &file), ("name", &name), ("version", &tested.version)]),
                 None => tf("TA Reborn has not tried {file}.", &[("file", &file)]),
             };
-            ui.add(egui::Label::new(RichText::new(tried).color(TEXT)).wrap());
-            if let Some(version) = &installed {
-                ui.add(egui::Label::new(RichText::new(tf("It takes the place of the {name} installed now (version {version}), on or off as it is.", &[("name", &name), ("version", version)])).color(WARN)).wrap());
-            }
-            ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
+            widgets::pretty_label(ui, RichText::new(tried).color(TEXT));
+            Rows::show(ui, |ui, rows| {
+                rows.row(ui, &Row { under: Under::Path(&path), ..Row::of(Lamp::Green, true, &file) }, |_| {});
+                self.mod_told(ui, rows, entry.id);
+                if let Some(version) = &installed {
+                    rows.row(ui, &Row::said(Lamp::Amber, true, &tf("It takes the place of the {name} installed now (version {version}), on or off as it is.", &[("name", &name), ("version", version)]), WARN), |_| {});
+                }
+            });
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
@@ -866,21 +873,6 @@ impl LauncherApp {
             }
         } else if cancel || response.exit {
             self.put_question_away();
-        }
-    }
-
-    /// What is new in a version: the changelog's section for it, in a dialog that scrolls.
-    pub(super) fn whats_new_dialog(&mut self, ctx: &egui::Context) {
-        let Some((version, notes)) = &self.whats_new else { return };
-        let title = tf("WHAT'S NEW IN {version}", &[("version", version)]);
-        let height = (ctx.content_rect().height() - 24.0).clamp(1.0, 860.0);
-        let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 820.0);
-        let response = ta_ui::panel::modal(ctx, "launcher_whats_new", Panel::new(&title).exit(Exit::Close).width(width).max_height(height), true, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            crate::news::show(ui, notes);
-        });
-        if response.exit {
-            self.whats_new = None;
         }
     }
 
@@ -1004,6 +996,15 @@ pub(crate) struct Look {
 
 impl Look {
     pub(crate) fn path(&self) -> &Path { &self.path }
+
+    /// What it comes to kept back until the test calls this: so it sees the file being looked into,
+    /// however soon the look is done.
+    #[cfg(test)]
+    pub(crate) fn kept_back(&mut self) -> impl FnOnce() + use<> {
+        let (tell, told) = std::sync::mpsc::channel();
+        let looked = std::mem::replace(&mut self.told, told);
+        move || if let Ok(what) = looked.recv() { let _ = tell.send(what); }
+    }
 }
 
 impl Drop for Look {

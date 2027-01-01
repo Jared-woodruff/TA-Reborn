@@ -177,6 +177,21 @@ fn water_waves(xz: vec2<f32>, t: f32, footprint: f32) -> Waves {
     return w;
 }
 
+// The breeze on a pool ashore at world `xz`, time `t`: the slope of small ripples, in patches with the
+// water smooth between them; none where they are too fine for the pixels (`footprint` world units each).
+fn pool_ripples(xz: vec2<f32>, t: f32, footprint: f32) -> vec2<f32> {
+    let patches = smoothstep(-0.12, 0.2, noise(xz / 46.0 + vec2<f32>(t * 0.05, -t * 0.03)));
+    var slope = vec2<f32>(0.0);
+    for (var k = 0u; k < 2u; k++) {
+        let long = select(9.0, 3.6, k == 1u);
+        let b = wave_band(long, footprint);
+        if (b > 0.0) {
+            slope += noise_d(xz / long + vec2<f32>(t * 0.35, t * 0.2) * select(1.0, -1.7, k == 1u) + 3.7 * f32(k)).yz * (0.035 * b);
+        }
+    }
+    return slope * (0.35 + 0.65 * patches);
+}
+
 // ---- Scum on acid ----------------------------------------------------------------------------
 
 // Scum on acid at world `xz`, time `t`, for a pixel covering `px`: rafts of film from a few to
@@ -934,7 +949,7 @@ fn lava_surface(xz: vec2<f32>, t: f32, footprint: f32, shore: f32) -> LavaSample
 // deep under the level melt, well above it rock; without a measured shore the heightmap alone.
 // The water pass and the terrain pass share it, so their melt meets without a seam.
 fn lava_melt(art_px: vec2<f32>, depth: f32, footprint: f32) -> f32 {
-    let wet = smoothstep(0.0, 2.0, depth);
+    let wet = smoothstep(0.0, 0.4, depth);
     if (frame.shore_land.a <= 0.0) {
         return wet;
     }

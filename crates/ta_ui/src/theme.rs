@@ -698,8 +698,8 @@ pub fn set_letters(ctx: &egui::Context, font: Option<&Arc<Vec<u8>>>) -> bool {
     true
 }
 
-/// How much wider than the interface's own a menu theme's letters may be: its pages are laid out for those, in thirteen
-/// languages.
+/// How much wider than the interface's own a menu theme's letters may be: its pages are laid out for those, in every
+/// language.
 const WIDER: f32 = 1.06;
 
 /// A menu theme's typeface in place of the interface's cut for `weight`: its capitals as high as that's, or lower where it

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, Galley, Id, Layout, Painter, Pos2, Rangef, Rect, Response, RichText, Sense, Shape, TextStyle, TextWrapMode, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetText, WidgetType, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::steel::{self, Lamp, Piece, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::{metal, motion};
@@ -194,8 +194,11 @@ impl LauncherApp {
 
         // What the first of the battles is; in a narrow page it says so itself.
         if plan.beside && let (Some(rect), Some(told)) = (plan.ways.first(), first.and_then(|way| self.told_of(way)).filter(|_| !self.debriefs.reading())) {
-            let words = caption(told.caption, rect.width() - 8.0);
-            let place = level_with(&words, at.x + plan.over(*rect).x, middle);
+            // (In line with the switch's name, where that stands under it.)
+            let under = plan.over_switch().and(plan.table).is_some_and(|table| (table.min.x - rect.min.x).abs() < 1.0);
+            let x = if under { rect.min.x + super::experience::named_in(plan.weight) } else { plan.over(*rect).x };
+            let words = caption(told.caption, rect.max.x - x - 4.0);
+            let place = level_with(&words, at.x + x, middle);
             metal::outlined(painter, place, words, CREAM);
         }
     }
@@ -500,7 +503,7 @@ impl LauncherApp {
         let over = great && bay.height() < 92.0;
         let beside = |share: f32| bay.with_max_x(bay.min.x + (bay.height() * shape).clamp(bay.width() * 0.26, bay.width() * share)).round_ui();
         let words = |picture: Rect| Rangef::new(picture.max.x + by(weight, 10.0, 14.0), inside.max.x - by(weight, 7.0, 12.0));
-        let great_name = |ui: &Ui, picture: Rect| posters::lettered(ui, &told.name.to_uppercase(), by(weight, 14.5, 17.0), words(picture).span().max(20.0));
+        let great_name = |ui: &Ui, picture: Rect| posters::lettered(ui, &upper_name(&told.name), by(weight, 14.5, 17.0), words(picture).span().max(20.0));
         let picture = if over { bay.round_ui() } else if great { [0.47, 0.41, 0.35].map(beside).into_iter().find(|&at| !great_name(ui, at).elided).unwrap_or(beside(0.35)) } else { beside(0.36) };
         let seen = ui.painter().with_clip_rect(ui.clip_rect().intersect(picture));
         match map {
@@ -522,7 +525,7 @@ impl LauncherApp {
             // Its name on the picture's foot, a detail under it, and that a press goes on.
             let left = inside.min.x + by(weight, 8.0, 14.0);
             let room = (right - 22.0 - left).max(20.0);
-            let name = widgets::fitted_galley(ui, |size| RichText::new(told.name.to_uppercase()).font(strong(size)), by(weight, 15.0, 17.0), room, 0.7);
+            let name = widgets::fitted_galley(ui, |size| RichText::new(upper_name(&told.name)).font(strong(size)), by(weight, 15.0, 17.0), room, 0.7);
             let detail = told.details.iter().chain(&self.facts(way)).map(|detail| ui.painter().layout_no_wrap(detail.clone(), body(by(weight, 11.5, 12.5)), TEXT)).find(|detail| detail.size().x <= room);
             let under = detail.as_ref().map_or(0.0, |detail| detail.size().y - 1.0);
             let top = (inside.max.y - by(weight, 4.0, 6.0) - under - name.size().y).round();
@@ -565,7 +568,7 @@ impl LauncherApp {
             // What it is with a detail beside it, its name, and that a press goes on.
             onward(&painter, pos2(right - 5.0 + 2.0 * hot, bay.center().y) + down, 5.0, STEEL.lerp_to_gamma(LIVE_BRIGHT, hot));
             let room = (right - 20.0 - left).max(20.0);
-            let name = widgets::fitted_galley(ui, |size| RichText::new(told.name.to_uppercase()).font(strong(size)), by(weight, 13.5, 15.0), room, 0.75);
+            let name = widgets::fitted_galley(ui, |size| RichText::new(upper_name(&told.name)).font(strong(size)), by(weight, 13.5, 15.0), room, 0.75);
             let caption = widgets::fitted_galley(ui, |size| RichText::new(told.caption).font(label(size)), small, room, 0.8);
             let detail = told.details.iter().map(|detail| ui.painter().layout_no_wrap(detail.clone(), body(by(weight, 11.0, 12.0)), STEEL)).find(|detail| caption.size().x + 12.0 + detail.size().x <= room);
             let (tall, top) = (caption.size().y, (bay.center().y - (caption.size().y + name.size().y) / 2.0).round());

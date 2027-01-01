@@ -46,6 +46,12 @@ pub fn level_with(galley: &Galley, left: f32, middle: f32) -> Pos2 {
     pos2(left, middle - (top + foot) / 2.0).round_ui()
 }
 
+/// How far under the top of `above` the top of `below` has to be for their letters not to touch: what hangs from the one
+/// (the comma of a Ț, a y's tail) and what stands on the other (an Á's accent) reach into each other's line.
+pub fn clear_of(above: &Galley, below: &Galley) -> f32 {
+    above.mesh_bounds.max.y + 1.0 - below.mesh_bounds.min.y
+}
+
 /// `galley` at `at` in `colour`, a dark edge under and to the right of each letter, as on every plate.
 pub fn lettered(ui: &Ui, at: Pos2, galley: Arc<Galley>, colour: Color32) {
     ui.painter().galley_with_override_text_color(at + vec2(1.0, 1.0), galley.clone(), Color32::from_black_alpha(210));

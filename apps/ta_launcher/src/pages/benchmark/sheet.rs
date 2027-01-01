@@ -34,12 +34,16 @@ impl Sheet {
         vec2(steel::half(self.weight) + by(self.weight, 9.0, 16.0), steel::half(self.weight) + by(self.weight, 8.0, 13.0)).round()
     }
 
+    /// Whether sections with these shares of the width stand side by side, each with `least` at least for itself.
+    pub fn beside(&self, shares: &[f32], least: f32) -> bool {
+        let narrowest = shares.iter().copied().fold(f32::INFINITY, f32::min) / shares.iter().sum::<f32>() * self.path.width() - 2.0 * self.inset().x;
+        shares.len() > 1 && narrowest >= least
+    }
+
     /// Its next section; or some side by side, each with its share of the width, where every one of them has `least` for
     /// itself: else they stand one under another. (`add` is told which of them it is.)
     pub fn row(&mut self, ui: &mut Ui, shares: &[f32], least: f32, mut add: impl FnMut(&mut Ui, usize)) {
-        let (inset, all) = (self.inset(), shares.iter().sum::<f32>());
-        let narrowest = shares.iter().copied().fold(f32::INFINITY, f32::min) / all * self.path.width() - 2.0 * inset.x;
-        if shares.len() > 1 && narrowest < least {
+        if shares.len() > 1 && !self.beside(shares, least) {
             for k in 0..shares.len() {
                 self.section(ui, &[1.0], &mut |ui, _| add(ui, k));
             }

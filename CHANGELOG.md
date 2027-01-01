@@ -2,6 +2,77 @@
 
 ## Unreleased
 
+### Added
+- Twelve more languages: Dutch, Swedish, Danish, Norwegian, Finnish, Czech, Slovak, Hungarian,
+  Romanian, Croatian, Bulgarian and Greek. With English that makes twenty-six. TA Reborn starts in
+  the computer's own where it has it; LANGUAGE in the settings and in the game's OPTIONS changes it.
+- The tutorial is spoken in Dutch, Swedish, Danish, Norwegian, Finnish and Greek too: nineteen
+  languages in all.
+- Battles read in your language throughout: what Total Annihilation calls a Metal Extractor, an
+  Infantry Kbot, a Rock or a Laser is translated into all of them. In German, French, Spanish and
+  Italian the missions' names and most briefings are shown as your own copy of the game has them.
+  (Names that are names, Peewee and Big Bertha, stay as they are.)
+- Maps too: the kind of world is named in your language wherever a map is shown, and TA Reborn's own
+  twenty-nine maps describe themselves in it. So are the campaigns; the launcher tells of their missions in
+  the same words as the game.
+- The Windows setup speaks your language as well, from its first page to the question what to keep
+  when TA Reborn is removed.
+- Grass: close to the ground with the modern camera, tufts of grass stand on the meadows, straw on dry
+  soil and sand, ferns under the trees, flowers here and there and stones at the feet of cliffs. It bends
+  in the wind, burns where shells land and grows back, and leaves your buildings their room. It is on every map,
+  those of mods and of the map editor too. It comes with 3D TREES AND ROCKS (Settings, GRAPHICS), with HD SURFACES on
+  and EFFECTS at High or Ultra.
+
+### Changed
+- The nanolathe sprays as it did in 1997: small green squares, opening in a cone from the builder's
+  nozzle over what it builds, mends or captures, and flying back into it from what it takes apart.
+- Trees and bushes carry leaves, laid over the boughs of their crowns, in the greens leaves have. They were clouds
+  of sticks, in the blue-green of a palette of 256 colours.
+- The ground up close: turf of blades and clover, leaves lying under the trees, rock and gravel on the hillsides that
+  were blots of black and grey, stones come down off the cliffs, dry soil along their brinks. Where grass meets rock,
+  stones come out of the grass.
+- The ground from the height you play at: every pebble, crack and layer of rock TA painted is as sharp as in the
+  painting, without the specks of magenta and blue its 256 colours needed. It was smoothed with them, and looked
+  worse than the original's. As you zoom in it turns into the grass, sand and stone of the new ground, with the light
+  and dark TA painted still in them.
+- Metal worlds are as light as in 1997. Their steel was so dark that units were hard to tell from it; now both sides
+  and their shadows stand out. Seams are fine lines and no longer a black net, and stay sharp however near you are.
+- On metal worlds the lower decks, the lit floors of the shafts and the feet of the walls are there again. With the
+  modern camera they were holes full of stars wherever the original let no unit stand.
+- The sun glitters on the sea in points of light. It drew a hard white line round every crest.
+- The ground takes less of the graphics card's time: from a battle's height a frame at 4K is done 4 to 15% sooner, and on
+  metal worlds as soon as before. Close to the ground, leaves and grass and all, it takes no longer than it did, but for
+  14% more beside water in a wood.
+  A battle of 5,000 units runs at some 155 frames a second at 4K, where it ran at 141.
+- The launcher's LOAD ORDER is a rack with a drawer for each mod that is on: its picture, its name
+  and its number, stamped into the handle it is dragged by. Two mods stand as high as the library's
+  rows, a dozen as close as before. A drawer says which other mods change the same files and who
+  wins them, and with the pointer on it the lamps of those mods come on in the colour of who wins.
+  The mods that are off stand under them, to be turned on from there.
+- ALL RUNS of the launcher's BENCHMARK shows your runs as a chart, a column of lamps each in the
+  colour of its class. Beside it is the newest with its medal and what it gained or lost against the
+  one before; under it is every run with its own medal.
+- KEYBOARD SHORTCUTS shows keys as keys and a controller's buttons as they look. A key you hold down
+  lights up.
+- WHAT'S NEW begins with what a version is about, under a picture of it. ADDED, CHANGED and FIXED are
+  parts of their own, each with how many entries it has, in lines short enough to read.
+- The launcher's dialogs list folders, mods and mod sets in one way: a lamp for how each stands, its
+  name, its path on one line and what you can do with it at the right.
+- MOD COMPATIBILITY begins with the mod's picture, how its check ended and what it counted. A count
+  leads to its findings.
+- On the launcher's MAPS page, the choices for a QUICK BATTLE stand in a panel of their own over the
+  button.
+- CAMPAIGN on the launcher's PROFILE page tells what each mission is about, in the words of its
+  briefing, and the best of your victories in it.
+- In the settings, how many of a category's settings you changed is on a plate beside it, which says
+  what it counts.
+- The launcher's search (Ctrl+K) is one screen: what you typed over what it found, and the picture
+  of the one chosen beside that.
+- COMMANDERS on the launcher's PROFILE page gives a few commanders higher rows, and their names are
+  never cut short.
+- In the launcher's smallest window, a skin's picture shows the unit: its buttons stand in one row
+  at the foot.
+
 ### Fixed
 - A weapon no longer fires on its previous "aimed" answer while the script is still turning toward
   a new target: starting an aim clears the ready state until `AimPrimary`/`AimSecondary`/
@@ -13,8 +84,45 @@
   needs every player on the same version again; games saved before can't be resumed, and replays
   recorded before may turn out differently.)
 - Turrets track a moving target again within a tick (about 0.35° of drift) instead of at most every
-  half second, so their aim follows in small continuous moves rather than half-second steps. A slow aim that follows a previous "yes" is no longer retried as though it had been
-  refused.
+  half second, so their aim follows in small continuous moves rather than half-second steps. A slow
+  aim that follows a previous "yes" is no longer retried as though it had been refused.
+- Units drove through glowing lava on two maps, Spire Sports and Capture Hanan Base: their lakes lie, all
+  or in part, at the very level of the lava, where the ground counted as dry. Nothing goes, lands or is
+  built there now, and those lakes are drawn as lava from shore to shore. They broke off along a
+  straight line into flat red paint.
+- Shots into the sea of four maps made from Supreme Commander's (Haven Reef, The Great Void, The Scar and
+  Varga Pass) threw up molten rock. They splash.
+- The launcher's BENCHMARK page had a scroll bar where all of it was in the window, and the button that
+  closes a dialog or goes BACK stood higher than the title beside it.
+- In some languages the last words of a medal on the launcher's PROFILE page were out of sight, and the
+  keyboard drawn in the settings' CONTROLS named its keys in English.
+- TA Reborn's own download, dropped on the launcher or picked with INSTALL FROM FILE…, was taken for
+  a mod: the computer player that comes with the game was installed out of it a second time. The
+  launcher now says that it is the game itself, and installs nothing. (On the MAPS page too.)
+- On Linux and macOS, a mod's download that had been broken off could start over instead of going on
+  from where it was, if a program was being started at that very moment.
+- Coming back to a multiplayer battle:
+  - A player who comes back late in a long battle is no longer dropped again and again when the host
+    plays on Windows with a slow upload.
+  - One who is back just before their minute is up keeps their army. They were turned away, and an ally
+    had it.
+  - A game joined from the list of games on your network is kept among those joined lately, with the
+    name you joined it under. Once a battle has begun its host is on the list no more, so a player whose
+    game had stopped had no address to come back to.
+- A spectator whose computer loads slowly is no longer cut off before the battle has come up, and a
+  lobby lets people in and answers them while its host's menus load after a battle.
+- A battle that stands still because its host is loading it still, or has lost its connection, says
+  whom it waits for, as it does of everyone else. It said nothing.
+- A lobby whose host has lost its power or its network closes after three minutes without a word from
+  it. Its guests sat in it for good.
+- The list of games on your network says FULL · YOU CAN WATCH only of a lobby that is full. It said so
+  of a lobby on a map for eight as soon as its second player was in.
+- Whoever is turned away from a lobby, removed from it or left behind by a battle is told why, whatever
+  else goes out to everyone at that moment.
+- A long line of chat to your allies arrives whole. Its last few letters were cut off.
+- After a battle, players without a picture of their own see the others' in the lobby again.
+- A map or a mod with a very long name no longer closes the lobby for every guest as the host chooses it.
+- One player's game sending far too much, broken or tampered with, no longer cuts off the others.
 
 ## 1.2.0 — 2026-12-31
 

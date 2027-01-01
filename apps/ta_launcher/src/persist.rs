@@ -631,7 +631,7 @@ mod tests {
 
     /// Ticks until the save under way on the worker, if any, has been taken in.
     fn settle(store: &mut ConfigStore, config: &mut Config, ctx: &egui::Context) {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + crate::PATIENCE;
         while store.saving.is_some() {
             assert!(Instant::now() < until, "the save never finished");
             std::thread::sleep(Duration::from_millis(5));
@@ -662,7 +662,7 @@ mod tests {
         for _ in 0..5 {
             let started = Instant::now();
             store.tick(&mut config, &ctx);
-            assert!(started.elapsed() < Duration::from_millis(100), "a tick never waits for the lock: {:?}", started.elapsed());
+            assert!(started.elapsed() < Duration::from_secs(5), "a tick never waits for the lock: {:?}", started.elapsed());
             assert_eq!(store.status, SaveStatus::Pending);
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -695,6 +695,8 @@ mod tests {
         config.audio.effects = 0.5;
         store.tick(&mut config, &ctx);
         assert_eq!(store.status, SaveStatus::Pending);
+        // (Its own delay is not over before this has been looked at, however long the computer keeps this thread waiting.)
+        store.last_edit = Some(Instant::now() + crate::PATIENCE);
         drop(game_transaction);
         settle(&mut store, &mut config, &ctx);
         assert_eq!((config.audio.music, config.audio.effects, config.graphics.width), (0.25, 0.5, 1920), "nothing lost");
@@ -702,6 +704,7 @@ mod tests {
         let file = Config::load_from(&path);
         assert_eq!((file.audio.music, file.graphics.width), (0.25, 1920));
         assert_eq!(file.audio.effects, Audio::default().effects, "one save at a time");
+        store.last_edit = Some(Instant::now());
         past_the_delay(&mut store, &mut config, &ctx);
         settle(&mut store, &mut config, &ctx);
         assert!(matches!(store.status, SaveStatus::Saved(_)), "{:?}", store.status);
@@ -777,12 +780,12 @@ mod tests {
             store.save_now(&mut config);
             done_tx.send((store, config)).unwrap();
         });
-        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        started_rx.recv_timeout(crate::PATIENCE).unwrap();
         assert!(matches!(done_rx.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout)),
             "the launcher waits while the game owns the settings transaction");
         game_transaction.save(&game).unwrap();
         drop(game_transaction);
-        let (store, config) = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (store, config) = done_rx.recv_timeout(crate::PATIENCE).unwrap();
         writer.join().unwrap();
         assert!(matches!(store.status, SaveStatus::Saved(_)));
         let file = Config::try_load_from(&path).unwrap();

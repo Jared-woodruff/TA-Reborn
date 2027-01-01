@@ -13,9 +13,8 @@ use egui::{
     Align, Color32, Context, CursorIcon, EventFilter, FocusDirection, Frame, Id, Key, Layout, Modifiers, Pos2, Rect, Response,
     RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
-use ta_ui::metal;
 use ta_ui::sound::{self, UiSound};
-use ta_ui::steel::{self, Works};
+use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
 use crate::theme::*;
@@ -419,7 +418,7 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
     // The heading: the item's name over what it is.
     let room = width - 2.0 * PAD;
     let line = |text: &str, font: egui::FontId| egui::WidgetText::from(RichText::new(text).font(font)).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-    let title = line(&menu.title.to_uppercase(), strong(14.5));
+    let title = line(&ta_ui::i18n::upper_name(&menu.title), strong(14.5));
     let caption = (!menu.caption.is_empty()).then(|| line(&menu.caption, body(11.5)));
     let bare = menu.title.is_empty();
     let heading = if bare { 3.0 } else { 9.0 + title.size().y + caption.as_ref().map_or(0.0, |c| c.size().y + 1.0) + 8.0 };
@@ -623,10 +622,10 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, colour: Color32)
         }
         Icon::Cancel => glyph(widgets::Glyph::Close, 0.85),
         Icon::Switch(on) => {
-            painter.add(metal::lamp(c, 3.8, GREEN, if on { 1.0 } else { 0.0 }));
+            steel::lamp(painter, c, 12.0, Lamp::Green, if on { 1.0 } else { 0.0 });
         }
         Icon::Yours(lit) | Icon::Enemy(lit) => {
-            painter.add(metal::lamp(c, 3.8, LIVE, if lit { 1.0 } else { 0.0 }));
+            steel::lamp(painter, c, 12.0, Lamp::Green, if lit { 1.0 } else { 0.0 });
         }
         Icon::Up => glyph(widgets::Glyph::Up, 0.8),
         Icon::Down => glyph(widgets::Glyph::Down, 0.8),

@@ -277,7 +277,8 @@ class ReleaseTests(unittest.TestCase):
         release.assemble(self.source, folder, self.ver, self.revision)
         draft = json.dumps(dict(isDraft=True, assets=self.uploaded(folder)))
         listed = json.dumps([dict(tagName='v2.1.0', isLatest=False), dict(tagName='v2.0.9', isLatest=True), dict(tagName='v2.0.8', isLatest=False)])
-        answers = [draft, listed, json.dumps(dict(isDraft=False))]
+        front_page = 'https://github.com/owner/repo/releases/latest'
+        answers = [draft, listed, json.dumps(dict(isDraft=False)), front_page]
         with patch.object(release.subprocess, 'check_output', side_effect=answers), \
              patch.object(release.subprocess, 'run') as run:
             self.assertEqual(release.promote(folder, self.ver, 'owner/repo', 'v2.1.0'), ['v2.0.9'])
@@ -288,6 +289,27 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(calls[1][:4], ['gh', 'release', 'delete', 'v2.0.9'])
         self.assertNotIn('--cleanup-tag', calls[1])
         self.assertEqual(len(calls), 2, 'only the previous latest release goes')
+
+    def test_the_previous_release_stays_while_the_front_page_links_to_its_files(self):
+        self.fixtures()
+        folder = self.root / 'publish'
+        release.assemble(self.source, folder, self.ver, self.revision)
+        draft = json.dumps(dict(isDraft=True, assets=self.uploaded(folder)))
+        listed = json.dumps([dict(tagName='v2.0.9', isLatest=True)])
+        link = 'https://github.com/owner/repo/releases/download/{}/TA-Reborn-{}-windows-x64-setup.exe'
+        # (The version's pull request is merged after publication: main's README is the old one until then.)
+        for readme, retired in [(link.format('v2.0.9', '2.0.9'), []),
+                                (link.format('v2.1.0', '2.1.0'), ['v2.0.9']),
+                                (link.format('v2.0.90', '2.0.90'), ['v2.0.9']),
+                                (release.subprocess.CalledProcessError(1, 'gh'), [])]:
+            answers = [draft, listed, json.dumps(dict(isDraft=False)), readme]
+            with patch.object(release.subprocess, 'check_output', side_effect=answers), \
+                 patch.object(release.subprocess, 'run') as run, patch('builtins.print') as said:
+                self.assertEqual(release.promote(folder, self.ver, 'owner/repo', 'v2.1.0'), retired, readme)
+            calls = [call.args[0][:4] for call in run.call_args_list]
+            self.assertEqual(calls[0], ['gh', 'release', 'edit', 'v2.1.0'], 'the new release is out either way')
+            self.assertEqual(calls[1:], [['gh', 'release', 'delete', old] for old in retired])
+            self.assertEqual(said.called, not retired, 'a release left up is told, with what deletes it')
 
     def test_an_incomplete_or_published_draft_is_not_promoted(self):
         self.fixtures()

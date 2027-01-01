@@ -1396,7 +1396,7 @@ fn steps_row(ui: &mut Ui, kind: Kind, step: Step, brief: bool) {
 fn fate_mark(ui: &mut Ui, fate: &Fate) {
     let lamp = |ui: &mut Ui, colour: Color32, on: f32| {
         let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-        ui.painter().add(ta_ui::metal::lamp(rect.center(), 4.0, colour, on));
+        ta_ui::steel::lamp(ui.painter(), rect.center(), 13.0, ta_ui::steel::Lamp::told(colour), on);
     };
     match fate {
         Fate::Waiting(_) => lamp(ui, STEEL, 0.0),
@@ -1783,7 +1783,7 @@ mod tests {
 
     /// Frames until the wizard's import has ended.
     fn until_done(ctx: &egui::Context, app: &mut LauncherApp, size: egui::Vec2) {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while (app.supcom.wizard.running() || app.supcom.any_importing()) && std::time::Instant::now() < until {
             frame(ctx, app, size, Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -2468,7 +2468,7 @@ version = \"2\"
                     if named == 2 && app.supcom.reels.ready() && next >= std::time::Duration::from_secs(1) {
                         break;
                     }
-                    assert!(began.elapsed() < std::time::Duration::from_secs(20), "{name}, there {named} times: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
+                    assert!(began.elapsed() < crate::PATIENCE, "{name}, there {named} times: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
                     std::thread::sleep(std::time::Duration::from_millis(2));
                 }
             }

@@ -1,7 +1,7 @@
 # Russian glossary (ru, Русский)
 
-Player addressed as "вы" (lower case). Unit, map and planet names stay in Latin script as the
-game data shows them (Peewee, Kbot Lab, Empyrrean); faction names stay Arm / Core (ARM / CORE),
+Player addressed as "вы" (lower case). Map, planet and units' proper names stay in Latin script (Peewee, Zeus,
+Krogoth, Empyrrean); units named by what they are are translated (table at the end); faction names stay Arm / Core (ARM / CORE),
 anchored with a noun where Russian needs gender (силы Core, армия Arm).
 
 | English | Russian |
@@ -905,3 +905,37 @@ number after it ("Косатка 42").
 | the commanders of this device / change commander | командиры на этом устройстве / сменить командира |
 | the wall (behind the title menu, with both sides' signs) | стена |
 | win rate / duration (a battle's) | доля побед / длительность |
+
+## Unit names (the game's words, `crates/ta_data/src/game_words.rs`)
+
+| English | Russian |
+|---|---|
+| Kbot Lab / Vehicle Plant / Aircraft Plant | Завод кботов / Завод техники / Авиазавод |
+| Shipyard / Hovercraft / Seaplane Platform | Верфь / Платформа СВП / Гидроплатформа |
+| Krogoth Gantry | Стапель Krogoth |
+| Adv. / Advanced | Улучш. (Улучшенный) |
+| Construction Kbot / Vehicle / Aircraft / Ship | Кбот- / Машина- / Самолёт- / Корабль-строитель |
+| Resurrection Kbot | Кбот-воскреситель |
+| Metal Extractor / Moho Mine / Metal Maker | Экстрактор металла / Шахта Moho / Преобразователь металла |
+| Solar Collector / Wind / Tidal Generator | Солнечный коллектор / Ветрогенератор / Приливный генератор |
+| Fusion Reactor / Storage | Термоядерный реактор / Хранилище |
+| Radar Tower / Sonar Station | Радарная башня / Сонарная станция |
+| Light / Heavy Laser Tower, Missile Tower | Лёгкая / Тяжёлая лазерная башня, Ракетная башня |
+| Rocket(s) / Missile(s) | НУРС(ы), Реактивный (кбот) / Ракета(ы), Ракетный |
+| Mobile / Jammer | Мобильный / Постановщик помех (корабль, подлодка РЭБ) |
+| Galactic Gate / Doomsday Machine | Галактические Врата / Машина Судного дня |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+The reader is «вы», as in the game and in NSIS. A button named in a sentence, as NSIS has it: «нажмите кнопку
+«Обзор»». Total Annihilation is feminine («найдена»), TA Reborn masculine («запущен»).
+
+| English | Русский |
+|---|---|
+| Setup | эта программа, программа установки, or left out («Игра найдена здесь») |
+| to close Setup | для выхода из программы установки (short of room: для выхода) |
+| original game / your own copy of Total Annihilation | оригинальная игра / ваша собственная копия Total Annihilation |
+| shortcut / logs / administrator rights / uninstall | ярлык / журналы / права администратора / удалить, удаление |
+| Browse / Finish / Retry / No | Обзор / Готово / Повтор / Нет |
+| Get it on Steam / Detect again | Купить в Steam / Искать снова |
+| the launcher's Play page | страница «Играть» в лаунчере |

@@ -252,10 +252,10 @@ impl Battles {
     /// Asks for the campaign mission to play next (NEXT MISSION), for the commander `profile`
     /// (its store and id) of the install at `install` with the mods `enabled` of those
     /// `available` (read only when it is asked): looked for on a thread of its own, again only
-    /// when these change (these battles are looked at anew after each game, the career and the
-    /// progress with them).
+    /// when these change or the language does, which its campaign is named in (these battles are
+    /// looked at anew after each game, the career and the progress with them).
     pub fn want_next_mission(&mut self, profile: Option<(ta_config::profiles::ProfileStore, String)>, install: Option<PathBuf>, enabled: &[String], available: impl FnOnce() -> Vec<ta_vfs::mods::ModInfo>) {
-        let key = format!("{:?}|{install:?}|{enabled:?}", profile.as_ref().map(|(_, id)| id));
+        let key = format!("{:?}|{install:?}|{enabled:?}|{}", profile.as_ref().map(|(_, id)| id), ta_ui::i18n::generation());
         if self.next_asked.as_deref() == Some(key.as_str()) {
             return;
         }
@@ -327,7 +327,7 @@ fn next_mission(store: &ta_config::profiles::ProfileStore, id: &str, settings: &
     let kept = progress.campaigns().find(|kept| kept.eq_ignore_ascii_case(&last)).unwrap_or(&last);
     let index = progress.next(kept, campaign.missions.len())?;
     // (Its title as the game's menus write it: "Core Contingency – Arm".)
-    let title = campaign.title.replace(" - ", " \u{2013} ");
+    let title = ta_ui::i18n::td(&campaign.title).replace(" - ", " \u{2013} ");
     Some(NextMission { missions: campaign.missions.len(), campaign: campaign.id, title, index })
 }
 
@@ -579,7 +579,7 @@ mod tests {
         assert!(battles.next_asked.is_none(), "which is looked for again");
         assert_eq!(battles.save.as_ref().map(|save| save.title.as_str()), Some("Coast To Coast"), "the battle just saved is there at once");
         // (The photo deleted meanwhile: gone once the folder has been looked in.)
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while battles.backdrop.is_some() && std::time::Instant::now() < until {
             battles.take_refresh(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -816,7 +816,7 @@ mod tests {
         image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 255])).save(pictures.join("Wallpapers").join("Krogoth 4K.png")).unwrap();
         let mut battles = Battles::scan(&dir, pictures.clone());
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while battles.loading() && std::time::Instant::now() < until {
             battles.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -867,7 +867,7 @@ mod tests {
         let ctx = egui::Context::default();
         let settle = |battles: &mut Battles, events: Vec<egui::Event>| {
             let mut events = Some(events);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             loop {
                 let raw = egui::RawInput { events: events.take().unwrap_or_default(), ..Default::default() };
                 let mut output = ctx.run_ui(raw, |ui| { battles.poll(ui.ctx()); });
@@ -909,7 +909,7 @@ mod tests {
         std::fs::write(dir.join("broken.png"), b"not an image").unwrap();
         let mut battles = Battles::scan(&dir, dir.clone());
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while battles.loading() && std::time::Instant::now() < until {
             battles.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));

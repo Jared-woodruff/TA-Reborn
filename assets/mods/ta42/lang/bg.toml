@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Български"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Компютърен играч, който идва с TA Reborn: Reborn AI, доразвит. Разделя картата на зони, води отчет за заплахите във всяка, строи каквото изискват боевете, праща силите си към най-богатите земи на врага, връща ги у дома, когато базата е в опасност, и изтегля повредените си единици за ремонт. Може да спазва лимитите на единиците от AI профила на картата, както правеше компютърният играч на самата TA."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Разделя картата на зони и води отчет за заплахите във всяка; строи каквото изискват боевете, връща силите си да бранят базата и изтегля повредените си единици за ремонт."
+"Difficulty" = "Трудност"
+"Easy" = "Лесно"
+"Normal" = "Нормално"
+"Hard" = "Трудно"
+"Style" = "Стил"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Приоритетите му при същите зони и същия отчет: всестранна игра, ранно нападение, крепост, надпревара нагоре по технологиите или война във въздуха, на сушата или в морето."
+"General" = "Универсален"
+"Rush" = "Нападател"
+"Turtle" = "Костенурка"
+"Tech" = "Технолог"
+"Air" = "Въздушен"
+"Land" = "Сухопътен"
+"Naval" = "Морски"
+"Random" = "Случаен"
+"Map's unit limits" = "Лимити на единиците от картата"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Всяка карта на TA посочва AI профил: по колко единици от всеки вид може да построи компютърният ѝ играч според трудността (на морска карта – малко наземни). Ако спазва тези лимити, TA42 AI играе в духа на картата, както правеше компютърният играч на TA; без тях играе по-силно."
+"Ignore them" = "Пренебрегване"
+"Keep to them" = "Спазване"
+"Pushing into enemy ground with {count} units." = "Настъпваме във вражеска територия. Единици: {count}."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 е на линия. Картографирани зони: {zones}, находища на метал в тях: {deposits}."
+"Base under threat: {count} units called home to defend it." = "Базата е под заплаха. Единици, върнати да я отбраняват: {count}."

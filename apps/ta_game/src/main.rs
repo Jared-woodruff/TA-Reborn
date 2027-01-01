@@ -125,6 +125,11 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 
+/// How long a test waits for another thread, or another player on this computer, to do something: longer than any of it takes
+/// on the slowest computer the tests run on, all its cores busy. Only a test that fails uses it up.
+#[cfg(test)]
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
 #[derive(Parser, Debug, Clone)]
 #[command(name = "ta-reborn", about = "Total Annihilation Reborn")]
 #[command(group(clap::ArgGroup::new("sided").args(["map", "skin_in_battle"]).multiple(true)))]
@@ -743,12 +748,13 @@ fn run() -> Result<()> {
             }
         }
     }
-    // (The mods' translations of the data, shown in the language picked.)
-    in_play.translate();
+    // (The mods' and the original's own translations of the data, shown in the language picked.)
+    let vfs = std::sync::Arc::new(mounted.vfs);
+    in_play.translate(&vfs);
     if let Some(sitting) = sitting {
-        return app::launcher_pictures::run(args, mounted.vfs, in_play, config, sitting);
+        return app::launcher_pictures::run(args, vfs, in_play, config, sitting);
     }
-    app::run(args, mounted.vfs, in_play, config, profile)
+    app::run(args, vfs, in_play, config, profile)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, CursorIcon, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use ta_skins::{Entry, Pattern};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::metal::{self, Slab};
 use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
@@ -489,16 +489,20 @@ impl LauncherApp {
         let held = self.capture.is_some();
         // (Not of a surprise: the game finds it among the skins once it is kept.)
         let battle = self.skins.browser.draft.is_none() && self.detection.install().is_some();
-        let plate = if battle { battle_plate(ui, rect.width()) } else { 0.0 };
+        // (In a low picture, the smallest window's, they lay on most of the tank: the kinds stand at its foot there, and
+        // beside them its mark alone.)
+        use crate::skins::preview::Preview;
+        let low = rect.height() < Preview::LOW;
+        let plate = if !battle { 0.0 } else if low { KIND.x } else { battle_plate(ui, rect.width()) };
         const IN: f32 = 14.0;
+        let foot = rect.bottom() - Preview::FOOT;
         self.skins.browser.preview.aside = if battle { plate + 12.0 } else { 0.0 };
         self.skins.browser.preview.show(ui, rect, reference, self.store.dir().join("skins"), paint, self.skins.preview_revision, &units, held);
         let mut subjects = self.skins.browser.subjects;
-        kinds(ui, rect.min + vec2(IN, IN - 1.0), &mut subjects);
+        kinds(ui, pos2(rect.left() + IN, if low { foot - KIND.y / 2.0 } else { rect.top() + IN - 1.0 }), &mut subjects);
         self.skins.browser.subjects = subjects;
         if battle {
-            let centre = pos2(rect.right() - IN - plate * 0.5, rect.bottom() - crate::skins::preview::Preview::FOOT);
-            self.skin_battle(ui, entry, Rect::from_center_size(centre, vec2(plate, KIND.y)));
+            self.skin_battle(ui, entry, Rect::from_center_size(pos2(rect.right() - IN - plate * 0.5, foot), vec2(plate, KIND.y)));
         }
     }
 
@@ -720,7 +724,7 @@ impl LauncherApp {
             if hot > 0.01 { ui.painter().add(screen::wash(at, 0.7 * hot)); }
             let (x, room) = (left + before, (half - before - after).max(1.0));
             let caption = widgets::fitted_galley(ui, |size| RichText::new(t(title)).font(label(size)), 12.0, room, 0.7);
-            let worn = widgets::fitted_galley(ui, |size| RichText::new(name.to_uppercase()).font(strong(size)), 14.5, room, 0.7);
+            let worn = widgets::fitted_galley(ui, |size| RichText::new(upper_name(&name)).font(strong(size)), 14.5, room, 0.7);
             let ink = if there { TEXT_BRIGHT.lerp_to_gamma(CREAM_BRIGHT, hot) } else { STEEL_DIM };
             ui.painter().galley_with_override_text_color(screen::standing_on(&caption, x, rect.top() + rect.height() * 0.41), caption, CREAM_DIM);
             screen::lettered(ui, screen::standing_on(&worn, x, rect.top() + rect.height() * 0.77), worn, ink);
@@ -1230,7 +1234,7 @@ mod tests {
 
     /// SEE IT IN BATTLE starts the game on the skin's battle, its army of the commander's side: with a game to
     /// start, and a skin the game can find. Its words are there in the window as it opens; where they have no room
-    /// beside the unit's name its mark stands alone.
+    /// beside the unit's name, or would lie on the unit, its mark stands alone.
     #[test]
     fn a_skin_is_seen_in_battle_from_its_picture() {
         let (folder, ctx, mut app) = app("in_battle");
@@ -1244,10 +1248,14 @@ mod tests {
         app.detection = crate::detect::detect(Some(&game), true);
         let words = render(&ctx, &mut app, 1200.0, 800.0, Vec::new());
         assert!(words.contains("SEE IT IN BATTLE"), "{words}");
-        // (The page's room in the smallest window, and in the one it opens in.)
-        for size in [(860.0, 480.0), (863.0, 597.0)] {
-            let words = render(&ctx, &mut app, size.0, size.1, Vec::new());
-            assert!(words.contains("SEE IT IN BATTLE"), "{size:?}: {words}");
+        // (The page's room in the smallest window, where the picture is low and the kinds stand at its foot beside the
+        // mark; and in the one it opens in.)
+        for (size, low) in [((860.0, 480.0), true), ((863.0, 597.0), false)] {
+            let [.., words] = [(); 3].map(|_| render(&ctx, &mut app, size.0, size.1, Vec::new()));
+            assert_eq!(words.contains("SEE IT IN BATTLE"), !low, "{size:?}: {words}");
+            let plate = ctx.read_response(skin_battle_id()).expect("it is in the picture").rect;
+            let last = ctx.read_response(Id::new("skin_kinds").with(Subjects::ALL.len() - 1)).expect("the kinds").rect;
+            assert!(!plate.intersects(last) && ((plate.center().y - last.center().y).abs() < 1.0) == low, "{size:?}: {plate:?} beside {last:?}");
         }
         // (Twice: the page is laid out by what it measured the pass before.)
         for _ in 0..2 { render(&ctx, &mut app, 1200.0, 800.0, Vec::new()); }

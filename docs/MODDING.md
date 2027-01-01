@@ -1,4 +1,4 @@
-# Modding TA Reborn
+# Modding Total Annihilation with TA Reborn
 
 TA Reborn plays Total Annihilation's own data, and a mod changes that data: units, weapons, maps,
 build menus, sounds, pictures. A mod needs no code. It is a folder of TA's files or one of TA's
@@ -126,6 +126,10 @@ same (on the **MAPS** page a drop imports maps instead).
 | A mod's package: `.zip`, `.7z` or `.rar` | Unpacked, its TA content found and installed as a mod folder |
 | A mod's folder | Copied the same way; your folder is left as it was |
 | A TA archive: `.ufo`, `.hpi`, `.ccx`, `.gpf` or `.gp3` | Checked that it reads, then copied into your mods folder as it is |
+
+TA Reborn's own downloads (its setup, or the archive of a release) are no mod: the launcher says so
+and installs nothing of them. A mod packed together with the game, in its `mods` folder or beside
+it, is still found.
 
 What the installer does with a package or a folder:
 
@@ -855,7 +859,7 @@ The [example mod](examples/example-mod) has a theme of its own, with its panel a
 
 ### Translations
 
-The interface speaks fourteen languages, and a mod can give its text in them too. Units' names
+The interface speaks twenty-six languages, and a mod can give its text in them too. Units' names
 and descriptions, weapons' names, features' descriptions, sides' names, campaigns' titles and
 their missions' names, planets and briefings, and a mod's scenarios, mutator presets and
 soundtracks' names are written in English in the data. A mod's `lang/` folder holds that text in
@@ -872,9 +876,9 @@ name = "Deutsch"
 "Commander" = "Kommandant"
 ```
 
-- **The files.** Each is named after a language's code as the game names it: `de`, `fr`, `es`,
-  `it`, `pt-BR`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zh-Hans` or `zh-Hant`, in any case. They are
-  TOML, saved as UTF-8. `[language]` is optional. A translation left empty keeps the English.
+- **The files.** Each is named after a language's code as the game names it, in any case: `de`, `fr`, `es`,
+  `it`, `pt-BR`, `nl`, `sv`, `da`, `nb`, `fi`, `pl`, `cs`, `sk`, `hu`, `ro`, `hr`, `bg`, `el`, `ru`, `uk`, `tr`,
+  `ja`, `ko`, `zh-Hans` or `zh-Hant`. They are TOML, saved as UTF-8. `[language]` is optional. A translation left empty keeps the English.
 - **The key is the English as the game shows it.** A unit's `Name` and `Description` from its FBI
   file, its enhancements' `Name` (their id where they have none) and `Description`, its weapon
   toggle's `Name` ("Weapons" where it gives none), the `name` of a weapon a unit carries, a
@@ -2987,7 +2991,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | Logistics: air transports with slots, teleporting, drones, factories that move | `crates/ta_data/src/transport.rs`, `teleport.rs`, `drones.rs`, `crates/ta_sim/src/sim/transport.rs`, `teleport.rs`, `drones.rs`, `mobile_factory.rs`, `speed.rs`, `crates/ta_data/src/validation/logistics.rs`, `crates/ta_ai/src/mobile.rs`, `apps/ta_game/src/effects_teleport.rs`, `apps/ta_game/src/hud/logistics.rs` |
 | Models' surfaces and clips (walks, deaths, buildings at work) | `crates/ta_formats/src/surface.rs`, `crates/ta_formats/src/anims.rs`, `apps/ta_game/src/scene/walk.rs`, `apps/ta_game/src/scene/work.rs`, `apps/ta_game/src/effects_remains.rs` |
 | The classic build pages, 768-pixel layouts, shared places | `apps/ta_game/src/hud_classic_art.rs` |
-| The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_report.rs` |
+| The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_rack.rs`, `pages/mod_report.rs` |
 | The mods of saved games and replays | `crates/ta_config/src/records/mods.rs` |
 | Translations: reading a mod's `lang/`, the data's texts, showing them (`td`), the check, the launcher's mod words, `ta-tools i18n mod` | `crates/ta_data/src/lang.rs`, `crates/ta_ui/src/i18n.rs`, `crates/ta_data/src/validation/translations.rs`, `apps/ta_launcher/src/mod_words.rs`, `apps/ta_tools/src/i18n.rs` |
 | Scenarios, soundtracks and mutator presets: their formats, the game's lists, their check | `crates/ta_data/src/scenario.rs`, `soundtrack.rs`, `mutators.rs`, `crates/ta_data/src/validation/content.rs`, `apps/ta_game/src/scenario.rs` (`catalogue`), `apps/ta_game/src/audio.rs` (`apply_soundtrack`), `apps/ta_game/src/menu.rs` (`read_mod_presets`) |

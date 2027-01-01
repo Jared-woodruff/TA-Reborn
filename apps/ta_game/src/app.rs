@@ -42,13 +42,12 @@ use crate::menu::{Menu, MenuAction};
 use crate::minimap::Minimap;
 use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
 
-pub fn run(args: Args, vfs: Vfs, mods: crate::record_mods::InPlay, config: ta_config::Config, profile: Option<ta_config::profiles::Profile>) -> Result<()> {
+pub fn run(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, config: ta_config::Config, profile: Option<ta_config::profiles::Profile>) -> Result<()> {
     // (A film captured on a fixed clock, `TA_CAPTURE_FPS`, waits for the paint of the models with
     // surfaces it draws: it shows a unit in its paint from its first frame, whatever the workers
     // making it take. Other captures take the paint as the game does, as it comes.)
     let film = std::env::var("TA_CAPTURE_FPS").ok().and_then(|v| v.parse::<f32>().ok()).is_some_and(|f| f > 0.0);
     ta_render::model::surfaced::set_paint_waits(args.screenshot.is_some() && film);
-    let vfs = Arc::new(vfs);
     // What of the assets needs no graphics is read from now, while the window and the graphics
     // card open (`State::prepare` takes it).
     let reading = crate::setup::Assets::begin(vfs.clone(), &mods, ta_render::gpu::MOST_TEXTURE_LAYERS).map_err(|e| log::warn!("assets: reading them ahead: {e}")).ok();
@@ -610,6 +609,18 @@ impl Transition {
         if let Some(session) = self.session() {
             session.leave();
         }
+    }
+}
+
+/// What the other players send goes on being read while a battle or the menus load, when no frame of
+/// theirs does it: for the battle that loads by its session, else by the lobby the menus load round.
+/// (A spectator, whom the host does not wait for, lost its connection behind the loading screen, the
+/// ticks piled up unread; and a lobby whose host had yet to load its menus answered nobody.)
+fn hear_the_others(loading: Option<&mut Transition>, lobby: Option<&mut crate::lobby::NetLobby>, assets: &Assets) {
+    if let Some(session) = loading.and_then(Transition::session) {
+        session.poll();
+    } else if let Some(lobby) = lobby {
+        lobby.keep_up(assets);
     }
 }
 
@@ -1399,6 +1410,7 @@ impl App {
             state.audio.set_background(background);
             state.audio.update_idle((now - state.last_frame).as_secs_f32().min(0.1));
             state.last_frame = now;
+            hear_the_others(self.active_load.as_mut().and_then(|load| load.transition.as_mut()), state.menu.lobby.as_mut(), &state.assets);
         }
         let load = self.active_load.as_mut().expect("active load");
         for word in load.progress.try_iter() {
@@ -1682,11 +1694,11 @@ impl App {
                     return Ok(());
                 }
                 state.checkpoint_profile(true);
-                // No game/network polling runs while the loading host owns the
-                // event loop. Leave before that handoff so the other players do
-                // not wait for this client's next lockstep tick during warm-up.
-                // After a multiplayer battle, back to its lobby: the battle's connections become
-                // the lobby's before the warm-up (nothing is polled during it).
+                // No battle runs while the loading host owns the event loop: one being left is
+                // left before that handoff, so that the other players do not wait for this
+                // client's next lockstep tick during warm-up. After a multiplayer battle, back to
+                // its lobby: the battle's connections become the lobby's first, which goes on
+                // meanwhile (`hear_the_others`).
                 if matches!(t, Transition::ToLobby) && let Some(session) = state.game.net.take() {
                     state.menu.lobby = crate::lobby::NetLobby::after_battle(session, &state.menu.connect.name, &state.assets, &state.menu.connect.rules);
                 }
@@ -3746,7 +3758,8 @@ impl State {
                 self.apply_transition(Transition::StartGame(setup), event_loop)?;
                 self.tip = None;
                 self.game.profile_progress.id = crate::profile_progress::network_id(&self.game.setup, self.assets.data_hash);
-                let resume_at_tick = session.backlog() as u64;
+                // (Not by what has come for it: a spectator's ticks, say, as the battle loaded.)
+                let resume_at_tick = session.resumed_to();
                 if resume_at_tick > 0 {
                     self.game.profile_progress.needs_baseline = true;
                     self.game.profile_progress.resume_at_tick = resume_at_tick;
@@ -7631,7 +7644,7 @@ impl State {
         if let Some(keep) = self.menu.connect.keep.take() {
             // The name hosted or joined under is the player's from now on, as Options' COMMANDER
             // NAME is (with a profile, its commander's): it was lost at the next start.
-            let renamed = matches!(keep, crate::lobby::Keep::Hosted { .. } | crate::lobby::Keep::Joined(_))
+            let renamed = matches!(keep, crate::lobby::Keep::Hosted { .. } | crate::lobby::Keep::Joined { .. })
                 .then(|| self.menu.connect.name.trim().to_string())
                 .filter(|name| !name.is_empty() && *name != self.settings.gameplay.player_name);
             let g = &mut self.settings.gameplay;
@@ -7640,8 +7653,10 @@ impl State {
                     g.host_port = port;
                     g.host_title = title;
                 }
-                crate::lobby::Keep::Joined(address) => {
-                    g.join_address = address.clone();
+                crate::lobby::Keep::Joined { address, typed } => {
+                    if typed {
+                        g.join_address = address.clone();
+                    }
                     let title = g.recent_games.iter().find(|r| r.address == address).map(|r| r.title.clone()).unwrap_or_default();
                     g.recent_games.retain(|r| r.address != address);
                     g.recent_games.insert(0, ta_config::RecentGame { address, title });
@@ -7991,6 +8006,7 @@ impl State {
         self.game.effects.modern = self.camera.mode == ta_render::CameraMode::Perspective;
         self.game.effects.eye = self.game.effects.modern.then(|| self.camera.eye());
         self.game.effects.focus = self.game.effects.modern.then(|| Vec2::new(self.camera.focus.x, self.camera.focus.z));
+        self.game.effects.pixels = self.camera.zoom;
         self.game.effects.reduced_flashes = self.settings.gameplay.reduced_flashes;
         // (A matter of taste, outside the graphics levels: the benchmark has it, so that a player
         // who turned it off scores as everyone does.)
@@ -8046,6 +8062,7 @@ impl State {
         renderer.prepare_sprites(decals, billboards, &self.game.effects.additive, &self.game.effects.smoke_sprites, lying);
         // (The scorch marks and tread marks, over the map's own decals: its metal patches and painted shadows.)
         renderer.prepare_marks(&[&self.game.effects.scorches, &self.game.effects.tracks], time);
+        renderer.burn_undergrowth(&self.game.effects.scorches, time);
         renderer.prepare_features(&foliage, time, self.game.features.foliage(), foliage_sight);
         renderer.prepare_beams(&self.game.effects.beams);
         // (The selection's rings, and the effects': ripples on the water; under them the big
@@ -8474,7 +8491,9 @@ fn in_game_overlays(
         // players back into a battle under way, to their armies (`ta_net::Session::come_back`).
         let watching = game.setup.local_player.is_none();
         let rejoin = net.rejoin_address.clone().filter(|_| (net.dropped || net.link_failed) && !watching);
-        let subtitle = if net.dropped {
+        let subtitle = if net.removed_from_lobby() {
+            ta_ui::i18n::n("THE BATTLE IS OVER")
+        } else if net.dropped {
             ta_ui::i18n::n("THE HOST WENT ON WITHOUT YOU")
         } else if net.link_failed {
             ta_ui::i18n::n("YOUR CONNECTION TO THE HOST FAILED")
@@ -8484,7 +8503,9 @@ fn in_game_overlays(
         let page = Panel::new("CONNECTION LOST").subtitle(subtitle).width(460.0).lamps(Lamp::Red);
         panel::modal_within(ctx, "host_lost", page, false, room, |ui| {
             // (A failed link may be the host's: it may have stopped too.)
-            let message = if watching && (net.dropped || net.link_failed) {
+            let message = if net.removed_from_lobby() {
+                ta_ui::i18n::t("The host removed you from the lobby.")
+            } else if watching && (net.dropped || net.link_failed) {
                 ta_ui::i18n::t("A spectator cannot come back to a battle under way, so you cannot watch the rest of this one.")
             } else if net.dropped {
                 ta_ui::i18n::t("The battle goes on without you. Come back within a minute and your army is still yours.")
@@ -9834,7 +9855,7 @@ impl State {
     fn open_career(&mut self, achievements: bool) {
         let Some(profile) = &self.profile else { return };
         let campaigns = self.assets.campaigns.iter().map(|c| ta_ui::profiles::CampaignSummary {
-            id: c.id.clone(), title: c.title.clone(), missions: c.missions.iter().map(|m| m.name.clone()).collect(), maps: Vec::new(),
+            id: c.id.clone(), title: c.title.clone(), missions: c.missions.iter().map(|m| m.name.clone()).collect(), ..Default::default()
         }).collect();
         self.career_window.open(&self.egui.ctx, profile, campaigns, achievements);
     }
@@ -10722,6 +10743,12 @@ fn ground_life_for(g: &ta_config::Graphics) -> f32 {
     if g.ground_life && g.hd_surfaces && matches!(g.effects, ta_config::Quality::High | ta_config::Quality::Ultra) { 1.0 } else { 0.0 }
 }
 
+/// Whether grass, ferns, flowers and stones stand on the ground near the eye: they belong with the 3D trees and
+/// the ground's materials, and with the effects from High up.
+fn undergrowth_for(g: &ta_config::Graphics) -> bool {
+    g.trees_3d && g.hd_surfaces && matches!(g.effects, ta_config::Quality::High | ta_config::Quality::Ultra)
+}
+
 fn apply_effect_settings(g: &ta_config::Graphics, lighting: &mut ta_render::Lighting, post: &mut ta_render::post::PostSettings) {
     // SHADOW DEPTH: the shadows darker (the sun all kept out, less of the sky's fill let in) and
     // their edges sharper (the renderer's: `Lighting::shadow_depth`), as far as it is set. Low
@@ -10749,6 +10776,8 @@ fn apply_effect_settings(g: &ta_config::Graphics, lighting: &mut ta_render::Ligh
     if let Some(v) = std::env::var("TA_GROUND_LIFE").ok().and_then(|v| v.parse().ok()) {
         lighting.ground_life = v;
     }
+    // `TA_UNDERGROWTH=0|1` likewise.
+    lighting.undergrowth = std::env::var("TA_UNDERGROWTH").map_or_else(|_| undergrowth_for(g), |v| v != "0");
     if let Some(v) = std::env::var("TA_HD_TEST").ok().and_then(|v| v.parse().ok()) {
         lighting.hd_surfaces = v;
     }
@@ -11952,7 +11981,7 @@ mod tests {
             let mut host = ta_net::Host::bind(0, 42).expect("loopback host");
             let address = ta_net::resolve(&format!("127.0.0.1:{}", host.port)).unwrap();
             let mut client = ta_net::Client::connect(address, "Returning player", 42).expect("loopback client");
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + crate::PATIENCE;
             while client.peer.is_none() && Instant::now() < deadline {
                 host.poll();
                 client.poll();
@@ -11964,7 +11993,7 @@ mod tests {
             assert!(connection.is_some(), "starting a battle must retain its network session");
             transition.leave_network_for_menu(&mut connection);
             assert!(connection.is_none(), "menu warm-up must own no network session");
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + crate::PATIENCE;
             let mut departed = false;
             while !departed && Instant::now() < deadline {
                 departed = host.poll().into_iter().any(|event| matches!(event, ta_net::HostEvent::Left(id, _) if id == peer));
@@ -11972,6 +12001,47 @@ mod tests {
             }
             assert!(departed, "the host must see departure without waiting for backdrop warm-up");
         }
+    }
+
+    /// A battle's session is read while the battle loads: a spectator, whom the host waits for no more
+    /// than for its loading screen, has every tick since the start once it is done.
+    #[test]
+    fn a_spectators_ticks_are_read_while_the_battle_loads() {
+        use ta_net::{LobbySlot, Session, SlotKind, StartInfo};
+        let mut host = ta_net::Host::bind(0, 42).expect("loopback host");
+        let mut client = ta_net::Client::connect(([127, 0, 0, 1], host.port).into(), "Watcher", 42).expect("loopback client");
+        let deadline = Instant::now() + crate::PATIENCE;
+        while client.peer.is_none() {
+            assert!(Instant::now() < deadline, "never welcomed");
+            host.poll();
+            client.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let info = StartInfo {
+            map: "fixture".into(),
+            seed: 1,
+            slots: vec![LobbySlot { kind: SlotKind::Human { peer: 0, name: "Host".into() }, side: "ARM".into(), color: 0, ready: true, team: 0 }],
+            rules: Default::default(),
+            spectators: vec![(client.peer.unwrap(), "Watcher".into())],
+        };
+        let mut playing = Session::host(host, &info);
+        let mut loading = Transition::StartNet(GameSetup::duel("fixture"), Session::client(client, u8::MAX).with_roster(&info));
+        let assets = crate::menu::test_assets();
+        // (More than a connection holds unread, a thousand of them on their way at most.)
+        const TICKS: usize = 3_000;
+        for tick in 1..=TICKS {
+            playing.produce_tick();
+            hear_the_others(Some(&mut loading), None, &assets);
+            let deadline = Instant::now() + crate::PATIENCE;
+            while loading.session().unwrap().backlog() + if tick < TICKS { 1_000 } else { 0 } < tick {
+                assert!(Instant::now() < deadline && !loading.session().unwrap().host_lost, "{} of {tick} ticks were read", loading.session().unwrap().backlog());
+                hear_the_others(Some(&mut loading), None, &assets);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let session = loading.session().unwrap();
+        assert!(!session.host_lost);
+        assert_eq!(session.resumed_to(), 0, "ticks that wait make no player who came back of a spectator");
     }
 
     /// Where the free part of the screen shows art pixel `p` of a classic camera's view.

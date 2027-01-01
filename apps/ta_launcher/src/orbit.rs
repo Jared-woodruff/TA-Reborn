@@ -323,7 +323,7 @@ mod tests {
     fn until(orbit: &mut Orbit, ctx: &Context, shot: Shot, done: impl Fn(&Orbit) -> bool) {
         let since = Instant::now();
         while !done(orbit) {
-            assert!(since.elapsed() < Duration::from_secs(20), "nothing came");
+            assert!(since.elapsed() < crate::PATIENCE, "nothing came");
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 orbit.show(ui.ctx(), shot, [8, 4], false);
             }).drop_without_applying_deltas();
@@ -349,7 +349,7 @@ mod tests {
         assert!(orbit.shown.is_none() && orbit.worker.is_none());
         let since = Instant::now();
         while orbit.parting.iter().any(|thread| !thread.is_finished()) {
-            assert!(since.elapsed() < Duration::from_secs(20), "its worker goes on");
+            assert!(since.elapsed() < crate::PATIENCE, "its worker goes on");
             std::thread::sleep(Duration::from_millis(1));
         }
         until(&mut orbit, &ctx, shot(0.5), |orbit| orbit.shown.is_some());

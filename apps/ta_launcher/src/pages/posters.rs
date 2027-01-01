@@ -63,9 +63,6 @@ enum World {
 impl Posters {
     /// Takes in the pictures unpacked since; asks for them the first time.
     pub(crate) fn poll(&mut self, ctx: &Context) {
-        // (A world asked for by what is no longer shown is taken in all the same.)
-        if matches!(self.world, World::Coming(_)) { self.world(ctx); }
-        if matches!(self.night, World::Coming(_)) { self.night(ctx); }
         if self.job.is_none() && self.shown.is_empty() {
             let (tx, rx) = channel();
             let ctx = ctx.clone();
@@ -82,6 +79,13 @@ impl Posters {
                 Err(error) => log::warn!("the ways into the game's pictures: {error}"),
             }
         }
+        self.take_in(ctx);
+    }
+
+    /// Takes in what has been unpacked since it was asked for, whether what asked for it is still shown or not.
+    pub(crate) fn take_in(&mut self, ctx: &Context) {
+        if matches!(self.world, World::Coming(_)) { self.world(ctx); }
+        if matches!(self.night, World::Coming(_)) { self.night(ctx); }
         while let Some(rx) = &self.job {
             match rx.try_recv() {
                 Ok((mode, image)) => {
@@ -148,6 +152,27 @@ pub(super) fn come(ctx: &Context, since: f64) -> f32 {
         ctx.request_repaint();
     }
     motion::smooth(come)
+}
+
+/// The picture that goes with the release `version` of TA Reborn: one of these, another than the release before had (and
+/// the same each time it is shown).
+pub(crate) fn release_picture(posters: &mut Posters, ctx: &Context, version: &str) -> Option<(TextureHandle, f32)> {
+    let mut numbers = version.split(['.', '-']).map(|number| number.parse::<usize>().unwrap_or(0) % 1000);
+    let mut next = || numbers.next().unwrap_or(0);
+    const SHOWN: [Mode; 6] = [Mode::Skirmish, Mode::Campaign, Mode::Scenarios, Mode::Conquest, Mode::Multiplayer, Mode::Tutorial];
+    match (next() + next() + 3 * next()) % (SHOWN.len() + 1) {
+        0 => posters.world(ctx),
+        which => {
+            // (The page under it may have none of them.)
+            posters.poll(ctx);
+            posters.picture(ctx, SHOWN[which - 1]).map(|(picture, come)| (picture.clone(), come))
+        }
+    }
+}
+
+/// A picture that has come up so far, over all of `rect`: cut to its shape.
+pub(crate) fn hang(painter: &egui::Painter, (picture, come): &(TextureHandle, f32), rect: Rect) {
+    painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0, Vec2::ZERO), Color32::from_gray((255.0 * come) as u8));
 }
 
 /// The world from orbit as a picture, unpacked here and now.
@@ -296,6 +321,19 @@ pub(super) fn foot_shade(rect: Rect, top: f32) -> Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A release's picture comes on whatever page it is asked for: nothing else need have asked for the posters.
+    #[test]
+    fn a_releases_picture_comes_by_itself() {
+        let ctx = Context::default();
+        for version in ["1.2.0", "1.2.1", "1.3.0", "2.0.0", "2.1.3"] {
+            let (mut posters, start) = (Posters::default(), std::time::Instant::now());
+            while release_picture(&mut posters, &ctx, version).is_none() {
+                assert!(start.elapsed() < crate::PATIENCE, "{version} never had its picture");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
 
     /// Every way into the game has its picture, each of them a poster, none alike.
     #[test]

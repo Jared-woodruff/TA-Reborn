@@ -1166,6 +1166,13 @@ pub fn toggle_sized(ui: &mut Ui, on: &mut bool, label: &str, size: egui::Vec2, f
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// The look of a [`toggle_tall`] in `rect` ([`toggle_size_of`]'s size) without one: on a card that is the switch, all of
+/// it. `hot`: how far it is pointed at; `fault` as there.
+pub fn paint_switch(ui: &Ui, rect: Rect, on: bool, hot: f32, fault: bool) {
+    let (lit, light) = if fault { (1.0, Lamp::Red) } else { (if on { 1.0 } else { 0.0 }, Lamp::Green) };
+    plate_choice(ui, rect, switch_word(ui, on, rect.height()), PlateLook { hot: if fault { 0.0 } else { hot }, down: false, lit, lamps: 2, light, chosen: on });
+}
+
 /// How a [`plate_choice`] looks: pointed at (0 to 1), pressed, how far its `lamps` are alight and in what `light`, and
 /// whether it is what is chosen (its words bright).
 struct PlateLook {
@@ -1179,6 +1186,9 @@ struct PlateLook {
 
 /// How wide `lamps` side by side are on a plate.
 fn plate_lamps(lamps: usize) -> f32 { lamps as f32 * 7.0 - 2.0 }
+
+/// The lettering of a plate that is not the one chosen, or is off.
+pub const RESTING: Color32 = Color32::from_rgb(168, 171, 143);
 
 /// A worn plate over `rect` with its words and, at its right, its lamps: a switch, one of a row of choices.
 fn plate_choice(ui: &Ui, rect: Rect, words: Arc<Galley>, look: PlateLook) {
@@ -1203,7 +1213,7 @@ fn plate_choice(ui: &Ui, rect: Rect, words: Arc<Galley>, look: PlateLook) {
     } else if look.chosen {
         Slab::Plate.text(look.hot)
     } else {
-        Color32::from_rgb(168, 171, 143).lerp_to_gamma(Slab::Plate.text(0.0), look.hot)
+        RESTING.lerp_to_gamma(Slab::Plate.text(0.0), look.hot)
     };
     metal::slab_text(painter, pos2((rect.min.x + edge - 1.0 + lamps.min.x - 4.0) / 2.0, rect.center().y), words, color, false);
 }
@@ -1580,30 +1590,49 @@ pub fn key_binding(ui: &mut Ui, binding: &str, waiting: Option<&str>, width: f32
 /// where there is room; where there is not, as wide as their own lettering, then tighter, then in
 /// smaller lettering, and failing that they become a drop-down list.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
-    segments(ui, value, options, true, false)
+    segments(ui, value, options, Make { translate: true, ..Make::default() })
 }
 
 /// [`segmented`] across all the room it has (a form's column), its plates sharing it.
 pub fn segmented_fill<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
-    segments(ui, value, options, true, true)
+    segments(ui, value, options, Make { translate: true, fill: true, ..Make::default() })
 }
 
 /// [`segmented`] with labels shown as they are, not translated (names from the game data).
 pub fn segmented_raw<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
-    segments(ui, value, options, false, false)
+    segments(ui, value, options, Make::default())
 }
 
 /// [`segmented_raw`] across all the room it has (a tab for each, across a column).
 pub fn segmented_raw_fill<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
-    segments(ui, value, options, false, true)
+    segments(ui, value, options, Make { fill: true, ..Make::default() })
 }
 
-fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)], translate: bool, fill: bool) -> Response {
-    // (Beside its lettering a plate has its lamp, 5 wide, 9 from its right edge.)
+/// How many there are to be of something, 1 to `most`: a plate for each number across all the room it has, the lamps alight
+/// up to the one chosen, as many as there will be.
+pub fn segmented_count(ui: &mut Ui, value: &mut usize, most: usize) -> Response {
+    let labels: Vec<String> = (1..=most).map(|count| count.to_string()).collect();
+    let options: Vec<(usize, &str)> = labels.iter().enumerate().map(|(at, label)| (at + 1, label.as_str())).collect();
+    segments(ui, value, &options, Make { fill: true, counts: true, ..Make::default() })
+}
+
+/// How a row of [`segments`] is made: its labels translated, or as they are; across all the room it has; counting, all up to
+/// the chosen one alight.
+#[derive(Clone, Copy, Default)]
+struct Make {
+    translate: bool,
+    fill: bool,
+    counts: bool,
+}
+
+fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)], make: Make) -> Response {
+    // (Beside its lettering a plate has its lamp, 5 wide, 9 from its right edge; 5 on a figure's narrow one.)
     const PAD: f32 = 36.0;
     const TIGHT_PAD: f32 = 27.0;
+    const FIGURE_PAD: f32 = 18.0;
     const LEAST: f32 = 58.0;
     const HEIGHT: f32 = 28.0;
+    let Make { translate, fill, counts } = make;
     let shown = |label: &str| if translate { t(label).to_owned() } else { label.to_owned() };
     let lettering = |size: f32| -> Vec<Arc<Galley>> { options.iter().map(|(_, label)| galley(ui, RichText::new(shown(label)).font(strong(size)))).collect() };
     let fit = |galleys: &[Arc<Galley>], pad: f32, least: f32| -> Vec<f32> { galleys.iter().map(|g| (g.size().x + pad).max(least)).collect() };
@@ -1615,15 +1644,18 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
     if equal * galleys.len() as f32 > room {
         widths = fit(&galleys, PAD, LEAST);
         if widths.iter().sum::<f32>() > room {
-            widths = fit(&galleys, TIGHT_PAD, 0.0);
+            widths = fit(&galleys, if counts { FIGURE_PAD } else { TIGHT_PAD }, 0.0);
             if widths.iter().sum::<f32>() > room {
                 galleys = lettering(11.0);
-                widths = fit(&galleys, TIGHT_PAD, 0.0);
+                widths = fit(&galleys, if counts { FIGURE_PAD } else { TIGHT_PAD }, 0.0);
                 if widths.iter().sum::<f32>() > room {
-                    return segmented_list(ui, value, options, translate);
+                    return segmented_list(ui, value, options, make);
                 }
             }
         }
+        // (Numbers side by side are all as wide, whatever their figures.)
+        let alike = room / widths.len() as f32;
+        if counts && widths.iter().all(|w| *w <= alike) { widths.fill(alike); }
     }
     if fill {
         let spare = (room - widths.iter().sum::<f32>()) / widths.len() as f32;
@@ -1663,9 +1695,10 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
         // (A hairline of the dark between each two.)
         let plate = Rect::from_min_max(segment.min + vec2(if i > 0 { 0.5 } else { 0.0 }, 0.0), segment.max - vec2(if i + 1 < segments.len() { 0.5 } else { 0.0 }, 0.0));
         let is_chosen = chosen == Some(i);
-        let lit = eased(seg.id.with("lit"), is_chosen, 0.12);
+        let alight = is_chosen || counts && chosen.is_some_and(|chosen| i < chosen);
+        let lit = eased(seg.id.with("lit"), alight, 0.12);
         let hot = eased(seg.id.with("hot"), ui.is_enabled() && seg.hovered() && !is_chosen, 0.1);
-        plate_choice(ui, plate, text, PlateLook { hot, down: seg.is_pointer_button_down_on() && !is_chosen, lit, lamps: 1, light: Lamp::Green, chosen: is_chosen });
+        plate_choice(ui, plate, text, PlateLook { hot, down: seg.is_pointer_button_down_on() && !is_chosen, lit, lamps: 1, light: Lamp::Green, chosen: alight });
         focus_ring(ui, seg, plate.shrink(4.0));
         if seg.hovered() && !is_chosen {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -1683,9 +1716,10 @@ pub fn combo_width<S: Into<String>>(ui: &Ui, labels: impl IntoIterator<Item = S>
     (widest + s.icon_spacing + s.icon_width + 2.0 * list_padding(ui).x).ceil().max(min)
 }
 
-/// [`segmented`] as a drop-down list, where its segments would not fit.
-fn segmented_list<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)], translate: bool) -> Response {
-    let shown_label = |label: &str| if translate { t(label).to_owned() } else { label.to_owned() };
+/// [`segmented`] as a drop-down list, where its segments would not fit: as wide as they would have been, where they fill
+/// their room.
+fn segmented_list<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)], make: Make) -> Response {
+    let shown_label = |label: &str| if make.translate { t(label).to_owned() } else { label.to_owned() };
     let shown = options.iter().find(|(o, _)| *o == *value).map_or(String::new(), |(_, label)| shown_label(label));
     // (Two rows with the same choices, as SHADOWS and EFFECTS, are two lists: by their names.)
     let row = row_label(ui.ctx()).map(|row| row.words);
@@ -1693,7 +1727,7 @@ fn segmented_list<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T
     let mut changed = false;
     let mut response = egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
-        .width(ui.available_width().min(240.0))
+        .width(ui.available_width().min(if make.fill { f32::INFINITY } else { 240.0 }))
         .show_list(ui, |ui| {
             for (option, label) in options {
                 if ui.selectable_label(*value == *option, shown_label(label)).clicked() && *value != *option {
@@ -1738,6 +1772,30 @@ impl Mark {
     }
 }
 
+/// A path on one line, no wider than `width`: where it is longer its middle is left out, a folder at a time
+/// (`C:\Users\…\TA Reborn\mods`), then letter by letter where its two ends alone are too long. And whether any of it was.
+pub fn path_galley(ui: &Ui, path: &std::path::Path, font: egui::FontId, color: Color32, width: f32) -> (Arc<Galley>, bool) {
+    let whole = path.display().to_string();
+    let set = |words: &str| galley(ui, RichText::new(words).font(font.clone()).color(color));
+    let full = set(&whole);
+    if full.size().x <= width { return (full, false); }
+    let parts: Vec<&str> = whole.split_inclusive(['\\', '/']).collect();
+    let between = whole.chars().find(|c| matches!(c, '\\' | '/')).unwrap_or(std::path::MAIN_SEPARATOR);
+    for kept in (2..parts.len()).rev() {
+        let head = kept / 2;
+        let words = set(&format!("{}…{between}{}", parts[..head].concat(), parts[parts.len() - (kept - head)..].concat()));
+        if words.size().x <= width { return (words, true); }
+    }
+    let letters: Vec<char> = whole.chars().collect();
+    let cut = |kept: usize| -> String { letters[..kept / 2].iter().chain(&['…']).chain(&letters[letters.len() - (kept - kept / 2)..]).collect() };
+    let (mut fits, mut over) = (0, letters.len());
+    while over - fits > 1 {
+        let middle = (fits + over) / 2;
+        if set(&cut(middle)).size().x <= width { fits = middle } else { over = middle }
+    }
+    (set(&cut(fits)), true)
+}
+
 /// A small square status indicator, its state named for a screen reader ([`Mark::name`]).
 pub fn status_mark(ui: &mut Ui, mark: Mark) -> Response {
     status_mark_named(ui, mark, Some(t(mark.name())))
@@ -1750,25 +1808,25 @@ pub fn status_mark_named(ui: &mut Ui, mark: Mark, name: Option<&str>) -> Respons
     if let Some(name) = name {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), name));
     }
-    let r = rect.shrink(1.5);
+    // A tile of an annunciator: its glass alight in the colour of the state, the sign dark on it; out, the sign is pale.
+    let tile = rect.shrink(1.5);
+    let (light, on, ink) = match mark {
+        Mark::Ok => (Lamp::Green, 1.0, Color32::from_rgb(4, 24, 4)),
+        Mark::Error => (Lamp::Red, 1.0, Color32::from_rgb(34, 4, 2)),
+        Mark::Absent => (Lamp::Green, 0.0, STEEL),
+    };
     let painter = ui.painter();
-    match mark {
-        Mark::Ok => {
-            painter.rect(r, CornerRadius::ZERO, GREEN_DEEP, Stroke::new(1.0, GREEN.gamma_multiply(0.8)), StrokeKind::Inside);
-            paint_check(painter, r, Stroke::new(2.0, GREEN));
-        }
-        Mark::Absent | Mark::Error => {
-            let (fill, border, color) = if mark == Mark::Error {
-                (RED_DEEP, RED.gamma_multiply(0.8), RED)
-            } else {
-                (INSET, LINE_HI, STEEL_DIM)
-            };
-            painter.rect(r, CornerRadius::ZERO, fill, Stroke::new(1.0, border), StrokeKind::Inside);
-            let s = r.shrink(4.2);
-            let stroke = Stroke::new(1.6, color);
-            painter.line_segment([s.left_top(), s.right_bottom()], stroke);
-            painter.line_segment([s.right_top(), s.left_bottom()], stroke);
-        }
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.fill(tile.expand(1.0), Color32::from_black_alpha(165));
+    works.one_lamp(tile, on, light);
+    painter.add(works.done());
+    if mark == Mark::Ok {
+        paint_check(painter, tile.shrink(0.5), Stroke::new(2.4, ink));
+    } else {
+        let s = tile.shrink(4.2);
+        let stroke = Stroke::new(if on > 0.0 { 2.4 } else { 1.6 }, ink);
+        painter.line_segment([s.left_top(), s.right_bottom()], stroke);
+        painter.line_segment([s.right_top(), s.left_bottom()], stroke);
     }
     response
 }
@@ -2174,6 +2232,69 @@ mod tests {
             Shape::Vec(shapes) => shapes.iter().map(alight).sum(),
             Shape::Mesh(mesh) => mesh.vertices.iter().filter(|v| v.color == LIVE_BRIGHT).count(),
             _ => 0,
+        }
+    }
+
+    /// A frame of `add` in a window 900 points wide.
+    fn shown(ctx: &egui::Context, events: Vec<egui::Event>, add: impl FnMut(&mut Ui)) -> egui::FullOutput {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 300.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, add);
+        out.textures_delta.clear();
+        out
+    }
+
+    /// A path stays on one line: whole where there is room, else its middle left out, both its ends kept as long as they fit.
+    #[test]
+    fn a_path_is_cut_in_its_middle() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let path = std::path::Path::new("C:\\Users\\Someone\\AppData\\Roaming\\TA Reborn\\mods\\escalation");
+        shown(&ctx, Vec::new(), |ui| {
+            let set = |width: f32| path_galley(ui, path, mono(12.0), TEXT, width);
+            let (whole, cut) = set(2000.0);
+            assert_eq!((whole.text(), cut), (path.to_str().unwrap(), false));
+            for share in [0.95, 0.8, 0.6] {
+                let width = whole.size().x * share;
+                let (line, cut) = set(width);
+                assert!(cut && line.size().x <= width && line.rows.len() == 1, "{share}: {}", line.text());
+                assert!(line.text().starts_with("C:\\") && line.text().ends_with("\\escalation") && line.text().matches('…').count() == 1, "{share}: {}", line.text());
+            }
+            // (Too little for its two ends: letters of each.)
+            let (line, cut) = set(70.0);
+            assert!(cut && line.size().x <= 70.0 && line.text().starts_with("C:") && line.text().ends_with("on") && line.text().contains('…'), "{}", line.text());
+        });
+    }
+
+    /// A row of plates that counts has one for each number, all alike, across all the room there is; those up to the one
+    /// chosen are alight, and a press on another chooses that.
+    #[test]
+    fn a_row_that_counts_is_alight_up_to_the_number_chosen() {
+        for (most, wide) in [(2, 300.0), (3, 260.0), (9, 260.0), (9, 420.0)] {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            crate::motion::set_reduced(&ctx, true);
+            let mut value = 1;
+            let mut row = Rect::NOTHING;
+            let mut frame = |value: &mut usize, events: Vec<egui::Event>| -> usize {
+                let out = shown(&ctx, events, |ui| {
+                    ui.set_width(wide);
+                    row = segmented_count(ui, value, most).rect;
+                });
+                out.shapes.iter().map(|shape| alight(&shape.shape)).sum()
+            };
+            frame(&mut value, Vec::new());
+            let one = frame(&mut value, Vec::new());
+            assert!(one > 0, "{most} in {wide}");
+            let at = pos2(8.0 + wide * (most as f32 - 0.5) / most as f32, 20.0);
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(&mut value, vec![egui::Event::PointerMoved(at)]);
+            frame(&mut value, vec![button(true)]);
+            frame(&mut value, vec![button(false)]);
+            assert_eq!(value, most, "{most} in {wide}: the last of them, alike");
+            frame(&mut value, vec![egui::Event::PointerGone]);
+            let all = frame(&mut value, Vec::new());
+            assert_eq!(all, one * most, "{most} in {wide}: as many alight as there will be");
+            assert!((row.width() - wide).abs() < 0.5, "{most} in {wide}: {row:?}");
         }
     }
 

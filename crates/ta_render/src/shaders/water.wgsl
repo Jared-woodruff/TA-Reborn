@@ -232,6 +232,39 @@ fn refracted(px: vec2<f32>, under: vec3<f32>, below: f32, slope: vec2<f32>) -> v
     return textureSampleLevel(scene_color, linear_clamp, uv, 0.0).rgb - here;
 }
 
+// The sun's glitter as it is from above: points of light a pixel or two across, each there for a moment,
+// where a ripple far too small to see turns its face to the sun. `share` = how many of the ripples do so
+// here (0..1: the light on the waves that can be seen), `dxz` and `dyz` = world units a pixel across and a
+// pixel down the screen, `footprint` = the longer of the two. (Drawn as the highlight of the waves
+// themselves, it was white squiggles, a hard outline round every crest.)
+fn sun_sparkles(xz: vec2<f32>, dxz: vec2<f32>, dyz: vec2<f32>, footprint: f32, t: f32, share: f32) -> f32 {
+    let det = dxz.x * dyz.y - dxz.y * dyz.x;
+    let to_pixels = mat2x2<f32>(vec2<f32>(dyz.y, -dxz.y), vec2<f32>(-dyz.x, dxz.x)) * (1.0 / select(det, 1e-6, abs(det) < 1e-6));
+    // (A point in each cell of a grid, of the size it takes to stand well apart from the next: of the two
+    // sizes about it, one coming as the other goes while the camera zooms. Closer together the sea was a
+    // television without a station. On a finer screen they are as large as on any other.)
+    let scale = max(frame.screen.y / 1080.0, 1.0);
+    let level = log2(max(footprint, 1e-3) * 4.5 * scale);
+    let fine = floor(level);
+    let coming = level - fine;
+    var light = 0.0;
+    for (var j = 0u; j < 2u; j++) {
+        let size = exp2(fine + f32(j));
+        let q = xz / size + f32(j) * 0.37;
+        let cell = floor(q);
+        let h = hash_u32(bitcast<u32>(i32(cell.x)) ^ hash_u32(bitcast<u32>(i32(cell.y)) + 0x9E3779B9u + j));
+        let r = vec4<f32>(f32(h & 0xFFu), f32((h >> 8u) & 0xFFu), f32((h >> 16u) & 0xFFu), f32(h >> 24u)) / 255.0;
+        let off = to_pixels * ((0.5 + (r.xy - 0.5) * 0.7 - (q - cell)) * size);
+        let point = saturate(1.1 - dot(off, off) * 1.3 / (scale * scale));
+        // (Its turn comes round every second or three, and is as long as `share` of that. Few are bright.)
+        let turn = fract(r.z + t * mix(0.35, 0.9, r.w));
+        let there = turn / max(share, 1e-3);
+        let own = r.w * r.w;
+        light += point * saturate(4.0 * there * (1.0 - there)) * mix(0.15, 1.0, own * own) * select(1.0 - coming, coming, j == 1u);
+    }
+    return light;
+}
+
 // GGX normal distribution and height-correlated Smith visibility.
 fn ggx_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, alpha2: f32) -> f32 {
     let h = normalize(l + v);
@@ -277,8 +310,8 @@ fn lava_fragment(p: vec3<f32>, depth: f32, dxz: vec2<f32>, dyz: vec2<f32>, t: f3
     // Where the melt is: a little in from the bank, and near the waterline where TA painted it
     // (`lava_melt`; the painted rock it covered shows, the terrain draws the melt the
     // heightmap left above the level); beyond the map, where the art is a reflection, the
-    // heightmap's.
-    var melt = smoothstep(0.0, 2.0, depth);
+    // heightmap's (whole at once: lava lying at its very level is drawn half a unit deep).
+    var melt = smoothstep(0.0, 0.4, depth);
     if (frame.shore_land.a > 0.0 && far < 1.0) {
         let art_px = surface_art_px(p.xz, p.y);
         rim = lava_rim(art_px, dxz, dyz) * (1.0 - far);
@@ -566,12 +599,24 @@ fn water_fragment(p: vec3<f32>, column: f32, far: f32, frag: vec3<f32>) -> vec4<
     // sparkling rather than washing out the art), capped before bloom turns it into a sheet.
     // From high above (the perspective camera's battle view) the sun's image lies among the waves
     // near the middle of the screen, and at a wave's own smoothness every crest under it was a
-    // hard white squiggle: there it is mostly the soft sheen of rougher water, with only a trace
-    // of the sharp glints left in it.
-    let above = select(0.0, smoothstep(0.45, 0.9, v.y), beyond_on());
-    let glint = min(ggx_specular(n, v, sun_dir, alpha2) * 1.8, 6.0);
-    let sheen = min(ggx_specular(n, v, sun_dir, alpha2 + 0.045 * above) * 1.8, 6.0);
-    let glitter = sun_rad * shadow * mix(glint, sheen * 0.9 + glint * 0.14, above);
+    // hard white squiggle: there it is the soft sheen of rougher water, and points of light on it.
+    let above = select(0.0, smoothstep(0.35, 0.7, v.y), beyond_on());
+    var bright = 0.0;
+    if (above < 1.0) {
+        bright = min(ggx_specular(n, v, sun_dir, alpha2) * 1.8, 6.0) * (1.0 - above);
+    }
+    if (above > 0.0) {
+        let sheen = min(ggx_specular(n, v, sun_dir, alpha2 + 0.04) * 1.8, 6.0);
+        // (The points gather on the faces of the waves turned to the sun; 0.2: such a face's own light
+        // where it meets it full.)
+        let faces = ggx_specular(n, v, sun_dir, alpha2 + 0.016) * 1.8 / 0.14;
+        bright += above * sheen;
+        if (faces > 0.02) {
+            let share = min(faces, 1.0);
+            bright += above * (0.03 * share + 1.3 * sun_sparkles(p.xz, dxz, dyz, footprint, t, 0.25 * share * share));
+        }
+    }
+    let glitter = sun_rad * shadow * bright;
     let sparkle = lights.specular * 0.35;
 
     // ---- Surf along the shore ----------------------------------------------------------------

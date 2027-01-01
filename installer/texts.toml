@@ -1,0 +1,204 @@
+# What the installers say, in English. `ta-tools i18n lang` gives these texts to the translators with the
+# interface's own (lang/*.toml) and writes them out in every language: installer/texts.nsh for the Windows setup
+# (ta_reborn.nsi has them as $(TXT_<id>)) and the comments of installer/linux/ta-reborn.desktop.
+#
+# {name} stands for something the setup fills in: what, as NSIS has it, is written beside the text. `key = true`: a
+# button or a choice, which the setup also has as $(KEY_<id>), with the key that presses it (the tool picks it: no two
+# the same on the page).
+
+[[text]]
+id = "WelcomeTitle"
+text = "Welcome to TA Reborn"
+
+[[text]]
+id = "Welcome"
+text = "Setup will install TA Reborn {version} on your computer.\n\nAn unofficial, clean-room reimplementation of the Total Annihilation engine. No original game data is included.\n\nYou will need your own copy of Total Annihilation, such as Commander Pack from GOG.com or Steam. Setup will help you find it."
+version = "${APP_VERSION}"
+
+[[text]]
+id = "Required"
+text = "TA Reborn (required)"
+
+[[text]]
+id = "Shortcut"
+text = "Desktop shortcut"
+
+[[text]]
+id = "Running"
+text = "TA Reborn is running ({program}).\n\nClose the launcher, the game and ta-tools, then click Retry."
+program = "$0"
+
+[[text]]
+id = "OldStays"
+text = "{old}, this game's earlier name, could not be removed (is it running?).\n\nRemove it in Settings, Apps, once Setup has finished."
+old = "${OLD_APP_NAME}"
+
+[[text]]
+id = "GameFolder"
+text = "{folder}\ncontains the original Total Annihilation.\n\nInstall TA Reborn into a folder of its own, for example {example}. It finds the original game wherever it is installed."
+folder = "$INSTDIR"
+example = "$PROGRAMFILES64\\${APP_NAME}"
+
+[[text]]
+id = "Original"
+text = "Original game"
+
+[[text]]
+id = "OriginalFound"
+text = "Setup found your copy of Total Annihilation."
+
+[[text]]
+id = "Needed"
+text = "Original game required"
+
+[[text]]
+id = "NeededWhy"
+text = "TA Reborn needs your own copy of Total Annihilation."
+
+[[text]]
+id = "Found"
+text = "TA Reborn plays the data files of your copy of Total Annihilation, read in place from its folder: nothing there is copied or changed. Setup found the game here:"
+
+[[text]]
+id = "Another"
+text = "To use a different installation, click Browse and select the folder that contains totala1.hpi. You can also change it later on the launcher's Play page."
+
+[[text]]
+id = "NotFound"
+text = "Setup could not find Total Annihilation on this PC. TA Reborn contains none of the original game's units, maps, artwork, sound or music: it needs a copy of your own, such as Commander Pack from GOG.com or Steam."
+
+[[text]]
+id = "Gog"
+text = "Get it on GOG.com"
+key = true
+
+[[text]]
+id = "Steam"
+text = "Get it on Steam"
+key = true
+
+[[text]]
+id = "Detect"
+text = "Detect again"
+key = true
+
+[[text]]
+id = "UseFolder"
+text = "Use my existing installation in this folder:"
+key = true
+
+[[text]]
+id = "Later"
+text = "Continue without it and set it up later in the launcher"
+key = true
+
+[[text]]
+id = "LaterMeans"
+text = "TA Reborn cannot be played until the original game is installed. Once it is, start TA Reborn and select the game's folder on the launcher's Play page."
+
+[[text]]
+id = "ChooseFolder"
+text = "Choose the folder that contains totala1.hpi and totala2.hpi."
+
+[[text]]
+id = "FolderRight"
+text = "Total Annihilation found in this folder."
+
+[[text]]
+id = "FolderWrong"
+text = "This folder does not contain totala1.hpi and totala2.hpi."
+
+[[text]]
+id = "SelectFolder"
+text = "Select the folder where Total Annihilation is installed (the one that contains totala1.hpi):"
+
+[[text]]
+id = "NotTheGame"
+text = "{folder}\ndoes not look like a Total Annihilation installation: totala1.hpi and totala2.hpi are not in this folder.\n\nSelect the folder where Total Annihilation is installed, for example {gog}, or Total Annihilation in Steam's folder {steam}."
+folder = "$0"
+gog = "C:\\GOG Games\\Total Annihilation"
+steam = "steamapps\\common"
+
+[[text]]
+id = "NoBrowser"
+text = "Your web browser could not be opened. Please visit:\n{address}"
+address = "$0"
+
+[[text]]
+id = "FoundIn"
+text = "Total Annihilation was found in:\n{folder}"
+folder = "$0"
+
+[[text]]
+id = "StillMissing"
+text = "Total Annihilation still could not be found. If you have just bought it, install it with GOG Galaxy, the GOG offline installer or Steam, then click \"{again}\". (A Steam library on another drive: click Browse and select the game's folder.)"
+again = "$(TXT_Detect)"
+
+[[text]]
+id = "WrongFolder"
+text = "The selected folder does not contain totala1.hpi and totala2.hpi.\n\nChoose the folder where Total Annihilation is installed, for example {gog}."
+gog = "C:\\GOG Games\\Total Annihilation"
+
+[[text]]
+id = "WrongFolderOrLater"
+text = "The selected folder does not contain totala1.hpi and totala2.hpi.\n\nChoose the folder where Total Annihilation is installed (for example {gog}), or select \"{later}\"."
+gog = "C:\\GOG Games\\Total Annihilation"
+later = "$(TXT_Later)"
+
+[[text]]
+id = "Done"
+text = "TA Reborn has been installed on your computer.\n\nClick Finish to close Setup."
+
+[[text]]
+id = "DoneNoGame"
+text = "TA Reborn has been installed on your computer.\n\nBefore you can play, install Total Annihilation (for example Commander Pack from GOG.com), then select its folder on the launcher's Play page.\n\nClick Finish to close Setup."
+
+[[text]]
+id = "Launch"
+text = "Launch TA Reborn"
+
+[[text]]
+id = "Direct"
+text = "Start the game without the launcher"
+
+[[text]]
+id = "Uninstall"
+text = "Uninstall TA Reborn"
+
+[[text]]
+id = "Replay"
+text = "TA Reborn replay"
+
+[[text]]
+id = "SavedGame"
+text = "TA Reborn saved game"
+
+[[text]]
+id = "OldWindows"
+text = "TA Reborn requires Windows 10 or later."
+
+[[text]]
+id = "Arm64Only"
+text = "This ARM64 package requires Windows 11 on an ARM64 processor. Use the x64 package for an Intel or AMD computer."
+
+[[text]]
+id = "X64Only"
+text = "This x64 package requires 64-bit Intel/AMD Windows 10 or later, or Windows 11 ARM64 with x64 emulation."
+
+[[text]]
+id = "AdminInstall"
+text = "Administrator rights are required to install TA Reborn."
+
+[[text]]
+id = "AdminUninstall"
+text = "Administrator rights are required to uninstall TA Reborn."
+
+[[text]]
+id = "DeleteMine"
+text = "Do you also want to delete your TA Reborn settings, campaign progress, saved games, replays, personal mods and logs?\n\n{folder}\n\nChoose No to keep them, for example to reinstall TA Reborn later."
+folder = "$0"
+
+[[text]]
+id = "Comment"
+text = "A new engine for Total Annihilation (requires your own game data)"
+desktop = true

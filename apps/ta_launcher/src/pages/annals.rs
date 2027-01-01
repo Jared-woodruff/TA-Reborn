@@ -113,7 +113,7 @@ pub(super) fn annals_search() -> Id {
 }
 
 /// How hard a battle was, as its record has it.
-fn difficulty(record: &MatchRecord) -> Option<String> {
+pub(super) fn difficulty(record: &MatchRecord) -> Option<String> {
     let known = record.context.difficulty.as_str();
     (!known.is_empty()).then(|| match known.to_ascii_lowercase().as_str() {
         "easy" => t("Easy").to_string(),
@@ -306,6 +306,11 @@ fn facts_of<'a>(record: &MatchRecord, told: &Told, career: &Career) -> Vec<Fact<
     facts
 }
 
+/// The day a battle was fought.
+pub(super) fn day(record: &MatchRecord) -> Option<String> {
+    when(record).map(|at| utc_date(at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())).trim_end_matches(" UTC").to_string())
+}
+
 /// What is said of a battle.
 struct Told {
     name: String,
@@ -328,7 +333,7 @@ impl Told {
         let side = Some(record.context.faction.clone()).filter(|side| !side.is_empty());
         // (The day it was; and, while one still thinks of it so, how long ago that is.)
         const RECENT: std::time::Duration = std::time::Duration::from_secs(10 * 86_400);
-        let day = when(record).map(|at| utc_date(at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())).trim_end_matches(" UTC").to_string());
+        let day = day(record);
         let ago = when(record).filter(|at| at.elapsed().is_ok_and(|age| age < RECENT)).map(crate::battles::age).or_else(|| day.clone());
         let line = |parts: &[&Option<String>]| parts.iter().filter_map(|part| part.as_deref()).collect::<Vec<_>>().join(" · ");
         let hard = difficulty(record);

@@ -146,9 +146,10 @@ impl Foundry {
         self.under_way.is_empty() && badges::idle(ctx)
     }
 
-    /// The page with pieces on it has been left: some of them are let go of.
+    /// The page with pieces on it has been left: some of them are let go of, and nobody waits for those under the press.
     pub(crate) fn rest(&mut self) {
         self.struck.truncate(KEPT / 2);
+        self.under_way.clear();
     }
 
     fn begin(&mut self, ctx: &Context, piece: Piece, side: usize) {
@@ -252,7 +253,7 @@ mod tests {
         assert!(foundry.struck.is_empty() && !foundry.idle(&ctx) && badges::idle(&ctx));
         let start = std::time::Instant::now();
         while foundry.struck.is_empty() {
-            assert!(start.elapsed().as_secs() < 30, "the piece is never struck");
+            assert!(start.elapsed() < crate::PATIENCE, "the piece is never struck");
             std::thread::sleep(std::time::Duration::from_millis(5));
             frame(&mut foundry, Piece::Insignia(3));
         }

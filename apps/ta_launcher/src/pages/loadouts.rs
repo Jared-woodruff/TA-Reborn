@@ -4,7 +4,7 @@
 //! pointer or the keys come to it, PLAY (the game started with it), and what else can be done with it.
 //! Last, the place to keep the order on as one.
 
-use egui::{Color32, CornerRadius, Id, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, CornerRadius, Id, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use egui::emath::GuiRounding as _;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
@@ -14,6 +14,7 @@ use super::mod_wall::Seen;
 use super::posters::Framed;
 use crate::app::{Action, LauncherApp};
 use crate::library::head;
+use crate::library::screen::{lettered, level_with};
 use crate::library::menu::{self, Icon, Menu};
 use crate::mod_library::Item;
 use crate::theme::*;
@@ -45,8 +46,9 @@ fn across(width: f32, count: usize) -> (usize, f32) {
     (shown as usize, ((room - (shown - 1.0) * APART) / shown).min(WIDE * 1.35).floor())
 }
 
-/// A place for what is not there yet, a button: dashed, a cross in it over `label` (before it, in a low one).
-pub(super) fn empty_place(ui: &Ui, rect: Rect, id: Id, label: &str, may: bool) -> egui::Response {
+/// A place for what is not there yet, a button: dark and empty, a cross in it over `label` (before it, in a low one).
+/// `framed`: in the steel of the cards beside it; else it is a bay of a rack, whose bars are round it.
+pub(super) fn empty_place(ui: &Ui, rect: Rect, id: Id, label: &str, may: bool, framed: bool) -> egui::Response {
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, may, label));
     widgets::reveal_focus(ui, &response);
@@ -54,24 +56,26 @@ pub(super) fn empty_place(ui: &Ui, rect: Rect, id: Id, label: &str, may: bool) -
     if ui.is_rect_visible(rect) {
         let lit = motion::glide(ui.ctx(), id.with("lit"), if may && (response.hovered() || response.has_focus()) { 1.0 } else { 0.0 }, 0.12);
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::ZERO, INSET.gamma_multiply(0.55 + 0.3 * lit));
-        let ink = STEEL_DIM.lerp_to_gamma(LIVE, lit);
-        let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
-        painter.extend(Shape::dashed_line(&corners, Stroke::new(1.2, ink), 7.0, 5.0));
-        let low = rect.height() < 50.0;
-        let words = egui::WidgetText::from(RichText::new(label).font(strong(12.0)))
-            .into_galley(ui, Some(egui::TextWrapMode::Truncate), rect.width() - if low { 46.0 } else { 12.0 }, egui::TextStyle::Body);
+        let inside = if framed { rect.shrink(Framed::EDGE) } else { rect };
+        painter.rect_filled(inside, CornerRadius::ZERO, PANEL);
+        if lit > 0.0 { painter.add(crate::library::screen::wash(inside, 0.8 * lit)); }
+        painter.add(metal::shade_inside(inside, 20.0, 1.0));
+        if framed { painter.add(metal::pipe_frame(ui.ctx(), rect, 3.0)); }
+        let low = rect.height() < 78.0;
+        let words = widgets::fitted_galley(ui, |size| RichText::new(label).font(strong(size)), 13.0, rect.width() - if low { 56.0 } else { 20.0 }, 0.75);
         let (cross, at) = if low {
-            let left = rect.center().x - (words.size().x + 26.0) * 0.5;
-            (pos2(left + 8.0, rect.center().y), pos2(left + 26.0, rect.center().y - words.size().y * 0.5))
+            let left = rect.center().x - (words.size().x + 28.0) * 0.5;
+            (pos2(left + 9.0, rect.center().y), level_with(&words, left + 28.0, rect.center().y))
         } else {
-            let cross = pos2(rect.center().x, rect.center().y - words.size().y * 0.5 - 3.0);
-            (cross, pos2(rect.center().x - words.size().x * 0.5, cross.y + 12.0))
+            let cross = pos2(rect.center().x, rect.center().y - 11.0);
+            (cross, level_with(&words, rect.center().x - words.size().x * 0.5, cross.y + 24.0))
         };
-        let size = if low { 6.0 } else { 8.0 };
-        for along in [vec2(size, 0.0), vec2(0.0, size)] { painter.line_segment([cross - along, cross + along], Stroke::new(2.4, ink.lerp_to_gamma(LIVE_BRIGHT, lit))); }
-        painter.galley_with_override_text_color(at.round_ui(), words, STEEL.lerp_to_gamma(TEXT_BRIGHT, lit));
-        widgets::focus_ring(ui, &response, rect);
+        let size = if low { 7.0 } else { 9.0 };
+        for (ink, by) in [(Color32::from_black_alpha(220), vec2(1.0, 1.5)), (STEEL_DIM.lerp_to_gamma(LIVE_BRIGHT, lit), egui::Vec2::ZERO)] {
+            for along in [vec2(size, 0.0), vec2(0.0, size)] { painter.line_segment([cross + by - along, cross + by + along], Stroke::new(3.0, ink)); }
+        }
+        lettered(ui, at, words, if may { STEEL.lerp_to_gamma(TEXT_BRIGHT, lit) } else { STEEL_DIM });
+        widgets::focus_ring(ui, &response, inside);
     }
     if may { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
@@ -151,7 +155,7 @@ impl LauncherApp {
     /// How many mods a set is, and how many of them are not there, where any is not.
     fn set_counts(&self, set: &ta_config::ModSet) -> (String, Option<String>) {
         let gone: Vec<&String> = set.mods.iter().filter(|id| self.mods.get(id).is_none()).collect();
-        let count = match set.mods.len() { 0 => t("No mods").to_string(), 1 => t("1 mod").to_string(), many => tf("{n} mods", &[("n", &many)]) };
+        let count = super::mods_counted(set.mods.len());
         // (Those of an extra folder that is away are installed all the same.)
         let away = gone.iter().any(|id| self.mods.may_be_away(id));
         (count, (!gone.is_empty()).then(|| if away { tf("{n} out of reach", &[("n", &gone.len())]) } else { tf("{n} not installed", &[("n", &gone.len())]) }))
@@ -222,7 +226,7 @@ impl LauncherApp {
     /// The place after the sets to keep the order on as one.
     fn keep_order(&mut self, ui: &mut Ui, rect: Rect) {
         let may = !self.config.mods.enabled.is_empty();
-        let response = empty_place(ui, rect.shrink(2.0).round_ui(), Id::new("mod_set_keep"), t("SAVE AS SET…"), may);
+        let response = empty_place(ui, rect.round_ui(), Id::new("mod_set_keep"), t("SAVE AS SET…"), may, true);
         if response.clicked() && may { self.push(Action::SaveModSetAs(self.config.mods.enabled.clone())); }
         response.hover_tip(t(if may { super::mod_order::SAVE_TIP } else { super::mod_order::NONE_ON }));
     }

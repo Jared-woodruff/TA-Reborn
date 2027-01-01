@@ -563,7 +563,7 @@ mod tests {
     /// larger ones, and across a page with no column; and nothing there lies over anything else or runs out of it.
     #[test]
     fn a_plate_has_room_for_every_name() {
-        crate::app::driven::in_languages("pages::service::tests::a_plate_has_room_for_every_name", &["en", "de", "es", "fr", "it", "pl", "pt-BR", "ru", "tr", "uk"], || {
+        crate::app::driven::in_every_lettered_language("pages::service::tests::a_plate_has_room_for_every_name", || {
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
             let career = Career::default();

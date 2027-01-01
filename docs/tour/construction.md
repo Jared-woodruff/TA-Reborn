@@ -3,7 +3,7 @@
   <sub><a href="battlefield.md">1&nbsp;The&nbsp;Battlefield</a> · <b>2&nbsp;Construction</b> · <a href="perspective.md">3&nbsp;Perspective</a> · <a href="command.md">4&nbsp;Command</a> · <a href="ways-to-play.md">5&nbsp;Ways&nbsp;to&nbsp;Play</a> · <a href="computer-players.md">6&nbsp;Someone&nbsp;to&nbsp;Fight</a> · <a href="launcher.md">7&nbsp;The&nbsp;Launcher</a> · <a href="worlds.md">8&nbsp;New&nbsp;Worlds</a> · <a href="mods.md">9&nbsp;Mods&nbsp;and&nbsp;Making</a> · <a href="archives.md">10&nbsp;The&nbsp;Archives</a></sub>
 </p>
 
-# Construction
+# Construction: nanolathes, factories and building plans
 
 **Everything is built in front of you**, the way TA built it: a constructor plays its nano-lathe on
 the ground, a green lattice rises out of the beams and fills in, and the finished building unfolds.

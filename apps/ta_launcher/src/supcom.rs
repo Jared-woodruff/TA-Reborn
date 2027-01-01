@@ -2351,7 +2351,7 @@ mod tests {
         import.choose(Path::new("D:/Own/maps/mine.v0001"), true);
         import.pretend_importing(&["scmp_001", "mine.v0001"]);
         import.stop();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while import.poll(&ctx).is_none() && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -2502,7 +2502,7 @@ mod tests {
         take_in(&mut import);
         assert_eq!(import.factions.pictures_held(), (1, 0));
         import.factions.stop();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while import.factions.importing() && std::time::Instant::now() < until {
             import.factions.poll(&ctx, true);
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -2932,7 +2932,7 @@ mod tests {
         let mut import = Import { open: true, ..Default::default() };
         import.look.canned = Some(Arc::new(|| (Found::default(), Previews::new())));
         let checked = |import: &mut Import| {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             while import.checking().is_some() && std::time::Instant::now() < until {
                 import.poll(&ctx);
                 std::thread::sleep(std::time::Duration::from_millis(2));

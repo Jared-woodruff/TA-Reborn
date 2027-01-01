@@ -7,6 +7,7 @@
 //! of; [`logo`] the game's name; [`widgets`] the custom-painted pieces (buttons, cards, switches, segmented
 //! selectors...); [`panel`] the window chrome for pages and modal dialogs, with their transitions; [`title`] the title
 //! menu's page;
+//! [`caps`] a keyboard's keys and a controller's buttons as they look;
 //! [`scroll`] scroll areas with a thumb in sight and their contents fading at a cut edge;
 //! [`settings`] the settings screen the game and the launcher share; [`keys`] the game's keys
 //! as they are named, and the wait for a new one; [`sound`] the
@@ -16,6 +17,7 @@
 
 pub mod badges;
 pub mod benchmark;
+pub mod caps;
 pub mod credits;
 pub mod faction;
 pub mod film;
@@ -37,6 +39,7 @@ pub mod logo;
 pub mod raster;
 pub mod record_mods;
 pub mod recycle;
+pub mod rows;
 pub mod screen;
 pub mod scroll;
 pub mod seasonal;

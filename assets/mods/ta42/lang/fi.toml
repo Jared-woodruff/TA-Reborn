@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Suomi"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Tietokonepelaaja, joka tulee TA Rebornin mukana: Reborn AI pidemmälle vietynä. Se jakaa kartan alueisiin, pitää kirjaa kunkin alueen uhkista, rakentaa sen, mitä taistelut vaativat, lähettää joukkonsa vihollisen rikkaimmille alueille, kutsuu ne kotiin, kun tukikohta on vaarassa, ja vetää vaurioituneet yksikkönsä takaisin korjattaviksi. Se voi noudattaa kartan tekoälyprofiilin yksikkörajoja, kuten TA:n oma tietokonepelaaja teki."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Jakaa kartan alueisiin ja pitää kirjaa kunkin uhkista; rakentaa sen, mitä taistelut vaativat, kutsuu joukkonsa puolustamaan tukikohtaa ja vetää vaurioituneet yksikkönsä takaisin korjattaviksi."
+"Difficulty" = "Vaikeustaso"
+"Easy" = "Helppo"
+"Normal" = "Normaali"
+"Hard" = "Vaikea"
+"Style" = "Tyyli"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Sen painotukset samojen alueiden ja saman kirjanpidon pohjalta: tasapainoinen peli, aikainen rynnäkkö, linnoitus, kilpajuoksu tekniikkatasojen huipulle tai sota ilmassa, maalla tai merellä."
+"General" = "Tasapainoinen"
+"Rush" = "Rynnäkkö"
+"Turtle" = "Kilpikonna"
+"Tech" = "Tekniikka"
+"Air" = "Ilma"
+"Land" = "Maa"
+"Naval" = "Meri"
+"Random" = "Satunnainen"
+"Map's unit limits" = "Kartan yksikkörajat"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Jokainen TA:n kartta nimeää tekoälyprofiilin: kuinka monta yksikköä kutakin lajia sen tietokonepelaaja saa rakentaa vaikeustason mukaan (merikartalla vain vähän maayksiköitä). Rajoja noudattaessaan TA42 AI pelaa kartan teeman mukaisesti, kuten TA:n oma tietokonepelaaja teki; ilman niitä se pelaa vahvemmin."
+"Ignore them" = "Ohita"
+"Keep to them" = "Noudata"
+"Pushing into enemy ground with {count} units." = "Työnnytään vihollisen alueelle {count} yksikön voimin."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 toiminnassa. Kartoitettuja alueita {zones}, niissä metalliesiintymiä {deposits}."
+"Base under threat: {count} units called home to defend it." = "Tukikohta uhattuna: {count} yksikön joukko kutsuttu kotiin puolustamaan sitä."

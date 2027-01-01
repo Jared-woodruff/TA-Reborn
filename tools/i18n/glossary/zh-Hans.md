@@ -1,8 +1,8 @@
 # zh-Hans glossary (简体中文)
 
 Kept in English: Total Annihilation, TA, TA Reborn, Cavedog, GOG, ModDB, Windows, Steam,
-Arm / Core (ARM / CORE), unit names (Peewee, Kbot Lab, Metal Extractor...), map and planet
-names, key names, + chat commands, file names and extensions.
+Arm / Core (ARM / CORE), units' names that are names (Peewee...; units named by what they are are
+translated), map and planet names, key names, + chat commands, file names and extensions.
 
 | English | 简体中文 |
 |---|---|
@@ -883,3 +883,75 @@ Reborn AI and the mods that come with TA Reborn (2026-12: `setup.rs`, `game.rs`,
 | the commanders of this device / change commander | 本设备上的指挥官 / 切换指挥官 |
 | the wall (behind the title menu, with both sides' signs) | 墙 |
 | win rate / duration (a battle's) | 胜率 / 时长 |
+
+## Unit names
+
+Units named by what they are, and their descriptions, weapons, features and worlds, are translated
+(`crates/ta_data/src/game_words.rs`); names that are names (Peewee, Zeus, Krogoth, Moho in compounds)
+stay English. Adv./Advanced 高级; Construction 建造; Mobile 机动; Launcher (a weapon) 发射器.
+
+| English | 简体中文 |
+|---|---|
+| Commander | 指挥官 |
+| Kbot Lab | 机器人实验室 |
+| Adv. Kbot Lab | 高级机器人实验室 |
+| Vehicle Plant | 车辆工厂 |
+| Adv. Vehicle Plant | 高级车辆工厂 |
+| Aircraft Plant | 飞机工厂 |
+| Shipyard | 船坞 |
+| Hovercraft Platform | 气垫船平台 |
+| Seaplane Platform | 水上飞机平台 |
+| Krogoth Gantry | Krogoth 组装架 |
+| Construction Kbot | 建造机器人 |
+| Adv. Construction Kbot | 高级建造机器人 |
+| Construction Vehicle | 建造车辆 |
+| Construction Aircraft | 建造飞机 |
+| Construction Ship | 建造船 |
+| Metal Extractor | 金属提取器 |
+| Moho Mine | Moho 矿井 |
+| Metal Maker | 金属制造机 |
+| Metal Storage | 金属储存库 |
+| Energy Storage | 能量储存库 |
+| Solar Collector | 太阳能收集器 |
+| Wind Generator | 风力发电机 |
+| Tidal Generator | 潮汐发电机 |
+| Geothermal Powerplant | 地热发电站 |
+| Fusion Reactor | 核聚变反应堆 |
+| Radar Tower | 雷达塔 |
+| Sonar Station | 声呐站 |
+| Targeting Facility | 瞄准设施 |
+| Light Laser Tower | 轻型激光塔 |
+| Torpedo Launcher | 鱼雷发射器 |
+| Dragon's Teeth | 龙牙 |
+| Galactic Gate | 银河之门 |
+| Doomsday Machine | 末日机器 |
+| Heavy Laser Tower | 重型激光塔 |
+| Missile Tower | 导弹塔 |
+| Plasma Tower | 等离子塔 |
+| Missile Launcher | 导弹发射器 |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+The computer is 计算机 or 本机, as in NSIS. One of NSIS's or Windows' buttons named in a sentence keeps its key's letter,
+as NSIS writes it, in “” instead of NSIS's []: 点击“浏览(B)”.
+
+| English | 简体中文 |
+|---|---|
+| Setup | 安装程序, or left out (已在以下位置找到游戏) |
+| original game / your own copy of Total Annihilation | 原版游戏 / 你自己的 Total Annihilation |
+| shortcut / logs / administrator rights / package | 快捷方式 / 日志 / 管理员权限 / 安装包 |
+| Browse / Finish / Retry / No | 浏览(B) / 完成(F) / 重试(R) / 否(N) |
+| Get it on Steam / Detect again | 在 Steam 上获取 / 重新检测 |
+| personal mods (those the player added) | 自行安装的模组 |
+| the launcher's Play page | 启动器的“开始”页面 |
+
+## TA Reborn's own maps (`ta_data::game_words`, 2027-01)
+
+| English | 简体中文 |
+|---|---|
+| canyon / mesa / butte / spire / plateau | 峡谷 / 台地 / 孤峰 / 尖岩 / 高原 |
+| river of fire / sea of fire / molten lake / terrace | 火焰之河 / 火海 / 熔岩湖 / 阶地 |
+| deck / plating / coolant canal, channel / bunker / gantry | 甲板 / 装甲(甲板) / 冷却渠 / 碉堡 / 悬空栈桥 |
+| channel (for ships) / reef / cove / ford, shallow bank / pass | 航道 / 珊瑚礁, 礁石 / 小海湾 / 浅滩 / 山口 |
+| rock (in space) / void / balance point | 巨岩, 岩块 / 虚空 / 引力平衡点 |
+| lantern / lantern string / great fir | 灯笼 / 灯笼串 / 大冷杉 |

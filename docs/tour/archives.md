@@ -3,7 +3,7 @@
   <sub><a href="battlefield.md">1&nbsp;The&nbsp;Battlefield</a> · <a href="construction.md">2&nbsp;Construction</a> · <a href="perspective.md">3&nbsp;Perspective</a> · <a href="command.md">4&nbsp;Command</a> · <a href="ways-to-play.md">5&nbsp;Ways&nbsp;to&nbsp;Play</a> · <a href="computer-players.md">6&nbsp;Someone&nbsp;to&nbsp;Fight</a> · <a href="launcher.md">7&nbsp;The&nbsp;Launcher</a> · <a href="worlds.md">8&nbsp;New&nbsp;Worlds</a> · <a href="mods.md">9&nbsp;Mods&nbsp;and&nbsp;Making</a> · <b>10&nbsp;The&nbsp;Archives</b></sub>
 </p>
 
-# The Archives
+# The Archives: the intro, the units and the story of 1997
 
 **Where it all came from.** TA Reborn keeps what made the original loved. Its intro plays on a 19-inch
 CRT in a bedroom late at night in 1997. Its story is told over a living galaxy. Every unit stands on

@@ -12,7 +12,7 @@
 use std::f32::consts::TAU;
 
 use egui::{Color32, Id, Key, Mesh, Modifiers, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, td, tf, upper};
 use ta_ui::widgets as w;
 
 use super::ConquestPage;
@@ -629,7 +629,7 @@ impl ConquestPage {
                         paint_threat(ui.painter(), pos2(rect.min.x + 2.0, rect.center().y), s.threat, 9.0);
                     }
                 });
-                ui.label(RichText::new(s.planet.to_uppercase()).font(strong(10.5)).color(STEEL));
+                ui.label(RichText::new(upper(td(&s.planet))).font(strong(10.5)).color(STEEL));
                 if c.reward(i) != Reward::None {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());

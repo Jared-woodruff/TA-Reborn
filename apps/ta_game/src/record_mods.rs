@@ -73,11 +73,14 @@ impl InPlay {
     }
 
     /// Has the interface show the game's data in the player's language where these mods translate
-    /// it: their `lang/` folders, a later mod's word over an earlier's (`ta_ui::i18n::td`, at
-    /// display only: the simulation, records and multiplayer read the data as it is).
-    pub fn translate(&self) {
+    /// it: their `lang/` folders, a later mod's word over an earlier's; and where the files they are
+    /// mounted in, `vfs`, have it in that language themselves (`ta_ui::i18n::td`, at display only:
+    /// the simulation, records and multiplayer read the data as it is).
+    pub fn translate(&self, vfs: &Arc<ta_vfs::Vfs>) {
         let folders = self.mods.iter().filter(|m| m.kind == ta_vfs::mods::ModKind::Directory).map(|m| m.path.clone()).collect();
         ta_ui::i18n::set_data_sources(folders);
+        let vfs = vfs.clone();
+        ta_ui::i18n::set_game_words(Some(Arc::new(move |code: &str| ta_data::lang::own(&vfs, code))));
     }
 
     /// Their digests, in load order (waiting for them if they are not done).

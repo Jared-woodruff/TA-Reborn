@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use egui::{Align, Color32, CornerRadius, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
+use ta_ui::rows::{Row, Rows, Under};
 use ta_ui::steel::{Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
@@ -590,13 +591,13 @@ impl LauncherApp {
                     // their names, cut alike, they could not be.)
                     let name = if import && !hidden_view { "Supreme Commander" } else { &item.name };
                     let line = stands.as_ref().map_or(detail.as_str(), |(words, _)| words);
-                    let words = mod_wall::Words { name, caption: "", line, ink, spoken: &spoken, chosen: selected, dim: blocked.is_some(), keep, turn };
+                    let words = mod_wall::Words { name, caption: "", line, ink, spoken: &spoken, chosen: selected, dim: blocked.is_some(), keep, turn, press: None };
                     mod_wall::card(ui, id, rect, well, &words, picture)
                 }
                 View::List => {
                     let (caption, line) = this.mod_row_words(item, blocked.as_deref());
                     let caption = stands.as_ref().map_or(caption, |(words, _)| ta_ui::i18n::upper(words));
-                    let words = mod_wall::Words { name: &item.name, caption: &caption, line: &line, ink, spoken: &spoken, chosen: selected, dim: blocked.is_some(), keep, turn };
+                    let words = mod_wall::Words { name: &item.name, caption: &caption, line: &line, ink, spoken: &spoken, chosen: selected, dim: blocked.is_some(), keep, turn, press: None };
                     mod_wall::row(ui, id, rect, &words, picture)
                 }
             };
@@ -924,7 +925,7 @@ impl LauncherApp {
 
     /// What a mod's row says: what it is or brings, beside its name; under it who made it and what it does, or why it
     /// cannot come on (`blocked`).
-    fn mod_row_words(&self, item: &Item, blocked: Option<&str>) -> (String, String) {
+    pub(super) fn mod_row_words(&self, item: &Item, blocked: Option<&str>) -> (String, String) {
         let caption = match item.kind(&self.mods) {
             mod_library::Kind::Mod => ta_ui::i18n::upper(&self.mod_holds(&item.id).join(" · ")),
             mod_library::Kind::ComputerPlayer => t(mod_library::computer_players_word(mod_library::computer_players(&self.mods, &item.id))).to_string(),
@@ -1691,59 +1692,63 @@ impl LauncherApp {
         let blocked = self.import_under_way();
         let extra = self.config.mods.extra_dir.clone();
         let mut actions = Vec::new();
-        let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 640.0);
+        let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 700.0);
         let height = (ctx.content_rect().height() - 24.0).max(1.0);
         let title = t("MOD FOLDERS").to_string();
         let response = ta_ui::panel::modal(ctx, "launcher_mod_folders", Panel::new(&title).exit(Exit::Close).width(width).max_height(height), true, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            ui.add(egui::Label::new(RichText::new(t("Mods are found in these folders, looked through in this order: where two hold a mod of the same id, the first one wins.")).color(TEXT)).wrap());
-            ui.add_space(space::S);
-            for (index, folder) in folders.iter().enumerate() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(widgets::caption(&ta_ui::i18n::upper(folder_label(folder.label))));
-                    // (The extra folder was there when it was chosen: gone, its drive is away, and an
-                    // empty folder made there would hold none of its mods.)
+            ui.spacing_mut().item_spacing.y = 8.0;
+            widgets::pretty_label(ui, RichText::new(t("Mods are found in these folders, looked through in this order: where two hold a mod of the same id, the first one wins.")).color(TEXT));
+            Rows::show(ui, |ui, rows| {
+                for (index, folder) in folders.iter().enumerate() {
+                    // (The extra folder was there when it was chosen: gone, its drive is away, and an empty folder made
+                    // there would hold none of its mods.)
                     let away = !folder.exists && folder.label == modlist::EXTRA_FOLDER_LABEL;
-                    let (state, colour) = if folder.exists { (n("FOUND"), GREEN) } else if away { (n("CANNOT BE REACHED"), RED) } else { (n("NOT CREATED"), STEEL) };
-                    widgets::tag(ui, state, colour);
+                    let name = ta_ui::i18n::upper(folder_label(folder.label));
+                    let holds = super::mods_counted(self.mods.mods.iter().filter(|entry| entry.folder == index).count());
+                    let (lamp, lit, word) = if folder.exists { (Lamp::Green, true, (holds.as_str(), STEEL)) }
+                        else if away { (Lamp::Red, true, (t("CANNOT BE REACHED"), RED)) }
+                        else { (Lamp::Green, false, (t("NOT CREATED"), STEEL_DIM)) };
                     // The program's own folders may need admin rights, so they are never created here.
                     let can_open = folder.exists || !matches!(folder.label, modlist::APP_FOLDER_LABEL | modlist::BUNDLED_FOLDER_LABEL);
-                    if !away && ui.add_enabled(can_open, ActionButton::secondary("OPEN").height(26.0)).clicked() { actions.push(Action::OpenFolder(folder.path.clone())); }
-                });
-                path_label(ui, &folder.path, if folder.exists { TEXT } else { STEEL });
-                // (Downloads put in it as they came: not mods until installed. Each with its INSTALL.)
-                for (_, package) in packages.iter().filter(|(at, _)| *at == index) {
-                    ui.horizontal_wrapped(|ui| {
-                        let (lamp, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
-                        ui.painter().add(ta_ui::metal::lamp(lamp.center(), 3.5, WARN, 1.0));
-                        let file = package.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                        ui.label(RichText::new(tf("{file}: a mod's download, not a mod", &[("file", &file)])).color(WARN));
-                        let install = ui.add_enabled(blocked.is_none(), ActionButton::primary("INSTALL").height(26.0));
-                        let install = match blocked { Some(why) => install.disabled_tip(why), None => install.hover_tip(t("Install it as a mod (the download is left where it is)")) };
-                        if install.clicked() { actions.push(Action::InstallPackage(package.clone())); }
+                    rows.row(ui, &Row { word: Some(word), under: Under::Path(&folder.path), ..Row::of(lamp, lit, &name) }, |ui| {
+                        if can_open && !away && ui.add(ActionButton::secondary("OPEN").height(28.0)).clicked() { actions.push(Action::OpenFolder(folder.path.clone())); }
                     });
+                    // (Downloads put in it as they came: not mods until installed. Each with its INSTALL.)
+                    for (_, package) in packages.iter().filter(|(at, _)| *at == index) {
+                        let file = package.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                        let line = tf("{file}: a mod's download, not a mod", &[("file", &file)]);
+                        let (name, said) = ta_ui::rows::parted(&line);
+                        rows.row(ui, &Row { word: Some((said, WARN)), inside: true, ..Row::of(Lamp::Amber, true, name) }, |ui| {
+                            let install = ui.add_enabled(blocked.is_none(), ActionButton::primary("INSTALL").height(28.0));
+                            let install = match blocked { Some(why) => install.disabled_tip(why), None => install.hover_tip(t("Install it as a mod (the download is left where it is)")) };
+                            if install.clicked() { actions.push(Action::InstallPackage(package.clone())); }
+                        });
+                    }
                 }
-                ui.add_space(space::S);
-            }
-            if extra.is_none() {
-                ui.label(widgets::caption("EXTRA FOLDER"));
-                ui.add(egui::Label::new(RichText::new(t("Not set — add one to use mods stored elsewhere")).color(STEEL)).wrap());
-            }
+                if extra.is_none() {
+                    let row = Row { under: Under::Words(t("Not set — add one to use mods stored elsewhere")), ..Row::of(Lamp::Green, false, t("EXTRA FOLDER")) };
+                    rows.row(ui, &row, |ui| if ui.add(ActionButton::secondary("ADD EXTRA FOLDER…").height(28.0)).clicked() { actions.push(Action::BrowseExtraModsDir); });
+                }
+            });
             // (The mods in the original game's folder: offered over the library until put away
             // there, here always.)
             if !found.is_empty() {
                 ui.add_space(space::S);
                 ui.label(widgets::caption("IN YOUR TOTAL ANNIHILATION FOLDER"));
-                for (id, name, archives) in &found {
-                    if game_folder_row(ui, id, name, *archives) { actions.push(Action::AddGameFolderMod(id.clone())); }
-                }
+                Rows::show(ui, |ui, rows| for (id, name, archives) in &found {
+                    let holds = tf("{n} archives in the game's folder", &[("n", archives)]);
+                    rows.row(ui, &Row { under: Under::Line(&holds), ..Row::of(Lamp::Green, false, name) }, |ui| {
+                        if add_as_mod(ui).clicked() { actions.push(Action::AddGameFolderMod(id.clone())); }
+                    });
+                });
             }
-            ui.add_space(space::S);
-            ui.horizontal_wrapped(|ui| {
-                let label = if extra.is_some() { n("CHANGE EXTRA FOLDER…") } else { n("ADD EXTRA FOLDER…") };
-                if ui.add(ActionButton::secondary(label)).clicked() { actions.push(Action::BrowseExtraModsDir); }
-                if extra.is_some() && ui.add(ActionButton::secondary("REMOVE EXTRA FOLDER")).clicked() { actions.push(Action::ClearExtraModsDir); }
-            });
+            if extra.is_some() {
+                ui.add_space(space::XS);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(ActionButton::secondary("CHANGE EXTRA FOLDER…")).clicked() { actions.push(Action::BrowseExtraModsDir); }
+                    if ui.add(ActionButton::secondary("REMOVE EXTRA FOLDER")).clicked() { actions.push(Action::ClearExtraModsDir); }
+                });
+            }
         });
         if response.exit { self.show_mod_folders = false; }
         for action in actions { self.push(action); }
@@ -1787,14 +1792,17 @@ impl LauncherApp {
         let title = t("REMOVE THE EXTRA FOLDER?").to_string();
         let response = ta_ui::panel::modal(ctx, "launcher_clear_extra", Panel::new(&title).exit(Exit::Close).width(width), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.add(egui::Label::new(RichText::new(t("TA Reborn stops looking for mods in this folder. Nothing in it is moved or deleted: add it again to use its mods.")).color(TEXT)).wrap());
-            path_label(ui, &folder, STEEL);
-            if !theirs.is_empty() {
-                ui.add(egui::Label::new(RichText::new(tf("Its mods that are on go off: {mods}.", &[("mods", &names(&theirs))])).color(WARN)).wrap());
-            }
-            if !needing.is_empty() {
-                ui.add(egui::Label::new(RichText::new(tf("What needs them goes off too: {mods}.", &[("mods", &names(&needing))])).color(WARN)).wrap());
-            }
+            widgets::pretty_label(ui, RichText::new(t("TA Reborn stops looking for mods in this folder. Nothing in it is moved or deleted: add it again to use its mods.")).color(TEXT));
+            Rows::show(ui, |ui, rows| {
+                let (name, away) = (ta_ui::i18n::upper(folder_label(modlist::EXTRA_FOLDER_LABEL)), self.mods.extra_away().is_some());
+                let holds = super::mods_counted(self.mods.mods.iter().filter(|entry| self.mods.folder_label(entry) == modlist::EXTRA_FOLDER_LABEL).count());
+                let word = if away { (t("CANNOT BE REACHED"), RED) } else { (holds.as_str(), STEEL) };
+                rows.row(ui, &Row { word: Some(word), under: Under::Path(&folder), ..Row::of(if away { Lamp::Red } else { Lamp::Green }, true, &name) }, |_| {});
+                let goes = [(&theirs, n("Its mods that are on go off: {mods}.")), (&needing, n("What needs them goes off too: {mods}."))];
+                for (mods, said) in goes.into_iter().filter(|(mods, _)| !mods.is_empty()) {
+                    rows.row(ui, &Row::said(Lamp::Amber, true, &tf(said, &[("mods", &names(mods))]), WARN), |_| {});
+                }
+            });
             ui.add_space(space::XS);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -1850,22 +1858,27 @@ impl LauncherApp {
         let (mut choice, mut cancel) = (None, false);
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 560.0);
         let accent = if question.conflicts.is_empty() { WARN } else { RED };
-        let response = ta_ui::panel::modal(ctx, "launcher_conversion", Panel::new(&title).exit(Exit::Close).width(width).lamps(ta_ui::steel::Lamp::of(accent)), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_conversion", Panel::new(&title).exit(Exit::Close).width(width).max_height((ctx.content_rect().height() - 24.0).max(1.0)).lamps(Lamp::of(accent)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            let line = |ui: &mut Ui, text: String, colour: Color32| { ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap()); };
-            if !question.conflicts.is_empty() {
-                line(ui, tf("{name} cannot be on with {others}: they change the same things in ways that break each other.", &[("name", &new), ("others", &names(&question.conflicts))]), TEXT);
-            }
-            let conversions: Vec<String> = question.conversions.iter().filter(|id| !question.conflicts.contains(id)).cloned().collect();
-            if !conversions.is_empty() {
-                line(ui, tf("{name} remakes the whole game, as {others} does: such mods are rarely made to be played together.", &[("name", &new), ("others", &names(&conversions))]), TEXT);
-            }
-            if !going.is_empty() {
-                line(ui, tf("Switching also turns off {mods} (needing {others}).", &[("mods", &names(&going)), ("others", &names(&others))]), WARN);
-            }
-            if !needs.is_empty() {
-                line(ui, tf("What it needs comes on with it: {mods}.", &[("mods", &names(&needs))]), STEEL);
-            }
+            // (The mods it is about, then why not, and what else a switch does: each by its lamp.)
+            Rows::show(ui, |ui, rows| {
+                self.mod_told(ui, rows, &question.id);
+                for other in &others { self.mod_told(ui, rows, other); }
+                let line = |ui: &mut Ui, lamp: Lamp, lit: bool, text: String, colour: Color32| rows.row(ui, &Row::said(lamp, lit, &text, colour), |_| {});
+                if !question.conflicts.is_empty() {
+                    line(ui, Lamp::Red, true, tf("{name} cannot be on with {others}: they change the same things in ways that break each other.", &[("name", &new), ("others", &names(&question.conflicts))]), TEXT);
+                }
+                let conversions: Vec<String> = question.conversions.iter().filter(|id| !question.conflicts.contains(id)).cloned().collect();
+                if !conversions.is_empty() {
+                    line(ui, Lamp::Amber, true, tf("{name} remakes the whole game, as {others} does: such mods are rarely made to be played together.", &[("name", &new), ("others", &names(&conversions))]), TEXT);
+                }
+                if !going.is_empty() {
+                    line(ui, Lamp::Amber, true, tf("Switching also turns off {mods} (needing {others}).", &[("mods", &names(&going)), ("others", &names(&others))]), WARN);
+                }
+                if !needs.is_empty() {
+                    line(ui, Lamp::Green, true, tf("What it needs comes on with it: {mods}.", &[("mods", &names(&needs))]), STEEL);
+                }
+            });
             ui.add_space(space::XS);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -1961,7 +1974,7 @@ pub(super) fn banner_button(ui: &Ui, painter: &egui::Painter, frame: Rect, id: I
 
 /// How the library lays its mods out `width` wide, its steel as heavy as `weight`: as the rows of a list, each with
 /// its picture, or as bays.
-fn mod_layout(view: View, weight: f32, width: f32) -> library::Layout {
+pub(super) fn mod_layout(view: View, weight: f32, width: f32) -> library::Layout {
     match view {
         View::Grid => library::layout(width, library::card_least(width, by(weight, 190.0, 230.0)), WELL, card_words(weight)),
         View::List => library::rows(width, by(weight, 76.0, 106.0).round()),
@@ -1969,7 +1982,7 @@ fn mod_layout(view: View, weight: f32, width: f32) -> library::Layout {
 }
 
 /// The room a card has under its picture for its name and its line.
-fn card_words(weight: f32) -> f32 { by(weight, 46.0, 61.0).round() }
+pub(super) fn card_words(weight: f32) -> f32 { by(weight, 46.0, 61.0).round() }
 
 /// A mod in the original game's folder: its name at the left, how many archives under the pointer,
 /// ADD AS A MOD at the right. True when that is pressed.
@@ -1982,9 +1995,14 @@ fn game_folder_row(ui: &mut Ui, id: &str, name: &str, archives: usize) -> bool {
                 ui.add(egui::Label::new(RichText::new(name).font(strong(14.0)).color(TEXT_BRIGHT)).truncate())
                     .on_hover_text(tf("{n} archives in the game's folder", &[("n", &archives)]));
             });
-            ui.add(ActionButton::primary("ADD AS A MOD").height(26.0)).hover_tip(t("Add it to your mods, its files linked from the game's folder (which is left as it is)")).clicked()
+            add_as_mod(ui).clicked()
         }).inner
     }).inner
+}
+
+/// The button that makes a mod of what is in the game's folder.
+fn add_as_mod(ui: &mut Ui) -> egui::Response {
+    ui.add(ActionButton::primary("ADD AS A MOD").height(26.0)).hover_tip(t("Add it to your mods, its files linked from the game's folder (which is left as it is)"))
 }
 
 /// [`no_mods_yet`] on a screen of its own.
@@ -2091,7 +2109,7 @@ pub(in crate::pages) mod tests {
         app.mods_tab = ModsTab::LoadOrder;
         app.mods.refresh(&app.config.mods.enabled);
         let text = run(&mut app, Vec::new());
-        assert!(text.contains("missing-mod") && text.contains("NOT FOUND"));
+        assert!(text.contains("MISSING-MOD") && text.contains("NOT FOUND"));
         assert_eq!(app.config.mods.enabled, ["naval", "missing-mod", "tweaks"]);
         ctx.memory_mut(|memory| memory.request_focus(Id::new(("load_order_row", "naval"))));
         run(&mut app, Vec::new());
@@ -2135,7 +2153,7 @@ pub(in crate::pages) mod tests {
         let actions = std::mem::take(&mut app.actions);
         assert!(matches!(actions.as_slice(), [Action::AddGameFolderMod(id)] if id == "escalation"), "{actions:?}");
         app.apply(Action::AddGameFolderMod("escalation".into()), &eframe::Frame::_new_kittest());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while app.installer.stages.get("escalation").is_some_and(Stage::active) && std::time::Instant::now() < deadline {
             app.installer.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -2231,7 +2249,7 @@ pub(in crate::pages) mod tests {
         // The load order still lists it, marked.
         app.mods_tab = ModsTab::LoadOrder;
         let order = run(&mut app, Vec::new());
-        assert!(find(&order, "Naval Additions").is_some() && find(&order, "HIDDEN").is_some(), "on, and in the load order");
+        assert!(find(&order, "NAVAL ADDITIONS").is_some() && find(&order, "HIDDEN").is_some(), "on, and in the load order");
         app.mods_tab = ModsTab::Library;
         for _ in 0..30 { run(&mut app, Vec::new()); }
         let shown = run(&mut app, Vec::new());
@@ -3087,7 +3105,7 @@ preview = \"media/moving.gif\"
         assert!(app.mods.problems.iter().any(|problem| problem.starts_with("Downloaded.zip is a mod's download")), "{:?}", app.mods.problems);
         app.show_mod_folders = true;
         let shown = settle(&ctx, &mut app);
-        assert!(at(&shown, "Downloaded.zip: a mod's download, not a mod").is_some() && at(&shown, "INSTALL").is_some(), "its INSTALL: {shown:?}");
+        assert!(["Downloaded.zip", "a mod's download, not a mod", "INSTALL", "1 mod"].iter().all(|words| at(&shown, words).is_some()), "its INSTALL: {shown:?}");
         app.apply(Action::ClearExtraModsDir, &eframe::Frame::_new_kittest());
         assert!(app.confirm_clear_extra && app.config.mods.extra_dir.is_some(), "asked first");
         let shown = settle(&ctx, &mut app);
@@ -3173,11 +3191,17 @@ preview = \"media/moving.gif\"
         let shown = settle(&ctx, &mut app);
         let before = buttons(&shown, "OPEN");
         assert!(at(&shown, "CANNOT BE REACHED").is_none());
+        // (A row a folder: how many mods it holds beside its name, its path under that on one line.)
+        let row = |words: &str| shown.iter().find(|(text, _)| text.as_str() == words).map(|(_, rect)| *rect).unwrap_or_else(|| panic!("{words}: {shown:?}"));
+        let (name, held) = (row("EXTRA FOLDER"), row("2 mods"));
+        let path = shown.iter().filter(|(text, _)| text.ends_with("extra")).map(|(_, rect)| *rect).find(|path| path.top() > name.top()).unwrap_or_else(|| panic!("its path: {shown:?}"));
+        assert!(held.left() > name.right() && held.center().y < path.top(), "{name:?} {held:?} {path:?}");
+        assert!(path.height() < 1.5 * held.height(), "one line: {path:?}");
         // (Its names are known from when it was there. Windows moves no folder while a file in it is being read, as these
         // mods may still be.)
         let since = std::time::Instant::now();
         while let Err(error) = std::fs::rename(&extra, dir.join("unplugged")) {
-            assert!(since.elapsed() < std::time::Duration::from_secs(20), "{error}");
+            assert!(since.elapsed() < crate::PATIENCE, "{error}");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         app.refresh_mods();
@@ -3424,7 +3448,9 @@ preview = \"media/moving.gif\"
         assert!(named_in("hulls mod", "naval"), "naval replaces a file of hulls, before it: {shown:?}");
         assert!(named_in("naval mod", "hulls"), "hulls loses a file to naval, after it");
         let said: Vec<&str> = shown.iter().filter(|(_, rect)| row("tweaks").contains(rect.center())).map(|(text, _)| text.as_str()).collect();
-        assert!(said.contains(&"tweaks mod") && said.iter().all(|text| ["03", "tweaks mod", "TM", "ON"].contains(text)), "tweaks shares nothing: {said:?}");
+        // (Its number, its name and what it is: of no other mod a word.)
+        let others = ["WINS OVER", "GIVES WAY TO", "hulls mod", "naval mod"];
+        assert!(said.contains(&"03") && said.contains(&"TWEAKS MOD") && !said.iter().any(|text| others.contains(text)), "tweaks shares nothing: {said:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

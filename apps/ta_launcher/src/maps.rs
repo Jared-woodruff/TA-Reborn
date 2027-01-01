@@ -1028,7 +1028,8 @@ fn look_through(request: &Request) -> Result<Option<Catalogue>> {
                 ("base", _) => ta_ui::i18n::t(map_origin.name()).to_string(),
                 _ => source.clone(),
             };
-            let search = [title.as_str(), info.description.as_str(), info.planet.as_str(), source.as_str(), stem.as_str(), ta_ui::i18n::t(map_origin.name()), map_origin.name()].map(|text| text.to_lowercase()).join("\n");
+            let (told, world) = (ta_ui::i18n::of_map(&ta_data::map::blurb(&info.description)), ta_ui::i18n::td(&info.planet));
+            let search = [title.as_str(), info.description.as_str(), told.as_str(), info.planet.as_str(), world, source.as_str(), stem.as_str(), ta_ui::i18n::t(map_origin.name()), map_origin.name()].map(|text| text.to_lowercase()).join("\n");
             // (One of the player's own: the map editor's save in their mods folder.)
             let own = origin.layer.starts_with("map-") && user_mods.is_some()
                 && origin.path.parent().and_then(|folder| std::fs::canonicalize(folder).ok()) == user_mods
@@ -1196,6 +1197,9 @@ pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, ImportedMaps)> {
     let metadata = std::fs::symlink_metadata(path).context(t(import_errors::OPENING))?;
     ensure!(metadata.is_file() && !is_link(&metadata), "{}", t(import_errors::ORDINARY_FILE));
     ensure!(metadata.len() <= 2 << 30, "{}", t(import_errors::PACKAGE_TOO_LARGE));
+    // (TA Reborn itself: its own maps are in it.)
+    let itself = || anyhow::anyhow!(crate::getmods::package_error(&package::PackageError::Reborn));
+    if path.file_name().is_some_and(|name| package::reborn_download(&name.to_string_lossy())) { return Err(itself()); }
     if let Ok(metadata) = std::fs::symlink_metadata(mods_dir) {
         ensure!(metadata.is_dir() && !is_link(&metadata), "{}", t(import_errors::LIBRARY_FOLDER));
     }
@@ -1213,7 +1217,10 @@ pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, ImportedMaps)> {
         std::fs::copy(path, &snapshot)?;
         let unpacked = workspace.0.join("unpacked");
         package::Unpacker::find().ok_or_else(|| anyhow::anyhow!("{}", t(import_errors::SEVEN_ZIP)))?.unpack(&snapshot, &unpacked)?;
-        let plan = package::plan(&unpacked).context(t(import_errors::NO_MAPS_FOUND))?;
+        let plan = match package::plan(&unpacked) {
+            Err(package::PackageError::Reborn) => return Err(itself()),
+            plan => plan.context(t(import_errors::NO_MAPS_FOUND))?,
+        };
         ensure!(plan.skipped.iter().all(|item| !item.contains("an extra")), "{}", t(import_errors::FOLDERS));
         ensure!(plan.skipped.iter().all(|item| !item.contains("empty placeholder") && !item.contains("(unreadable: ")), "{}", t(import_errors::UNREADABLE));
         ensure!(plan.rename.is_empty(), "{}", t(import_errors::GAME_DATA));
@@ -1591,7 +1598,7 @@ pub(crate) mod tests {
         library.catalogue.entries = (0..700).map(|at| Entry { key: format!("base|copy{at}"), picture: format!("{}|copy{at}", one.picture), ..one.clone() }).collect();
         library.prefetch();
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while !library.thumbs.idle() && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -1718,7 +1725,7 @@ pub(crate) mod tests {
         assert_eq!(library.visible(&preferences).len(), 2);
         library.prefetch();
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while !library.thumbs.idle() && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1759,7 +1766,7 @@ pub(crate) mod tests {
         library.cache = Some(cache.clone());
         library.scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None });
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while (library.busy() || !library.thumbs.idle()) && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1786,15 +1793,15 @@ pub(crate) mod tests {
         let hold = library.pretend_scanning();
         assert!(library.busy() && !library.importing());
         let started = std::time::Instant::now();
-        // (Let go of in ten seconds whatever happens: no wait must take that long.)
-        std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(10)); drop(hold); });
+        // (Let go of in the end whatever happens: no wait must take that long.)
+        std::thread::spawn(move || { std::thread::sleep(crate::PATIENCE); drop(hold); });
         assert!(library.finish(&ctx).is_empty());
         assert!(!library.busy());
         let mut dropped = Library::default();
         let hold = dropped.pretend_scanning();
-        std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(10)); drop(hold); });
+        std::thread::spawn(move || { std::thread::sleep(crate::PATIENCE); drop(hold); });
         drop(dropped);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "waited {:?}", started.elapsed());
+        assert!(started.elapsed() < crate::PATIENCE / 2, "waited {:?}", started.elapsed());
     }
 
     #[test]
@@ -2100,7 +2107,7 @@ name = \"Moon pack\"
         // Every accepted operation runs in turn as frames come, and every successful pack is
         // handed over for the pinned profile to enable.
         let ctx = egui::Context::default();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while library.busy() && std::time::Instant::now() < until {
             library.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));

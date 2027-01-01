@@ -19,21 +19,22 @@ Vulkan drivers are required. macOS uses Metal. The launcher uses OpenGL.
 ## Making a release
 
 1. Set `[workspace.package].version` in `Cargo.toml`, update both lockfiles (`sdk/` has its own),
-   the README's version and download links, and the changelog,
-   and merge the release changes. Do not push the release tag yet: pushing it publishes.
-2. Run **Actions → Release → Run workflow** on the default branch, at the release commit, for
+   the README's version and download links, and the changelog, in a pull request. Do not merge
+   it yet: the README on main is the project's front page, and its links would answer 404 until
+   the files are up, two hours or more. Nor push the release tag yet: pushing it publishes.
+2. Run **Actions → Release → Run workflow** on that branch, at the release commit, for
    a rehearsal. This runs tests and packaging and produces a `release-files` artifact; a
    manual run never uploads to a GitHub release. **Quality → release_packages** provides the
-   same rehearsal from any branch.
+   same rehearsal.
 3. Inspect the packages on the target systems, including original-game discovery, audio,
    a real match, launcher skin previews, and installation/removal. Hosted compile and
    synthetic-data tests do not establish graphics-driver or gameplay compatibility.
-4. Create the release as a **draft**, with its notes, on the release commit, then push the
-   matching tag. The previous release stays published, and downloadable, until the new one
-   is whole:
+4. Once the pull request's checks are green, create the release as a **draft**, with its notes,
+   on its last commit, the release commit, then push the matching tag. The previous release stays
+   published, and downloadable, until the new one is whole:
 
    ```bash
-   gh release create v2.2.0 --draft --target <commit> --title "TA Reborn 2.2.0" --notes-file notes.md
+   gh release create v2.2.0 --draft --target <commit> --title "Total Annihilation Reborn 2.2.0" --notes-file notes.md
    git tag v2.2.0 <commit>
    git push origin v2.2.0
    ```
@@ -43,15 +44,25 @@ Vulkan drivers are required. macOS uses Metal. The launcher uses OpenGL.
    their checksums and source revisions, and attaches the complete package set to the draft.
    Then it publishes the draft as the latest release, once it holds exactly the set, each file
    at its full size, and only then deletes the release that was the latest before it, keeping
-   its tag. Older version tags are deleted then: only the new release's tag and the previous
-   version's stay (a tag that cannot be deleted is reported, not fatal; tags naming no version
-   are left alone). A failure in any target, or in the upload, leaves the draft unpublished and the
-   previous release as it was, as does a latest release that is not older than this one (an
-   older version's build finishing after a newer one's never replaces it; publications run
-   one at a time). A tag/version mismatch fails early. Publishing a release by hand no longer
-   starts the workflow. A tag pushed before its draft existed fails at the draft check:
-   create the draft, then re-run that workflow run (`gh run rerun <run id>`; pushing the
-   same tag again starts nothing).
+   its tag. A release whose files the README on main still links to stays published: in this
+   order that is the previous one, until step 5. Older version tags are deleted then: only the
+   new release's tag and the previous version's stay (a tag that cannot be deleted is reported,
+   not fatal; tags naming no version are left alone). A failure in any target, or in the upload,
+   leaves the draft unpublished and the previous release as it was, as does a latest release that
+   is not older than this one (an older version's build finishing after a newer one's never
+   replaces it; publications run one at a time). A tag/version mismatch fails early. Publishing a
+   release by hand no longer starts the workflow. A tag pushed before its draft existed fails at
+   the draft check: create the draft, then re-run that workflow run (`gh run rerun <run id>`;
+   pushing the same tag again starts nothing). A job that failed for no fault of the code, a test
+   out of time on a slow runner say, is run again alone, the other packages kept:
+   `gh run rerun <run id> --failed`.
+5. When the release is published, merge the pull request with a merge commit, so that the tag's
+   commit is part of main's history. The README now links to the new files: delete the previous
+   release, which the workflow left up for the old links (its tag stays):
+
+   ```bash
+   gh release delete v2.1.0 --yes
+   ```
 
 The workflow uses GitHub's [native x64 and ARM64 hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 Private repositories consume the account's Actions allowance; exhausted allowance or disabled
@@ -75,9 +86,10 @@ The workflow attaches the files to the draft before publishing it, so it also wo
 [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases).
 To attach a rehearsal's files by hand instead, download and unpack `release-files`, attach
 them to the **draft** release with the uploader below, then publish it with `promote` (same
-environment, `--dir` the same folder), which also deletes the previous release. Use a checkout
-of the same tag and an authenticated GitHub CLI. The uploader preserves the asset order
-required by older launchers; do not upload the whole folder concurrently by hand.
+environment, `--dir` the same folder), which also deletes the previous release unless the
+README on main links to its files. Use a checkout of the same tag and an authenticated GitHub
+CLI. The uploader preserves the asset order required by older launchers; do not upload the
+whole folder concurrently by hand.
 
 ```bash
 GITHUB_REPOSITORY=Jared-woodruff/TA-Reborn RELEASE_TAG=v2.2.0 \

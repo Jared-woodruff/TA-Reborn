@@ -39,7 +39,7 @@ fn native_multiplayer_drains_paused_ticks_and_resumed_history() {
     let address = ([127, 0, 0, 1], host.port).into();
     let mut client = Client::connect(address, "Guest", assets.data_hash).unwrap();
     let wait = |done: &mut dyn FnMut() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::PATIENCE;
         while !done() {
             assert!(Instant::now() < deadline, "network event did not arrive");
             std::thread::sleep(Duration::from_millis(1));
@@ -128,7 +128,7 @@ fn native_a_host_is_asked_before_leaving_a_battle_others_fight() {
     let assets = Assets::load(Arc::new(vfs), Default::default(), &mut renderer, None, None, &Default::default()).unwrap();
     let mut host = Host::bind(0, assets.data_hash).unwrap();
     let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", assets.data_hash).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + crate::PATIENCE;
     while client.peer.is_none() {
         host.poll();
         client.poll();
@@ -1074,7 +1074,7 @@ fn native_multiplayer_orders_given_while_paused_show_at_once() {
     let mut host = Host::bind(0, assets.data_hash).unwrap();
     let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", assets.data_hash).unwrap();
     let wait = |done: &mut dyn FnMut() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::PATIENCE;
         while !done() {
             assert!(Instant::now() < deadline, "network event did not arrive");
             std::thread::sleep(Duration::from_millis(1));

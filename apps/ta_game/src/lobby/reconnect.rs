@@ -17,7 +17,7 @@ pub(super) struct Key {
 }
 
 impl Key {
-    fn new(endpoint: SocketAddr, data_hash: u64, name: &str) -> Self {
+    pub(super) fn new(endpoint: SocketAddr, data_hash: u64, name: &str) -> Self {
         Self { endpoint, data_hash, name: name.trim().chars().filter(|c| !c.is_control()).take(24).collect::<String>().to_ascii_lowercase() }
     }
 }

@@ -5,7 +5,8 @@
 // art pixel at (x, z - h/2). Tiles are stored once each in an atlas; `art_sample` performs
 // exact trilinear filtering of the *virtual* full-map image by resolving each texel's tile
 // through the tile map. Because tiles are 32 px, box-filtered per-tile mips equal the mips
-// of the whole image, and the 1x1 level equals a per-tile average texture.
+// of the whole image: from a quarter of its size down (`params.painting_from`) it is put together
+// (`painting`, see terrain_painting.rs), and the card filters it by itself.
 //
 // Beyond the map (perspective camera with the sky on, see `beyond_on`), the extended ground
 // ("skirt", see sky.rs) is the map's own mirror image next to it, so that whatever crosses an
@@ -19,22 +20,19 @@ struct TerrainParams {
     chunk_cells: u32,       // cells per chunk edge
     detail: f32,            // strength of zoomed-in detail enhancement
     plated: f32,            // 1: the tiles are plating, their alpha its height (terrain_plating.rs)
+    painting_from: u32,     // the art's mip that `painting` begins with (2; 3 or 4 on the largest maps)
+    // (Whole sixteens of bytes: what some devices ask of a uniform.)
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
 };
 
 @group(1) @binding(0) var<uniform> params: TerrainParams;
 @group(1) @binding(1) var heightmap: texture_2d<f32>;
 @group(1) @binding(2) var tile_map: texture_2d<u32>;
 @group(1) @binding(3) var tile_atlas: texture_2d<f32>;
-@group(1) @binding(4) var tile_avg: texture_2d<f32>;
+@group(1) @binding(4) var painting: texture_2d<f32>;
 @group(1) @binding(5) var linear_clamp: sampler;
-// The map's plain ground tiles, most used first (PlainTiles in terrain.rs).
-struct PlainTiles {
-    // xyz = square root of the mean colour (linear)
-    tiles: array<vec4<f32>, 16>,
-    // x = number of tiles in use
-    count: vec4<u32>,
-};
-@group(1) @binding(9) var<uniform> plain_tiles: PlainTiles;
 // What lies round the map (Surroundings in surroundings.rs): the map's own ground near each of
 // AROUND points spaced evenly round its edges, clockwise from its north-west corner, for the far
 // land beyond it (see `far_ground`).
@@ -53,7 +51,8 @@ struct Surroundings {
 // Sky visibility of every heightmap vertex (r: ambient occlusion of the relief, baked at load;
 // see `terrain_visibility` in occlusion.rs), and the shore near it (`water::shores`): its distance
 // from the waterline (g near it, b further away), how that shore lies (a), and in the second layer
-// what it is made of (sRGB) and how open its water is (a). See `Shore`.
+// what it is made of (sRGB) and how open its water is (a). See `Shore`. In the third and the fourth, the
+// ground at large: see `ground_looks`.
 @group(1) @binding(11) var terrain_ao: texture_2d_array<f32>;
 // Map overlay colours per heightmap cell (straight alpha; see TerrainGpu::set_overlay).
 @group(1) @binding(12) var map_overlay: texture_2d<f32>;
@@ -64,6 +63,20 @@ fn terrain_occlusion(xz: vec2<f32>, beyond: f32) -> f32 {
     let uv = (xz / 16.0 + 0.5) / vec2<f32>(params.cells);
     let v = textureSampleLevel(terrain_ao, linear_clamp, uv, 0, 0.0).r;
     return mix(v, 1.0, smoothstep(0.0, 64.0, beyond));
+}
+
+// The ground at large, worked out for every vertex as the map is loaded (ground_cover.rs). How it looks: how
+// much of it is dry ground (x), dark ground (y) and a band by the water (z), and how its value swings
+// (w, about -1 to 1).
+fn ground_looks(xz: vec2<f32>) -> vec4<f32> {
+    let k = textureSampleLevel(terrain_ao, linear_clamp, (xz / 16.0 + 0.5) / vec2<f32>(params.cells), 2, 0.0);
+    return vec4<f32>(k.xyz, (k.w - 0.5) * 2.4);
+}
+
+// What it lies in: how much of it is the map's plain ground, as TA painted it (x), a hillside of stone
+// (y), the floor of a wood (z), and what has come down off a cliff (w).
+fn ground_lies(xz: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(terrain_ao, linear_clamp, (xz / 16.0 + 0.5) / vec2<f32>(params.cells), 3, 0.0);
 }
 
 // (`FAR_LAND` and `SHORES`, defined before this file: see `terrain::shader_source_for`. `FAR_LAND`:
@@ -324,24 +337,6 @@ fn art_block_texel(b: ArtBlock, p: vec2<i32>) -> vec4<f32> {
     return textureLoad(tile_atlas, slot * tile_size + t % tile_size, i32(b.lod));
 }
 
-// Atlas tile at `slot` (its tile coordinates in the atlas) repeated with a 32 px period,
-// sampled bilinearly at pixel `local` of mip `lod` (0..4).
-fn tile_bilinear(slot: vec2<i32>, local: vec2<f32>, lod: u32) -> vec3<f32> {
-    let size = i32(32u >> lod);
-    let mask = vec2<i32>(size - 1);
-    let origin = slot * size;
-    let p = local / f32(1u << lod) - 0.5;
-    let i = vec2<i32>(floor(p));
-    let f = p - floor(p);
-    let l = i32(lod);
-    // Wrap within the tile (sizes are powers of two; & works for negative texels too).
-    let a = textureLoad(tile_atlas, origin + (i & mask), l).rgb;
-    let b = textureLoad(tile_atlas, origin + ((i + vec2<i32>(1, 0)) & mask), l).rgb;
-    let c = textureLoad(tile_atlas, origin + ((i + vec2<i32>(0, 1)) & mask), l).rgb;
-    let d = textureLoad(tile_atlas, origin + ((i + vec2<i32>(1, 1)) & mask), l).rgb;
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
 // Art pixel `px` reflected into the painted image at its edges (repeating), for sampling the
 // art mirrored beyond it.
 fn mirror_art(px: vec2<f32>) -> vec2<f32> {
@@ -379,10 +374,14 @@ fn art_bilinear(px: vec2<f32>, lod: u32, sharp: f32) -> vec3<f32> {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// The art at `px` at mip `lod` where the painting is put together (`lod` at or past `params.painting_from`).
+fn painting_at(px: vec2<f32>, lod: f32) -> vec3<f32> {
+    return textureSampleLevel(painting, linear_clamp, px / vec2<f32>(params.tiles * 32u), lod - f32(params.painting_from)).rgb;
+}
+
 fn art_sample(px: vec2<f32>, lod: f32, sharp: f32) -> vec3<f32> {
-    if (lod >= 5.0) {
-        let uv = px / vec2<f32>(params.tiles * 32u);
-        return textureSampleLevel(tile_avg, linear_clamp, uv, lod - 5.0).rgb;
+    if (lod >= f32(params.painting_from)) {
+        return painting_at(px, lod);
     }
     let l0 = u32(floor(lod));
     let t = fract(lod);
@@ -392,9 +391,8 @@ fn art_sample(px: vec2<f32>, lod: f32, sharp: f32) -> vec3<f32> {
     for (var k = 0u; k < select(2u, 1u, t < 0.01); k++) {
         let l = l0 + k;
         var c: vec3<f32>;
-        if (l >= 5u) {
-            let uv = px / vec2<f32>(params.tiles * 32u);
-            c = textureSampleLevel(tile_avg, linear_clamp, uv, 0.0).rgb;
+        if (l >= params.painting_from) {
+            c = painting_at(px, f32(l));
         } else {
             c = art_bilinear(px, l, select(0.0, sharp, l == 0u));
         }

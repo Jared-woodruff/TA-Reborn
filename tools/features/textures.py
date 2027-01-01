@@ -1,5 +1,5 @@
-"""Draws the textures of TA Reborn's own trees, bushes and rocks (original art): the leaf
-clusters on the foliage's cards, the twigs of burnt trees, bark and rock.
+"""Draws the textures of TA Reborn's own trees, bushes and rocks (original art): the conifers'
+sprays, the twigs of burnt trees, bark and rock. (The leaves are modelled: `leaves.py`.)
 
 Each is a 512x512 RGBA PNG (sRGB). The cut-out ones (leaves, needles, twigs) are drawn four
 times larger and averaged down, so their alpha is the coverage of each texel; the colour of the
@@ -201,41 +201,6 @@ TWIG = srgb((92, 74, 56))
 LEAF = srgb((86, 128, 52))
 
 
-def broadleaf():
-    """A spray of broad leaves on forking twigs: the crowns of broadleaf trees."""
-    rng = np.random.default_rng(101)
-    c = Canvas()
-    tips = []
-    main = bezier((0.5, 1.0), (0.47, 0.6), (0.52, 0.18), 9)
-    c.stem(main, np.linspace(0.016, 0.005, 9), TWIG, rng)
-    for k in range(9):
-        t = 0.2 + k * 0.085
-        at = main[min(int(t * 8), 8)]
-        side = -1 if k % 2 else 1
-        end = at + np.array([side * rng.uniform(0.2, 0.34), -rng.uniform(0.08, 0.22)])
-        mid = (at + end) / 2 + np.array([0.0, -0.05])
-        twig = bezier(at, mid, end, 6)
-        c.stem(twig, np.linspace(0.008, 0.003, 6), TWIG, rng)
-        tips.append(twig)
-    tips.append(main[3:])
-    leaves = []
-    for twig in tips:
-        for i in range(1, len(twig)):
-            for _ in range(3):
-                p = twig[i]
-                d = twig[min(i + 1, len(twig) - 1)] - twig[i - 1]
-                ang = np.arctan2(d[1], d[0]) + rng.uniform(-1.1, 1.1)
-                length = rng.uniform(0.11, 0.17)
-                tip = p + length * np.array([np.cos(ang), np.sin(ang)])
-                leaves.append((p, tip, length * rng.uniform(0.3, 0.38)))
-    rng.shuffle(leaves)
-    for base, tip, width in leaves:
-        if not (0.02 < tip[0] < 0.98 and 0.02 < tip[1] < 0.98):
-            continue
-        c.leaf(base, tip, width, vary(LEAF, rng), rng, shape=0.75, bend=rng.uniform(-0.12, 0.12), side_veins=0.05)
-    return c.finish(inner=(0.5, 0.75))
-
-
 def needles():
     """A conifer's spray: a twig with side shoots, dense with short needles: firs and cypresses."""
     rng = np.random.default_rng(202)
@@ -275,104 +240,6 @@ def needles():
                     young = smoothstep(0.55, 0.95, np.hypot(*(p - np.array([0.5, 1.0]))))
                     c.leaf(p, tip, 0.0048, vary(green * (1.0 + 0.35 * young), rng, light=0.22, warm=0.03), rng, shape=0.5, vein=0.0, fold=0.25)
     return c.finish(inner=(0.5, 0.7), inner_dark=0.25)
-
-
-def jungle():
-    """Hanging strands of narrow leaves from a twig along the card's top: the drooping crowns of
-    jungle trees. (It hangs from the middle of its top edge.)"""
-    rng = np.random.default_rng(303)
-    c = Canvas()
-    green = srgb((104, 136, 50))
-    top = bezier((0.08, 0.07), (0.5, 0.03), (0.92, 0.075), 10)
-    c.stem(top, np.full(10, 0.008), TWIG, rng)
-    strands = []
-    for k in range(15):
-        x = 0.12 + k * 0.054 + rng.uniform(-0.015, 0.015)
-        start = np.array([x, 0.06 + rng.uniform(0.0, 0.015)])
-        length = rng.uniform(0.55, 0.92)
-        sway = rng.uniform(-0.08, 0.08)
-        strand = bezier(start, start + np.array([sway, length * 0.5]), start + np.array([sway * 0.4, length]), 14)
-        c.stem(strand, np.linspace(0.004, 0.0015, 14), TWIG * 0.9, rng)
-        strands.append(strand)
-    for strand in strands:
-        for i in range(1, len(strand)):
-            p = strand[i]
-            for side in (-1, 1):
-                if rng.random() < 0.15:
-                    continue
-                ang = np.pi / 2 + side * rng.uniform(0.25, 0.65)
-                length = rng.uniform(0.07, 0.11)
-                tip = p + length * np.array([np.cos(ang), np.sin(ang)])
-                c.leaf(p, tip, length * 0.17, vary(green, rng, light=0.2), rng, shape=0.6, bend=side * 0.1, fold=0.12)
-    return c.finish(inner=(0.5, 0.0), inner_dark=0.2)
-
-
-def tropical():
-    """A rosette of big broad leaves with veins: tropical trees and the pads of tuber trees."""
-    rng = np.random.default_rng(404)
-    c = Canvas()
-    green = srgb((70, 120, 46))
-    base = np.array([0.5, 0.96])
-    angles = np.linspace(-1.25, 1.25, 7) + rng.uniform(-0.08, 0.08, 7)
-    order = np.argsort(-np.abs(angles))
-    for i in order:
-        ang = -np.pi / 2 + angles[i]
-        length = rng.uniform(0.62, 0.8) * (1.0 - 0.18 * abs(angles[i]))
-        tip = base + length * np.array([np.cos(ang), np.sin(ang)])
-        stalk = base + 0.16 * length * np.array([np.cos(ang), np.sin(ang)])
-        c.stem([base, stalk], [0.008, 0.006], TWIG * 1.1, rng)
-        c.leaf(stalk, tip, length * rng.uniform(0.19, 0.24), vary(green, rng, light=0.12), rng, shape=0.9,
-               bend=rng.uniform(-0.08, 0.08), vein=0.25, fold=0.12, side_veins=0.12)
-    return c.finish(inner=(0.5, 0.95), inner_dark=0.25, occlusion=0.5)
-
-
-def smallleaf():
-    """Many small round leaves on fine twigs, a dense ball: bushes and shrubs."""
-    rng = np.random.default_rng(505)
-    c = Canvas()
-    green = srgb((80, 126, 50))
-    twigs = []
-    for k in range(9):
-        ang = -np.pi / 2 + (k - 4) * 0.27 + rng.uniform(-0.08, 0.08)
-        end = np.array([0.5, 0.98]) + rng.uniform(0.42, 0.55) * np.array([np.cos(ang) * 0.85, np.sin(ang)])
-        twig = bezier((0.5, 0.98), (0.5 + (end[0] - 0.5) * 0.3, 0.7), end, 8)
-        c.stem(twig, np.linspace(0.006, 0.0025, 8), TWIG, rng)
-        twigs.append(twig)
-    leaves = []
-    for twig in twigs:
-        for i in range(2, len(twig)):
-            for _ in range(5):
-                p = twig[i] + rng.uniform(-0.03, 0.03, 2)
-                ang = rng.uniform(0, TAU)
-                length = rng.uniform(0.05, 0.075)
-                leaves.append((p, p + length * np.array([np.cos(ang), np.sin(ang)]), length * 0.42))
-    rng.shuffle(leaves)
-    for base, tip, width in leaves:
-        c.leaf(base, tip, width, vary(green, rng, light=0.2, warm=0.05), rng, shape=0.9, fold=0.2, vein=0.1)
-    return c.finish(inner=(0.5, 0.7), inner_dark=0.3)
-
-
-def clump():
-    """A dense ball of small leaves, no gaps: the far trees' crowns (fewer, bigger cards)."""
-    rng = np.random.default_rng(707)
-    c = Canvas()
-    green = srgb((76, 118, 48))
-    # A lobed outline, so the cards do not read as discs.
-    phases = rng.uniform(0, TAU, 4)
-    reach = lambda a: 0.46 * (0.8 + 0.08 * np.sin(3 * a + phases[0]) + 0.06 * np.sin(5 * a + phases[1]) + 0.05 * np.sin(7 * a + phases[2]) + 0.03 * np.sin(11 * a + phases[3]))
-    leaves = []
-    for _ in range(1400):
-        a = rng.uniform(0, TAU)
-        r = reach(a) * np.sqrt(rng.random()) ** 0.8
-        p = np.array([0.5, 0.5]) + r * np.array([np.cos(a), np.sin(a)])
-        ang = a + rng.uniform(-1.2, 1.2)
-        length = rng.uniform(0.045, 0.07)
-        leaves.append((r, p, p + length * np.array([np.cos(ang), np.sin(ang)]), length * 0.42))
-    # The inner leaves first: the outer ones lie over them.
-    leaves.sort(key=lambda l: l[0])
-    for _, base, tip, width in leaves:
-        c.leaf(base, tip, width, vary(green, rng, light=0.22, warm=0.05), rng, shape=0.85, fold=0.2, vein=0.08)
-    return c.finish(inner=(0.5, 0.5), inner_dark=0.35, occlusion=0.35)
 
 
 def twigs():
@@ -435,22 +302,24 @@ def stretched_cells(gx, gy, seed, jitter=0.8):
 
 
 def bark():
-    """Rough bark: long plates up the trunk split by deep fissures, fibrous, a little lichen."""
-    xs, ys = detail.coords()
-    warp = detail.spectral(3.0, lo=1, hi=8, seed=701) * 0.6
-    f1, f2, idx = stretched_cells(11, 3, seed=702)
-    fissure = 1.0 - smoothstep(0.0, 0.22 + 0.1 * warp, f2 - f1)
-    rng = np.random.default_rng(703)
-    lift = rng.uniform(0.7, 1.0, 33)[idx]
-    fibre = detail.spectral(1.2, lo=40, hi=256, seed=704, aniso=(0.12, 1.0))
-    rough = detail.spectral(2.0, lo=8, hi=128, seed=705)
-    height = (1.0 - fissure) * lift * (0.75 + 0.25 * (1.0 - f1)) + fibre * 0.05 + rough * 0.04
+    """Rough bark: ridges running up the trunk, wandering, parting and joining, with deep furrows between them (the lines where a
+    long-drawn noise crosses nothing), cracked across, fibrous; a little lichen on what stands out."""
+    great = detail.spectral(1.0, lo=0.9, hi=1.8, seed=701, aniso=(0.15, 1.0))
+    small = detail.spectral(1.2, lo=1.8, hi=5.0, seed=702, aniso=(0.15, 1.0))
+    across = detail.spectral(1.4, lo=5.0, hi=16.0, seed=703, aniso=(1.0, 0.55))
+    fibre = detail.spectral(1.2, lo=36, hi=256, seed=704, aniso=(0.12, 1.0))
+    rough = detail.spectral(1.8, lo=10, hi=160, seed=705)
+    ridge = smoothstep(0.02, 0.62, np.abs(great + 0.10 * rough))
+    minor = smoothstep(0.0, 0.40, np.abs(small + 0.08 * rough))
+    crack = smoothstep(0.0, 0.13, np.abs(across))
+    height = ridge * (0.62 + 0.24 * minor + 0.14 * crack) + fibre * 0.030 + rough * 0.030
     tone = detail.norm01(detail.spectral(2.5, lo=1, hi=12, seed=706))
-    base = srgb((122, 106, 90)) * (0.85 + 0.3 * tone[..., None]) * (0.9 + 0.2 * lift[..., None])
-    color = base * (1.0 - 0.6 * fissure)[..., None] * (1.0 + fibre[..., None] * 0.06)
-    lichen = smoothstep(0.66, 0.8, detail.norm01(detail.spectral(2.8, lo=3, hi=20, seed=707))) * (1.0 - fissure)
-    color = color * (1.0 - 0.3 * lichen[..., None]) + srgb((132, 134, 112)) * 0.3 * lichen[..., None]
-    return np.dstack([lit(height, color, 0.35, 3.0), np.ones((N, N))])
+    base = srgb((124, 110, 95)) * (0.80 + 0.36 * tone[..., None])
+    depth = 0.26 + 0.74 * ridge * (0.72 + 0.20 * minor + 0.08 * crack)
+    color = base * depth[..., None] * (1.0 + fibre[..., None] * 0.07)
+    lichen = smoothstep(0.62, 0.80, detail.norm01(detail.spectral(2.6, lo=3, hi=26, seed=707))) * ridge * minor
+    color = color * (1.0 - 0.32 * lichen[..., None]) + srgb((136, 140, 116)) * 0.32 * lichen[..., None]
+    return np.dstack([lit(height, color, 0.42, 2.2), np.ones((N, N))])
 
 
 def bark_smooth():
@@ -721,14 +590,15 @@ def trim():
 # Beside the array's layers: space's (`ta_render::foliage::asteroid_texture`).
 OTHERS = [("asteroid", asteroid)]
 
+# (None: a spray modelled and photographed by leaves.py.)
 LAYERS = [
-    ("broadleaf", broadleaf),
+    ("broadleaf", None),
     ("needles", needles),
-    ("jungle", jungle),
-    ("tropical", tropical),
-    ("smallleaf", smallleaf),
+    ("jungle", None),
+    ("tropical", None),
+    ("smallleaf", None),
     ("twigs", twigs),
-    ("clump", clump),
+    ("clump", None),
     ("bark", bark),
     ("bark_smooth", bark_smooth),
     ("rock", rock),
@@ -758,7 +628,7 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     tiles = []
     for name, make in LAYERS + OTHERS:
-        if args.only and name != args.only:
+        if make is None or (args.only and name != args.only):
             continue
         rgba = make()
         # (Every opaque layer tiles but the festive atlas, a sheet of cells.)

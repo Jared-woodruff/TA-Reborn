@@ -263,7 +263,7 @@ impl Driven {
     pub fn until(&mut self, what: impl Fn(&Driven) -> bool) {
         let start = std::time::Instant::now();
         while !what(self) {
-            assert!(start.elapsed().as_secs() < 60, "it never came");
+            assert!(start.elapsed() < crate::PATIENCE, "it never came");
             self.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -329,7 +329,7 @@ impl Driven {
             if next.as_secs() >= 1 {
                 return Ok(());
             }
-            if start.elapsed().as_secs() > 15 {
+            if start.elapsed() > crate::PATIENCE {
                 return Err(format!("the next frame after {next:?}, asked for by {:?}", self.ctx.repaint_causes()));
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -430,7 +430,13 @@ pub(crate) const LANGUAGE: &str = "TA_TEST_LANGUAGE";
 /// whole program's, and the other tests want theirs. `test` is the calling test's full name, which that
 /// process runs again. (`TA_LANG`: a launcher that is started takes up its settings' language else, English.)
 pub(crate) fn in_every_language(test: &str, check: impl FnOnce()) {
-    in_languages(test, &["en", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "uk", "zh-Hans", "zh-Hant"], check);
+    in_languages(test, &ta_data::lang::WITH_ENGLISH, check);
+}
+
+/// [`in_every_language`], in those written in letters alone (Chinese, Japanese and Korean words are short).
+pub(crate) fn in_every_lettered_language(test: &str, check: impl FnOnce()) {
+    let lettered: Vec<&str> = ta_data::lang::WITH_ENGLISH.into_iter().filter(|code| !ta_ui::i18n::is_cjk(code)).collect();
+    in_languages(test, &lettered, check);
 }
 
 /// [`in_every_language`], in these `languages` alone.

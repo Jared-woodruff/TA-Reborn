@@ -4,7 +4,7 @@
 //! by one ([`reborn`]); and a card set out as the lines of a sign ([`arrangements`]).
 
 use ta_ui::credits as own;
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, tf, upper_name};
 
 use crate::credits::{Block, Section};
 use crate::steel_letters::{Arrangement, Line, Paint};
@@ -248,7 +248,7 @@ pub fn reborn() -> Vec<Card> {
             group(t("MAP DATA"), names(&["Natural Earth"]), String::new()),
         ]),
         card(vec![
-            group(t("TRANSLATIONS"), words(t("Thirteen languages")), String::new()),
+            group(t("TRANSLATIONS"), words(&tf("{count} languages", &[("count", &ta_data::lang::LANGUAGES.len())])), String::new()),
             group(t("TESTING"), words(t("Everyone who played and wrote back")), String::new()),
         ]),
         one(t("THANKS"), vec![t("Map makers").into(), t("Unit makers").into(), t("Modders").into(), t("Everyone who plays").into()]),
@@ -263,16 +263,16 @@ pub fn last_word() -> Card {
 
 /// Every way a card may be set out on a sign; the sign takes the one that makes its letters the largest.
 pub fn arrangements(card: &Card) -> Vec<Arrangement> {
-    let role = |words: &str, gap: f32| Line { words: words.to_uppercase(), size: ROLE, paint: Paint::Lichen, gap, cut: false };
-    let line = |words: &str, size: f32, cut: bool| Line { words: words.to_uppercase(), size, paint: Paint::Cream, gap: 0.0, cut };
-    let after = |g: &Group| (!g.after.is_empty()).then(|| Line { words: g.after.to_uppercase(), size: SOURCE, paint: Paint::Lichen, gap: 0.04, cut: false });
+    let role = |words: &str, gap: f32| Line { words: upper_name(words), size: ROLE, paint: Paint::Lichen, gap, cut: false };
+    let line = |words: &str, size: f32, cut: bool| Line { words: upper_name(words), size, paint: Paint::Cream, gap: 0.0, cut };
+    let after = |g: &Group| (!g.after.is_empty()).then(|| Line { words: upper_name(&g.after), size: SOURCE, paint: Paint::Lichen, gap: 0.04, cut: false });
     match card.kind {
         CardKind::Title => {
             let mut lines: Vec<Line> = card.groups.iter().flat_map(|g| g.lines.iter().map(|l| line(l, 1.0, true))).collect();
             for l in lines.iter_mut().skip(1) { l.gap = 0.05; }
             if let Some(source) = &card.source {
                 // (A long one on more lines than one, and larger: it is no wider than the title then.)
-                let rows = balanced(&source.to_uppercase(), 31);
+                let rows = balanced(&upper_name(source), 31);
                 let size = if rows.len() > 1 { SOURCE_LONG } else { SOURCE };
                 for (k, words) in rows.into_iter().enumerate() {
                     lines.push(Line { words, size, paint: Paint::Lichen, gap: if k == 0 { 0.16 } else { 0.03 }, cut: false });

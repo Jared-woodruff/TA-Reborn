@@ -71,8 +71,9 @@ pub struct ConnectForm {
 pub enum Keep {
     /// We hosted on this port, the battle with this name.
     Hosted { port: u16, title: String },
-    /// We joined this address (typed, or from the recent games).
-    Joined(String),
+    /// We joined this address (`typed`, now or before: the form begins with it the next time; else
+    /// one from the network's list).
+    Joined { address: String, typed: bool },
     /// This game is no longer among those joined lately.
     Forget(String),
 }
@@ -80,7 +81,7 @@ pub enum Keep {
 /// A connection being made, away from the interface.
 struct Connecting {
     address: String,
-    /// Where it was asked for (typed or chosen from the recent games, it is kept among them).
+    /// Where it was asked for.
     from: Place,
     result: Receiver<std::io::Result<(Client, reconnect::Key)>>,
 }
@@ -366,9 +367,7 @@ impl ConnectForm {
                             };
                         }
                         None => {
-                            if c.from != Place::Network {
-                                self.keep = Some(Keep::Joined(c.address.clone()));
-                            }
+                            self.keep = Some(Keep::Joined { address: c.address.clone(), typed: c.from != Place::Network });
                             return ConnectAction::Lobby(NetLobby::joined(client, &self.name, key, Some(c.address)));
                         }
                     }
@@ -985,13 +984,33 @@ mod tests {
         assert!(matches!(&form.keep, Some(Keep::Forget(address)) if address == "198.51.100.4:7890"));
     }
 
+    /// A game is kept to come back to wherever it was joined from. (One from the network's list was not:
+    /// its battle begun, the network hears of it no more, and a player whose game had stopped in it had
+    /// neither its address nor the name they had been in it under.)
+    #[test]
+    fn a_game_joined_from_the_networks_list_is_kept_to_come_back_to() {
+        let assets = crate::menu::test_assets();
+        for (from, typed) in [(Place::Address, true), (Place::Recent, true), (Place::Network, false)] {
+            let host = ta_net::Host::bind(0, 7).unwrap();
+            let at = SocketAddr::from(([127, 0, 0, 1], host.port));
+            let (done, result) = mpsc::channel();
+            assert!(done.send(Ok((Client::connect(at, "Guest", 7).unwrap(), reconnect::Key::new(at, 7, "Guest")))).is_ok());
+            // (Not listening: the network's port may be another's.)
+            let mut form = ConnectForm { lan_tried: true, connecting: Some(Connecting { address: at.to_string(), from, result }), ..Default::default() };
+            let mut joined = false;
+            egui::Context::default().run_ui(Default::default(), |ui| joined |= matches!(form.draw(ui, &assets), ConnectAction::Lobby(_))).drop_without_applying_deltas();
+            assert!(joined, "joined from {from:?}");
+            assert!(matches!(&form.keep, Some(Keep::Joined { address, typed: t }) if *address == at.to_string() && *t == typed), "joined from {from:?}, it is not kept");
+        }
+    }
+
     /// The time an answer takes is measured from the connection alone: the one listening hears a
     /// caller who hangs up at once, saying nothing.
     #[test]
     fn a_ping_is_a_call_hung_up_at_once() {
         let host = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let ctx = egui::Context::default();
-        let ms = ask(&ctx, host.local_addr().unwrap()).unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+        let ms = ask(&ctx, host.local_addr().unwrap()).unwrap().recv_timeout(crate::PATIENCE).unwrap();
         assert!(ms.is_some_and(|ms| ms >= 1));
         let (mut caller, _) = host.accept().unwrap();
         caller.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

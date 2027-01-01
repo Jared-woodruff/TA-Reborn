@@ -68,7 +68,7 @@ Only what somebody has checked, and only as far as they have.
 | computer player | rather than “AI”, “bot” or “CPU” |
 | EXPERIENCE, AUTO STOP | what the interface itself says, as it stands there |
 
-The interface speaks fourteen languages. For its words in another one, look into [`lang/`](../lang): each file has the English and its
+The interface speaks twenty-six languages. For its words in another one, look into [`lang/`](../lang): each file has the English and its
 translation side by side. The names “Total Annihilation Reborn” and “TA Reborn” are never translated.
 
 ## Lines there are

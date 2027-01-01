@@ -3,9 +3,11 @@
 //! plate (`pages::plate`) and a screen with what the part holds, at the right what is chosen of that.
 //! What it shows is read off the interface's thread when the page is shown.
 
+use std::collections::HashMap;
+
 use egui::{Align, Id, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use ta_config::profiles::{Career, Profile};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::panel::{Exit, Panel};
 use ta_ui::steel;
 use ta_ui::tooltip::TooltipExt as _;
@@ -36,15 +38,44 @@ enum Choice { Edit, Folder, New }
 
 /// How what is chosen in a part of the record shares its screen: a picture, what there is to say of it, one thing to do
 /// with it, and under that what is nearly earned. None: the part has nothing beside it.
-fn share(tab: ProfileTab) -> Option<Share> {
+fn share(tab: ProfileTab, weight: f32) -> Option<Share> {
     let near = Some(Notice { least: (230.0, 290.0), tall: (132.0, 178.0), named: true });
     let share = |words, between, notice| Share { words, shape: 0.8, least: 0.4, between, lone: true, notice };
     match tab {
         ProfileTab::Overview => Some(share((96.0, 124.0), Between::Bar, near)),
         ProfileTab::Achievements => Some(share((126.0, 166.0), Between::Glass, near)),
         ProfileTab::History => Some(share((160.0, 200.0), Between::Bar, None)),
-        ProfileTab::Campaign => Some(share((132.0, 168.0), Between::Bar, None)),
+        // (A briefing is to be read: its picture is a wide one, but where a large window has the room for both.)
+        ProfileTab::Campaign => Some(Share { shape: if weight < 0.95 { 0.64 } else { 0.84 }, least: 0.34, ..share((150.0, 216.0), Between::Bar, None) }),
         ProfileTab::Commanders => Some(Share { lone: false, ..share((172.0, 218.0), Between::Bar, None) }),
+    }
+}
+
+/// The campaigns in the player's language as the game tells them: in the words of the mods that translate them, else in
+/// TA Reborn's own, else in those the player's copy has (German, French, Spanish and Italian).
+struct Told { code: String, mods: HashMap<String, String>, own: HashMap<String, String> }
+
+impl Told {
+    /// Of the game mounted in `vfs` with the mods `enabled`.
+    fn of(vfs: &ta_vfs::Vfs, enabled: &[String], available: &[ta_vfs::mods::ModInfo]) -> Told {
+        let code = ta_ui::i18n::language();
+        let order = ta_vfs::mods::resolve_load_order(enabled, available).unwrap_or_default();
+        let folders: Vec<_> = order.iter().filter(|m| m.kind == ta_vfs::mods::ModKind::Directory).map(|m| m.path.clone()).collect();
+        Told { mods: ta_data::lang::merged(&folders, &code), own: ta_data::lang::own(vfs, &code), code }
+    }
+
+    fn say(&self, text: &str) -> String {
+        let text = text.trim();
+        self.mods.get(text).cloned().unwrap_or_else(|| match ta_ui::i18n::td(text) {
+            same if same == text => self.own.get(text).cloned().unwrap_or_else(|| text.to_string()),
+            said => said.to_string(),
+        })
+    }
+
+    /// What the briefing of the mission in `file` says: nothing where there is none.
+    fn briefing(&self, vfs: &ta_vfs::Vfs, file: &str) -> ta_ui::profiles::Briefing {
+        use ta_data::mission::{Mission, briefing_in};
+        Mission::load(vfs, file).and_then(|mission| briefing_in(vfs, &mission.brief, &self.code, &|line| self.say(line))).unwrap_or_default().into()
     }
 }
 
@@ -127,7 +158,7 @@ impl LauncherApp {
         let open = by(weight, 2.0, 6.0).round();
         library::needs(ui, Page::Profile, if plated { whole } else { list + if sifted { open + control } else { 0.0 } });
         let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.available_height().max(80.0)));
-        let (left, stand) = match share(tab).filter(|_| wide) {
+        let (left, stand) = match share(tab, weight).filter(|_| wide) {
             Some(share) => {
                 let (left, right) = library::side_by_side(&ctx, room);
                 (left, Some(Stand::of(&ctx, right, false, share)))
@@ -173,7 +204,7 @@ impl LauncherApp {
         menu.add(n("OPEN PROFILE FOLDER"), Icon::Folder, Choice::Folder);
         menu.rule();
         menu.add(n("NEW PROFILE"), Icon::New, Choice::New).unless(blocked);
-        let name = profile.name.to_uppercase();
+        let name = upper_name(&profile.name);
         let fits = head::tabs_fit(ui, &tabs, n("COMMANDERS"), ui.available_width());
         let mut all = |ui: &mut Ui| {
             let [a, b, c, d] = PARTS;
@@ -271,7 +302,7 @@ impl LauncherApp {
                 if let Some(stand) = stand { stand.unlit(ui); }
                 None
             }
-            ProfileTab::Campaign => self.campaigns(ui, &details.record, list, stand),
+            ProfileTab::Campaign => self.campaigns(ui, &details.record, details.read(), list, stand),
             ProfileTab::Overview | ProfileTab::Commanders => self.overview(ui, profile, &details.record, list, stand),
         };
         self.profiles.details = Some(details);
@@ -341,7 +372,7 @@ impl LauncherApp {
             let wide = ui.available_width() >= SPLIT;
             library::needs(ui, Page::Profile, over + LIST + if wide { 0.0 } else { head::control(weight).round() + deeds_clear(weight) });
             let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.available_height().max(80.0)));
-            let (left, stand) = match share(ProfileTab::Commanders).filter(|_| wide) {
+            let (left, stand) = match share(ProfileTab::Commanders, weight).filter(|_| wide) {
                 Some(share) => {
                     let (left, right) = library::side_by_side(&ctx, room);
                     (left, Some(Stand::of(&ctx, right, false, share)))
@@ -365,9 +396,11 @@ impl LauncherApp {
     }
 
     /// Reads the record and the careers of this device's commanders on a worker: once, and again
-    /// when they may have changed ([`super::profiles::Profiles::stale_details`]), one read at a time.
+    /// when they may have changed ([`super::profiles::Profiles::stale_details`]) or the language has (the campaigns are
+    /// told in it), one read at a time.
     fn load_profile_details(&mut self, ctx: &egui::Context) {
-        let due = self.profiles.details.is_none() || self.profiles.details_stale;
+        let language = ta_ui::i18n::generation();
+        let due = self.profiles.details.is_none() || self.profiles.details_stale || self.profiles.details_language.is_some_and(|read| read != language);
         if !due || self.profiles.details_error.is_some() || self.profiles.details_pending.is_some() { return; }
         let Some(store) = self.profiles.store.clone() else {
             self.profiles.details_error = Some(t("Choose a profile first.").to_string());
@@ -379,6 +412,7 @@ impl LauncherApp {
         let enabled = self.config.mods.enabled.clone();
         let available: Vec<_> = self.mods.mods.iter().map(|m| m.info.clone()).collect();
         self.profiles.details_stale = false;
+        self.profiles.details_language = Some(language);
         let (send, receive) = std::sync::mpsc::channel();
         let context = ctx.clone();
         std::thread::spawn(move || {
@@ -416,10 +450,12 @@ impl LauncherApp {
                 let game = ta_vfs::mods::mount_enabled(Some(&install), ta_vfs::builtin_dir().as_deref(), &enabled, &available);
                 game.install.map_err(|e| e.to_string())?;
                 game.mods.map_err(|e| e.to_string())?;
+                let told = Told::of(&game.vfs, &enabled, &available);
                 Ok(ta_data::mission::campaigns(&game.vfs).into_iter().map(|c|
-                    ta_ui::profiles::CampaignSummary { id: c.id, title: c.title,
+                    ta_ui::profiles::CampaignSummary { id: c.id, title: told.say(&c.title).replace(" - ", " \u{2013} "),
+                        briefings: c.missions.iter().map(|m| told.briefing(&game.vfs, &m.file)).collect(),
                         maps: c.missions.iter().map(|m| m.file.rsplit_once('.').map_or(m.file.as_str(), |(stem, _)| stem).to_string()).collect(),
-                        missions: c.missions.into_iter().map(|m| m.name).collect() }).collect())
+                        missions: c.missions.into_iter().map(|m| told.say(&m.name)).collect() }).collect())
             });
             tell(DetailsRead::Campaigns(campaigns));
         });
@@ -466,7 +502,7 @@ impl LauncherApp {
         let sections: Vec<library::Section<'_>> = headed.into_iter().filter(|(_, count)| *count > 0)
             .map(|(title, count)| library::Section { title, note: None, count, star: false, tally: &[] }).collect();
         let counts: Vec<usize> = sections.iter().map(|section| section.count).collect();
-        let high = by(screen.weight, roster::ROW.0, roster::ROW.1).round();
+        let high = roster::row_height(screen.weight, screen.view().height(), ids.len());
         let layout = library::bays(&screen, &counts, |width| library::rows(width, high));
         let reveal = self.capture_scroll.map(|offset| ((offset / high) as usize).min(ids.len().saturating_sub(1)));
         let mut pressed = None;

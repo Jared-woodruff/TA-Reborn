@@ -61,7 +61,7 @@ fn across(weight: f32, longest: f32) -> f32 {
     (longest + 2.0 * crate::metal::slab_inset(vec2(f32::INFINITY, tall(weight))) + 10.0).clamp(by(weight, 136.0, 176.0), by(weight, 172.0, 206.0)).round()
 }
 
-/// Between the buttons and the great screen: the conduits', and the figures over them.
+/// Between the buttons and the great screen: the conduits', and the counts on them.
 fn gap(weight: f32) -> f32 {
     by(weight, 30.0, 44.0).round()
 }

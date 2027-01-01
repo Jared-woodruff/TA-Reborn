@@ -40,7 +40,7 @@ impl Menu {
             let words = if autosave { n("{time} into the battle · autosaved {age}") } else { n("{time} into the battle · saved {age}") };
             return Some(WayBack {
                 label: n("CONTINUE"),
-                name: title.to_uppercase(),
+                name: ta_ui::i18n::upper_name(&title),
                 line: tf(words, &[("time", &into), ("age", &age)]),
                 way: Way::Save(path.clone()),
             });
@@ -58,7 +58,7 @@ impl Menu {
             let name = if mission.name.is_empty() { self.campaign.ground(assets, &mission.file) } else { mission.name.clone() };
             return Some(WayBack {
                 label: n("NEXT MISSION"),
-                name: crate::campaign::mission_title(&name).to_uppercase(),
+                name: ta_ui::i18n::upper_name(&crate::campaign::mission_title(&name)),
                 line: tf("{campaign} · mission {n} of {total}", &[("campaign", &crate::campaign::campaign_title(&campaign.title)), ("n", &(next + 1)), ("total", &campaign.missions.len())]),
                 way: Way::Mission(c, next),
             });
@@ -76,7 +76,7 @@ impl Menu {
         if let Some(m) = self.fought.as_ref().and_then(|map| assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(map))) {
             return Some(WayBack {
                 label: n("REMATCH"),
-                name: m.title.to_uppercase(),
+                name: ta_ui::i18n::upper_name(&m.title),
                 line: t("Your last skirmish again").to_string(),
                 way: Way::Rematch,
             });

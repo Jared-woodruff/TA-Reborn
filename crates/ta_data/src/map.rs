@@ -452,6 +452,16 @@ pub fn blurb(description: &str) -> String {
     rest.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What is said of a map ([`blurb`]) without how many it is for at most, where it ends so, as
+/// TA Reborn's own do ("... Up to 8 players."); and how many.
+pub fn for_up_to(blurb: &str) -> (&str, Option<u32>) {
+    let split = || {
+        let (words, rest) = blurb.strip_suffix(" players.")?.rsplit_once(" Up to ")?;
+        Some((words, rest.parse().ok()?))
+    };
+    split().map_or((blurb, None), |(words, players)| (words, Some(players)))
+}
+
 /// Where a leading "W x H" ends (in either case or as ×, then perhaps "map", and the stops
 /// after it).
 fn size_prefix_end(s: &str) -> Option<usize> {
@@ -557,6 +567,10 @@ mod tests {
             ("16 X 16", ""),
         ] {
             assert_eq!(blurb(typed), shown, "{typed:?}");
+        }
+        assert_eq!(for_up_to("Fords and paths. Up to 2 players."), ("Fords and paths.", Some(2)));
+        for other in ["Fords and paths.", "Great map for up to 4 players.", "Up to 4 players.", "Islands. Up to many players."] {
+            assert_eq!(for_up_to(other), (other, None));
         }
     }
 }

@@ -129,10 +129,8 @@ impl View {
             if let Some(r) = changes.heights {
                 terrain.update_heights(queue, &doc.tnt.heights, r.x0, r.z0, r.x1, r.z1);
             }
-            if let Some(r) = changes.tiles {
-                terrain.update_tiles(queue, &doc.tnt.tile_map, r.x0, r.z0, r.x1, r.z1);
-            }
-            if changes.heights.is_some() {
+            let drawn_again = changes.tiles.is_some_and(|r| terrain.update_tiles(queue, &doc.tnt.tile_map, r.x0, r.z0, r.x1, r.z1));
+            if changes.heights.is_some() || drawn_again {
                 renderer.heights_changed();
             }
         }
@@ -152,7 +150,8 @@ impl View {
         let Some(terrain) = renderer.terrain.as_ref() else { return };
         let wet = ta_render::water::wet_chunks(&terrain.field);
         if wet != self.wet {
-            renderer.water = ta_render::WaterSurface::new(&renderer.gpu.device, &terrain.field, &doc.tnt, palette);
+            let painted = ta_render::PaintedSea::measure(&doc.tnt, palette, &terrain.field);
+            renderer.water = ta_render::WaterSurface::new(&renderer.gpu.device, &terrain.field, painted);
             self.wet = wet;
         }
     }

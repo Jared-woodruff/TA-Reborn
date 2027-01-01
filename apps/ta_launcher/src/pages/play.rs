@@ -843,12 +843,10 @@ enum BattleChoice {
 }
 
 /// Seconds to a tenth as the language `code` writes them ("" English): "2.5 s", "2,5 s" with
-/// the decimal comma of the languages that group thousands with a point or a space (as
-/// `ta_ui::i18n::grouped` does), the unit translated.
+/// a decimal comma (`ta_ui::i18n::decimal_comma`), the unit translated.
 fn seconds_in(secs: f32, code: &str) -> String {
     let tenths = format!("{:.1}", secs.max(0.0));
-    let comma = matches!(code.split('-').next().unwrap_or(""), "de" | "es" | "fr" | "it" | "pl" | "pt" | "ru" | "tr" | "uk");
-    tf("{seconds} s", &[("seconds", &if comma { tenths.replace('.', ",") } else { tenths })])
+    tf("{seconds} s", &[("seconds", &if ta_ui::i18n::decimal_comma(code) { tenths.replace('.', ",") } else { tenths })])
 }
 
 /// What the game says of a replay recorded by another version, as it plays it back.
@@ -1032,7 +1030,7 @@ mod tests {
             frame(app, 0.1, Default::default());
             assert!(app.game.is_running(), "{:?}", app.game);
             assert_eq!(app.config.mods.enabled, [id]);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let until = std::time::Instant::now() + crate::PATIENCE;
             while app.game.is_running() && std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 frame(app, 0.01, Default::default());

@@ -49,8 +49,8 @@ pub(super) fn confirm_window_close(
 
 /// Whether the menu's own world, which the graphics card had no room for, is tried again now
 /// (`retry_at`): only while the menus are what is on the screen, and nothing else has their world's
-/// place (`busy`: a unit or the credits' film on show, a change of screen under way, a lobby, which
-/// nothing listens to while a world loads). A battle or the map editor would be thrown away for it.
+/// place (`busy`: a unit or the credits' film on show, a change of screen under way, a lobby, whose
+/// page would go away while a world loads). A battle or the map editor would be thrown away for it.
 pub(super) fn backdrop_due(retry_at: Option<Instant>, now: Instant, screen: Screen, busy: bool) -> bool {
     retry_at.is_some_and(|at| now >= at) && screen == Screen::Menu && !busy
 }

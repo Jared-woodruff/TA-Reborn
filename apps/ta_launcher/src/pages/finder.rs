@@ -24,13 +24,14 @@ use ta_ui::panel::{self, Panel};
 use ta_ui::scroll::Behind;
 use ta_ui::settings::Setting;
 use ta_ui::sound::{self, UiSound};
+use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
 use super::deck::{self, Mode};
 use super::land::Stage;
 use super::mod_wall::Seen;
 use super::play::{BattleWay, MODES};
-use super::posters::{self, Framed};
+use super::posters;
 use crate::app::{LauncherApp, Page, page_icon};
 use crate::mod_library::Item;
 use crate::theme::*;
@@ -45,12 +46,17 @@ const COME: f32 = 0.16;
 const DRAWN: usize = 12;
 /// The frame round what is in it: the dialog's plate, its pipes and their margins; and the least of the page
 /// that is seen past it.
-const FRAME: Vec2 = vec2(56.0, 52.0);
-const PAST: Vec2 = vec2(24.0, 20.0);
-/// The height of a kind's name over its things, and of the buttons.
+const FRAME: Vec2 = vec2(60.0, 56.0);
+const PAST: Vec2 = vec2(20.0, 16.0);
+/// The height of a kind's name over its things, and of the buttons; over the first of the names.
 const TITLE: f32 = 24.0;
 const FIRST_VERB: f32 = 38.0;
 const OTHER_VERB: f32 = 30.0;
+const OVER: f32 = 4.0;
+/// How far from the steel round its bay what is in it stands; and how tall the bay under the list is in a small window,
+/// with what can be done in it.
+const IN: f32 = 14.0;
+const FOOT: f32 = OTHER_VERB + 24.0;
 
 fn field_id() -> Id {
     Id::new("launcher_finder_field")
@@ -90,9 +96,11 @@ pub(crate) struct Finder {
     pub(crate) pictures_wait: bool,
 }
 
-/// How it is laid out in a window: nothing in it moves as what is found changes.
+/// How it is laid out in a window: nothing in it moves as what is found changes. One frame, its glass parted into bays
+/// by bars: the line to type in from side to side, the list under it, and beside that the one chosen.
 struct Plan {
     size: Vec2,
+    /// How tall the bay to type in is.
     field: f32,
     row: f32,
     picture: Vec2,
@@ -107,22 +115,23 @@ impl Plan {
         let low = size.y < 340.0;
         Plan {
             size,
-            field: if size.y < 300.0 { 36.0 } else if window.y < 560.0 { 40.0 } else { 48.0 },
+            field: if size.y < 300.0 { 44.0 } else if window.y < 560.0 { 48.0 } else { 58.0 },
             row: if low { 40.0 } else { 44.0 },
             picture: if low { vec2(52.0, 32.0) } else { vec2(60.0, 36.0) },
             beside: size.x >= 700.0,
         }
     }
 
-    /// The list, and what is beside it or under it.
-    fn parts(&self, body: Rect) -> (Rect, Rect) {
-        if self.beside {
-            let list = Rect::from_min_size(body.min, vec2((body.width() * 0.54).round(), body.height()));
-            (list, Rect::from_min_max(pos2(list.max.x + space::L, body.min.y), body.max))
+    /// Its bays, each from the middle of one conduit or bar to the next (`path`: the frame's): the field, the list, and
+    /// what is beside that or under it.
+    fn bays(&self, path: Rect) -> [Rect; 3] {
+        let (field, rest) = path.split_top_bottom_at_y((path.min.y + self.field).round());
+        let (list, chosen) = if self.beside {
+            rest.split_left_right_at_x((rest.min.x + rest.width() * 0.54).round())
         } else {
-            let foot = Rect::from_min_max(pos2(body.min.x, body.max.y - OTHER_VERB), body.max);
-            (Rect::from_min_max(body.min, pos2(body.max.x, foot.min.y - space::S)), foot)
-        }
+            rest.split_top_bottom_at_y((rest.max.y - FOOT).round())
+        };
+        [field, list, chosen]
     }
 }
 
@@ -140,7 +149,7 @@ enum LineOf {
 
 /// The lines of `found`, and how tall they are together.
 fn lines(found: &[Group], row: f32) -> (Vec<Line>, f32) {
-    let (mut lines, mut y, mut at) = (Vec::new(), 0.0, 0);
+    let (mut lines, mut y, mut at) = (Vec::new(), OVER, 0);
     for group in found {
         lines.push(Line { y, height: TITLE, what: LineOf::Title(group.title) });
         y += TITLE;
@@ -256,22 +265,43 @@ impl LauncherApp {
     fn finder_box(&mut self, ui: &mut Ui, plan: &Plan) -> (Option<usize>, bool) {
         let ctx = ui.ctx().clone();
         let (whole, _) = ui.allocate_exact_size(plan.size, Sense::hover());
-        let field = Rect::from_min_size(whole.min, vec2(plan.size.x, plan.field)).round_ui();
-        let body = Rect::from_min_max(pos2(whole.min.x, field.max.y + space::M), whole.max).round_ui();
-        let (list, chosen) = plan.parts(body);
+        let (mut bays, path) = panel::bays(ui, whole);
+        let ui = &mut bays;
+        let [field, list, chosen] = plan.bays(path);
         let (keys, closed) = self.finder_keys(&ctx);
-        let closed = self.finder_field(ui, field) || closed;
+        let closed = self.finder_field(ui, panel::seen_of(field), plan) || closed;
         self.look_up(ui);
         self.go_by_keys(&ctx, &keys, ((list.height() / plan.row) as usize).saturating_sub(1).max(1));
+        // (The steel lies over the edges of what is between it, and throws its shade on it.)
+        let shade = |works: &mut Works, bay: Rect| works.shade_inside(bay, 16.0 * panel::weight(), 0.8);
         let found = self.finder.found.clone();
         let Some(hit) = hit(&found, self.finder.chosen) else {
-            self.nothing_found(ui, body);
+            let rest = list.union(chosen);
+            self.nothing_found(ui, panel::seen_of(rest));
+            panel::bolted(ui, path, |works| {
+                for bay in [field, rest] { shade(works, bay); }
+                works.divider_across(field.max.y, path.min.x, path.max.x);
+            });
             return (None, closed);
         };
         let verbs = self.chosen_verbs(&ctx, hit);
         let said = self.told(hit);
-        let act = self.finder_list(ui, list, plan, &found, &verbs);
-        let pressed = if plan.beside { self.finder_chosen(ui, chosen, hit, &said, &verbs) } else { self.finder_foot(ui, chosen, &verbs) };
+        let act = self.finder_list(ui, panel::seen_of(list), plan, &found, &verbs);
+        let pressed = if plan.beside {
+            self.finder_chosen(ui, panel::seen_of(chosen).round_ui(), hit, &said, &verbs)
+        } else {
+            self.finder_foot(ui, Rect::from_center_size(chosen.center(), vec2(chosen.width() - 2.0 * IN, OTHER_VERB)).round_ui(), &verbs)
+        };
+        panel::bolted(ui, path, |works| {
+            shade(works, field);
+            if plan.beside {
+                shade(works, chosen);
+                works.divider(list.max.x, list.min.y, path.max.y);
+            } else {
+                works.divider_across(list.max.y, path.min.x, path.max.x);
+            }
+            works.divider_across(field.max.y, path.min.x, path.max.x);
+        });
         // (Read out as it is chosen, by its name, what it is and what Enter does.)
         let told = [said.name.as_str(), said.detail.as_str(), verbs.first().map_or("", |verb| verb.label.as_str())].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ");
         ctx.accesskit_node_builder(Id::new("launcher_finder_chosen"), |node| {
@@ -562,25 +592,25 @@ impl LauncherApp {
 
     // ---- As it is drawn -----------------------------------------------------------------------
 
-    /// The field: a deep well, a glass at its head and the key that closes the box at its end. Whether that was
-    /// pressed.
-    fn finder_field(&mut self, ui: &mut Ui, rect: Rect) -> bool {
+    /// The field: the darkest of the glass, from side to side; the sign of a search over the list's pictures, what is
+    /// typed over its names, and the key that closes the box at its end. Whether that was pressed.
+    fn finder_field(&mut self, ui: &mut Ui, rect: Rect, plan: &Plan) -> bool {
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
-        painter.add(metal::well(rect, BG_DEEP));
+        painter.rect_filled(rect, 0.0, BG_DEEP);
         let typed = !self.finder.text.is_empty();
-        widgets::paint_glyph(&painter, widgets::Glyph::Search, pos2(rect.min.x + rect.height() * 0.5 + 2.0, rect.center().y), rect.height() / 32.0, if typed { CREAM_BRIGHT } else { CREAM });
+        let large = plan.field >= 56.0;
+        widgets::paint_glyph(&painter, widgets::Glyph::Search, pos2(rect.min.x + IN + plan.picture.x / 2.0, rect.center().y), if large { 1.55 } else { 1.2 }, if typed { CREAM_BRIGHT } else { CREAM });
         // The key that closes it, which a click presses.
         let word = t("Esc");
         let width = widgets::galley(ui, RichText::new(word).font(strong(12.0))).size().x + 14.0;
-        let cap = Rect::from_center_size(pos2(rect.max.x - rect.height() * 0.5 + 11.0 - width / 2.0, rect.center().y), vec2(width, 22.0)).round_ui();
+        let cap = Rect::from_center_size(pos2(rect.max.x - IN - width / 2.0, rect.center().y), vec2(width, 22.0)).round_ui();
         let mut slot = ui.new_child(UiBuilder::new().id_salt("finder_close").max_rect(cap));
         panel::keycap(&mut slot, word);
         let close = ui.interact(cap.expand(5.0), Id::new("launcher_finder_close"), Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand);
         close.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t("CLOSE")));
         // What is typed.
-        let large = rect.height() >= 44.0;
-        let line = Rect::from_min_max(pos2(rect.min.x + rect.height() + 4.0, rect.min.y), pos2(cap.min.x - space::M, rect.max.y));
+        let line = Rect::from_min_max(pos2(rect.min.x + IN + plan.picture.x + space::M - 2.0, rect.min.y), pos2(cap.min.x - space::M, rect.max.y));
         let mut slot = ui.new_child(UiBuilder::new().id_salt("finder_field").max_rect(line).layout(Layout::left_to_right(Align::Center)));
         let hint = t("A map, a mod, a setting, or what to do");
         let hint_text = widgets::fitted_galley(&slot, |size| RichText::new(hint).font(body(size)), if large { 18.0 } else { 15.0 }, line.width() - 4.0, 0.7);
@@ -595,7 +625,7 @@ impl LauncherApp {
         widgets::name_field(&edit.response, hint);
         // (While the maps are being read, more may come.)
         if self.maps.busy() && self.maps.loaded_for.is_some() && self.maps.catalogue.entries.is_empty() {
-            ta_ui::progress::paint(ui, Rect::from_min_max(pos2(rect.min.x + 6.0, rect.max.y - 5.0), pos2(rect.max.x - 6.0, rect.max.y - 2.0)), None, true);
+            ta_ui::progress::paint(ui, Rect::from_min_max(pos2(rect.min.x + IN, rect.max.y - 5.0), pos2(rect.max.x - IN, rect.max.y - 2.0)), None, true);
         }
         if close.clicked() {
             sound::play(&ctx, UiSound::Button);
@@ -607,10 +637,8 @@ impl LauncherApp {
     fn finder_list(&mut self, ui: &mut Ui, rect: Rect, plan: &Plan, found: &[Group], verbs: &[Verb]) -> Option<usize> {
         let ctx = ui.ctx().clone();
         let (lines, height) = lines(found, plan.row);
-        ui.painter().add(metal::well(rect, INSET));
-        let inside = rect.shrink2(vec2(5.0, 5.0));
-        let mut slot = ui.new_child(UiBuilder::new().id_salt("finder_list").max_rect(inside).layout(Layout::top_down(Align::Min)));
-        let mut area = ScrollArea::vertical().id_salt("finder_list").max_height(inside.height()).min_scrolled_height(0.0).auto_shrink([false, false]);
+        let mut slot = ui.new_child(UiBuilder::new().id_salt("finder_list").max_rect(rect).layout(Layout::top_down(Align::Min)));
+        let mut area = ScrollArea::vertical().id_salt("finder_list").max_height(rect.height()).min_scrolled_height(0.0).auto_shrink([false, false]);
         let glide = Id::new("launcher_finder_glide");
         let chosen = lines.iter().position(|line| matches!(line.what, LineOf::Hit(at) if at == self.finder.chosen)).unwrap_or(0);
         if std::mem::take(&mut self.finder.anew) {
@@ -618,7 +646,7 @@ impl LauncherApp {
             motion::glide_at(&ctx, glide, lines[chosen].y);
         }
         let mut act = None;
-        ta_ui::scroll::show_list(&mut slot, area, Behind::Well, 0.0, |ui| {
+        ta_ui::scroll::show_list(&mut slot, area, Behind::Sheet, 1.0, |ui| {
             let (all, _) = ui.allocate_exact_size(vec2(crate::library::grid_width(ui.available_width()), height), Sense::hover());
             let at = |line: &Line| Rect::from_min_size(pos2(all.min.x, all.min.y + line.y), vec2(all.width(), line.height));
             if std::mem::take(&mut self.finder.reveal) {
@@ -677,7 +705,7 @@ impl LauncherApp {
         if !on && response.hovered() {
             panel::row_state(&painter, rect, false, true);
         }
-        let frame = Rect::from_min_size(pos2(rect.min.x + 8.0, rect.center().y - plan.picture.y / 2.0), plan.picture).round_ui();
+        let frame = Rect::from_min_size(pos2(rect.min.x + IN, rect.center().y - plan.picture.y / 2.0), plan.picture).round_ui();
         let still = self.land_of(&hit.what).and_then(|field| self.stills.picture(&field.map).map(|(picture, _)| picture.clone()));
         let shown = still.map_or_else(|| self.shown_of(ui, &hit.what), Shown::Picture);
         self.paint_shown(ui, frame, &shown, if on { CREAM_BRIGHT } else { STEEL });
@@ -704,7 +732,7 @@ impl LauncherApp {
         let under = top + name.size().y + 1.0;
         painter.galley(pos2(x, top), name, ink);
         if let Some((colour, lit)) = said.lamp {
-            painter.add(metal::lamp(pos2(x + 4.0, under + detail.size().y / 2.0), 3.2, colour, if lit { 1.0 } else { 0.0 }));
+            steel::lamp(&painter, pos2(x + 3.5, under + detail.size().y / 2.0), 10.0, Lamp::told(colour), if lit { 1.0 } else { 0.0 });
         }
         painter.galley(pos2(x + if said.lamp.is_some() { 12.0 } else { 0.0 }, under), detail, STEEL);
         response
@@ -734,19 +762,17 @@ impl LauncherApp {
         }
     }
 
-    /// The one chosen, large: its picture in the frame, falling into the dark its words stand on, and at the foot what
-    /// can be done with it. Which of that was pressed.
-    fn finder_chosen(&mut self, ui: &mut Ui, rect: Rect, hit: &Hit, said: &Said, verbs: &[Verb]) -> Option<usize> {
+    /// The one chosen, large: its picture fills the head of its bay, falling into the dark its words stand on, and at the
+    /// foot is what can be done with it. Which of that was pressed.
+    fn finder_chosen(&mut self, ui: &mut Ui, inside: Rect, hit: &Hit, said: &Said, verbs: &[Verb]) -> Option<usize> {
         let ctx = ui.ctx().clone();
         let age = if motion::reduced(&ctx) { f64::MAX } else { ctx.input(|i| i.time) - self.finder.since };
         let light = motion::smooth(motion::progress(age, 0.0, COME));
         if light < 1.0 {
             ctx.request_repaint();
         }
-        let frame = Framed { at: rect, inside: rect.shrink(Framed::EDGE), hot: 0.0, on: false };
-        let inside = frame.inside.round_ui();
-        ui.painter().rect_filled(inside, 0.0, BG_DEEP);
-        const MARGIN: f32 = 14.0;
+        ui.painter().rect_filled(inside, 0.0, PANEL);
+        const MARGIN: f32 = 16.0;
         let words = inside.shrink2(vec2(MARGIN, MARGIN));
         let foot = verbs_height(ui, words.width(), verbs);
         let painter = ui.painter().clone();
@@ -778,8 +804,7 @@ impl LauncherApp {
         let tall = (words.max.y - foot - 8.0 - under - 2.0 - inside.min.y).clamp(48.0, inside.width() * 0.92).round();
         let picture = Rect::from_min_size(inside.min, vec2(inside.width(), tall));
         self.paint_large(ui, picture, hit, light);
-        fade_out(&painter, Rect::from_min_max(pos2(picture.min.x, picture.max.y - (tall * 0.6).min(150.0)), picture.max), BG_DEEP);
-        frame.rim(&painter, false);
+        fade_out(&painter, Rect::from_min_max(pos2(picture.min.x, picture.max.y - (tall * 0.6).min(150.0)), picture.max), PANEL);
         // (They come up with it.)
         let show = |pos: Pos2, galley: std::sync::Arc<egui::Galley>, ink: Color32| {
             painter.galley_with_override_text_color(pos + vec2(0.0, 6.0 * (1.0 - light)), galley, ink.gamma_multiply(0.25 + 0.75 * light));
@@ -793,7 +818,7 @@ impl LauncherApp {
         let mut y = at.y + title.size().y + 2.0;
         for (galley, left, ink) in told {
             if let Some((colour, lit)) = said.lamp.filter(|_| left > 0.0) {
-                painter.add(metal::lamp(pos2(at.x + 5.0, y + 8.0), 3.8, colour, if lit { 1.0 } else { 0.0 }));
+                steel::lamp(&painter, pos2(at.x + 4.5, y + 8.0), 12.0, Lamp::told(colour), if lit { 1.0 } else { 0.0 });
             }
             let height = galley.size().y;
             show(pos2(at.x + left, y), galley, ink);
@@ -858,8 +883,9 @@ impl LauncherApp {
         let response = slot.add_enabled(verb.why_not.is_none(), button.size(place.width(), place.height()));
         if at == 0 {
             self.finder.button = verb.why_not.is_none().then_some(response.id);
+            // (Clear of the fitting at the button's end.)
             let ink = if verb.why_not.is_some() { STEEL_DIM } else { Slab::Main.text(0.0) };
-            paint_return(slot.painter(), pos2(response.rect.max.x - 20.0, response.rect.center().y), 1.1, ink);
+            paint_return(slot.painter(), pos2(response.rect.max.x - metal::slab_inset(response.rect.size()) - 11.0, response.rect.center().y), 1.0, ink);
         }
         let key = match at {
             0 => Some(t("Enter").to_string()),
@@ -894,20 +920,18 @@ impl LauncherApp {
     /// Nothing answers (or the maps are being read still): said over the world by night.
     fn nothing_found(&mut self, ui: &mut Ui, rect: Rect) {
         let ctx = ui.ctx().clone();
-        let frame = Framed { at: rect, inside: rect.shrink(Framed::EDGE), hot: 0.0, on: false };
         let painter = ui.painter().clone();
-        painter.rect_filled(frame.inside, 0.0, BG_DEEP);
+        painter.rect_filled(rect, 0.0, BG_DEEP);
         if let Some((world, come)) = self.posters.night(&ctx) {
-            let uv = deck::window(world.size_vec2(), frame.inside, 0.94, Vec2::ZERO);
-            painter.image(world.id(), frame.inside, uv, Color32::from_gray((190.0 * come) as u8));
+            let uv = deck::window(world.size_vec2(), rect, 0.94, Vec2::ZERO);
+            painter.image(world.id(), rect, uv, Color32::from_gray((190.0 * come) as u8));
         }
-        frame.rim(&painter, false);
         let words = if self.maps.busy() && self.maps.catalogue.entries.is_empty() { t("Looking for installed maps…").to_string() } else { tf("Nothing matches “{search}”.", &[("search", &self.finder.text.trim())]) };
-        let mut job = LayoutJob::simple(words.clone(), strong(18.0), CREAM, frame.inside.width() - 48.0);
+        let mut job = LayoutJob::simple(words.clone(), strong(18.0), CREAM, rect.width() - 48.0);
         job.halign = Align::Center;
         job.wrap.max_rows = 3;
         let galley = painter.layout_job(job);
-        let at = pos2(frame.inside.center().x, frame.inside.center().y - galley.size().y / 2.0);
+        let at = pos2(rect.center().x, rect.center().y - galley.size().y / 2.0);
         painter.galley_with_override_text_color(at + vec2(1.0, 1.5), galley.clone(), Color32::from_black_alpha(220));
         painter.galley(at, galley, CREAM);
         ctx.accesskit_node_builder(Id::new("launcher_finder_chosen"), |node| {
@@ -961,7 +985,7 @@ impl LauncherApp {
 fn paint_title(ui: &Ui, rect: Rect, title: &str) {
     let painter = ui.painter();
     let galley = widgets::galley(ui, RichText::new(ta_ui::i18n::upper(t(title))).font(strong(11.0)));
-    let at = pos2(rect.min.x + 8.0, rect.max.y - galley.size().y - 3.0);
+    let at = pos2(rect.min.x + IN, rect.max.y - galley.size().y - 3.0);
     let end = at.x + galley.size().x + 10.0;
     painter.add(metal::seam(egui::Rangef::new(end, (rect.max.x - 8.0).max(end)), (at.y + galley.size().y / 2.0).round_ui()));
     painter.galley_with_override_text_color(at, galley, CREAM_DIM.lerp_to_gamma(CREAM, 0.45));
@@ -1426,10 +1450,13 @@ mod tests {
         for size in [vec2(470.0, 300.0), vec2(627.0, 400.0), vec2(940.0, 600.0), vec2(1120.0, 720.0), vec2(2560.0, 1440.0), vec2(3840.0, 2160.0)] {
             let plan = Plan::of(size);
             assert!(plan.size.x + FRAME.x <= size.x && plan.size.y + FRAME.y <= size.y, "{size:?}: {:?}", plan.size);
-            let body = Rect::from_min_size(pos2(0.0, plan.field + space::M), vec2(plan.size.x, plan.size.y - plan.field - space::M));
-            let (list, beside) = plan.parts(body);
-            assert!(!list.intersects(beside) && body.contains_rect(list) && body.contains_rect(beside));
-            assert!(list.height() >= 2.0 * plan.row && beside.size().min_elem() >= OTHER_VERB, "{size:?}: {list:?} {beside:?}");
+            // (The conduits round it run a little outside what it is given.)
+            let path = Rect::from_min_size(Pos2::ZERO, plan.size).expand(16.0);
+            let bays = plan.bays(path).map(panel::seen_of);
+            let [field, list, beside] = bays;
+            assert!(bays.iter().all(|bay| bay.is_positive() && path.contains_rect(*bay)), "{size:?}: {bays:?}");
+            assert!(!field.intersects(list) && !field.intersects(beside) && !list.intersects(beside), "{size:?}: {bays:?}");
+            assert!(list.height() >= 2.0 * plan.row && beside.size().min_elem() >= OTHER_VERB, "{size:?}: {bays:?}");
         }
     }
 }

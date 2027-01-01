@@ -50,7 +50,9 @@ them, in a wide page, a second screen with what is chosen of it.
   the game kept of that moment. **Wear This One** puts it on the plate, **Take It Off** takes it
   off again.
 - **Campaign:** each campaign with the land of the mission to play next and a numbered light for
-  every mission: lit once won, starred when won on Hard. **Briefing** opens the chosen mission's
+  every mission: lit once won, starred when won on Hard. Beside them stands the mission under the
+  pointer, or the one chosen: the best of the victories in it (its difficulty, how long it took and
+  when) and what it is about, in the words of its briefing. **Briefing** opens the chosen mission's
   in the game.
 - **Battles:** every recorded battle with the land it was fought on, its mode, map, result,
   length and XP, to filter by victories and defeats and to search. The chosen one shows what was
@@ -128,8 +130,9 @@ an acid sea or a lava world, and its description without the typed size.
   (at most the map's starts less one) at the difficulty it asks, both kept in the profile's
   `[maps.quick_battle]`; everyone starts where a seed the launcher draws for that battle puts
   them (`--map <name> --side <ARM|CORE> --opponents <n> --difficulty <easy|normal|hard> --seed
-  <n>`; `--map` alone is still the same duel every time, for captures). The **▾**'s
-  **Surprise Me** starts one on one of the favourites that can be played, chosen at random
+  <n>`; `--map` alone is still the same duel every time, for captures). The **▾** puts its
+  choices up in a panel of their own, standing on the button and as wide as the screen over it;
+  **Surprise Me** there starts one on one of the favourites that can be played, chosen at random
   (any map for battles while there are none). **Set Up Skirmish** opens the game's skirmish
   page with the map chosen (`--skirmish-map <name> --skip-intro`). **Edit a Copy** opens it in
   the map editor; the editor saves a separate map mod. A map the player made in the editor (its

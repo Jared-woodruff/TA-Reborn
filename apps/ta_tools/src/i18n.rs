@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+mod setup;
+
 /// Calls whose string arguments are translated (a `::` entry must match the path's end).
 const TRANSLATING: &[&str] = &[
     "t", "tf", "n", "caption", "card_title", "primary", "secondary", "danger", "pill", "tag", "nav_item", "segmented", "segmented_fill", "Panel::new",
@@ -22,10 +24,10 @@ const TRANSLATING: &[&str] = &[
 const FIRST_ONLY: &[&str] = &["tf"];
 /// Where the interface's sources are, from the repository root.
 const SOURCES: &[&str] = &["apps/ta_game/src", "apps/ta_launcher/src", "crates/ta_ui/src"];
-/// The mod check's words and the maps' origins (`ta_data`, which has no `t`: the launcher and
-/// the game translate them): in these files only the texts marked `en`, and `enf`'s first
+/// The mod check's words, the maps' origins and what the original game calls its things (`ta_data`,
+/// which has no `t`: the launcher and the game translate them): in these files only the texts marked `en`, and `enf`'s first
 /// argument, count (their other calls, `doc.section("UNITINFO")`, are no text).
-const DATA_SOURCES: &[&str] = &["crates/ta_data/src/validation.rs", "crates/ta_data/src/validation/abilities.rs", "crates/ta_data/src/validation/computers.rs", "crates/ta_data/src/validation/content.rs", "crates/ta_data/src/validation/logistics.rs", "crates/ta_data/src/validation/looks.rs", "crates/ta_data/src/validation/translations.rs", "crates/ta_data/src/scenario.rs", "crates/ta_data/src/presentation.rs", "crates/ta_data/src/words.rs", "crates/ta_data/src/map.rs"];
+const DATA_SOURCES: &[&str] = &["crates/ta_data/src/validation.rs", "crates/ta_data/src/validation/abilities.rs", "crates/ta_data/src/validation/computers.rs", "crates/ta_data/src/validation/content.rs", "crates/ta_data/src/validation/logistics.rs", "crates/ta_data/src/validation/looks.rs", "crates/ta_data/src/validation/translations.rs", "crates/ta_data/src/scenario.rs", "crates/ta_data/src/presentation.rs", "crates/ta_data/src/words.rs", "crates/ta_data/src/map.rs", "crates/ta_data/src/game_words.rs"];
 const DATA_TRANSLATING: &[&str] = &["en", "enf"];
 const DATA_FIRST_ONLY: &[&str] = &["enf"];
 
@@ -94,6 +96,11 @@ pub fn run(lang_dir: &Path) -> Result<()> {
             groups.push((format!("apps/ta_game/scenarios/{name}"), strings));
         }
     }
+    // What the installers say.
+    let installers: Vec<String> = setup::read(&root)?.into_iter().map(|t| t.text).filter(|s| seen.insert(s.clone())).collect();
+    if !installers.is_empty() {
+        groups.push((setup::TEXTS.to_string(), installers));
+    }
     let total: usize = groups.iter().map(|g| g.1.len()).sum();
     std::fs::create_dir_all(lang_dir)?;
     std::fs::write(lang_dir.join("template.toml"), render("", &groups, &BTreeMap::new()))?;
@@ -101,6 +108,7 @@ pub fn run(lang_dir: &Path) -> Result<()> {
 
     // Languages: new strings added (empty), translations kept, unused ones listed last.
     let mut lost = std::collections::BTreeSet::new();
+    let mut languages = BTreeMap::new();
     for entry in std::fs::read_dir(lang_dir)?.flatten() {
         let path = entry.path();
         if path.extension().and_then(|x| x.to_str()) != Some("toml") || path.file_stem().and_then(|s| s.to_str()) == Some("template") {
@@ -117,7 +125,9 @@ pub fn run(lang_dir: &Path) -> Result<()> {
         std::fs::write(&path, render(&name, &groups, &old))?;
         println!("{}: {done} of {total} translated", path.display());
         lost.extend(uncollected(old.keys(), &seen, &sources));
+        languages.insert(path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), old);
     }
+    setup::write(&root, &languages)?;
     for text in lost {
         println!("still in the sources, but passed to nothing that translates it (mark it with n, or add the call to TRANSLATING): {}", quoted(&text));
     }
@@ -207,11 +217,13 @@ pub fn write_mod(folder: &Path, groups: &[(String, Vec<String>)], shown: &std::c
 fn render_mod(name: &str, groups: &[(String, Vec<String>)], old: &BTreeMap<String, String>, shown: &std::collections::BTreeSet<String>) -> String {
     let q = quoted;
     let mut out = String::new();
-    out.push_str("# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,\n");
-    out.push_str("# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the\n");
-    out.push_str("# translations; empty ones keep the English. A text is translated by its English as the game\n");
-    out.push_str("# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every\n");
-    out.push_str("# language.\n\n");
+    out.push_str("# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the\n");
+    out.push_str("# language's name and fill in the translations; empty ones keep the English. The codes:\n");
+    for some in ta_data::lang::LANGUAGES.chunks(16) {
+        out.push_str(&format!("# {}\n", some.join(", ")));
+    }
+    out.push_str("# A text is translated by its English as the game shows it, whatever data it comes from.\n");
+    out.push_str("# `ta-tools i18n mod <folder>` adds new texts to every language.\n\n");
     out.push_str(&format!("[language]\nname = {}\n\n[strings]\n", q(name)));
     let mut used = std::collections::HashSet::new();
     for (file, strings) in groups {

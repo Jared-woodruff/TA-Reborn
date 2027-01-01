@@ -11,7 +11,7 @@ use ta_config::profiles::{Allegiance, Career, MatchMode, MatchRecord};
 use super::career::{CareerData, duration, mode_label, utc_date};
 use crate::i18n::{grouped, n, t, tf, upper};
 use crate::metal;
-use crate::steel::{Lamp, Works};
+use crate::steel::{self, Lamp, Works};
 use crate::theme::*;
 use crate::widgets;
 
@@ -290,7 +290,7 @@ fn sources(ui: &mut Ui, career: &Career, short: bool, headed: bool) {
         ui.spacing_mut().interact_size.y = 0.0;
         for ((_, color, _), galley) in shares.iter().zip(names) {
             let (rect, _) = ui.allocate_exact_size(vec2(13.0 + galley.size().x, galley.size().y), Sense::hover());
-            ui.painter().add(metal::lamp(pos2(rect.min.x + 4.5, rect.center().y), 3.5, *color, 0.85));
+            steel::lamp(ui.painter(), pos2(rect.min.x + 4.0, rect.center().y), 10.0, Lamp::Own(*color), 1.0);
             ui.painter().galley(pos2(rect.min.x + 13.0, rect.min.y), galley, TEXT);
         }
     });
@@ -486,7 +486,7 @@ fn factions(ui: &mut Ui, career: &Career) {
         let seal = Rect::from_center_size(pos2(rect.min.x + 17.0, rect.center().y), vec2(32.0, 32.0));
         match allegiance {
             Some(allegiance) => super::seal(painter, seal, allegiance),
-            None => { painter.add(metal::lamp(seal.center(), 7.0, color, 1.0)); }
+            None => steel::lamp(painter, seal.center(), 20.0, Lamp::Own(color), 1.0),
         }
         let x = seal.max.x + space::M;
         let figure = widgets::galley(ui, RichText::new(&percent).font(display(22.0)).color(TEXT_BRIGHT));

@@ -70,6 +70,12 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
+/// How long a test waits for another thread to do something: longer than any of it takes on the slowest computer the tests run
+/// on, all its cores busy (the Intel Mac that builds the releases once took more than twenty seconds over what takes ten
+/// milliseconds elsewhere). Only a test that fails uses it up.
+#[cfg(test)]
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
 #[derive(Parser, Debug, Clone)]
 #[command(name = "ta-launcher", version, about = "TA Reborn launcher")]
 pub struct Args {

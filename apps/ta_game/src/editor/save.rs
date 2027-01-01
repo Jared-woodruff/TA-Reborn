@@ -332,7 +332,7 @@ pub fn publish_in(saved: &Saved, assets: &mut crate::setup::Assets, settings: &m
         assets.data_hash = assets.compatibility.global();
         assets.vfs = Arc::new(fresh);
         assets.mods = mods;
-        assets.mods.translate();
+        assets.mods.translate(&assets.vfs);
     } else {
         // Loose files were replaced in place: the VFS still reads them, but records and
         // subsequent network games must no longer advertise the old terrain's hash.

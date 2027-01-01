@@ -8,13 +8,8 @@ use std::time::{Duration, Instant};
 
 use ta_net::{Client, Host, HostEvent, LobbySlot, Msg, Notice, Refusal, Session, SlotKind, StartInfo};
 
-fn until(mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < deadline, "network event did not arrive");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
+mod common;
+use common::{PATIENCE, until};
 
 /// A host and a guest it has welcomed (data hash 7).
 fn joined() -> (Host, Client, u8) {
@@ -78,7 +73,7 @@ fn a_player_back_without_a_seated_computer_players_mod_is_turned_away_and_the_ba
     let address = ([127, 0, 0, 1], host.port).into();
     let token = client.reconnect_token();
     let mut session = Session::host(host, &start(peer)).with_computer_mods(vec![("TA42".into(), "TA42 AI".into(), DIGEST)]);
-    session.arrival_wait = Duration::from_millis(200);
+    session.abandon_after = PATIENCE * 10;
     drop(client);
     until(|| {
         session.poll();
@@ -90,6 +85,8 @@ fn a_player_back_without_a_seated_computer_players_mod_is_turned_away_and_the_ba
     let departed = session.departed.clone();
     // Without the mod, with another version of it, saying nothing of it (after a while).
     for (mods, other) in [(Some(vec![("other".to_string(), DIGEST)]), false), (Some(vec![("ta42".to_string(), [5; 16])]), true), (None, false)] {
+        // (One who tells them is not to be late on a busy machine; one who does not is not waited for long.)
+        session.arrival_wait = if mods.is_some() { PATIENCE } else { Duration::from_millis(200) };
         let (back, resumed) = come_back(&mut session, address, token, mods);
         assert!(!resumed);
         assert_eq!(back.rejected, Some(Refusal::ComputerPlayer { name: "TA42 AI".into(), other }));
@@ -108,6 +105,7 @@ fn a_player_back_without_a_seated_computer_players_mod_is_turned_away_and_the_ba
         assert!(session.away.iter().any(|(player, _)| *player == 1), "their army waits for them: {:?}", session.away);
     }
     // With the host's copy (its id in any case): back in, the battle so far sent.
+    session.arrival_wait = PATIENCE;
     let (back, resumed) = come_back(&mut session, address, token, Some(vec![("Ta42".to_string(), DIGEST)]));
     assert!(resumed && back.is_connected());
     assert!(session.notices.iter().any(|n| matches!(n, Notice::Back(name) if name == "Guest")));

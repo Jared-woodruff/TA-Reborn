@@ -4,8 +4,8 @@ Address the player with "ви" (lower case); imperatives in -іть/-те ("кл
 Vocative for the Commander: "Командире". Apostrophe: ASCII ' (font-safe). Quotes: «...».
 Counts: "Noun: {n}" ("Юніти: {n}", "Знищено: {n}"); mass nouns in genitive ("{n} металу",
 "{n} енергії"); minutes/seconds as "хв"/"с". Arm, Core, ARM, CORE stay in Latin (masculine
-when a gendered verb cannot be avoided). Unit and map names stay in Latin (Peewee, Kbot Lab,
-Luger, Mounds of Mars...). Key names stay (Ctrl, Shift, Alt, Esc, Space...).
+when a gendered verb cannot be avoided). Map names and units' proper names stay in Latin (Peewee,
+Zeus, Krogoth, Luger, Mounds of Mars...); units named by what they are are translated (table at the end). Key names stay (Ctrl, Shift, Alt, Esc, Space...).
 
 | English | Ukrainian |
 |---|---|
@@ -937,3 +937,38 @@ The launcher's downloads tray, score card, search box and surprise skins (2026-1
 | the commanders of this device / change commander | командири на цьому пристрої / змінити командира |
 | the wall (behind the title menu, with both sides' signs) | стіна |
 | win rate / duration (a battle's) | частка перемог / тривалість |
+
+## Unit names (the game's words, `crates/ta_data/src/game_words.rs`)
+
+| English | Ukrainian |
+|---|---|
+| Kbot Lab / Vehicle Plant / Aircraft Plant | Завод кботів / Завод техніки / Авіазавод |
+| Shipyard / Hovercraft / Seaplane Platform | Верф / Платформа СПП / Гідроплатформа |
+| Krogoth Gantry | Стапель Krogoth |
+| Adv. / Advanced | Покращ. (Покращений) |
+| Construction Kbot / Vehicle / Aircraft / Ship | Кбот- / Машина- / Літак- / Корабель-будівельник |
+| Resurrection Kbot | Кбот-воскрешувач |
+| Metal Extractor / Moho Mine / Metal Maker | Екстрактор металу / Шахта Moho / Перетворювач металу |
+| Solar Collector / Wind / Tidal Generator | Сонячний колектор / Вітрогенератор / Припливний генератор |
+| Fusion Reactor / Storage | Термоядерний реактор / Сховище |
+| Radar Tower / Sonar Station | Радарна вежа / Сонарна станція |
+| Light / Heavy Laser Tower, Missile Tower | Легка / Важка лазерна вежа, Ракетна вежа |
+| Rocket(s) / Missile(s) | НУРС(и), Реактивний (кбот) / Ракета(и), Ракетний |
+| Mobile / Jammer | Мобільний / Глушник |
+| Galactic Gate / Doomsday Machine | Галактичні Ворота / Машина Судного дня |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+The reader is «ви», as in the game and in NSIS. "Choose" and "select" are NSIS's «оберіть» here (the launcher:
+«виберіть»), and the apostrophe is NSIS's ’. A button named in a sentence: «натисніть «Огляд»». Total Annihilation
+takes the impersonal form («не знайдено»), TA Reborn is masculine («для нього»).
+
+| English | Українська |
+|---|---|
+| Setup | ця програма, or left out («Гру знайдено тут») |
+| to close Setup | для виходу |
+| original game / your own copy of Total Annihilation | оригінальна гра / ваша власна копія Total Annihilation |
+| shortcut / logs / administrator rights / uninstall | ярлик / журнали / права адміністратора / видалити, видалення |
+| Browse / Finish / Retry / No | Огляд / Завершити / Повторити / Ні |
+| Get it on Steam / Detect again | Придбати в Steam / Пошукати знову |
+| the launcher's Play page | сторінка «Грати» в лаунчері |

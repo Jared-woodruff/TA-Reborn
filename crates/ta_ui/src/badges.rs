@@ -89,10 +89,12 @@ fn held(shelf: &Mutex<Shelf>) -> MutexGuard<'_, Shelf> {
     shelf.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether every picture asked for has been made (for captures).
+/// Whether every picture asked for has been made (for captures). Those made since are taken in first: what asked for
+/// them may not be shown any more.
 pub fn idle(ctx: &Context) -> bool {
-    let shelf = shelf(ctx);
-    let shelf = held(&shelf);
+    let (now, place) = (ctx.input(|i| i.time), shelf(ctx));
+    take_in(ctx, &place, now);
+    let shelf = held(&place);
     shelf.under_way.is_empty() && shelf.asked.is_empty()
 }
 
@@ -341,5 +343,20 @@ mod tests {
         for _ in 0..12 { assert_eq!(frame(52.0), 1); }
         settle(&mut frame, 52.0);
         assert_eq!(sides().into_iter().collect::<Vec<_>>(), [40, 52]);
+    }
+
+    /// One that is not shown any more by the time it is struck is taken in all the same: nobody waits for it for good.
+    #[test]
+    fn a_picture_comes_though_its_page_was_left() {
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| paint_piece(ui.ctx(), &ui.painter().clone(), Rect::from_min_size(pos2(4.0, 4.0), egui::Vec2::splat(40.0)), Piece::Medal(2), 1.0, Color32::WHITE));
+        output.textures_delta.clear();
+        assert!(held(&shelf(&ctx)).made.is_empty());
+        let since = std::time::Instant::now();
+        while !idle(&ctx) {
+            assert!(since.elapsed().as_secs() < 120, "it is waited for still");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(held(&shelf(&ctx)).made.len(), 1);
     }
 }

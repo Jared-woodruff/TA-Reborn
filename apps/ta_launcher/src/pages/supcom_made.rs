@@ -156,7 +156,7 @@ pub(super) fn chance(i: u32) -> f32 {
     (x & 0xFFFF) as f32 / 65_535.0
 }
 
-/// What became of a thing, in a picture's upper corner: a glyph on a dark disc, come up as it is told
+/// What became of a thing, in a picture's upper corner: a glyph on dark glass, come up as it is told
 /// (`id` keeps it), and with a tick the picture lights up in the nanolathe's green for a moment.
 pub(super) fn told(ui: &Ui, id: Id, rect: Rect, mark: Option<(Glyph, Color32)>) {
     let grown = ui.ctx().animate_bool_with_time(id.with("told"), mark.is_some(), if motion::still(ui.ctx()) { 0.0 } else { 0.35 });
@@ -167,9 +167,9 @@ pub(super) fn told(ui: &Ui, id: Id, rect: Rect, mark: Option<(Glyph, Color32)>) 
     }
     let radius = (rect.width().min(rect.height()) * 0.11).clamp(6.0, 13.0);
     let centre = pos2(rect.right() - radius - radius * 0.6, rect.top() + radius + radius * 0.6);
-    let size = motion::out_back(grown, 1.4).max(0.0);
-    painter.circle(centre, radius * size, Color32::from_black_alpha(205), Stroke::new(1.0, colour.gamma_multiply(0.75)));
-    widgets::paint_glyph(&painter, glyph, centre, radius / 11.0 * size, colour);
+    let light = motion::smooth(grown);
+    painter.rect_filled(Rect::from_center_size(centre, vec2(2.0 * radius, 2.0 * radius)).round_ui(), 0.0, Color32::from_black_alpha((205.0 * light) as u8));
+    widgets::paint_glyph(&painter, glyph, centre, radius / 11.0, colour.gamma_multiply(light));
 }
 
 /// A part of the import as its tile shows it: its picture, as far as it is made, what became of it, and what is

@@ -458,8 +458,9 @@ impl std::fmt::Display for MissionNotPlayable {
 
 impl std::error::Error for MissionNotPlayable {}
 
-/// A mission's name as the interface shows it: in the player's language where a mod translates
-/// it (`ta_ui::i18n::td`, by the name as the data gives it), without its number ([`strip_number`]).
+/// A mission's name as the interface shows it: in the player's language where a mod or the original's
+/// own files have it (`ta_ui::i18n::td`, by the name as the data gives it), without its number
+/// ([`strip_number`]).
 pub(crate) fn mission_title(name: &str) -> String {
     strip_number(ta_ui::i18n::td(name)).into_owned()
 }
@@ -471,9 +472,10 @@ pub(crate) fn campaign_title(title: &str) -> String {
 }
 
 /// A mission's briefing (`brief`, its file's stem) as the interface shows it: its paragraphs in
-/// the player's language where a mod translates them (`ta_ui::i18n::td`), TA's markup and all.
+/// the player's language where a mod translates them (`ta_ui::i18n::td`) or the original's own files
+/// have it, TA's markup and all.
 pub fn briefing(vfs: &ta_vfs::Vfs, brief: &str) -> Vec<(BriefColor, String)> {
-    ta_data::mission::briefing_in(vfs, brief, &|line| ta_ui::i18n::td(line).to_string()).unwrap_or_default()
+    ta_data::mission::briefing_in(vfs, brief, &ta_ui::i18n::language(), &|line| ta_ui::i18n::td(line).to_string()).unwrap_or_default()
 }
 
 /// Briefings as the interface shows them ([`briefing`]), each read once while the data's

@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Svenska"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "En datorspelare som följer med TA Reborn: Reborn AI, vidareutvecklad. Den delar in kartan i zoner, för bok över hoten i varje zon, bygger det som striderna kräver, skickar sina styrkor mot fiendens rikaste område, kallar hem dem när basen är i fara och drar tillbaka skadade enheter för reparation. Den kan hålla sig till enhetsgränserna i kartans AI-profil, som TA:s egen datorspelare gjorde."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Delar in kartan i zoner och för bok över hoten i varje zon; bygger det som striderna kräver, kallar hem sina styrkor för att försvara basen och drar tillbaka skadade enheter för reparation."
+"Difficulty" = "Svårighetsgrad"
+"Easy" = "Lätt"
+"Normal" = "Normal"
+"Hard" = "Svår"
+"Style" = "Stil"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Dess prioriteringar för samma zoner och hot: ett allsidigt spel, en tidig rusning, en fästning, en kapplöpning mot högre tekniknivåer eller ett krig i luften, på land eller till sjöss."
+"General" = "Balanserad"
+"Rush" = "Rusning"
+"Turtle" = "Sköldpadda"
+"Tech" = "Teknik"
+"Air" = "Flyg"
+"Land" = "Armé"
+"Naval" = "Flotta"
+"Random" = "Slumpvis"
+"Map's unit limits" = "Kartans enhetsgränser"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Varje TA-karta anger en AI-profil: hur många av varje enhet datorspelaren får bygga, efter svårighetsgrad (få markenheter på en havskarta). Håller sig TA42 AI till gränserna spelar den efter kartans tema, som TA:s egen datorspelare gjorde; utan dem spelar den starkare."
+"Ignore them" = "Ignorera"
+"Keep to them" = "Respektera"
+"Pushing into enemy ground with {count} units." = "Rycker fram på fiendens område med {count} enheter."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 i drift. {zones} zoner kartlagda, med {deposits} metallfyndigheter."
+"Base under threat: {count} units called home to defend it." = "Basen är hotad: {count} enheter kallas hem för att försvara den."

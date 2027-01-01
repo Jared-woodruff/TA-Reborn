@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use ta_vfs::package::FileLock;
+
 use crate::catalogue::{self, Entry};
 use crate::gate::{Gate, Refused, Swap};
 use crate::moddb::{self, FeedItem};
@@ -887,6 +889,9 @@ fn prepare_package(path: &Path, source: &Source, terms: &Terms, work: &Work<'_>)
     if (work.cancelled)() {
         return Err(Failure::Cancelled);
     }
+    // (TA Reborn's own download, by its name: said at once. By any other name it is known once unpacked; and so is a
+    // folder, whatever its name: unpacked, a mod may lie in its `mods` folder.)
+    if path.is_file() && ta_vfs::package::reborn_download(&file_name(path)) { return Err(package_error(&ta_vfs::package::PackageError::Reborn).into()); }
     (work.send)(Stage::Unpacking);
     // (The id asked for is checked once the package is read: its own manifest may name it
     // otherwise, whatever its file is called.)
@@ -1078,6 +1083,7 @@ pub fn package_error(e: &ta_vfs::package::PackageError) -> String {
         E::NoUnpacker => t("No program to unpack archives was found: install 7-Zip from 7-zip.org.").to_string(),
         E::Incomplete { file } => tf("Only part of {file} could be unpacked: install 7-Zip (7-zip.org) and try again.", &[("file", file)]),
         E::NoContent => t("No Total Annihilation content was found in the package.").to_string(),
+        E::Reborn => t("This is Total Annihilation Reborn itself, not a mod for it: there is nothing in it to install.").to_string(),
         E::Manifest { path, message } => tf("The manifest {file} does not read: {error}", &[("file", path), ("error", &message.trim())]),
         E::Unpack { tool, file, message } => tf("{tool} could not unpack {file}: {message}", &[("tool", tool), ("file", file), ("message", message)]),
         // (What is unsafe about it in the words of the check that found it.)
@@ -1142,7 +1148,7 @@ const INSTALL: &str = "install";
 /// A private workspace keeps concurrent launcher instances and cancelled installs apart. Its
 /// `.held` locked while it lasts: no other run's sweep takes it (`sweep_stale`).
 #[derive(Debug)]
-struct InstallWorkspace(PathBuf, Option<std::fs::File>);
+struct InstallWorkspace(PathBuf, Option<FileLock>);
 
 impl InstallWorkspace {
     fn create(parent: &Path) -> Result<Self, String> {
@@ -1157,7 +1163,7 @@ impl InstallWorkspace {
             let path = parent.join(format!("{prefix}-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
             match std::fs::create_dir(&path) {
                 Ok(()) => {
-                    let held = std::fs::File::create(path.join(HELD)).ok().filter(|file| file.lock().is_ok());
+                    let held = std::fs::File::create(path.join(HELD)).ok().and_then(|file| FileLock::wait(file).ok());
                     return Ok(Self(path, held));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {},
@@ -1299,7 +1305,7 @@ fn manual_install_message() -> String {
 struct KeptDownload {
     folder: PathBuf,
     /// Its lock ([`HELD`]): no other run of the launcher downloads into it or sweeps it away.
-    held: Option<std::fs::File>,
+    held: Option<FileLock>,
     /// While another run has it: a working folder of this one's own in its place.
     own: Option<InstallWorkspace>,
 }
@@ -1308,7 +1314,7 @@ impl KeptDownload {
     fn of(id: &str, file: &catalogue::File, cache: &Path) -> Result<KeptDownload, String> {
         let folder = kept_folder(id, file, cache);
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(HELD)).ok().filter(|held| held.try_lock().is_ok());
+        let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(HELD)).ok().and_then(FileLock::now);
         if held.is_some() { return Ok(KeptDownload { folder, held, own: None }); }
         let own = InstallWorkspace::create(&cache.join("catalogue"))?;
         Ok(KeptDownload { folder: own.0.clone(), held: None, own: Some(own) })
@@ -2062,7 +2068,7 @@ mod tests {
     }
 
     fn wait(installer: &mut Installer, id: &str) -> Stage {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while Instant::now() < until {
             installer.poll();
             if let Some(stage) = installer.stages.get(id).filter(|s| !s.active()) {
@@ -2573,7 +2579,7 @@ mod tests {
 
     /// Waits until the install of `id` has come to `stage`.
     fn until(installer: &mut Installer, id: &str, stage: &Stage) {
-        let end = Instant::now() + Duration::from_secs(30);
+        let end = Instant::now() + crate::PATIENCE;
         while Instant::now() < end {
             installer.poll();
             if installer.stages.get(id) == Some(stage) { return; }
@@ -2600,7 +2606,7 @@ mod tests {
         let mut installer = Installer::new(mods.clone(), dir.join("cache"));
         installer.start(Source::Package { path: source.clone(), id: "myunits".into(), name: "My units".into() });
         let staging = mods.join(".myunits.installing");
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while !staging.exists() && Instant::now() < until { std::thread::sleep(Duration::from_millis(1)); }
         assert!(staging.exists(), "being laid out");
         installer.set_game_running(true);
@@ -2636,8 +2642,7 @@ mod tests {
         // (Another run working in its own, a long download: its lock held.)
         let working = dir.join(format!("install-{}-5", std::process::id().wrapping_add(2)));
         std::fs::create_dir_all(&working).unwrap();
-        let held = std::fs::File::create(working.join(HELD)).unwrap();
-        held.lock().unwrap();
+        let held = FileLock::wait(std::fs::File::create(working.join(HELD)).unwrap()).unwrap();
         // (Too young: left, a setup may be reading it.)
         sweep_stale(&dir, "install", Duration::from_secs(600));
         assert!(theirs.is_dir());
@@ -2666,21 +2671,21 @@ mod tests {
         // (Another mod's swap under way, held up.)
         let held = gate.swap(true).unwrap();
         installer.start(Source::Package { path: source, id: "testmod".into(), name: "Test".into() });
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while !mods.join(".testmod.installing/mod.toml").is_file() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(mods.join(".testmod.installing/mod.toml").is_file(), "staging must not hold the publication gate");
         let (closed_tx, closed_rx) = channel();
         let closer = std::thread::spawn(move || { installer.shutdown(); closed_tx.send(()).unwrap(); });
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while !gate.closing() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(gate.closing());
         assert!(matches!(closed_rx.try_recv(), Err(TryRecvError::Empty)), "shutdown waits for the publication gate");
         drop(held);
-        closed_rx.recv_timeout(Duration::from_secs(30)).expect("the install gives up at once: publication cannot start after shutdown");
+        closed_rx.recv_timeout(crate::PATIENCE).expect("the install gives up at once: publication cannot start after shutdown");
         closer.join().unwrap();
         assert_eq!(std::fs::read(mods.join("testmod/canary")).unwrap(), b"previous version");
         assert!(!mods.join(".testmod.installing").exists());
@@ -2718,6 +2723,43 @@ mod tests {
         let frontier = catalogue::get("finalfrontier").expect("The Final Frontier is in the catalogue");
         assert!(frontier.file.is_some() && frontier.moddb().is_none());
         assert!(!catalogue::MODS.iter().filter(|e| e.file.is_some() && e.moddb().is_some()).any(|e| e.id == frontier.id));
+    }
+
+    /// TA Reborn has a page among ModDB's mods: its download, dropped on the launcher, is told for what
+    /// it is, by its name or by what is in it, and nothing is installed.
+    #[test]
+    fn ta_reborn_is_not_installed_in_itself() {
+        let dir = temp_dir("itself");
+        let mods = dir.join("mods");
+        let refused = |path: &Path| match install(&Source::package(path).unwrap(), &mods, &dir.join("cache"), &|_| {}, &|| false, &Mutex::new(None), &Mutex::default()) {
+            Err(Failure::Error(why)) => why,
+            other => panic!("{}: {other:?}", path.display()),
+        };
+        // (Not even a package: never opened.)
+        for name in ["TA-Reborn-1.2.0-windows-x64.zip", "TA-Reborn-1.2.0-setup.exe"] {
+            std::fs::write(dir.join(name), b"not read").unwrap();
+            assert!(refused(&dir.join(name)).contains("not a mod"), "{name}");
+        }
+        let unpacked = dir.join("Something/TA Reborn");
+        std::fs::create_dir_all(unpacked.join("assets/mods/ta42/ai")).unwrap();
+        std::fs::write(unpacked.join("assets/mods/ta42/mod.toml"), "id = \"ta42\"\nname = \"TA42 AI\"\n").unwrap();
+        for program in ["ta-launcher.exe", "ta-reborn.exe"] { std::fs::write(unpacked.join(program), b"program").unwrap(); }
+        for path in [dir.join("Something"), unpacked] { assert!(refused(&path).contains("not a mod"), "{}", path.display()); }
+        assert!(ta_vfs::mods::scan(&mods).0.is_empty());
+        // A release unpacked under its own name, as Linux's archive has it: none either, but for the mod somebody
+        // packed with it.
+        let release = dir.join("TA-Reborn-1.2.0-linux-x64");
+        std::fs::create_dir_all(release.join("mods")).unwrap();
+        for program in ["ta-launcher", "ta-reborn"] { std::fs::write(release.join(program), b"program").unwrap(); }
+        assert!(refused(&release).contains("not a mod"));
+        std::fs::create_dir_all(release.join("mods/mine/units")).unwrap();
+        std::fs::write(release.join("mods/mine/mod.toml"), "id = \"mine\"\nname = \"Mine\"\n").unwrap();
+        std::fs::write(release.join("mods/mine/units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}").unwrap();
+        install(&Source::package(&release).unwrap(), &mods, &dir.join("cache"), &|_| {}, &|| false, &Mutex::new(None), &Mutex::default()).unwrap();
+        assert!(ta_vfs::mods::scan(&mods).0.iter().map(|m| m.manifest.id.as_str()).eq(["mine"]));
+        // Unpacked into the mods folder by hand, it is not taken for one either.
+        assert!(ta_vfs::mods::scan(&dir).0.iter().all(|m| m.manifest.name != "Something"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -3061,8 +3103,8 @@ mod tests {
         let mut media = Media::new();
         media.poll(&ctx); // Register before starting, then do not poll until woken.
         media.start(dir.clone(), true);
-        rx.recv_timeout(Duration::from_secs(30)).expect("worker wakes the idle UI without mouse input");
-        let until = Instant::now() + Duration::from_secs(30);
+        rx.recv_timeout(crate::PATIENCE).expect("worker wakes the idle UI without mouse input");
+        let until = Instant::now() + crate::PATIENCE;
         while media.updates.is_some() && Instant::now() < until {
             media.poll(&ctx);
             std::thread::sleep(Duration::from_millis(5));

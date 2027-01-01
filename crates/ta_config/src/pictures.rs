@@ -16,7 +16,7 @@ use crate::experience::Light;
 use crate::{Config, Experience, Graphics, Preset, Reflections};
 
 /// Raised when the scenes change, or how they are photographed or drawn: the pictures made before are made anew.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// What a picture is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

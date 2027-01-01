@@ -4,11 +4,13 @@
 //! made without, and for another load order; in a list, the first of them; in a dialog, each with
 //! a lamp.
 
-use egui::{Color32, RichText, Ui, vec2};
+use egui::{Color32, RichText, Ui};
 use ta_config::records::RecordMod;
 use ta_config::records::mods::{ModCheck, Need};
 
 use crate::i18n::{t, tf};
+use crate::rows::{Row, Rows, parted};
+use crate::steel::Lamp;
 use crate::theme::{GREEN, RED, STEEL, TEXT, WARN, body};
 
 /// How much a line matters (in that order).
@@ -90,16 +92,17 @@ pub fn summary(check: &ModCheck) -> Option<Line> {
     }
 }
 
-/// The lines in a dialog, each by a lamp of its tone; at most `most`, then how many more.
+/// The lines in a dialog, a row each: a lamp of its tone, the mod's name, and how it stands; at most `most`, then how many
+/// more.
 pub fn show(ui: &mut Ui, lines: &[Line], most: usize) {
-    ui.spacing_mut().item_spacing.y = 5.0;
-    for line in lines.iter().take(most) {
-        ui.horizontal_top(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(16.0, 18.0), egui::Sense::hover());
-            ui.painter().add(crate::metal::lamp(rect.center(), 4.5, line.tone.color(), 1.0));
-            ui.add(egui::Label::new(RichText::new(&line.text).font(body(14.5)).color(TEXT)).wrap());
-        });
-    }
+    Rows::show(ui, |ui, rows| for line in lines.iter().take(most) {
+        let lamp = Lamp::told(line.tone.color());
+        let row = match parted(&line.text) {
+            ("", said) => Row::said(lamp, true, said, TEXT),
+            (name, said) => Row { word: Some((said, line.tone.color())), ..Row::of(lamp, true, name) },
+        };
+        rows.row(ui, &row, |_| {});
+    });
     if lines.len() > most {
         ui.label(RichText::new(tf("And {n} more", &[("n", &(lines.len() - most))])).font(body(13.0)).color(STEEL));
     }

@@ -7,8 +7,8 @@ Compatibility playback = reproducción compatible.
 Tuteo ("Haz clic", "Selecciona"). Botones en infinitivo ("GUARDAR", "CANCELAR"); acciones de la
 referencia de controles y de las teclas en infinitivo ("Seleccionar todo"). "No se ha podido ..."
 para los errores. Mayúsculas con tilde (MISIÓN, CAMPAÑA). Comillas « ».
-Nombres de unidades y de lugares (Peewee, Kbot Lab, Metal Extractor, Solar Collector, Zeus,
-Krogoth, Empyrrean, Lava Run...) en inglés: el juego los muestra tal cual vienen de los datos.
+Los nombres de lugares y los nombres propios de unidades (Peewee, Zeus, Krogoth...) van en inglés;
+las unidades nombradas por lo que son se traducen (tabla al final).
 
 | English | Español |
 |---|---|
@@ -1012,3 +1012,93 @@ En las frases la tecla es Shift («con Ctrl, Alt o Shift»); Mayús es solo el r
 | the commanders of this device / change commander | comandantes de este dispositivo / cambiar de comandante |
 | the wall (behind the title menu, with both sides' signs) | el muro |
 | win rate / duration (a battle's) | tasa de victorias / duración |
+
+## Units named by what they are (`crates/ta_data/src/game_words.rs`)
+
+Names on buttons and cards; many follow the original game of 1997. Advanced / Adv. = avanzado; Construction = de construcción; Launcher = Lanza-; Tech Level = Nivel tecn..
+
+| English | Español |
+|---|---|
+| Commander | Comandante |
+| Decoy Commander | Comandante señuelo |
+| Kbot Lab | Laboratorio Kbot |
+| Adv. Kbot Lab | Laboratorio Kbot avanzado |
+| Vehicle Plant | Fábrica de vehículos |
+| Adv. Vehicle Plant | Fábrica de vehículos avanzada |
+| Aircraft Plant | Fábrica de aeronaves |
+| Adv. Aircraft Plant | Fábrica de aeronaves avanzada |
+| Shipyard | Astillero |
+| Adv. Shipyard | Astillero avanzado |
+| Hovercraft Platform | Plataforma de aerodeslizadores |
+| Seaplane Platform | Plataforma de hidroaviones |
+| Krogoth Gantry | Pórtico Krogoth |
+| Construction Kbot | Kbot de construcción |
+| Adv. Construction Kbot | Kbot de construcción avanzado |
+| Construction Vehicle | Vehículo de construcción |
+| Adv. Construction Vehicle | Vehículo de construcción avanzado |
+| Construction Aircraft | Aeronave de construcción |
+| Adv. Construction Aircraft | Aeronave de construcción avanzada |
+| Construction Ship | Barco de construcción |
+| Advanced Construction Sub | Submarino de construcción avanzado |
+| Construction Hovercraft | Aerodeslizador de construcción |
+| Construction Seaplane | Hidroavión de construcción |
+| Resurrection Kbot | Kbot de resurrección |
+| Metal Extractor | Extractor de metal |
+| Moho Mine | Mina Moho |
+| Underwater Metal Extractor | Extractor de metal submarino |
+| Metal Maker | Conversor de metal |
+| Moho Metal Maker | Conversor de metal Moho |
+| Floating Metal Maker | Conversor de metal flotante |
+| Metal Storage | Almacén de metal |
+| Underwater Metal Storage | Almacén de metal submarino |
+| Energy Storage | Almacén de energía |
+| Underwater Energy Storage | Almacén de energía submarino |
+| Solar Collector | Colector solar |
+| Wind Generator | Generador eólico |
+| Tidal Generator | Generador mareomotriz |
+| Geothermal Powerplant | Central geotérmica |
+| Fusion Reactor | Reactor de fusión |
+| Cloakable Fusion Reactor | Reactor de fusión camuflable |
+| Underwater Fusion Plant | Central de fusión submarina |
+| Fusion Power Plant | Central de fusión |
+| Hydration Plant | Planta de hidratación |
+| Radar Tower | Torre de radar |
+| Advanced Radar Tower | Torre de radar avanzada |
+| Sonar Station | Estación de sonar |
+| Advanced Sonar Station | Estación de sonar avanzada |
+| Targeting Facility | Estación de puntería |
+| Light Laser Tower | Torre láser ligera |
+| Torpedo Launcher | Lanzatorpedos |
+| Advanced Torpedo Launcher | Lanzatorpedos avanzado |
+| Dragon's Teeth | Dientes de dragón |
+| Floating Dragon's Teeth | Dientes de dragón flotantes |
+| Fortification Wall | Muro fortificado |
+| Air Repair Pad | Plataforma de reparación |
+| Galactic Gate | Puerta galáctica |
+| Implosion Device | Dispositivo de implosión |
+| Alien Beacon | Baliza alienígena |
+| Mobile Artillery | Artillería móvil |
+| Missile Frigate | Fragata lanzamisiles |
+| Doomsday Machine | Máquina del Juicio |
+| Truck | Camión |
+| Area Mine | Mina de área |
+| Focused Mine | Mina focal |
+| HE Area Mine | Mina de área explosiva |
+| Precision Mine | Mina de precisión |
+| Nuclear Mine | Mina nuclear |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+Here, as NSIS does and unlike the game, the reader is "usted" ("Seleccione", "Elija"). A button named in a
+sentence: "presione Examinar".
+
+| English | Español |
+|---|---|
+| Setup | este asistente, or left out ("El juego se ha encontrado aquí") |
+| to close Setup | para cerrar este asistente |
+| computer | equipo (the launcher: ordenador) |
+| original game / your own copy of Total Annihilation | juego original / su propia copia de Total Annihilation |
+| shortcut / logs / administrator rights | acceso directo / registros / derechos de administrador |
+| Browse / Finish / Retry / No | Examinar / Terminar / Reintentar / No |
+| Get it on Steam / Detect again | Consígalo en Steam / Buscar de nuevo |
+| the launcher's Play page | la página JUGAR del lanzador |

@@ -147,7 +147,9 @@ The launcher's Profile page (`apps/ta_launcher/src/app/profile_page.rs`) reads t
 (`CareerData`, the campaigns from the mounted game) and every commander's career on a
 worker, and shows it on pages of its own: the commander's plate (`pages/plate.rs`) and under it
 the last battles and what is within reach (`service.rs`), the case of medals (`medals.rs`), the
-campaigns' roads (`campaigns.rs`), the battles (`annals.rs`) and the commanders (`roster.rs`).
+campaigns' roads (`campaigns.rs`: beside them the mission looked at, with the best of its victories
+and its briefing, read from the game as the page opens, `CampaignSummary::briefings`), the battles
+(`annals.rs`) and the commanders (`roster.rs`).
 Medals, rank plates, the benchmark's class medals and the emblem are struck by the program, in the
 launcher and the game alike (`ta_ui::mint`): the devices come as one picture of dies
 (`crates/ta_ui/dies/dies.png`: how far each place lies from a shape's edge, cut by
@@ -954,6 +956,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   turns, and their files make them builders, `Builder=1`, `WorkerTime=200`), until it is mended;
   one whose script names none sprays nothing (TA's carriers: no `QueryNanoPiece`, no nano
   pieces).
+* **The nanolathe's spray** (`effects_nano.rs`) is TA's: squares two of its pixels a side in four
+  greens, none of them glowing, straight out of the nozzle at one speed (four pixels a tick) in a
+  cone as wide at its end as the work, at most `CONE` of its length; back into the nozzle from what
+  is reclaimed. How many follows the builder's worker time (its square root: a Commander's spray
+  isn't a solid bar) and what of the work is paid for: none in a stall. From high above there are
+  fewer and as much larger, so that none is under `LEAST_PIXELS` of the screen; close to the eye none
+  is larger than `NEAR` of its distance; and all the builders in view share `NANO_MAX` squares (as
+  the effects' level has it). They are drawn as sprites that are things, not lights
+  (`SpriteInstance::solid`: a tint whose alpha is below 0), so they show on snow and sand, where
+  light added to the ground is lost; the glow on the work is a light of its own (`nano_lights`).
 * **Adjacency** (`sim/adjacency.rs`; a unit type's `[ADJACENCY]` bonuses and `AdjacencySize`,
   Supreme Commander's structures'): a finished building gives the finished buildings of its player
   whose footprints meet its own along an edge (`adjacency::contact`; through `World::building_at`,
@@ -1105,9 +1117,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   them in as they close).
 * **Pass order**: (ray tracing: acceleration structures) →
   (the relief's shadows, when the light moved or heights changed) → (ray tracing: depth prepass, trace and blur) → shadow map → (ray tracing) the 3D features' shadow map → (perspective) cloud shadow map and contact occlusion map
-  around the view → particle simulation (compute) → (perspective, water in view) the
+  around the view → particle simulation (compute) → (perspective, close to the ground) what grows
+  there (compute, `undergrowth.rs`) → (perspective, water in view) the
   reflection pass → units/3D features → 3D trees and rocks (`foliage.rs`) → billboards (trees)
-  → terrain → world text → decals → features painted lying → sky on the remaining background
+  → the undergrowth → terrain → world text → decals → features painted lying → sky on the remaining background
   (what stands on the ground before it: the ground's is the costliest shading of the frame,
   and the depth test skips it wherever something stands in front; nothing standing is blended,
   and what lies on the ground is kept off what stands in front by the depth, so the picture is
@@ -1273,8 +1286,21 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `no_pipeline_turns_alpha_into_coverage` keeps it out.
 * **Terrain**: chunked heightmap mesh; fragment shader resolves the virtual map image
   through a tile-index texture and a deduplicated tile atlas with per-tile box mips
-  (exact for 32 px tiles) plus a per-tile-average texture for far LODs. Dynamic relighting
+  (exact for 32 px tiles). From a quarter of its size down the painting is put together in one
+  texture with mips (`terrain_painting.rs`, `painting`; from an eighth or a sixteenth on maps whose quarter
+  would be more than 4096 texels a side), which the card filters by itself: the ground looks at its painting smoothed in a dozen
+  places (the material goes by the paint averaged round a place, the walls by the hill's, the sea by the
+  coast's), sixteen texels each, and over tiles every one of them was looked up by hand, and its tile before
+  it. That was a fifth of the card's time on the ground. Dynamic relighting
   is relative to the painted lighting; sun shadows from a 4096² map fitted to the view.
+  * **The ground at large** (`ground_cover.rs`; the third and fourth layers of `terrain_ao`, a texel a
+    vertex): worked out once as the map loads, on every core (and again round whatever changes of it: the
+    editor's strokes; where a building levels the ground, what lies on it alone), not at every pixel. How it *looks* (`ground_looks`): where the
+    world's broad look (below) has drier and darker ground and a band by the water, how its value swings, and
+    dry soil along the brinks of cliffs. What it *lies* in (`ground_lies`): how much of it is the
+    map's plain ground, where TA painted a hillside of stone, the floor of its woods, and the rubble at
+    the feet of its cliffs and round its rocks. The trees and rocks are the features the battle starts with
+    (`ta_game::features::standing` → `Renderer::set_standing`); a tree felled leaves its floor.
   The ground is drawn on a smooth surface over TA's heights (`terrain_surface.rs`, in both
   cameras: in TA's oblique projection any height shows the art it covers): smoothed within a
   tolerance (half a unit where units walk, six on the steepest ground, a unit and a half on
@@ -1339,13 +1365,17 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the units' style; the benchmark draws both as the game comes.
 * **HD surfaces** (`Lighting::hd_surfaces`, setting `graphics.hd_surfaces`; both
   cameras): once the art is magnified, the ground is sampled with a Catmull-Rom spline through
-  the 4×4 art pixels (a quarter blended with a B-spline, overshoot clamped), so the dithered
-  squares become smooth colour with every painted pixel's hue kept. Magnified more (from 0.9
-  down to 0.45 art pixels to one of the screen's), the dither itself is taken out: TA wove its
+  the 4×4 art pixels, kept within their own range, less the dither: TA wove its
   colours from pixels of two or three of its palette, and drawn large that is a cloth of dots.
-  `unwoven` is a quadratic B-spline drawn out by a pixel, whose even and odd weights come to a
-  half each, so a weave of alternate pixels is the one colour it stands for, across, down and
-  both; what the paint has of its own is drawn out again from what lies round it. Fine grain in
+  `hd_ground` takes out what alternates from one pixel to the next, across, down or both ways, where that
+  is nearly all that changes there, and leaves all else at its full strength, its light and dark shapes
+  with an edge a pixel of the screen wide; single pixels of another hue keep their light and lose their
+  colour. (What it weighs over the sixteen pixels is their lightness, but for the two curves themselves:
+  with colours in every sum it took another 1.2 ms of a frame at 4K.) (It was smoothed as a whole once, with `unwoven`, a quadratic B-spline whose even and odd weights
+  come to a half each. From the height people play at, where a pixel of the art is one and a half of the
+  screen's, that took the pebbles, the cracks and the strata with the dither, and the ground looked worse
+  than TA's own: **judge the ground at the zoom a battle opens with, beside `TA_ART_STYLE=reborn,classic`**,
+  and at every zoom from there to the closest.) Fine grain in
   proportion to the painted speckle fades in octave by octave as it grows past a few screen
   pixels, and the smoothed luminance's slope (plus the grain's) relights the ground as relief.
   Seen grazing,
@@ -1360,10 +1390,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   24-31, and its lights by night with them). `TA_HD_TEST=0|1` overrides the setting for A/B captures.
   (Relief from model textures was tried and dropped: TA's noise textures turn it into grain.)
   * **Ground materials** (`terrain_detail.rs`; the maps in `terrain_detail/`, TA Reborn's own
-    art drawn by `tools/terrain/detail.py`): sand, soil, grass, rock, gravel, snow, ice,
+    art drawn by `tools/terrain/detail.py`; the turf and the wood's litter modelled blade by blade and leaf
+    by leaf in Blender and photographed from above, `tools/terrain/turf.py`): sand, soil, grass, rock, gravel, snow, ice,
     volcanic rock, worn metal and lunar dust, each a tileable 512² map of height and
     brightness, uploaded as one texture array (brightness, the height's slopes across and down,
-    height; the mips fade to level and plain) with the walls' four faces after them (below) in
+    height; the mips fade to level and plain) with the walls' four faces after them (below) and the
+    litter last (`LOOSE`), in
     the terrain pipeline's group 2 (the water pipeline shares the terrain group and already
     binds the 16 textures a stage may have). At
     each place the shader takes the two materials whose scores (the art averaged over about
@@ -1382,8 +1414,21 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     out before they are too fine on the screen to draw). Where a material applies, the paint's
     dither gives way to its four-pixel average (light and shade kept), its grain lightens and
     darkens that, the stronger the more speckled the paint is, and its slopes relight it as
-    relief. A hillside TA painted as anything but the map's plain ground, its grass or its snow is
-    rock from ten degrees or so on, whatever its colours. Reborn applies more material-specific roughness,
+    relief. Where two materials meet, whichever stands higher at a place shows there: stones come out of the
+    turf, and turf stands between the stones. How much of the ground is TA's painting and how much the material
+    goes, in Reborn's look, by how large one of its pixels looks (`seen_rho`): as a battle opens, and from further up,
+    the painting is the ground; nearer (`near`, from about twice that zoom) the material's grain takes the place of its
+    pixels, sooner on grass, sand, soil and snow than on the rock and gravel TA drew stone by stone, while its larger
+    shapes stay drawn (`drawn_shapes`) and a good part of its light and dark shows under the grain, until each of its
+    pixels is a blot of five of the screen's (`blotted`); from the closest zooms (`blown_up`), and wherever the eye looks along the ground
+    (`low`: a unit's own eyes), the material alone is the ground, in the painting's broad colours: a hillside of rock or
+    a road's gravel was blots of black and grey there. TA Reborn's own maps, whose painter gives rock no more than its
+    colours, have the material's rock from any height (`set_ground_world`'s `painted_by_ta`). A hillside TA painted as anything but the map's plain ground, its grass or its snow is
+    rock from ten degrees or so on, whatever its colours, and gravel where it lies gentler, at its foot and on its
+    shoulders (scree). Two things lie loose over whatever the ground is made of (`ground_lies`), none of them on a slope
+    they would roll down: on the floor of a wood what falls from its trees, brown and in their shade (`LITTER`,
+    `wood_floor`; half as much on worlds with little grass), and under cliffs and round rocks the stones that came
+    off them (gravel). Reborn applies more material-specific roughness,
     relief and cavity shading across a wider useful viewing range; Enhanced Classic keeps
     more painted pattern with gentler detail. The mip chain fades brightness, slopes and
     height toward neutral at distance, with slope filtering to control shimmer. The
@@ -1422,8 +1467,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     patches of drier and darker ground (darker in hollows, from a difference of the
     heightmap's mips; winding flows of cooled basalt on lava worlds), wider regions a little
     lighter or darker, and a band by the water or the melt, each a tint and value multiplying
-    the ground's own colour, in world space (it runs on past the map's edge); then each
-    world's desaturation. `TA_GROUND_MACRO=0` leaves it out.
+    the ground's own colour, in world space; then each
+    world's desaturation. Where each of them lies is worked out for every vertex as the map loads
+    (`ground_cover::broad_look`); the ground past the map's edge works it out at each pixel
+    (`look_beyond`, the same noises to the bit, so the two meet without a seam). `TA_GROUND_MACRO=0`
+    leaves it out.
   * **TA's hatching painted over** (Reborn style, `terrain_strands.rs`): TA drew many hills
     with hair-like strands following the contours, fanning out over the flat ground at their
     foot, which drawn large read as scribbles. When a map of TA's own painting loads (not TA
@@ -1450,11 +1498,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     for the classic camera and the Classic world show the painting itself (`TerrainGpu::show_tiles`, some
     10 ms). The ground's shader lights them by their heights (`PLATED`, see the shores' below), with a tight
     highlight on clean steel, of the sun and of blasts and lamps, and none on rust; soot and rust lie over
-    all of it in patches (`WorldLook::PLATING`); and its grade is dark and cold, by the light of the forged
-    ground (`WorldGrade::PLATING`), so that units stand out from it. Its walls wear their hull's face straight,
+    all of it in patches (`WorldLook::PLATING`); and its grade is cold, by the light of the forged
+    ground (`WorldGrade::PLATING`), and on the whole as light as TA painted it: it was darker by nearly half at first, and
+    dark units and every unit's shadow were lost on it. For the same reason its plates differ less than TA's, and the
+    most a seam takes of the light is bounded. However near, it stays the plating: its seams keep their edges there
+    (`hd_ground`'s `rounded`). Its walls wear their hull's face straight,
     without the bends rock has. Its shores are walls: they get no beach
-    and no shelf, and what stands in its channels hardly swells or foams. `TA_PLATING=0` leaves it out; the ignored test `installed_metal_maps_forged` pictures it
-    (`TA_PLATE_OUT=<dir>`).
+    and no shelf, and what stands in its channels hardly swells or foams. The sea TA painted stays as painted, told by
+    its colour, but only where there is sea beside the tile (`Round::shore`): the walls in the shade are as dark as it
+    on most of these maps, and were kept in blots. `TA_PLATING=0` leaves the plating out; the ignored test
+    `installed_metal_maps_forged` pictures it (`TA_PLATE_OUT=<dir>`).
   * **The ground in the wind** (perspective camera, `ground_life` in terrain.wgsl; the frame's
     `rain.z`, `Lighting::ground_life`): the painted ground used to stand still. Where the ground's
     material is grass (soil as green as its paint counts as grass: a meadow's dark turf), sand or
@@ -1549,8 +1602,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     much it flutters and a phase). Trees are grown by space colonisation (branches towards points
     scattered through the crown, their ends tapering to points; the trunk tapering from a flared
     foot with low buttress roots) or whorl by whorl (conifers, their sprays folded along their
-    middle), their outer shell covered with leaf cards whose normals lean to the crown's own
-    (lit as a whole); far levels retain a nested selection of the same cards and their wind
+    middle). A broadleaf's, a jungle giant's or a bush's crown is a number of boughs (`build.py`'s `Boughs`), each
+    a small ball of foliage bulging out of it, dark creases between them: clumps of leaves are laid over
+    the boughs like shingles, facing out (seen from above, as a battle is, they show their faces; standing on
+    the crown, as they used to, they showed their edges, a heap of sticks), and sprays stand out at its rim. The leaves
+    themselves are modelled one by one and photographed in Blender (`tools/features/leaves.py`: clump, broadleaf,
+    jungle, smallleaf, tropical). The cards' normals lean to the crown's own
+    (lit as a whole), and those nearest the sky are drawn first, so that what they cover is never shaded; far levels retain a nested selection of the same cards and their wind
     phases, enlarged about their original centres within the crown's bounds. Every level
     uses the same seeded branch layout and leaf texture, so reducing detail does not regrow
     the tree. The cut-out layers' mips keep their coverage (alpha scaled per level). A rock's
@@ -1655,7 +1713,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     its flames in its crown (`FeatureView::flames` → `Effects::tree_flames`).
     Reborn emphasizes leaf transmission and physical crystal sheen; Enhanced Classic uses
     more wrapped crown light and restrained transmission/gloss. Both keep the source-derived
-    world palette and the same model library, handover and quality controls.
+    world palette and the same model library, handover and quality controls. In Reborn's look a green leaf
+    comes most of the way from TA's palette, whose woods are a blue-green no leaf has, to a living
+    green of the same lightness (`living_green`); another world's leaves, red or blue, stay as painted.
   * **Shadows**: instances at the two finer levels cast, each with its coarsest level's
     triangles (seen from the sun nothing hides any leaf, so every card is drawn: the coarse
     cards cast nearly the same shadow at a fraction of the cost).
@@ -1681,6 +1741,31 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     beyond 60% (`TA_TEST_DAMAGE=<0..1>` shows every unit so, for captures).
   (The near-ground occlusion now shades once with the metal reflection kept: before, it
   recomputed the colour without it.)
+* **The undergrowth** (`undergrowth.rs`, `shaders/undergrowth_grow.wgsl` and `undergrowth.wgsl`; perspective camera,
+  Reborn's world look): within 900 units of the eye tufts of grass stand on meadows, straw on dry soil and
+  sand, ferns on the floor of a wood, flowers in drifts where a meadow has them, and stones under cliffs and
+  on stony ground. The meshes are made in Rust (a tuft is nine blades, and the first four of them, broader, past
+  260 units).
+  * **Nothing of it is kept anywhere**: the ground says at each place what grows there. The land is cut into patches
+    64 units across with 384 places each, in order of rank, the same in every patch but for its turn, its
+    mirroring and its shift. A frame lists the patches in view (`patches`), and a compute pass asks at every place
+    what the ground is there, by the terrain shader's own functions (`ground_material`, `ground_lies`,
+    `macro_ground`: its source stands before the compute shader's), and writes down what stands on it with the
+    ground's colour and light there (sun, shadow, clouds, occlusion, lamps and blasts). The scene pass draws that, lit at its
+    vertices, its pixels no more than a colour. So it is right on every map, TA's, the mods' and the editor's, at once.
+  * **Near and far**: the further off a patch, the fewer of its first places still have anything
+    (`share_at`, the same on both sides), and what goes shrinks into the ground first: nothing comes or goes at
+    once. Blades are never drawn narrower than a pixel, and a far tuft is one colour, or they would
+    sparkle. Nothing stands within ten units of the eye.
+  * **Kept bare** (`Spot`): the ground of buildings (the terrain's pads), metal deposits and the melt's
+    lodes, and burns, round each blast's mark until that fades (`Renderer::burn_undergrowth`). None grows on a
+    beach, on metal worlds or in space, and none shows under water.
+  * It bends in the wind as the trees do (`wind_bend`), and stands still with reduced motion.
+  * It needs HD surfaces, 3D TREES AND ROCKS and the effects at High or Ultra (`undergrowth_for` in app.rs);
+    `TA_UNDERGROWTH=0|1` for captures. On Direct3D 12 with FXC its pipelines are made while the map
+    loads (`Renderer::make_ground`), elsewhere beside the first frames.
+  * It costs the card nothing: it is drawn before the ground, which it hides and whose shading costs more (at
+    3840 × 2160 a frame close to a meadow takes 0.1 to 0.8 ms less with it than without).
 * **Models**: one vertex/index buffer for every model and its Reborn detail; per-instance
   piece matrices in a storage buffer (animation = one matrix per piece); team colours via
   10-frame textures, other multi-frame textures (flashing lamps, pulsing glows) animate at 8
@@ -2253,8 +2338,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   drawn as nothing (`TerrainGpu::set_space`: the void's vertices are marked in the heightmap's
   second channel, and the terrain's vertex shader leaves out the triangles whose three corners all
   are; by the cell, half a cell of nothing hung under every step of an edge running aslant. The void
-  beside the rock is drawn a slab's thickness below it. A metal world's shafts are cut square and
-  drawn by its own shader; on an asteroid map (`TerrainGpu::in_space`) a rock's edge is torn, the
+  beside the rock is drawn a slab's thickness below it. On a metal world only a patch of void painted
+  black, as space is, is open (`open_void`, a cell judged by its own quarter of its tile): TA's designers
+  marked the rims of shafts, the slopes of walls and whole lower decks as void too, to keep units off them,
+  and painted them in full; next to none of the void of their own metal maps is open (the ignored test
+  `the_closed_voids_of_every_installed_map` lists every map's). A metal world's open shafts are cut square
+  and drawn by its own shader; on an asteroid map (`TerrainGpu::in_space`) a rock's edge is torn, the
   samples beyond a ragged line left out (`rock_edge` in terrain.wgsl), and ends 22 to 66 units
   down, further here than there (`rock_slab`), while what is built across the void, told by its
   straight and narrow shape (`bridges`: gantries), keeps its edges and has sides of steel. The
@@ -3633,11 +3722,18 @@ TOOLTIPS), its words made for the picture pointed at alone.
   navigation (three lamps alight on the page shown); `panel` the chrome: `Panel` (a screen in its
   frame; a header with the title, a subtitle, lamps where something is wrong or wants seeing to, back
   or close, over a bar; its contents use the roomy style; with `max_height` its body scrolls, and
-  `show_with_footer` / `modal_with_footer` keep a footer, a dialog's buttons, in sight under it),
+  `show_with_footer` / `modal_with_footer` keep a footer, a dialog's buttons, in sight under it; a body parted
+  into bays from conduit to conduit, a picture in one of them, paints them with `bays` and joins their bars to
+  the frame with `bolted`, or `bars_across` where they only cross it),
   shown as a `page` over what is behind the menus (which they dim with `page_backdrop`, lighter than
   a modal's; the renderer grades it down too, `Post::backdrop`) or as a `modal` (dimmed backdrop,
-  input blocked), plus list rows, key caps, the busy bar and the great button a page is for, five
-  lamps in it (`hero_button`). Every front-end
+  input blocked), plus list rows, the busy bar and the great button a page is for, five
+  lamps in it (`hero_button`). `rows` is what a dialog lists, from side to side of its panel: a lamp for
+  how each thing stands, its name and a word on it, a line under them (a path on one line, its middle
+  left out: `widgets::path_galley`), what can be done with it at the right; `caps` a keyboard's keys and
+  a controller's buttons as they look, cut out of steel by `Works::cut_plate` along any outline, for a
+  list of what they do. A lamp is a segment or a bar of them (`steel::lamp`, `Works::lamps`), never a
+  round dot. Every front-end
   page (title, skirmish, campaign, records, multiplayer, lobby) and battle dialog (pause,
   options, statistics, controls, victory/defeat) is built from them; `--open <page>`
   (records, multiplayer, options, `options-<category>`, `options-search` with
@@ -3739,7 +3835,8 @@ TOOLTIPS), its words made for the picture pointed at alone.
   which opens it. Each setting is a line: its name on the left, its control on the right; what it
   does is told in one place for all of them (`settings/plaque.rs`), of the row the pointer or the
   keys are on. What the player changed is marked, can be put back alone and is listed under
-  CHANGED (`settings/own.rs`): changed from how it came, which is how the first start set it up
+  CHANGED (`settings/own.rs`; how many of a category's, on a plate clasped round its conduit): changed from
+  how it came, which is how the first start set it up
   for this computer (`Config::as_it_came`), and RESTORE DEFAULTS (the shown category; the name and
   the language stay) goes back to that. CONTROLS has the keyboard drawn at its foot
   (`settings/board.rs`), a picture of the list over it for the eye and the mouse.
@@ -5115,7 +5212,9 @@ TOOLTIPS), its words made for the picture pointed at alone.
   host's slow uplink, and a peer dribbling bytes is still cut off. Guests are numbered 1 to 254
   (255 is the lobby's for a guest not let in yet). Peers have a 1 MiB/20,000-command allowance
   per tick, including while paused; past it the sender's commands are dropped (not a reason to
-  disconnect them).
+  disconnect them). What goes round to everyone (chat, choices in the lobby, the pace) has an
+  allowance too, sixty at once and ten a second, past which it is dropped: a flood from one guest
+  would fill the queues of the others, and cut off whoever is not reading just then.
   Fixed-int bincode decoding rejects trailing bytes. The host owns a
   nonblocking listener, releasing its port immediately when dropped. Closing the program in a
   battle or lobby says goodbye first (`Session::goodbye`, `NetLobby::goodbye`, after the event
@@ -5185,12 +5284,16 @@ TOOLTIPS), its words made for the picture pointed at alone.
   a connection must supply that secret and the same name to reclaim the slot (`Host::rejoin`).
   The game stores up to 64 credentials in the user's `reconnect.json`, scoped to resolved host
   endpoint, network data hash and normalized name, so restarting the application preserves rejoin.
+  The address is kept among the games joined lately wherever it was joined from (`Keep::Joined`):
+  a battle under way announces itself on the network no more.
   Maps are not in that hash, and the lobby's check does not see a returning player again: the
   host's session holds them back (`arriving`) until their maps, told just after the welcome,
   show the battle's map as the host has it (`Session::with_map`, set by the lobby from its own
   digest); with none, another version, or no word within `ARRIVAL_WAIT` (10 s) they are turned
   away (`Refusal::Map`) before anything is restored or sent: their army waits on, nobody is
-  told they came or went, the battle goes on (no live ticks reach them meanwhile).
+  told they came or went, the battle goes on (no live ticks reach them meanwhile). Held back as
+  their minute runs out, they keep their army: they are back in time. The minute begins with the
+  battle's first tick at the earliest, not behind the host's loading screen.
   Secrets are redacted from debug output; this is slot authorization, not encrypted transport.
   The host then sends `Msg::Resume`: the start info, their player and every
   tick's commands so far (the host keeps the non-empty bundles), a long history ahead of it
@@ -5217,10 +5320,22 @@ TOOLTIPS), its words made for the picture pointed at alone.
   `Session::link_failed`). The last two offer a player REJOIN (`Transition::Rejoin` connects
   again to the address kept by `Session::with_rejoin`; the credential lets them in), and the
   failed link's words allow that the host may have stopped too. A spectator is told instead that
-  it cannot come back: the host lets only players back into a battle under way.
+  it cannot come back: the host lets only players back into a battle under way. (Removed from the
+  lobby while still at the last battle's result is neither: `Session::removed_from_lobby`.)
+  A computer without power or network closes no connection, so silence counts as a failed one
+  (`Client::poll`; the host pings every `PING_INTERVAL`, 2 s): 45 s of it in a battle that has
+  begun (`HOST_SILENT`), three minutes in the lobby and before the battle's first tick
+  (`HOST_BUSY`: the host may be loading). A while nobody looked, our own computer asleep or
+  loading, counts for a second at most. Before that, and while the host loads the battle still,
+  a guest's battle says that it waits for the host (`Session::waiting_for_host`, after
+  `HOST_WAITED`, 2.5 s without a tick), as the host says of everyone else who is behind
+  (`Msg::Waiting`). Whoever is let go hears why whatever goes out to
+  everyone in the same frame: a connection let go is left to its writer, which finishes what it
+  was given (`Connection::send_frame`).
 * **LAN discovery** (`lan.rs`): a hosting lobby broadcasts a small UDP announcement (port
   7891, `TAR2`: a random lobby number, protocol, data hash, TCP port, host name, map, players,
-  open places, the battle's name, its seats and whether it takes a password) once a second, to
+  open places (the seats that stand open and those the map has room for still, `places_left`),
+  the battle's name, its seats and whether it takes a password) once a second, to
   the network and to this PC; the connect page lists what it hears, one card per lobby number
   (a lobby on this PC is heard both ways and joined by its loopback address), so LAN players
   need no address. A game of another version is greyed out (OTHER VERSION); one whose data
@@ -5264,14 +5379,23 @@ TOOLTIPS), its words made for the picture pointed at alone.
   `Msg::Rematch(Lobby)`. A player's session marks `rematch` and keeps the lobby as it changes;
   `Client::poll` ends the battle on the connection (a later `Start` is a new battle's), and
   their BACK TO THE LOBBY (the result screen, or a banner while watching) turns the session
-  into the client (`Session::into_client`). The hand-off happens before the menu's warm-up,
-  during which nothing is polled (`App::draw`, `Transition::ToLobby`). A player still on the
+  into the client (`Session::into_client`), the pictures that went round meanwhile with it. The
+  hand-off happens before the menu's warm-up (`App::draw`, `Transition::ToLobby`). A player still on the
   result screen when the host starts the next battle goes straight into it: the session keeps
   the `Start` and leaves the next battle's messages unread (`Session::next_battle`,
   `NetLobby::next_battle`). WATCH HIGHLIGHTS is not offered in multiplayer (it leaves the
   session), and the profile's pages are not opened over a lobby (whose network the menu's
   drawing pumps).
-* Worker socket writes time out after 10 s. A peer whose live traffic fills its bounded
+* **While something loads** no frame of a battle or of the menus is drawn, but the loading
+  screen's own go on reading the network (`hear_the_others` in `app.rs`): the session of the battle
+  that loads, or the lobby the menus load round (`NetLobby::keep_up`; what its page would act on, a
+  battle begun or the lobby closed, waits for the page). A spectator, whom nobody waits for, was
+  cut off at 2,048 unread ticks otherwise, and a lobby answered nobody while its host's menus
+  loaded. So `Session::backlog` says nothing of a player having come back: `Session::resumed_to`
+  does.
+* Worker socket writes time out after 10 s, each of a piece of at most 16 KiB (`write_frame`):
+  Windows' send waits for all it is handed, so a history part of a megabyte in one timed out over
+  a slow uplink, however steadily it went. A peer whose live traffic fills its bounded
   outbound queue is disconnected immediately, without waiting on the game thread.
 * Tested by `crates/ta_net/tests/lockstep.rs` (two simulations over loopback TCP, four
   minutes of AI play, identical checksums) and two real game processes:
@@ -6048,12 +6172,21 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   language (translations kept, unused ones listed at the end).
 * Also collected: the built-in scenarios' `title`, `tagline` and `briefing`
   (`apps/ta_game/scenarios/*.toml`, shown through `t`; players' own scenarios stay as
-  written), and the strings given to `message` (the map editor's translate themselves).
+  written), the strings given to `message` (the map editor's translate themselves), and what
+  the installers say (below).
 * The game's data (units' names and descriptions, weapons' names, features' descriptions,
-  sides' names, campaigns' titles, missions' names and briefings) stays in English. Mods
-  translate it in `lang/<code>.toml` of their own (`ta_data::lang`, docs/MODDING.md,
-  "Translations"), and the interface shows it through `ta_ui::i18n::td`: a catalogue apart
-  from `t`'s, so a mod's file never changes the interface's words. It holds the mods in play's
+  sides' names, campaigns' titles, missions' names and briefings) stays in English. The
+  interface shows it through `ta_ui::i18n::td`, which takes each text from the first of three
+  that has it: a mod in play (`lang/<code>.toml` of its own, `ta_data::lang`, docs/MODDING.md,
+  "Translations"); the interface's languages, for the original's plain words
+  (`ta_data::game_words`: what a thing is, a "Metal Extractor", an "Infantry Kbot", a "Rock";
+  names that are names, Peewee and Big Bertha, are in no list and stay as they are); and the
+  player's own copy of the game, whose files have German, French, Spanish and Italian beside the
+  English (`ta_data::lang::own`: `GermanName`, `frenchmissionname`; read once a language, as the
+  game mounts its data: `set_game_words`). A briefing no mod translates is told whole as the copy
+  has it (`camps/briefs-german/...`, `mission::briefing_in`), unless a mod brought another
+  briefing of that name. It is a catalogue apart from `t`'s, so a mod's file never changes the
+  interface's words. It holds the mods in play's
   translations into the language in use (`set_data_sources`, their folders in load order, a
   later mod's word winning; the game sets them as it mounts the mods, `InPlay::translate`), read
   again with each change of language; `data_generation` counts the changes for what keeps
@@ -6091,18 +6224,33 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   cannot parse). A change of language puts the fonts in again at the next frame
   (`follow_language`, on `i18n::generation`). Their text is set solid
   (`i18n::tracking` zeroes the capitals' letter spacing).
-* Shipped: `lang/de|es|fr|it|ja|ko|pl|pt-BR|ru|tr|uk|zh-Hans|zh-Hant.toml`, machine
-  translations of every string (made one language per agent from chunks of the template,
-  each keeping a glossary, checked for placeholders and fitted to the buttons' widths;
-  `tools/i18n`: the brief, the glossaries, and the scripts that split the template, gather
-  new strings and merge translations).
+* Shipped: the twenty-five of `ta_data::lang::LANGUAGES` (a file in `lang/` for each and none
+  besides, held by a test), machine translations of every string (made one language per agent
+  from chunks of the template, each keeping a glossary, checked for placeholders and fitted to
+  the buttons' widths; `tools/i18n`: the brief, the glossaries, and the scripts that split the
+  template, gather new strings and merge translations; its README says what a new language
+  takes). Not there: Arabic and Hebrew (egui lays text out from left to right alone),
+  Vietnamese and Thai (Sofia Sans has not all their letters).
   `TA_I18N_MISSING=1` logs each text shown without a translation in the language in use
   (what the template lacks shows up there, names from the game's data among it).
-  Translated text put in capitals goes through `i18n::upper` (Turkish i is İ).
+  Translated text put in capitals goes through `i18n::upper` (Turkish i is İ, Greek capitals
+  bear no accents), whole numbers through `grouped` (1,250 in English, 1.250 in German, 1 250 in
+  Czech); `decimal_comma` says which languages write a comma before the decimals.
 * The first start (launcher's or game's) sets the language to the computer's
   (`hardware::system_language`: Windows' display language, `LC_ALL`/`LANG` elsewhere) when
-  `i18n::closest` finds a translation: the same tag, else the same language; Chinese by
-  script (Taiwan's, Hong Kong's and Macao's traditional).
+  `i18n::closest` finds a translation: the same tag, else the same language (every Norwegian the
+  Bokmål, Portugal's Portuguese Brazil's); Chinese by script (Taiwan's, Hong Kong's and Macao's
+  traditional).
+* The installers' words are in `installer/texts.toml`, in English, with what the setup fills in
+  (`{folder}` is NSIS's `$INSTDIR`, say). `ta-tools i18n lang` puts them in the template among the
+  interface's strings, and from their translations writes `installer/texts.nsh` (an NSIS
+  `LangString` a text and language, in step with NSIS's own pages in that language) and the
+  comments of the Linux desktop entry (`apps/ta_tools/src/i18n/setup.rs`). Both are kept in the
+  repository, so packaging needs no tool of ours, and a test holds them to `lang/`. Each button's
+  and choice's key (`&`) is picked there, apart from the others' on the page and from NSIS's own
+  buttons'. The setup speaks Windows' display language (`PickLanguage` in
+  `installer/ta_reborn.nsi`: NSIS alone would take whichever Chinese comes last for every other
+  Chinese), and English where it has none of it.
 
 ## Launcher (`apps/ta_launcher`)
 
@@ -6227,8 +6375,9 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   (`benchmark/ability.rs`) sets the battle's size against the frame rate, with the graphics levels
   at three screen sizes and the recommendation; THE RUN (`run.rs`) the run in time and each scene's
   figures; HARDWARE (`hardware.rs`) this computer, the scores with their reasons, and the stress
-  test; ALL RUNS (`runs.rs`) the scores over time and one run against another. `sheet.rs` lays the
-  four out in cells divided by steel. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
+  test; ALL RUNS (`runs.rs`) the run on show and what has come of it since the one before, what all of
+  them came to as columns of lamps, the run set against another, and the list. `sheet.rs` lays the
+  four out in cells divided by steel, and has the last of them fill the page. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
   without a graphics card (`raster.rs`: egui's own shapes laid out in a context of its own), so that
   it is the same from every window. **The About page** opens on the great logo as it hangs in its
   yard, the nanolathe building its last letter over and over (`pages/yard.rs`): layers rendered by
@@ -6239,7 +6388,13 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
 * **The box for everything** (`pages/finder.rs`; what it finds `pages/finder/found.rs`, how near a
   name comes `matching.rs`): Ctrl+K, Ctrl+F on pages without a search of their own, or the plate in
   the header. It is searched at a key press, not each frame; what can be done with a thing is what
-  its own menu in its library has.
+  its own menu in its library has. One dialog, its search in the header's place and under it what was
+  found beside the picture of the one chosen.
+* **What is new** (`news.rs` reads the changelog that ships with the game, `app/whats_new.rs` shows a
+  release's section, after an update and before one alike): its summary under a picture of the
+  release's (`posters::release_picture`, the same for a version every time), then its parts, one at
+  a time behind a switch with their counts, the first words of each entry strong. Lines are as long
+  as they are read well, and in a wide window the picture stands beside them.
 * **The button on the taskbar** (Windows): `taskbar.rs` fills it with what the player set going and
   waits for, red once something came to nothing until they look, and calls them once when it is
   done behind another window; `jump_list.rs` puts the ways back into a battle into its menu, each
@@ -6270,7 +6425,11 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
 * **The mod library** (the Mods page: `mod_library.rs` holds its items, filters, order
   and the background work out of what a mod changes, `pages/mods.rs` the library and the
   details, `pages/mod_order.rs` the load order, `pages/loadouts.rs` the mod sets over it; the
-  shared grid, cards and pictures are `library.rs`'s). A mod stands in a bay of a hangar
+  shared grid, cards and pictures are `library.rs`'s). The load order is a rack (`pages/mod_rack.rs`: how
+  its screen is shared, and its steel): the game's own plate at its head, a drawer under it for each mod
+  that is on, as high as there is room for (`Rack`), and bays as the library's for those that are off. A
+  drawer says with whom it shares files and who wins (`shares.rs`); what it says while one is dragged is
+  how it would be, were it let go there. A mod stands in a bay of a hangar
   (`pages/mod_wall.rs`, `pages/bay.rs`): the hangar is TA Reborn's own art in three parts laid over
   one another (`bay/*.jpg`, `tools/launcher/hangar.py`), so that a mod turned on has its lights
   come up. Where a mod brings no picture its own units stand there (`mod_faces.rs`,

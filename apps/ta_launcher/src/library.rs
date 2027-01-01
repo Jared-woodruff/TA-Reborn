@@ -1078,10 +1078,13 @@ pub fn rack_under(ui: &Ui, screen: &Screen, top: f32, rect: Rect, columns: usize
 
 /// The heading of a part of what a `screen` holds, across `rect`, for a page that lays its parts out itself: as
 /// [`sections`] have theirs, without a number. Returns where its words end.
-pub fn strip(ui: &Ui, screen: &Screen, rect: Rect, title: &str) -> f32 {
+pub fn strip(ui: &Ui, screen: &Screen, rect: Rect, title: &str) -> f32 { strip_words(ui, screen, rect, ta_ui::i18n::t(title)) }
+
+/// [`strip`], its title in the language shown already.
+pub fn strip_words(ui: &Ui, screen: &Screen, rect: Rect, title: &str) -> f32 {
     ui.painter().rect_filled(rect, 0.0, PANEL_HI.gamma_multiply(0.6));
     let left = rect.left() + screen.inset();
-    let words = widgets::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::t(title)).font(strong(size)), 14.0, (rect.right() - left - 12.0).max(20.0), 0.75);
+    let words = widgets::fitted_galley(ui, |size| RichText::new(title).font(strong(size)), 14.0, (rect.right() - left - 12.0).max(20.0), 0.75);
     let end = left + words.size().x;
     lettered(ui, level_with(&words, left, rect.center().y), words, CREAM);
     end
@@ -1331,6 +1334,8 @@ pub struct Card<'a> {
     pub keep: f32,
     /// What a press on it sounds like, where that does more than choose it.
     pub sound: Option<ta_ui::sound::UiSound>,
+    /// A button, where a press on it does something at once and chooses nothing: whether it may be pressed.
+    pub press: Option<bool>,
 }
 
 /// The lamps of the chosen one, and the room kept for them beside its words.
@@ -1419,9 +1424,9 @@ pub fn card(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, picture:
 /// the pointer or the keys on it (0 to 1).
 pub fn card_seen(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, picture: impl FnOnce(&Ui, Rect, &Response, f32)) -> Response {
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), card.selected, card.spoken));
+    response.widget_info(|| card_info(ui, card.press, card.selected, card.spoken));
     widgets::reveal_focus(ui, &response);
-    if response.clicked() && !card.selected { ta_ui::sound::play(ui.ctx(), card.sound.unwrap_or(ta_ui::sound::UiSound::Toggle)); }
+    if response.clicked() && !card.selected && card.press != Some(false) { ta_ui::sound::play(ui.ctx(), card.sound.unwrap_or(ta_ui::sound::UiSound::Toggle)); }
     if !ui.is_rect_visible(rect) { return response; }
     let k = screen::weight(ui.ctx());
     let lit = heat(ui, &response);
@@ -1442,7 +1447,7 @@ pub fn card_seen(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, pic
     let lamps = if card.keep > 0.0 { right } else { card_lamps(ui, right, under.center().y, &card) };
     // (The chosen one's lamps have their room beside every name: choosing it changes no letter of it.)
     let room = (lamps.min(if card.keep > 0.0 { right } else { right - CHOSEN_ROOM }) - left - if card.star { 18.0 } else { 0.0 }).max(1.0);
-    let title = card.title.to_uppercase();
+    let title = ta_ui::i18n::upper_name(&card.title);
     let title = widgets::fitted_galley(ui, |size| RichText::new(&title).font(strong(size)), by(k, 14.0, 17.0), room, 0.72);
     let detail = parts_in(ui, card.detail, by(k, 12.5, 14.2), (lamps - left).max(1.0));
     let tall = under.height();
@@ -1451,6 +1456,14 @@ pub fn card_seen(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, pic
     ui.painter().galley_with_override_text_color(standing_on(&detail, left, under.min.y + tall * 0.71), detail, card.ink.unwrap_or_else(|| said(shown, card.dim)));
     widgets::focus_ring(ui, &response, rect.shrink(steel::rib_half(k) + 3.0));
     response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// What a screen reader is told a card or a row of a library is: one to choose, or a button ([`Card::press`]).
+pub fn card_info(ui: &Ui, press: Option<bool>, selected: bool, spoken: &str) -> egui::WidgetInfo {
+    match press {
+        Some(may) => egui::WidgetInfo::labeled(egui::WidgetType::Button, may && ui.is_enabled(), spoken),
+        None => egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, spoken),
+    }
 }
 
 /// A band of light crossing `frame` once, leaning, in the moments after the pointer comes to the
@@ -1631,25 +1644,28 @@ fn row(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>, columns: &[
     let columns = if shows_columns(rect.width(), aspect, columns) { columns } else { &[] };
     let asked = columns.iter().map(|column| column.width).sum::<f32>();
     let free = rect.right() - COLUMNS_END - left - 16.0;
-    let stretch = column_stretch(free, asked);
+    // (A list of few has higher rows, and larger letters in them: the name has all the room there is.)
+    let high = ((rect.height() - 64.0) / 44.0).clamp(0.0, 1.0);
+    let stretch = if high > 0.0 { 1.0 } else { column_stretch(free, asked) };
     let name_room = free - asked * stretch;
     let start = left + name_room + 16.0;
     // (As for a card: the chosen one's lamps have their room beside every row's words.)
     let room = if columns.is_empty() { x.min(end - CHOSEN_ROOM) - left - 10.0 } else { name_room }.max(1.0);
-    let line = |text: &str, font: egui::FontId| egui::WidgetText::from(RichText::new(text).font(font)).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-    let title = card.title.to_uppercase();
-    let name = widgets::fitted_galley(ui, |size| RichText::new(&title).font(strong(size)), 15.0, room, 0.8);
-    let under = line(card.detail, body(12.8));
+    let title = ta_ui::i18n::upper_name(&card.title);
+    // (A long one in letters as small as a low row's, before any of it is left out.)
+    let (large, small) = (15.0 + 9.0 * high, 12.8 + 1.7 * high);
+    let name = widgets::fitted_galley(ui, |size| RichText::new(&title).font(strong(size)), large, room, 12.0 / large);
+    let under = widgets::fitted_galley(ui, |size| RichText::new(card.detail).font(body(size)), small, room, 12.8 / small);
     let middle = rect.center().y;
     // (A row's ribbon follows its name, clear of the small picture, where there is room for it.)
-    let after = pos2(left + name.size().x + 10.0, middle - 8.0);
-    lettered(ui, standing_on(&name, left, middle - 2.0), name, named(shown, card.dim));
-    ui.painter().galley_with_override_text_color(standing_on(&under, left, middle + 15.5), under, card.ink.unwrap_or_else(|| said(shown, card.dim)));
+    let after = pos2(left + name.size().x + 10.0, middle - 8.0 - 3.5 * high);
+    lettered(ui, standing_on(&name, left, middle - 2.0 - high), name, named(shown, card.dim));
+    ui.painter().galley_with_override_text_color(standing_on(&under, left, middle + 15.5 + 4.5 * high), under, card.ink.unwrap_or_else(|| said(shown, card.dim)));
     if let Some(text) = card.ribbon { tag(ui, after, left + room - after.x, text); }
     let mut x = start;
     for column in columns {
         let width = column.width * stretch;
-        let text = egui::WidgetText::from(RichText::new(column.text).font(body(13.5)))
+        let text = egui::WidgetText::from(RichText::new(column.text).font(body(13.5 + 2.0 * high)))
             .into_galley(ui, Some(egui::TextWrapMode::Truncate), (width - 14.0).max(1.0), egui::TextStyle::Body);
         ui.painter().galley_with_override_text_color(level_with(&text, x, middle), text, if card.dim { STEEL } else { TEXT });
         x += width;
@@ -1794,14 +1810,17 @@ pub fn words_in(ui: &mut Ui, screen: &Screen, under: Rect, area: egui::ScrollAre
     });
 }
 
+/// What a screen's words keep clear over them and under them.
+pub fn clear(weight: f32) -> (f32, f32) { (by(weight, 9.0, 14.0).round(), by(weight, 10.0, 16.0).round()) }
+
 /// `rest` as a screen has its words, `across` from conduit to conduit: in from both, clear of the scroll bar's lane
 /// whether there is a bar or not (they keep their width as it comes and goes).
 fn worded(ui: &mut Ui, screen: &Screen, across: f32, rest: impl FnOnce(&mut Ui)) {
     let left = screen.inset();
     let right = left.max(steel::half(screen.weight) + ta_ui::scroll::LANE + 4.0);
     let lane = across - ui.available_width();
-    let (top, foot) = (by(screen.weight, 9.0, 14.0), by(screen.weight, 10.0, 16.0));
-    egui::Frame::new().inner_margin(egui::Margin { left: left.round() as i8, right: (right - lane).max(0.0).round() as i8, top: top.round() as i8, bottom: foot.round() as i8 }).show(ui, |ui| {
+    let (top, foot) = clear(screen.weight);
+    egui::Frame::new().inner_margin(egui::Margin { left: left.round() as i8, right: (right - lane).max(0.0).round() as i8, top: top as i8, bottom: foot as i8 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 6.0;
         rest(ui);
@@ -1953,7 +1972,7 @@ mod tests {
         for name in ["ahead-a", "ahead-b"] { pictures.prefetch(name.into(), make(name, order.clone())); }
         for name in ["shown-a", "shown-b", "shown-c"] { pictures.request(name.into(), make(name, order.clone())); }
         hold.send(()).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while !pictures.idle() && std::time::Instant::now() < deadline {
             pictures.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));

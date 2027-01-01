@@ -285,7 +285,7 @@ fn jpeg(shot: ta_render::Screenshot, size: (u32, u32)) -> Result<Vec<u8>> {
 }
 
 /// Takes the pictures `sitting` asks for and comes back.
-pub fn run(args: Args, vfs: ta_vfs::Vfs, mods: crate::record_mods::InPlay, config: ta_config::Config, sitting: Sitting) -> Result<()> {
+pub fn run(args: Args, vfs: std::sync::Arc<ta_vfs::Vfs>, mods: crate::record_mods::InPlay, config: ta_config::Config, sitting: Sitting) -> Result<()> {
     let mut builder = winit::event_loop::EventLoop::builder();
     // (No icon in a Mac's Dock, and the launcher stays in front.)
     #[cfg(target_os = "macos")]
@@ -294,7 +294,7 @@ pub fn run(args: Args, vfs: ta_vfs::Vfs, mods: crate::record_mods::InPlay, confi
         builder.with_activation_policy(ActivationPolicy::Accessory).with_activate_ignoring_other_apps(false).with_default_menu(false);
     }
     let event_loop = builder.build()?;
-    let mut studio = Studio { args, vfs: std::sync::Arc::new(vfs), mods, config, sitting, done: None };
+    let mut studio = Studio { args, vfs, mods, config, sitting, done: None };
     event_loop.run_app(&mut studio)?;
     let done = studio.done.take().unwrap_or_else(|| Err(anyhow::anyhow!("the pictures were not taken: the program was closed first")));
     // (As the game ends: `app::run`.)

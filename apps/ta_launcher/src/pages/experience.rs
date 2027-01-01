@@ -376,10 +376,13 @@ impl Desk {
     }
 }
 
+/// How far in over its frame the switch's name begins, clear of the bolts at the frame's corner.
+pub(super) fn named_in(weight: f32) -> f32 { steel::reach(weight) + 6.0 }
+
 /// The name of the switch on the wall over it, clear of the bolts of the frame it heads (`rect`), its middle at `middle`
 /// ([`super::ready_plan::Plan::over_switch`]).
 pub(super) fn named(ui: &Ui, rect: Rect, middle: f32, weight: f32, size: f32) {
-    let clear = steel::reach(weight) + 6.0;
+    let clear = named_in(weight);
     let words = widgets::fitted_galley(ui, |size| RichText::new(t("EXPERIENCE")).font(label(size)), size, rect.width() - 2.0 * clear, 0.8);
     metal::outlined(ui.painter(), level_with(&words, rect.min.x + clear, middle), words, CREAM);
 }

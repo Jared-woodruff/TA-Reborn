@@ -40,6 +40,7 @@ pub(crate) use events::UpdateWait;
 mod profile_page;
 mod profiles;
 mod polish;
+mod whats_new;
 mod frame;
 use frame::Plan;
 pub(crate) use frame::{Plan as FramePlan, WALL};
@@ -1721,7 +1722,7 @@ impl LauncherApp {
         // the launcher's own Maps page.)
         if self.film.is_some() && !matches!(action, Action::Rescan | Action::RescanMods | Action::LookForMods | Action::RescanSkins | Action::UseAutoDetect | Action::ClearExtraModsDir
             | Action::EnableMod(_) | Action::DisableMod(_) | Action::TurnOffGone(_) | Action::UseModOrder(_) | Action::UseModSet(_) | Action::SaveModSetAs(_) | Action::RestoreModSets(_)
-            | Action::HideMod(..) | Action::UnhideAllMods | Action::ShowMap(_) | Action::QuickBattle(_) | Action::SurpriseSkin(_) | Action::SelectSkin(_) | Action::SelectEnemySkin(_)) {
+            | Action::HideMod(..) | Action::UnhideAllMods | Action::ReleaseNotes | Action::ShowMap(_) | Action::QuickBattle(_) | Action::SurpriseSkin(_) | Action::SelectSkin(_) | Action::SelectEnemySkin(_)) {
             return;
         }
         match action {
@@ -2073,7 +2074,7 @@ impl LauncherApp {
                 if let UpdateState::Available(release) = &self.update {
                     if release.notes.trim().is_empty() {
                         let url = release.url.clone();
-                        self.open_web(&url);
+                        if self.film.is_none() { self.open_web(&url); }
                     } else {
                         self.whats_new = Some((crate::update::display_version(&release.version), release.notes.clone()));
                     }
@@ -3138,6 +3139,8 @@ impl LauncherApp {
         self.debriefs.poll(ctx);
         self.look_at_battles(None);
         self.rest_the_land(ctx);
+        // (Posters a page asked for that has been left since are taken in all the same.)
+        if self.posters.loading() { self.posters.take_in(ctx); }
         let flat = self.reliefs.refused();
         if self.page != Page::Play || flat && self.battles.loading() {
             return;
@@ -3323,7 +3326,8 @@ impl LauncherApp {
                     });
                 });
             });
-            ui.add_space(margin);
+            // (The line's own spacing is under it already: a page that ends where it fades at its foot had a bar for it.)
+            ui.add_space((margin - ui.spacing().item_spacing.y - 1.0).max(0.0));
         });
         self.paint_notice(ui);
         self.paint_launch(ui, rect);
@@ -4565,7 +4569,7 @@ mod tests {
         app.config.updates.url = url::Url::from_file_path(&source).unwrap().to_string();
         app.push(Action::CheckUpdates);
         frame(&ctx, &mut app, RawInput::default());
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while matches!(app.update, UpdateState::Checking(_)) && Instant::now() < until {
             app.update.poll();
             std::thread::sleep(Duration::from_millis(10));
@@ -4592,7 +4596,7 @@ mod tests {
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
         app.skins.shutdown();
         let load = |app: &mut LauncherApp| {
-            let until = Instant::now() + Duration::from_secs(30);
+            let until = Instant::now() + crate::PATIENCE;
             while !app.profiles.record_read() && Instant::now() < until {
                 frame(&ctx, app, RawInput::default());
                 std::thread::sleep(Duration::from_millis(5));
@@ -4624,7 +4628,7 @@ mod tests {
             let manifest = source.join("mod.toml");
             std::fs::write(&manifest, "id = 'manifest-change'\nname = 'Test'\nversion = '1'").unwrap();
             app.discover_mods();
-            let deadline = Instant::now() + Duration::from_secs(60);
+            let deadline = Instant::now() + crate::PATIENCE;
             loop {
                 app.maps_tick(&ctx);
                 if app.maps.loaded_for.is_some() && !app.maps.busy() { break; }
@@ -5663,7 +5667,7 @@ mod tests {
         app.visit_maps();
         // (A narrow page: the details take the library's place when a map is opened.)
         let narrow = || RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 640.0))), ..Default::default() };
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while std::time::Instant::now() < deadline && !(app.maps.ready() && !app.maps.selected.is_empty()) {
             frame(&ctx, &mut app, narrow());
             std::thread::sleep(Duration::from_millis(5));
@@ -5821,7 +5825,7 @@ name = \"{}\"
         app.confirm_end_game = false;
         app.ending_game = true;
         app.game.end();
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + crate::PATIENCE;
         while app.game.is_running() && Instant::now() < until {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(20));
@@ -5850,7 +5854,7 @@ name = \"{}\"
         assert_eq!(app.config.mods.enabled, ["escalation"], "the order as it was");
         assert!(app.last_notice().is_some_and(|n| n.text.contains("already running")), "{:?}", app.last_notice().map(|n| &n.text));
         app.game.end();
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + crate::PATIENCE;
         while app.game.is_running() && Instant::now() < until {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(20));
@@ -6024,7 +6028,7 @@ name = \"{}\"
         assert!(sent(&output, &egui::ViewportCommand::CancelClose) && app.confirm_close, "the close waits for an answer");
         app.close_anyway(&ctx);
         assert!(!app.close_confirmed && app.close_after_import, "not closed before the maps made are installed");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::PATIENCE;
         let mut output = frame(&ctx, &mut app, RawInput::default());
         while !sent(&output, &egui::ViewportCommand::Close) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
@@ -6056,7 +6060,7 @@ name = \"{}\"
         frame(&ctx, &mut app, RawInput::default());
         assert!(!on(&app), "told once");
         app.supcom.stop();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::PATIENCE;
         while app.supcom.importing() && Instant::now() < deadline {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(2));
@@ -6091,7 +6095,7 @@ name = \"{}\"
         let output = frame(&ctx, &mut app, RawInput::default());
         assert!(!sent(&output, &egui::ViewportCommand::Close), "the window answers meanwhile");
         end();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::PATIENCE;
         let mut output = frame(&ctx, &mut app, RawInput::default());
         while !sent(&output, &egui::ViewportCommand::Close) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
@@ -6126,7 +6130,7 @@ name = \"{}\"
         assert!(sent(&output, &egui::ViewportCommand::CancelClose) && app.confirm_close, "the close waits for an answer");
         app.close_anyway(&ctx);
         assert!(!app.close_confirmed && app.close_after_import, "not closed before the making has stopped");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::PATIENCE;
         let mut output = frame(&ctx, &mut app, RawInput::default());
         while !sent(&output, &egui::ViewportCommand::Close) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
@@ -6170,7 +6174,7 @@ name = \"{}\"
         app.supcom.pretend_start = Some(pretend);
         app.supcom.wizard.open(Kind::First, &[Tab::Factions, Tab::Music]);
         app.supcom.wizard.begin(vec![Tab::Factions, Tab::Music]);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::PATIENCE;
         while !app.supcom.factions.importing() && Instant::now() < deadline {
             frame(&ctx, &mut app, RawInput::default());
         }
@@ -6213,7 +6217,7 @@ name = \"{}\"
             app.supcom.factions.stop();
             app.supcom.music.stop();
             app.supcom.menus.stop();
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + crate::PATIENCE;
             while app.supcom.any_importing() && Instant::now() < until {
                 app.supcom.poll(&ctx);
                 app.supcom.factions.poll(&ctx, false);
@@ -6238,7 +6242,7 @@ name = \"{}\"
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
         app.skins.shutdown();
         let until_done = |app: &mut LauncherApp, ctx: &egui::Context| {
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + crate::PATIENCE;
             while app.supcom.any_importing() && Instant::now() < until {
                 frame(ctx, app, RawInput::default());
                 std::thread::sleep(Duration::from_millis(2));
@@ -6369,7 +6373,7 @@ name = \"{}\"
         app.apply(Action::SupcomFactionsImport, &eframe::Frame::_new_kittest());
         app.apply(Action::SupcomReplace, &eframe::Frame::_new_kittest());
         assert!(app.supcom.confirm_replace.is_none() && app.supcom.factions.importing(), "started as the player agreed");
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + crate::PATIENCE;
         while app.supcom.factions.importing() && Instant::now() < until {
             app.supcom.factions.poll(&ctx, true);
             std::thread::sleep(Duration::from_millis(2));
@@ -6421,7 +6425,7 @@ name = \"{}\"
         std::fs::create_dir_all(dir.join("mods")).unwrap();
         crate::maps::tests::write_map_archive(&dir.join("mods/new-maps.ufo"));
         frame(&ctx, &mut app, key(egui::Key::F5, egui::Modifiers::NONE));
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::PATIENCE;
         while std::time::Instant::now() < deadline {
             app.maps_tick(&ctx);
             if !app.maps.busy() && !app.maps.needs_scan { break; }
@@ -6546,7 +6550,7 @@ name = \"{}\"
                 assert!(matches!(app.game, GameState::Idle), "a pending assignment cannot launch with the previous skin: {:?}", app.game);
                 assert!(app.last_notice().is_some_and(|notice| notice.text.contains("skin operation")));
                 assert!(app.benchmarks.running.is_none());
-                let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                let deadline = std::time::Instant::now() + crate::PATIENCE;
                 while app.skins.busy() && std::time::Instant::now() < deadline {
                     app.logic(&ctx, &mut eframe::Frame::_new_kittest());
                     std::thread::sleep(Duration::from_millis(5));
@@ -6573,7 +6577,7 @@ name = \"{}\"
         ta_skins::export("christmas", &dir.join("source"), &package).unwrap();
         let (ctx, mut app) = launcher(&config, &["--pretend-missing"]);
         let finish = |app: &mut LauncherApp| {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + crate::PATIENCE;
             while app.skins.busy() {
                 frame(&ctx, app, RawInput::default());
                 assert!(Instant::now() < deadline, "skin worker did not finish");
@@ -6681,7 +6685,7 @@ name = \"{}\"
         frame(&ctx, &mut app, dropped(&package));
         frame(&ctx, &mut app, RawInput::default());
         assert_eq!((app.page, app.mods_tab), (Page::Mods, ModsTab::Library));
-        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::PATIENCE;
         while app.mods.get("someunits").is_none() && std::time::Instant::now() < until {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(20));
@@ -6693,13 +6697,13 @@ name = \"{}\"
         std::fs::write(&ufo, ta_vfs::test_archive::bytes(&[("units/extra.fbi", b"[UNITINFO]{}")])).unwrap();
         app.page = Page::Maps;
         frame(&ctx, &mut app, dropped(&ufo));
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + crate::PATIENCE;
         while !app.installer.busy() && app.mods.get("extra units").is_none() && Instant::now() < until {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(10));
         }
         // No painted frames while minimized: logic alone must finish and discover the import.
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + crate::PATIENCE;
         let mut hidden_frame = eframe::Frame::_new_kittest();
         while app.installer.busy() && Instant::now() < until {
             app.logic(&ctx, &mut hidden_frame);
@@ -6714,14 +6718,14 @@ name = \"{}\"
         crate::maps::tests::write_map_archive(&maps);
         app.page = Page::Mods;
         frame(&ctx, &mut app, dropped(&maps));
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + crate::PATIENCE;
         while app.page != Page::Maps && Instant::now() < until {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(app.page, Page::Maps, "a map archive goes to the map import");
         assert!(!dir.join("mods").join("Some Maps.ufo").exists(), "not copied in as a mod");
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + crate::PATIENCE;
         while app.maps.busy() && Instant::now() < until {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(20));
@@ -6729,7 +6733,7 @@ name = \"{}\"
         assert!(app.config.mods.enabled.iter().any(|id| id.starts_with("map-pack-")), "imported as a map pack: {:?}", app.config.mods.enabled);
         // (Away from the Maps page, its library done reading the pack: a game may start.)
         app.page = Page::Play;
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + crate::PATIENCE;
         while app.maps.busy() && Instant::now() < until {
             frame(&ctx, &mut app, RawInput::default());
             std::thread::sleep(Duration::from_millis(20));
@@ -6887,7 +6891,7 @@ name = \"{}\"
         ta_config::running::hold(&app.store.dir());
         let start = Instant::now();
         while !ta_config::running::held(&app.store.dir()) {
-            assert!(start.elapsed() < Duration::from_secs(10), "the lock is taken");
+            assert!(start.elapsed() < crate::PATIENCE, "the lock is taken");
             std::thread::sleep(Duration::from_millis(10));
         }
         app.elsewhere_checked = None;
@@ -6988,7 +6992,7 @@ name = \"{}\"
 
     /// Frames until the game started has been seen to end (one that runs on is ended).
     fn until_ended(ctx: &egui::Context, app: &mut LauncherApp) {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + crate::PATIENCE;
         while app.game.is_running() && Instant::now() < until {
             frame(ctx, app, RawInput::default());
             std::thread::sleep(Duration::from_millis(10));
@@ -7011,7 +7015,7 @@ name = \"{}\"
             launch::stand_in::game_that_ends(well);
             app.page = page;
             // (The Maps page reads its maps first: a start waits for that.)
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + crate::PATIENCE;
             loop {
                 frame(&ctx, app, RawInput::default());
                 if app.start_waits_for().is_none() || Instant::now() > until { break; }
@@ -7323,7 +7327,7 @@ name = \"{}\"
         };
         app.config.updates.url = format!("file:{}", source.display());
         let until = |app: &mut LauncherApp, what: &dyn Fn(&LauncherApp) -> bool| {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + crate::PATIENCE;
             while !what(app) && Instant::now() < end {
                 frame(&ctx, app, RawInput::default());
                 std::thread::sleep(Duration::from_millis(10));
@@ -7681,7 +7685,7 @@ name = \"{}\"
         app.config.updates.url = format!("file:{}", source.display());
         app.push(Action::CheckUpdates);
         frame(&ctx, &mut app, RawInput::default());
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::PATIENCE;
         while matches!(app.update, UpdateState::Checking(_)) && Instant::now() < until {
             app.update.poll();
             std::thread::sleep(Duration::from_millis(10));
@@ -7998,18 +8002,25 @@ name = \"{}\"
             for shape in &output.shapes { text_shapes(&shape.shape, &mut shown); }
             shown
         };
-        // (It is no package: looked into, then installed as a mod, which fails. The tray says so in one row.)
+        // (Being looked into until it has been seen so: the look may be done before the next frame is.)
+        let looked = app.drops[0].kept_back();
         let (mut on_chip, mut most) = (false, 0);
+        let until = Instant::now() + crate::PATIENCE;
+        while !on_chip && Instant::now() < until {
+            on_chip = texts(&frame(&ctx, &mut app, RawInput::default())).iter().any(|(text, rect)| text == "Big Mod.zip" && rect.min.y > 680.0);
+            most = most.max(app.tray.rows());
+        }
+        assert!(on_chip, "by its name in the footer");
+        looked();
+        // (It is no package: installed as a mod, which fails. The tray says so in one row.)
         let failed = |app: &LauncherApp| app.drops.is_empty() && !app.installer.stages.is_empty() && app.installer.stages.values().all(|stage| matches!(stage, crate::getmods::Stage::Failed(_)));
-        let until = Instant::now() + Duration::from_secs(20);
         let mut after = 0;
         while after < 30 && Instant::now() < until {
-            let shown = texts(&frame(&ctx, &mut app, RawInput::default()));
-            on_chip |= shown.iter().any(|(text, rect)| text == "Big Mod.zip" && rect.min.y > 680.0);
+            frame(&ctx, &mut app, RawInput::default()).drop_without_applying_deltas();
             most = most.max(app.tray.rows());
             if failed(&app) { after += 1; } else { std::thread::sleep(Duration::from_millis(2)); }
         }
-        assert!(on_chip && most == 1, "by its name in the footer, one row from first to last: {on_chip} {most}");
+        assert_eq!(most, 1, "one row from first to last");
         let shown = texts(&frame(&ctx, &mut app, RawInput::default()));
         for words in ["INSTALL FAILED", "Big Mod", "TRY AGAIN"] { assert!(shown.iter().any(|(text, _)| text == words), "{words}: {shown:?}"); }
         drop(app);

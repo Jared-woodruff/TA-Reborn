@@ -54,7 +54,7 @@ class TreeLodTests(unittest.TestCase):
                             self.assertEqual(phase, full[identity])
                         colours = self.models[name][lod].parts[layer].col
                         self.assertEqual(len(colours), len(cards))
-                        for card, colour in zip(cards, colours):
+                        for card, colour in zip(build.as_laid(cards, hang), colours):
                             np.testing.assert_array_equal(colour[:, 3], np.full(len(colour), build.card_phase(card, hang)))
 
     def test_all_tree_levels_keep_crown_bounds(self):

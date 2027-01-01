@@ -440,7 +440,7 @@ A run is a test (as "Önceki testin puanı"); the effect names are the settings'
 | WHERE THE GRAPHICS CARD'S TIME GOES | EKRAN KARTI ZAMANINI NEREYE HARCIYOR |
 | nanolathe / Nano-lathes (chip) | nanotorna / Nanotornalar |
 | lava / metal / space world | lav / metal / uzay dünyası (as LAV DÜNYASI) |
-| dogfight / gantries (bridges across the void) | it dalaşı / köprüler (the unit Krogoth Gantry keeps its name) |
+| dogfight / gantries (bridges across the void) | it dalaşı / köprüler (the unit Krogoth Gantry is Krogoth İskelesi) |
 | strategic zoom (units become icons) | stratejik görünüm |
 | thunderstorm / mass battle / nuclear strike | gök gürültülü fırtına / kitlesel savaş / nükleer saldırı |
 | Twenty thousand (the scene) / 20,000 units | Yirmi bin / 20.000 birim ("yirmi bin birimlik sahne" in a sentence) |
@@ -905,3 +905,31 @@ Launcher (2026-12: the Ctrl+K box, the filters, the tray of downloads and instal
 | the commanders of this device / change commander | bu cihazdaki komutanlar / komutan değiştir |
 | the wall (behind the title menu, with both sides' signs) | duvar |
 | win rate / duration (a battle's) | kazanma oranı / süre |
+
+## Unit names and the data's words (`crates/ta_data/src/game_words.rs`)
+
+Names that say what a unit is are translated, in capitals as a title (Radar Kulesi). Peewee, Zeus,
+Krogoth and other names that are names stay.
+
+| English | Türkçe |
+|---|---|
+| Kbot Lab / Vehicle, Aircraft Plant / Shipyard | Kbot Laboratuvarı / Araç, Uçak Fabrikası / Tersane |
+| Advanced, Adv. | Gelişmiş; Gel. where room is short |
+| Construction Kbot, Vehicle, Aircraft, Ship | İnşaat Kbotu, Aracı, Uçağı, Gemisi |
+| Metal Extractor / Metal Maker / Storage | Metal Çıkarıcı / Metal Üretici / Deposu |
+| Solar Collector / Wind, Tidal Generator / Fusion Reactor | Güneş Toplayıcısı / Rüzgâr, Gelgit Jeneratörü / Füzyon Reaktörü |
+| Light, Heavy Laser Tower / Radar, Missile Tower | Hafif, Ağır Lazer Kulesi / Radar, Füze Kulesi |
+| Launcher (torpedo, missile, rocket) | Rampası |
+| Pop-up / Krogoth Gantry / Dragon's Teeth | Açılır / Krogoth İskelesi / Ejderha Dişleri |
+| Gunship / Bomber / Fighter / Scout | Taarruz Uçağı / Bombardıman Uçağı / Avcı / Keşifçi |
+| Destroyer (ship) / Cruiser / Battleship | Muhrip / Kruvazör / Zırhlı |
+| Doomsday Machine | Kıyamet Makinesi |
+
+## The Windows setup's pages (`installer/texts.toml`)
+
+They address the reader as "siz", as NSIS does beside them: "Gözat düğmesine basın".
+
+| English | Türkçe |
+|---|---|
+| Setup (on its own pages) | bu sihirbaz; to close it: kurulum |
+| Retry (Windows) / Detect again | Yeniden Dene / Yeniden ara |
