@@ -62,7 +62,7 @@ pub struct HeightField {
 
 impl HeightField {
     /// Whether the ground of tile position (`tx`, `ty`), two cells a side, stands above the sea on average.
-    fn tile_on_land(&self, tx: usize, ty: usize) -> bool {
+    pub(crate) fn tile_on_land(&self, tx: usize, ty: usize) -> bool {
         let h: f32 = (0..4).map(|k| self.heights.get((ty * 2 + k / 2) * self.width as usize + tx * 2 + k % 2).copied().unwrap_or(0) as f32).sum();
         h >= self.sea_level * 4.0
     }
@@ -313,9 +313,10 @@ struct TerrainEdit {
     height_mips: Vec<(u32, u32, Vec<f32>)>,
     /// Whether the drawn heights are a metal or urban world's (see `set_built`).
     built: bool,
-    /// The map's void cells (TA's impassable cells, `FEATURE_VOID`), and whether they are drawn
-    /// as nothing (a world in space, see `set_space`).
+    /// The map's void cells (TA's impassable cells, `FEATURE_VOID`), whether its world is one in space (see
+    /// `set_space`), and whether any of them are drawn as nothing then.
     void: Vec<bool>,
+    sky: bool,
     space: bool,
     /// Its vertices' [`void_marks`], once it is, and whether they are those of a `built` world.
     marks: Vec<f32>,
@@ -571,6 +572,37 @@ fn rock_slab(x: i64, z: i64) -> f32 {
     22.0 + 34.0 * (row(cz) + (row(cz + 1) - row(cz)) * t) + 10.0 * at(x + 7919, z)
 }
 
+/// The patches of void of a metal world that are open, of its `void` cells (`w` x `h`): those painted `black` for the most
+/// part, as space is. TA's designers marked the rims of shafts, the slopes of walls and whole lower decks as void too, to
+/// keep units off them, and painted them in full: those are as much there as the rest of the map. (Of the void of TA's own
+/// metal worlds next to none is open.)
+fn open_void(void: &[bool], w: usize, h: usize, mut black: impl FnMut(usize) -> bool) -> Vec<bool> {
+    let mut open = void.to_vec();
+    let mut seen = vec![false; w * h];
+    let mut patch = Vec::new();
+    for from in (0..w * h).filter(|&k| void[k]) {
+        if std::mem::replace(&mut seen[from], true) {
+            continue;
+        }
+        patch.clear();
+        patch.push(from);
+        let (mut at, mut dark) = (0, 0);
+        while let Some(&k) = patch.get(at) {
+            at += 1;
+            dark += black(k) as usize;
+            for n in ground_round(|k| void[k], (k % w) as i64, (k / w) as i64, w as i64, h as i64) {
+                if !std::mem::replace(&mut seen[n], true) {
+                    patch.push(n);
+                }
+            }
+        }
+        if dark * 4 < patch.len() * 3 {
+            patch.iter().for_each(|&k| open[k] = false);
+        }
+    }
+    open
+}
+
 /// What is built across the void, as far as a map tells: ground no wider than a bridge, void on both its sides, its
 /// edges straight for eight cells or more (along the map's axes or aslant). No rock is as straight.
 fn bridges(void: &[bool], w: usize, h: usize) -> Vec<bool> {
@@ -651,6 +683,26 @@ fn void_marks(void: &[bool], w: usize, h: usize, metal: bool) -> Vec<f32> {
         })
         .collect()
 }
+
+/// The quarter of a tile that cell `k` of a map `w` cells wide shows (`shown`, the tile at each place of it): the tile, and
+/// which of its four.
+fn cell_quarter(shown: &[u16], w: usize, k: usize) -> Option<(usize, usize)> {
+    let (x, z) = (k % w, k / w);
+    shown.get(z / 2 * (w / 2) + x / 2).map(|&tile| (tile as usize, z % 2 * 2 + x % 2))
+}
+
+/// How light a quarter of a tile is painted: its pixels' mean, 0 to 255.
+fn quarter_light(tile: &[u8; TILE_SIZE * TILE_SIZE], quarter: usize, palette: &Palette) -> f32 {
+    const SIDE: usize = TILE_SIZE / 2;
+    let sum: u32 = (0..SIDE * SIDE)
+        .map(|i| palette.rgb(tile[(quarter / 2 * SIDE + i / SIDE) * TILE_SIZE + quarter % 2 * SIDE + i % SIDE]))
+        .map(|rgb| rgb.iter().map(|&c| c as u32).sum::<u32>())
+        .sum();
+    sum as f32 / (3 * SIDE * SIDE) as f32
+}
+
+/// Painted no lighter than this, a cell shows space: black, with a star or two.
+const BLACK: f32 = 16.0;
 
 /// The vertices round (`x`, `z`) that `ground` says are ground.
 fn ground_round(ground: impl Fn(usize) -> bool, x: i64, z: i64, w: i64, h: i64) -> impl Iterator<Item = usize> {
@@ -1299,6 +1351,7 @@ impl TerrainGpu {
             height_mips,
             built: false,
             void: map.features.iter().map(|&f| f == ta_formats::tnt::FEATURE_VOID).collect(),
+            sky: false,
             space: false,
             marks: Vec::new(),
             marks_built: false,
@@ -1649,21 +1702,49 @@ impl TerrainGpu {
         true
     }
 
-    /// Whether the map is a world in space: its void cells drawn as nothing (the sky showing
-    /// through), the edges round them as a slab's ([`rock_slab`], or [`VOID_SLAB`] thick), rather
-    /// than as their painting (the classic view still draws that). To be told after
-    /// [`Self::set_built`]. Whether it was drawn again (as there).
+    /// Whether the map is a world in space: its void cells drawn as nothing (the sky showing through;
+    /// on a metal world those that are open, [`open_void`]), the edges round them as a slab's
+    /// ([`rock_slab`], or [`VOID_SLAB`] thick), rather than as their painting (the classic view still
+    /// draws that). To be told after [`Self::set_built`]. Whether it was drawn again (as there).
     pub fn set_space(&mut self, queue: &wgpu::Queue, space: bool) -> bool {
         let e = &mut self.edit;
-        let space = space && e.void.iter().any(|&v| v);
-        let marked = !space || !e.marks.is_empty() && e.marks_built == e.built;
-        if !marked {
-            (e.marks, e.marks_built) = (void_marks(&e.void, self.field.width as usize, self.field.height as usize, e.built), e.built);
+        e.sky = space;
+        let unmarked = space && e.void.iter().any(|&v| v) && (e.marks.is_empty() || e.marks_built != e.built);
+        let marks = unmarked.then(|| self.open_marks());
+        self.open_to_sky(queue, marks)
+    }
+
+    /// The marks ([`void_marks`]) of the void cells that are open: all of them, or on a metal world those its tiles, as
+    /// they are now, are painted black on ([`open_void`]).
+    fn open_marks(&self) -> Vec<f32> {
+        let e = &self.edit;
+        let (w, h) = (self.field.width as usize, self.field.height as usize);
+        if !e.built {
+            return void_marks(&e.void, w, h, false);
         }
-        if marked && e.space == space {
+        // (Each quarter of a tile judged once: a map shows most of them over and over.)
+        let mut known = vec![None; e.tiles.len() * 4];
+        let black = |k: usize| {
+            let Some((tile, quarter)) = cell_quarter(&e.shown, w, k).filter(|&(tile, _)| tile < e.tiles.len()) else { return true };
+            *known[tile * 4 + quarter].get_or_insert_with(|| quarter_light(&e.tiles[tile], quarter, &e.palette) < BLACK)
+        };
+        void_marks(&open_void(&e.void, w, h, black), w, h, true)
+    }
+
+    /// Opens its void, or closes it, as its world is and as it is marked (`marks`, where that is found anew). Whether it
+    /// was drawn again.
+    fn open_to_sky(&mut self, queue: &wgpu::Queue, marks: Option<Vec<f32>>) -> bool {
+        let e = &mut self.edit;
+        let mut other = false;
+        if let Some(marks) = marks {
+            other = marks != e.marks;
+            (e.marks, e.marks_built) = (marks, e.built);
+        }
+        let space = e.sky && e.marks.iter().any(|&m| m > 0.0);
+        if e.space == space && !(space && other) {
             return false;
         }
-        self.edit.space = space;
+        e.space = space;
         self.redraw(queue);
         true
     }
@@ -1894,13 +1975,15 @@ impl TerrainGpu {
     /// map's, row-major) into the tile map texture and the tile-average image. Tiles past
     /// [`TerrainGpu::tile_count`] show as tile 0 until the map is loaded again. TA's unseen
     /// strip shows as loading the map shows it (see `shown_tiles`): a change at its edge, or in
-    /// it, shows the whole strip again.
-    pub fn update_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) {
+    /// it, shows the whole strip again. Whether the ground was drawn again with them: what is painted over a metal
+    /// world's void says whether it is open (see [`Self::set_space`]).
+    pub fn update_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) -> bool {
         let (tw, th) = (self.edit.avg_levels[0].0, self.edit.avg_levels[0].1);
         if tile_map.len() < (tw * th) as usize {
-            return;
+            return false;
         }
-        if x1 + 1 >= tw || z1 + 5 >= th {
+        let strip = x1 + 1 >= tw || z1 + 5 >= th;
+        if strip {
             let shown = shown_tiles(tile_map, tw as usize, th as usize, &self.edit.tile_means);
             self.upload_tiles(queue, &shown, x0, z0, x1, z1);
             self.upload_tiles(queue, &shown, tw.saturating_sub(1), 0, tw, th);
@@ -1908,6 +1991,14 @@ impl TerrainGpu {
         } else {
             self.upload_tiles(queue, tile_map, x0, z0, x1, z1);
         }
+        let (e, w) = (&self.edit, self.field.width as usize);
+        let [x0, x1] = [x0, x1].map(|x| (x.min(tw) * 2) as usize);
+        let over_void = || strip || (z0.min(th) * 2..z1.min(th) * 2).any(|z| (x0..x1).any(|x| e.void[z as usize * w + x]));
+        if !(e.sky && e.built && over_void()) {
+            return false;
+        }
+        let marks = self.open_marks();
+        self.open_to_sky(queue, Some(marks))
     }
 
     fn upload_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) {
@@ -2617,6 +2708,104 @@ mod edit_tests {
         let map: Vec<u16> = (0..9).flat_map(|y: usize| (0..16).map(move |x: usize| u16::from(x < 14 - y.saturating_sub(3) * 2))).collect();
         assert!(TileColours::new(&means).linear_distance(0, 1) > JUNK_LINEAR, "sand and sea are far apart");
         assert_eq!(shown_tiles(&map, 16, 9, &means), map);
+    }
+
+    /// A metal world's void is open where it is painted as space is, and there alone: not along the rim of a shaft, nor on a
+    /// lower deck, dark as its shadows are.
+    #[test]
+    fn a_metal_worlds_painted_void_is_closed() {
+        const W: usize = 12;
+        let map: Vec<char> = "\
+            ............\
+            .####..vvv..\
+            .####..v.v..\
+            .####..vvv..\
+            .##b#.......\
+            ........dddd\
+            ..d.....bbbb"
+            .chars()
+            .collect();
+        // (`#` space, `b` a shadow or a star's light in it, `v` a rim, `d` a deck.)
+        let void: Vec<bool> = map.iter().map(|&c| c != '.').collect();
+        let open = open_void(&void, W, map.len() / W, |k| map[k] == '#' || map[k] == 'b' && k / W == 6);
+        for (k, &c) in map.iter().enumerate() {
+            let space = c == '#' || c == 'b' && k / W == 4;
+            assert_eq!(open[k], space, "{c} at {}, {}", k % W, k / W);
+        }
+    }
+
+    /// A quarter of a tile is found and judged by its own pixels.
+    #[test]
+    fn a_cell_shows_its_quarter_of_the_tile() {
+        let palette = Palette::parse(&(0..256u32).flat_map(|i| [i as u8, i as u8, i as u8, 0]).collect::<Vec<u8>>()).unwrap();
+        let tile: [u8; TILE_SIZE * TILE_SIZE] = std::array::from_fn(|i| [10, 60, 110, 160][i / TILE_SIZE / 16 * 2 + i % TILE_SIZE / 16]);
+        let shown = [7, 3, 5, 9];
+        assert_eq!(cell_quarter(&shown, 4, 4 * 2 + 3), Some((9, 1)));
+        assert_eq!(cell_quarter(&shown, 4, 4), Some((7, 2)));
+        assert_eq!(cell_quarter(&shown, 4, 4 * 4), None);
+        assert_eq!([0, 1, 2, 3].map(|quarter| quarter_light(&tile, quarter, &palette)), [10.0, 60.0, 110.0, 160.0]);
+    }
+
+    /// Every installed map's void that would not be open on a metal world ([`open_void`]): its patches, how high their cells
+    /// lie beside those round them, and how light they are painted (`cargo test --release -p ta_render --lib the_closed_voids -- --ignored
+    /// --nocapture`; `TA_VOID_MAPS=metal isles,...` each patch of those maps, the open ones too).
+    #[test]
+    #[ignore = "surveys every map of the install"]
+    fn the_closed_voids_of_every_installed_map() {
+        let Ok(install) = ta_vfs::install::discover(None) else { return };
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_game_dir(&install.root, "original").unwrap();
+        vfs.mount_builtin();
+        let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
+        let only = std::env::var("TA_VOID_MAPS").unwrap_or_default();
+        let mut maps = vfs.list("maps", Some("tnt"), true);
+        maps.sort();
+        for path in maps.iter().filter(|p| only.is_empty() || only.split(',').any(|o| p.contains(o))) {
+            let Ok(map) = ta_formats::tnt::TntMap::parse(&vfs.read(path).unwrap()) else { continue };
+            let (w, h) = (map.width as usize, map.height as usize);
+            let void: Vec<bool> = map.features.iter().map(|&f| f == ta_formats::tnt::FEATURE_VOID).collect();
+            let all = void.iter().filter(|&&v| v).count();
+            if all == 0 {
+                continue;
+            }
+            let tiles: Vec<[u8; TILE_SIZE * TILE_SIZE]> = map.tiles.iter().map(|t| **t).collect();
+            let light = |k: usize| cell_quarter(&map.tile_map, w, k).map_or(0.0, |(tile, quarter)| quarter_light(&tiles[tile], quarter, &palette));
+            let started = std::time::Instant::now();
+            let open = open_void(&void, w, h, |k| light(k) < BLACK);
+            let took = started.elapsed();
+            let closed = (0..w * h).filter(|&k| void[k] && !open[k]).count();
+            // (Of the open ones: how many are painted black, and how many light.)
+            let lights: Vec<f32> = (0..w * h).filter(|&k| open[k]).map(light).collect();
+            let (dark, lit) = (lights.iter().filter(|&&l| l < BLACK).count(), lights.iter().filter(|&&l| l > 40.0).count());
+            eprintln!("{path}: {closed} of {all} void cells closed, found in {took:?}; of the {} open {dark} black, {lit} light", lights.len());
+            let mut seen = vec![false; w * h];
+            let mut told = 0;
+            for from in (0..w * h).filter(|&k| void[k]) {
+                if std::mem::replace(&mut seen[from], true) {
+                    continue;
+                }
+                let (mut patch, mut round, mut at) = (vec![from], Vec::new(), 0);
+                while let Some(&k) = patch.get(at) {
+                    at += 1;
+                    for n in ground_round(|_| true, (k % w) as i64, (k / w) as i64, w as i64, h as i64) {
+                        if !void[n] {
+                            round.push(n);
+                        } else if !std::mem::replace(&mut seen[n], true) {
+                            patch.push(n);
+                        }
+                    }
+                }
+                if open[from] && only.is_empty() || told >= 60 {
+                    continue;
+                }
+                told += 1;
+                let span = |values: &mut dyn Iterator<Item = f32>| values.fold((f32::MAX, 0.0f32), |(a, b), v| (a.min(v), b.max(v)));
+                let (ours, theirs) = (span(&mut patch.iter().map(|&k| map.heights[k] as f32)), span(&mut round.iter().map(|&k| map.heights[k] as f32)));
+                let lit = span(&mut patch.iter().map(|&k| light(k)));
+                let (x, z) = (span(&mut patch.iter().map(|&k| (k % w * 16) as f32)), span(&mut patch.iter().map(|&k| (k / w * 16) as f32)));
+                eprintln!("  {} {} at {x:?}, {z:?}: high {ours:?}, round it {theirs:?}; painted {lit:?}, {} black", if open[from] { "open" } else { "closed" }, patch.len(), patch.iter().filter(|&&k| light(k) < BLACK).count());
+            }
+        }
     }
 
     /// Every installed map's unseen strip, judged as the terrain does and as it was (linear

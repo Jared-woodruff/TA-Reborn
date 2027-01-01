@@ -85,6 +85,8 @@ pub mod sprites;
 mod surroundings;
 pub mod terrain;
 mod ground_cover;
+#[cfg(test)]
+mod ground_paint_tests;
 pub use ground_cover::Standing;
 mod terrain_pads;
 mod terrain_painting;
@@ -799,6 +801,8 @@ pub struct Renderer {
     ground_at_work: Option<std::thread::JoinHandle<()>>,
     /// The map's world, as its OTA's `planet` names it.
     ground_planet: String,
+    /// Whether TA painted its ground (see [`Renderer::set_ground_world`]).
+    ground_by_ta: bool,
     /// The colour of the map's land while its tiles are shown as plating (linear).
     plated_land: Option<[f32; 3]>,
     /// The sky of the map's world (see [`sky::world_sky`]), and where its clouds lie (an offset
@@ -1187,6 +1191,7 @@ impl Renderer {
             perspective_view: true,
             ground_at_work: None,
             ground_planet: String::new(),
+            ground_by_ta: true,
             plated_land: None,
             world_sky: sky::world_sky(""),
             cloud_offset: Vec2::ZERO,
@@ -1357,7 +1362,7 @@ impl Renderer {
     /// tiles are shown so. (The sky is tinted, and units lit from below, by the ground as its grade
     /// balances it.)
     fn grade_ground(&mut self) {
-        let (gains, grade) = self.terrain_detail.set_world(&self.gpu.queue, &self.ground_planet, self.plated_land.is_some(), self.map_key, self.map_balance);
+        let (gains, grade) = self.terrain_detail.set_world(&self.gpu.queue, &self.ground_planet, self.plated_land.is_some(), self.ground_by_ta, self.map_key, self.map_balance);
         (self.map_balance_gains, self.world_grade) = (Vec3::from(gains), grade);
         self.tell_look();
     }
@@ -2786,9 +2791,11 @@ impl Renderer {
 
     /// The map's world (its OTA's `planet`): which detail materials its ground may be, its look,
     /// its grade and its sky; `painted_by_ta`: whether its ground is TA's painting, whose
-    /// hatching may be painted over (not TA Reborn's own maps, nor the editor's tiles).
+    /// hatching may be painted over and whose rocks are drawn, stone by stone (not TA Reborn's own
+    /// maps, nor the editor's tiles).
     pub fn set_ground_world(&mut self, planet: &str, painted_by_ta: bool) {
         self.ground_planet = planet.to_owned();
+        self.ground_by_ta = painted_by_ta;
         self.grade_ground();
         // (Metal and urban worlds' walls and terraces are built square: drawn less smoothed.)
         let (_, built) = terrain_detail::world_weights(planet);

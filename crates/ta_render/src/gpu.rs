@@ -1004,7 +1004,7 @@ mod tests {
             width: w,
             height: h,
             sea_level: 0,
-            tiles: vec![Box::new([0u8; TILE_SIZE * TILE_SIZE])],
+            tiles: vec![Box::new([0u8; TILE_SIZE * TILE_SIZE]), Box::new([120u8; TILE_SIZE * TILE_SIZE])],
             tile_map: vec![0; (w / 2 * h / 2) as usize],
             heights: (0..(w * h) as usize).map(|i| if void(i) { 0 } else { 100 }).collect(),
             features: (0..(w * h) as usize).map(|i| if void(i) { FEATURE_VOID } else { FEATURE_NONE }).collect(),
@@ -1013,7 +1013,8 @@ mod tests {
             flags: Vec::new(),
         };
         let mut renderer = crate::Renderer::with_gpu(gpu, 640, 480, crate::RendererOptions::default()).expect("renderer");
-        renderer.load_map(&map, &ta_formats::image::Palette::default());
+        let greys: Vec<u8> = (0..=255u8).flat_map(|i| [i, i, i, 0]).collect();
+        renderer.load_map(&map, &ta_formats::image::Palette::parse(&greys).unwrap());
         let fill = |renderer: &mut crate::Renderer| {
             let mut encoder = renderer.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             renderer.terrain_shadow.update(&renderer.gpu.queue, &mut encoder, glam::Vec3::new(0.4, 0.8, 0.3), false);
@@ -1028,6 +1029,14 @@ mod tests {
         assert!(!renderer.terrain_shadow.will_fill(), "the same world: nothing drawn again");
         renderer.set_ground_world("Metal", false);
         assert!(renderer.terrain_shadow.will_fill(), "a metal world's ground, drawn again");
+        // Its void, painted black, is open: a deck painted over it closes it, and black opens it again.
+        let deck: Vec<u16> = (0..w / 2 * h / 2).map(|i| (i % (w / 2) >= w / 4) as u16).collect();
+        let mut paint = |tiles: &[u16], x0: u32, x1: u32| renderer.terrain.as_mut().unwrap().update_tiles(&renderer.gpu.queue, tiles, x0, 4, x1, 20);
+        assert!(!paint(&deck, 2, 10), "nothing painted over the void");
+        assert!(!paint(&deck, 16, 20), "a strip of the deck: most of the void still black");
+        assert!(paint(&deck, 16, 30), "the deck");
+        assert!(!paint(&deck, 16, 30), "the same again");
+        assert!(paint(&map.tile_map, 16, 30), "black again");
         // Last, the card lost with a frame claimed, which is given up: the surface goes without a crash,
         // and the game can say why it closes ([`WindowSurface`]). (Not polled, which would let the frame
         // go, and nobody polls a device that is lost; so the word of it is given here.)

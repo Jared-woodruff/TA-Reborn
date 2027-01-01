@@ -32,22 +32,27 @@ const BORDER: usize = 17;
 const SIDE: usize = TILE + 2 * BORDER;
 const AREA: usize = SIDE * SIDE;
 
-/// How light the plating is on the whole (sRGB, 0..1), and how far a map's own is drawn there.
-const KEY: f32 = 0.33;
+/// How light the plating is on the whole (sRGB, 0..1), and how far a map's own is drawn there: as light as
+/// TA painted it (with [`crate::terrain_detail::WorldGrade::PLATING`]), or dark units are lost on it, and
+/// every unit's shadow.
+const KEY: f32 = 0.48;
 const KEY_PULL: f32 = 0.85;
-/// How much the plates' tones are drawn together, and how much of the light and shade TA painted over
-/// whole faces of a slope goes (the light is the game's own).
-const CLOSER: f32 = 0.1;
+/// How much the plates' tones are drawn together (the ground is what units are seen against: not the
+/// liveliest thing there), and how much of the light and shade TA painted over whole faces of a slope goes
+/// (the light is the game's own).
+const CLOSER: f32 = 0.42;
 const EVENED: f32 = 0.55;
 /// How much of the wear within the plates shows, and of the finest speckle.
-const WEAR: f32 = 1.25;
+const WEAR: f32 = 1.0;
 const SPECK: f32 = 0.25;
 /// What is lighter than this is drawn in.
-const KNEE: f32 = 0.44;
-/// How dark the seams are cut, how much grime lies along them and how much their lit edges and the
-/// bolts gleam.
-const SEAM: f32 = 4.2;
-const GRIME: f32 = 2.0;
+const KNEE: f32 = 0.6;
+/// How dark the seams are cut and how much grime lies along them, each with the most it takes of the steel's
+/// light (where seams lie thick they would be a black net), and how much their lit edges and the bolts gleam.
+const SEAM: f32 = 2.2;
+const SEAM_MOST: f32 = 0.52;
+const GRIME: f32 = 0.8;
+const GRIME_MOST: f32 = 0.22;
 const EDGE: f32 = 0.3;
 const BOLT: f32 = 0.8;
 /// How much of its own colour the steel keeps, and how dark rust is beside it.
@@ -68,7 +73,8 @@ pub(crate) type PlateTexels = [[u8; 4]; TILE * TILE];
 
 /// What [`forge`] goes by: every tile's pixels; the tile `shown` at each tile position (`across` ×
 /// `down`); whether the ground there is `land` (above the sea); and the painted sea's colour (sRGB,
-/// 0..1) where the map has one, which stays as painted.
+/// 0..1) where the map has one, which stays as painted (by its shore and beyond it, [`Round::shore`]: a wall in
+/// the shade is painted as dark as the seas of most metal worlds).
 pub(crate) struct Painting<'a> {
     pub tiles: &'a [TilePixels],
     pub shown: &'a [u16],
@@ -98,7 +104,7 @@ pub(crate) fn forge(painting: &Painting) -> Vec<PlateTexels> {
     // The tiles round each tile where it lies first (at the map's edges, and round a tile that lies
     // nowhere, the tile itself), and the light at large there, the mean of all its places (at its middle
     // and at the eight tiles' beside it).
-    let mut round: Vec<Round> = (0..tiles.len()).map(|t| Round { tiles: [t; 9], light: [0.0; 9], places: 0 }).collect();
+    let mut round: Vec<Round> = (0..tiles.len()).map(|t| Round { tiles: [t; 9], light: [0.0; 9], places: 0, shore: false }).collect();
     for pos in 0..across * down {
         let Some(r) = round.get_mut(shown[pos] as usize) else { continue };
         let beside = |k: usize| {
@@ -107,6 +113,7 @@ pub(crate) fn forge(painting: &Painting) -> Vec<PlateTexels> {
         };
         for k in 0..9 {
             r.light[k] += at_large[beside(k).unwrap_or(pos)];
+            r.shore |= beside(k).is_some_and(|p| !land[p]);
             if let Some(tile) = beside(k).map(|p| shown[p] as usize).filter(|&t| r.places == 0 && t < tiles.len()) {
                 r.tiles[k] = tile;
             }
@@ -119,17 +126,19 @@ pub(crate) fn forge(painting: &Painting) -> Vec<PlateTexels> {
         .enumerate()
         .map(|(t, r)| {
             let light = if r.places > 0 { r.light.map(|s| s / r.places as f32) } else { [means[t]; 9] };
-            plate(|k| (&tiles[r.tiles[k]], &marks[r.tiles[k]]), &light, region, painting.sea)
+            plate(|k| (&tiles[r.tiles[k]], &marks[r.tiles[k]]), &light, region, painting.sea.filter(|_| r.shore))
         })
         .collect()
 }
 
 /// What lies round a tile: the tiles beside it, row by row (itself the fifth), and how light the ground
-/// at large is there, summed over its `places`.
+/// at large is there, summed over its `places`; and whether any of those is by the `shore`: ground under the sea
+/// there, or beside it.
 struct Round {
     tiles: [usize; 9],
     light: [f32; 9],
     places: u32,
+    shore: bool,
 }
 
 /// Every texel of the patch round a tile, by the tiles beside it (0..9, as [`Round::tiles`]): the first
@@ -375,8 +384,8 @@ fn plate<'a>(tile: impl Fn(usize) -> (&'a TilePixels, &'a Marks), light: &[f32; 
             // The grime along the seams (a marking's black stripes gather none), then the seams themselves,
             // their edges and the bolts.
             let grime = (-2..=2).flat_map(|dy: isize| (-2..=2).map(move |dx: isize| (i as isize + dy * DOWN + dx) as usize)).map(|j| seams[j]).sum::<f32>() / 25.0;
-            l += (body[i] * MARKING - l).max(0.0) * marking;
-            l *= (1.0 - (grime * GRIME).min(0.5) * (1.0 - marking)) * (1.0 - (seams[i] * SEAM).min(0.8));
+            l += (body[i] * MARKING - l) * marking;
+            l *= (1.0 - (grime * GRIME).min(GRIME_MOST) * (1.0 - marking)) * (1.0 - (seams[i] * SEAM).min(SEAM_MOST));
             l += edges[i] * EDGE + bolts[i] * BOLT;
             let green = smoothstep(0.0, 0.08, c[1] - c[0].max(c[2]));
             let keep = COLOUR * (1.0 - 0.35 * green);
@@ -418,11 +427,13 @@ mod tests {
 
     const GREY: [u8; 3] = [110, 108, 112];
 
-    /// A map `across` × `down` tiles, each its own, painted by `paint` (by art pixel), and forged.
-    fn forged(across: usize, down: usize, sea: Option<[f32; 3]>, paint: impl Fn(usize, usize) -> [u8; 3]) -> impl Fn(usize, usize) -> [u8; 4] {
+    /// A map `across` × `down` tiles, each its own, painted by `paint` (by art pixel), and forged; with a `sea` of
+    /// that colour from that column of tiles on.
+    fn forged(across: usize, down: usize, sea: Option<([u8; 3], usize)>, paint: impl Fn(usize, usize) -> [u8; 3]) -> impl Fn(usize, usize) -> [u8; 4] {
         let tiles: Vec<TilePixels> = (0..across * down).map(|t| std::array::from_fn(|i| paint(t % across * TILE + i % TILE, t / across * TILE + i / TILE))).collect();
         let shown: Vec<u16> = (0..tiles.len() as u16).collect();
-        let plates = forge(&Painting { tiles: &tiles, shown: &shown, across, down, land: &vec![true; tiles.len()], sea });
+        let land: Vec<bool> = (0..tiles.len()).map(|t| sea.is_none_or(|(_, from)| t % across < from)).collect();
+        let plates = forge(&Painting { tiles: &tiles, shown: &shown, across, down, land: &land, sea: sea.map(|(c, _)| c.map(|v| v as f32 / 255.0)) });
         move |x, y| plates[y / TILE * across + x / TILE][y % TILE * TILE + x % TILE]
     }
 
@@ -508,7 +519,7 @@ mod tests {
     #[test]
     fn steel_rust_and_markings() {
         let colours = [[176, 140, 150], [130, 150, 120], [83, 67, 51], [203, 175, 83], [30, 60, 90]];
-        let at = forged(10, 2, Some([30.0 / 255.0, 60.0 / 255.0, 90.0 / 255.0]), |x, _| colours[x / 64]);
+        let at = forged(10, 2, Some(([30, 60, 90], 8)), |x, _| colours[x / 64]);
         let kept = |k: usize| at(k * 64 + 32, 32);
         let hue = |c: [u8; 4]| (c[0] as f32 - c[2] as f32) / light(c) / 255.0;
         for k in 0..2 {
@@ -519,6 +530,25 @@ mod tests {
         assert!(hue(kept(2)) > painted(2) + 0.15, "rust: {:?}", kept(2));
         assert!((hue(kept(3)) - painted(3)).abs() < 0.05 && light(kept(3)) > 0.8 * light([203, 175, 83, 0]), "a marking: {:?}", kept(3));
         assert_eq!(kept(4), [30, 60, 90, 128], "the sea");
+    }
+
+    /// A wall in the shade, painted as dark as the sea, is steel all over, none of it kept as the sea; the sea stays as
+    /// painted.
+    #[test]
+    fn a_wall_in_the_shade_is_no_sea() {
+        let paint = |x: usize, y: usize| match x {
+            0..96 => dithered(GREY, x, y, 8),
+            96..192 => if x % 5 < 2 { [31, 31, 31] } else { dithered([11, 12, 11], x, y, 6) },
+            192..288 => dithered(GREY, x, y, 8),
+            _ => [5, 18, 7],
+        };
+        let at = forged(12, 3, Some(([5, 18, 7], 9)), paint);
+        for y in 0..96 {
+            for x in 100..188 {
+                assert!(light(at(x, y)) > 0.15, "{x},{y}: {:?}, painted {:?}", at(x, y), paint(x, y));
+            }
+            assert!((300..384).all(|x| at(x, y) == [5, 18, 7, 128]), "row {y}");
+        }
     }
 
     /// The forged tiles of a ground that repeats meet as they do inside them, wherever a tile's edge falls.
@@ -543,7 +573,8 @@ mod tests {
 
     /// Every installed metal map's tiles forged: how long that takes, on one core and on all; and, with
     /// `TA_PLATE_OUT=<dir>`, `TA_PLATE_SIZE` (640) pixels of each map from `TA_PLATE_AT=x,y` (its middle) on:
-    /// as painted, as plating, and its heights (`TA_PLATE_MAPS=a,b` those whose names begin so).
+    /// as painted, as plating, its heights, and the map's own (the ground under its sea blue), with how far what is
+    /// painted there lies from the sea's colour (`TA_PLATE_MAPS=a,b` those whose names begin so).
     #[test]
     #[ignore = "requires the locally installed original game"]
     fn installed_metal_maps_forged() {
@@ -558,8 +589,17 @@ mod tests {
             let map = ta_formats::tnt::TntMap::parse(&vfs.read(&path).unwrap()).unwrap();
             let (across, down) = ((map.width / 2) as usize, (map.height / 2) as usize);
             let tiles: Vec<TilePixels> = map.tiles.iter().map(|t| std::array::from_fn(|i| palette.rgb(t[i]))).collect();
-            let land = vec![true; across * down];
-            let painting = Painting { tiles: &tiles, shown: &map.tile_map, across, down, land: &land, sea: None };
+            // (The sea as the renderer measures it, where the map has one.)
+            let field = crate::terrain::HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: map.sea_level as f32, display: Vec::new() };
+            let land: Vec<bool> = (0..across * down).map(|p| field.tile_on_land(p % across, p / across)).collect();
+            let sea = crate::water::PaintedSea::measure(&map, &palette, &field).map(|p| painted_colour(glam::Vec3::from(p.sea).powf(0.5)));
+            let painting = Painting { tiles: &tiles, shown: &map.tile_map, across, down, land: &land, sea };
+            if let Some(s) = sea {
+                let mut far: Vec<f32> = (0..across * down).filter(|&p| !land[p]).flat_map(|p| tiles[map.tile_map[p] as usize].iter()).map(|c| (0..3).map(|k| (c[k] as f32 / 255.0 - s[k]).powi(2)).sum::<f32>().sqrt()).collect();
+                far.sort_by(f32::total_cmp);
+                let at = |q: f32| far.get((far.len() as f32 * q) as usize).copied().unwrap_or(0.0);
+                println!("{name}: a sea of {:?}, {} tile positions under it, its paint {:.3} {:.3} {:.3} {:.3} {:.3} off (5, 25, 50, 75, 95%)", s.map(|v| (v * 255.0) as u8), far.len() / 1024, at(0.05), at(0.25), at(0.5), at(0.75), at(0.95));
+            }
             let start = std::time::Instant::now();
             let plates = forge(&painting);
             let all = start.elapsed().as_secs_f64() * 1000.0;
@@ -570,11 +610,11 @@ mod tests {
             let Some(out) = std::env::var_os("TA_PLATE_OUT") else { continue };
             let from = std::env::var("TA_PLATE_AT").ok().and_then(|v| v.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))));
             let (x0, y0) = from.unwrap_or((across * TILE / 2, down * TILE / 2));
-            let picture = image::RgbImage::from_fn(size as u32 * 3, size as u32, |x, y| {
+            let picture = image::RgbImage::from_fn(size as u32 * 4, size as u32, |x, y| {
                 let (panel, x, y) = (x as usize / size, (x0 + x as usize % size) % (across * TILE), (y0 + y as usize) % (down * TILE));
                 let (tile, i) = (map.tile_map[y / TILE * across + x / TILE] as usize, y % TILE * TILE + x % TILE);
                 let p = plates[tile][i];
-                image::Rgb(match panel { 0 => tiles[tile][i], 1 => [p[0], p[1], p[2]], _ => [p[3]; 3] })
+                image::Rgb(match panel { 0 => tiles[tile][i], 1 => [p[0], p[1], p[2]], 2 => [p[3]; 3], _ => { let h = map.heights[y / 16 * map.width as usize + x / 16]; if (h as i32) < map.sea_level { [0, 40, 90 + h / 2] } else { [h; 3] } } })
             });
             picture.save(std::path::Path::new(&out).join(format!("{name}.png"))).unwrap();
         }

@@ -1360,13 +1360,17 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the units' style; the benchmark draws both as the game comes.
 * **HD surfaces** (`Lighting::hd_surfaces`, setting `graphics.hd_surfaces`; both
   cameras): once the art is magnified, the ground is sampled with a Catmull-Rom spline through
-  the 4×4 art pixels (a quarter blended with a B-spline, overshoot clamped), so the dithered
-  squares become smooth colour with every painted pixel's hue kept. Magnified more (from 0.9
-  down to 0.45 art pixels to one of the screen's), the dither itself is taken out: TA wove its
+  the 4×4 art pixels, kept within their own range, less the dither: TA wove its
   colours from pixels of two or three of its palette, and drawn large that is a cloth of dots.
-  `unwoven` is a quadratic B-spline drawn out by a pixel, whose even and odd weights come to a
-  half each, so a weave of alternate pixels is the one colour it stands for, across, down and
-  both; what the paint has of its own is drawn out again from what lies round it. Fine grain in
+  `hd_ground` takes out what alternates from one pixel to the next, across, down or both ways, where that
+  is nearly all that changes there, and leaves all else at its full strength, its light and dark shapes
+  with an edge a pixel of the screen wide; single pixels of another hue keep their light and lose their
+  colour. (What it weighs over the sixteen pixels is their lightness, but for the two curves themselves:
+  with colours in every sum it took another 1.2 ms of a frame at 4K.) (It was smoothed as a whole once, with `unwoven`, a quadratic B-spline whose even and odd weights
+  come to a half each. From the height people play at, where a pixel of the art is one and a half of the
+  screen's, that took the pebbles, the cracks and the strata with the dither, and the ground looked worse
+  than TA's own: **judge the ground at the zoom a battle opens with, beside `TA_ART_STYLE=reborn,classic`**,
+  and at every zoom from there to the closest.) Fine grain in
   proportion to the painted speckle fades in octave by octave as it grows past a few screen
   pixels, and the smoothed luminance's slope (plus the grain's) relights the ground as relief.
   Seen grazing,
@@ -1406,9 +1410,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     dither gives way to its four-pixel average (light and shade kept), its grain lightens and
     darkens that, the stronger the more speckled the paint is, and its slopes relight it as
     relief. Where two materials meet, whichever stands higher at a place shows there: stones come out of the
-    turf, and turf stands between the stones. In Reborn's look the paint's own light and shade gives way to the
-    material's as soon as a texel of it is many pixels (`blown_up`): a hillside of rock or a road's gravel, seen from
-    close by, was blots of black and grey. A hillside TA painted as anything but the map's plain ground, its grass or its snow is
+    turf, and turf stands between the stones. How much of the ground is TA's painting and how much the material
+    goes, in Reborn's look, by how large one of its pixels looks (`seen_rho`): as a battle opens, and from further up,
+    the painting is the ground; nearer (`near`, from about twice that zoom) the material's grain takes the place of its
+    pixels, sooner on grass, sand, soil and snow than on the rock and gravel TA drew stone by stone, while its larger
+    shapes stay drawn (`drawn_shapes`) and a good part of its light and dark shows under the grain, until each of its
+    pixels is a blot of five of the screen's (`blotted`); from the closest zooms (`blown_up`), and wherever the eye looks along the ground
+    (`low`: a unit's own eyes), the material alone is the ground, in the painting's broad colours: a hillside of rock or
+    a road's gravel was blots of black and grey there. TA Reborn's own maps, whose painter gives rock no more than its
+    colours, have the material's rock from any height (`set_ground_world`'s `painted_by_ta`). A hillside TA painted as anything but the map's plain ground, its grass or its snow is
     rock from ten degrees or so on, whatever its colours, and gravel where it lies gentler, at its foot and on its
     shoulders (scree). Two things lie loose over whatever the ground is made of (`ground_lies`), none of them on a slope
     they would roll down: on the floor of a wood what falls from its trees, brown and in their shade (`LITTER`,
@@ -1483,11 +1493,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     for the classic camera and the Classic world show the painting itself (`TerrainGpu::show_tiles`, some
     10 ms). The ground's shader lights them by their heights (`PLATED`, see the shores' below), with a tight
     highlight on clean steel, of the sun and of blasts and lamps, and none on rust; soot and rust lie over
-    all of it in patches (`WorldLook::PLATING`); and its grade is dark and cold, by the light of the forged
-    ground (`WorldGrade::PLATING`), so that units stand out from it. Its walls wear their hull's face straight,
+    all of it in patches (`WorldLook::PLATING`); and its grade is cold, by the light of the forged
+    ground (`WorldGrade::PLATING`), and on the whole as light as TA painted it: it was darker by nearly half at first, and
+    dark units and every unit's shadow were lost on it. For the same reason its plates differ less than TA's, and the
+    most a seam takes of the light is bounded. However near, it stays the plating: its seams keep their edges there
+    (`hd_ground`'s `rounded`). Its walls wear their hull's face straight,
     without the bends rock has. Its shores are walls: they get no beach
-    and no shelf, and what stands in its channels hardly swells or foams. `TA_PLATING=0` leaves it out; the ignored test `installed_metal_maps_forged` pictures it
-    (`TA_PLATE_OUT=<dir>`).
+    and no shelf, and what stands in its channels hardly swells or foams. The sea TA painted stays as painted, told by
+    its colour, but only where there is sea beside the tile (`Round::shore`): the walls in the shade are as dark as it
+    on most of these maps, and were kept in blots. `TA_PLATING=0` leaves the plating out; the ignored test
+    `installed_metal_maps_forged` pictures it (`TA_PLATE_OUT=<dir>`).
   * **The ground in the wind** (perspective camera, `ground_life` in terrain.wgsl; the frame's
     `rain.z`, `Lighting::ground_life`): the painted ground used to stand still. Where the ground's
     material is grass (soil as green as its paint counts as grass: a meadow's dark turf), sand or
@@ -2318,8 +2333,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   drawn as nothing (`TerrainGpu::set_space`: the void's vertices are marked in the heightmap's
   second channel, and the terrain's vertex shader leaves out the triangles whose three corners all
   are; by the cell, half a cell of nothing hung under every step of an edge running aslant. The void
-  beside the rock is drawn a slab's thickness below it. A metal world's shafts are cut square and
-  drawn by its own shader; on an asteroid map (`TerrainGpu::in_space`) a rock's edge is torn, the
+  beside the rock is drawn a slab's thickness below it. On a metal world only a patch of void painted
+  black, as space is, is open (`open_void`, a cell judged by its own quarter of its tile): TA's designers
+  marked the rims of shafts, the slopes of walls and whole lower decks as void too, to keep units off them,
+  and painted them in full; next to none of the void of their own metal maps is open (the ignored test
+  `the_closed_voids_of_every_installed_map` lists every map's). A metal world's open shafts are cut square
+  and drawn by its own shader; on an asteroid map (`TerrainGpu::in_space`) a rock's edge is torn, the
   samples beyond a ragged line left out (`rock_edge` in terrain.wgsl), and ends 22 to 66 units
   down, further here than there (`rock_slab`), while what is built across the void, told by its
   straight and narrow shape (`bridges`: gantries), keeps its edges and has sides of steel. The

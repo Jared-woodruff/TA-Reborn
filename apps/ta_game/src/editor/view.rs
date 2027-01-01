@@ -129,10 +129,8 @@ impl View {
             if let Some(r) = changes.heights {
                 terrain.update_heights(queue, &doc.tnt.heights, r.x0, r.z0, r.x1, r.z1);
             }
-            if let Some(r) = changes.tiles {
-                terrain.update_tiles(queue, &doc.tnt.tile_map, r.x0, r.z0, r.x1, r.z1);
-            }
-            if changes.heights.is_some() {
+            let drawn_again = changes.tiles.is_some_and(|r| terrain.update_tiles(queue, &doc.tnt.tile_map, r.x0, r.z0, r.x1, r.z1));
+            if changes.heights.is_some() || drawn_again {
                 renderer.heights_changed();
             }
         }
