@@ -3376,6 +3376,10 @@ impl Sim {
                 u.speed = u.speed.max(Fx::ZERO);
             }
             u.orders.clear();
+            // (What its old side had seen of its targets, and where that sent an aircraft from, are none of its new one's.)
+            u.quarry = None;
+            u.sightings.clear();
+            u.post = None;
             u.repair_trip = false;
             u.path.clear();
             u.path_goal = None;

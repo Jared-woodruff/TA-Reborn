@@ -305,6 +305,28 @@ fn an_aircraft_that_has_looked_in_vain_flies_home() {
     }
 }
 
+/// An aircraft that changes sides in the air is sent from where it is when its new owner gives it an order: looking
+/// in vain it flies back there, not to where its old owner had it standing. Nor does it know what that one's units
+/// had seen of its targets.
+#[test]
+fn an_aircraft_captured_in_the_air_is_sent_from_there() {
+    let mut sim = field();
+    let ship = put(&mut sim, "GUNSHIP", 0, 500, 500);
+    let lorry = put(&mut sim, "LORRY", 1, 700, 500);
+    for _ in 0..12 { sim.step(&[]); }
+    told(&mut sim, ship, &[Order::Move(FxVec3::from_ints(1900, 60, 500)), Order::Attack(Target::Unit(lorry))]);
+    for _ in 0..90 { sim.step(&[]); }
+    let u = sim.unit(ship).unwrap();
+    let post = FxVec3::from_ints(500, 60, 500);
+    assert!(!u.landed && u.post.is_some_and(|p| p.within_xz(post, Fx::ONE)) && !u.sightings.is_empty(), "on its way: {:?}, {:?}", u.post, u.sightings);
+    sim.transfer_unit(ship, 1);
+    let u = sim.unit(ship).unwrap();
+    assert!(u.post.is_none() && u.sightings.is_empty() && u.quarry.is_none());
+    let here = place(&sim, ship);
+    told(&mut sim, ship, &[Order::Move(FxVec3::from_ints(2500, 60, 500))]);
+    assert_eq!(sim.unit(ship).unwrap().post, Some(here));
+}
+
 /// Sent on an attack-move or a patrol with fire at will over what nobody else sees, a bomber comes round
 /// for a lorry it has flown past, as it does for a building, until it is destroyed: it sees nothing that
 /// it could still bomb on the same run. A lorry that is gone by then it comes round for once.
