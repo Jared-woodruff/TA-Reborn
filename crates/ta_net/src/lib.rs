@@ -198,7 +198,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 183: simulation 171, lava that begins at its level.
 /// 184: simulation 172, targets that go out of sight looked for.
 /// 185: simulation 173, turrets that follow what they aim at, and fixed guns' bearings.
-pub const PROTOCOL: u32 = 185;
+/// 186: where each player starts is the lobby's ([`LobbySlot::start`], [`Msg::TakeStart`]).
+pub const PROTOCOL: u32 = 186;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
@@ -384,6 +385,9 @@ pub enum Msg {
     /// its digest as records keep it (at most [`MAX_MODS`]). The host keeps it for the connection,
     /// to tell who has the mods the seated computer players come with ([`Lobby::computer_mods`]).
     ComputerPlayers(Vec<(String, [u8; 16])>),
+    /// Peer → host: start here (the start's place among the map's): a free one, or a computer
+    /// player's, which takes the peer's.
+    TakeStart(u8),
 }
 
 /// Why a host turned a player away (told in the player's own language).
@@ -485,6 +489,17 @@ pub struct LobbySlot {
     pub ready: bool,
     /// Alliance, chosen by the host.
     pub team: u8,
+    /// Where they start (none: nobody plays here). Once given it stays, whatever teams are set.
+    pub start: Option<Start>,
+}
+
+/// Where a player starts on the battle's map: its place among the map's start positions; and
+/// whether somebody chose it for them, which a match-up that deals the starts anew leaves alone,
+/// or it was dealt to them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Start {
+    pub at: u8,
+    pub chosen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1751,7 +1766,7 @@ mod data_tests {
 
     #[test]
     fn the_battle_waits_for_everyone_to_have_the_map_spectators_too() {
-        let human = |peer: u8| LobbySlot { kind: SlotKind::Human { peer, name: format!("P{peer}") }, side: "ARM".into(), color: peer, ready: true, team: peer };
+        let human = |peer: u8| LobbySlot { kind: SlotKind::Human { peer, name: format!("P{peer}") }, side: "ARM".into(), color: peer, ready: true, team: peer, start: None };
         let mut lobby = Lobby { slots: vec![human(0), human(1), LobbySlot { kind: SlotKind::Ai { difficulty: 1, persona: 0, bonus: ta_sim::AiBonus::Plus50 }, ..human(9) }], spectators: vec![(2, "W".into())], ..Default::default() };
         assert!(!lobby.everyone_has_the_map(), "nobody has told the host yet");
         assert_eq!(lobby.map_status_of(0), MapStatus::Ready, "the host's own");
@@ -1768,7 +1783,7 @@ mod data_tests {
     /// has them (a battle that seats none lists nobody).
     #[test]
     fn the_battle_waits_for_everyone_to_have_its_computer_players_mods() {
-        let human = |peer: u8| LobbySlot { kind: SlotKind::Human { peer, name: format!("P{peer}") }, side: "ARM".into(), color: peer, ready: true, team: peer };
+        let human = |peer: u8| LobbySlot { kind: SlotKind::Human { peer, name: format!("P{peer}") }, side: "ARM".into(), color: peer, ready: true, team: peer, start: None };
         let mut lobby = Lobby { slots: vec![human(0), human(1)], spectators: vec![(2, "W".into())], ..Default::default() };
         assert!(lobby.everyone_has_the_computer_players(), "nothing seated, nobody listed");
         assert_eq!(lobby.computer_mods_of(0), (MapStatus::Ready, ""), "the host's own");

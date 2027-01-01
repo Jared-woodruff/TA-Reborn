@@ -5014,13 +5014,24 @@ TOOLTIPS), its words made for the picture pointed at alone.
 * **Skirmish options** (`ta_sim::GameRules`, part of `GameSetup` and the multiplayer start
   message): starting resources, fog of war / mapped / permanent sight, commander death
   ends the game, unit limit, random start positions (`setup::assign_starts`, drawn from
-  the game seed so every peer agrees), movement (`GameRules::give_way`, "Formations, units
+  the game seed so every peer agrees; the rest under "Who starts where"), movement (`GameRules::give_way`, "Formations, units
   give way": `Sim::local_avoidance` and `Sim::group_formations`; off keeps TA's movement bit
   for bit; missions and scenarios keep it off). In words, on their plates and in their dialog they
   are `menu/rules.rs`'s, the skirmish's and the lobby's alike: `Rule`, what each can be and what that
   comes to; `rule_plate`, one of them, which opens the list of its choices; `mutators_plate`, and the
   lobby's `rules_plate` for all of them; `rules_dialog`, everything at once under two tabs, RULES and
   MUTATORS.
+* **Who starts where** (`setup.rs`): a start, once given, stays its player's whatever teams are set, on the
+  skirmish's page and in the lobby alike (`ta_net::Start`: its place among the map's, and whether somebody
+  chose it; kept in `menu::Slot::start` and `LobbySlot::start`). `settle_starts` is asked before they are
+  shown and gives one to whoever has none: the free one nearest to an ally's, or the one farthest from
+  everybody where no ally is there yet. `deal_starts` deals all but those chosen, each team a stretch of its
+  own round the map (`assign_starts`): on a map just chosen; at a match-up's click (1 V 1, TWO TEAMS) where it
+  leaves allies apart (`bring_allies_together`, `allies_apart`); and at the words ALLIES TOGETHER, shown
+  while they are, and DEAL AGAIN, shown while somebody chose theirs. In the lobby all of it is the host's to
+  work out, before each time the lobby goes out (`NetLobby::with_starts`); a guest asks for a start
+  (`Msg::TakeStart`: a free one, or a computer player's, which takes theirs), and every peer begins where the
+  host's start message has everyone (`lobby::setup_from`).
 * **The skirmish's page** (`menu/skirmish.rs`, `--open-skirmish`), after TA's battle room. Where everything
   stands is worked out without drawing any of it (`skirmish/plan.rs`: `Plan::of(window, rows)`, tested over
   every window and every number of players). The table (`table.rs`) has a row for each start the map has: the
@@ -5337,8 +5348,8 @@ TOOLTIPS), its words made for the picture pointed at alone.
   names a lobby line's sender from its seat. New seats are dealt the game data's sides in
   turn (a mod's own, not ARM and CORE).
 * **The lobby's page** (`lobby/page.rs`): at the left the battlefield (`field.rs`: the map on its
-  sand table, everyone's start a pin with their picture, allies' joined; the rules, and the host's
-  address to share; RULES and MUTATORS a plate each, `menu/rules.rs`'s), at the right a plate a seat (`seats.rs`: two across, two teams facing each
+  sand table, everyone's start a pin with their picture, allies' joined, the host's to move and a guest's
+  own to choose; the rules, and the host's address to share; RULES and MUTATORS a plate each, `menu/rules.rs`'s), at the right a plate a seat (`seats.rs`: two across, two teams facing each
   other), the chat and the way into battle always at the bottom right. The plates and the table
   take the room the window leaves, so a low window has a layout of its own rather than a page
   shrunk. The host chooses the map in a dialog (`map_dialog.rs`, the skirmish's too; `maps.rs` tells it who

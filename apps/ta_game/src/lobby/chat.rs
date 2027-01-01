@@ -226,7 +226,7 @@ mod tests {
     fn lobby(people: &[(&str, bool)], watching: &[&str]) -> Lobby {
         Lobby {
             map: "Painted Desert".into(),
-            slots: people.iter().enumerate().map(|(i, (name, ready))| LobbySlot { kind: SlotKind::Human { peer: i as u8, name: name.to_string() }, side: "ARM".into(), color: i as u8, ready: *ready, team: i as u8 }).collect(),
+            slots: people.iter().enumerate().map(|(i, (name, ready))| LobbySlot { kind: SlotKind::Human { peer: i as u8, name: name.to_string() }, side: "ARM".into(), color: i as u8, ready: *ready, team: i as u8, start: None }).collect(),
             spectators: watching.iter().enumerate().map(|(i, name)| (20 + i as u8, name.to_string())).collect(),
             ..Default::default()
         }

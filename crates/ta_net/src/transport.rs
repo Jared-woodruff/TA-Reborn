@@ -861,7 +861,7 @@ impl Host {
                 } else if let Msg::Commands(_) | Msg::Hash { .. } = msg {
                     // (Bounded by the tick they go into, and told to nobody.)
                     events.push(HostEvent::Message(p.id, msg));
-                } else if !matches!(msg, Msg::Chat { .. } | Msg::SetSlot { .. } | Msg::SetSpectator(_) | Msg::SetPace { .. } | Msg::TakeSlot(_) | Msg::Portrait(_)) {
+                } else if !matches!(msg, Msg::Chat { .. } | Msg::SetSlot { .. } | Msg::SetSpectator(_) | Msg::SetPace { .. } | Msg::TakeSlot(_) | Msg::TakeStart(_) | Msg::Portrait(_)) {
                     p.conn.open = false;
                     break;
                 } else if !p.round.take() {
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     fn start() -> StartInfo {
-        let slot = |peer| crate::LobbySlot { kind: crate::SlotKind::Human { peer, name: format!("Player{peer}") }, side: "ARM".into(), color: peer, team: peer, ready: true };
+        let slot = |peer| crate::LobbySlot { kind: crate::SlotKind::Human { peer, name: format!("Player{peer}") }, side: "ARM".into(), color: peer, team: peer, ready: true, start: None };
         StartInfo { map: "Test".into(), seed: 1, slots: vec![slot(0), slot(1)], rules: Default::default(), spectators: Vec::new() }
     }
 
@@ -1364,7 +1364,7 @@ mod tests {
             host.rejoin.push("Guest".into());
             let token = ReconnectToken::generate().unwrap();
             host.credentials.insert("guest".into(), token);
-            let slot = |peer, name: &str| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color: peer, team: peer, ready: true };
+            let slot = |peer, name: &str| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color: peer, team: peer, ready: true, start: None };
             let start = StartInfo { slots: vec![slot(0, "Host"), slot(1, "Guest")], ..start() };
             let mut session = Session::host(host, &start);
             session.peer_players.remove(&1);

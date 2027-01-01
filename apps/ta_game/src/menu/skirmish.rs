@@ -21,7 +21,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use field::{free_marker, marker, spanning_tree, you_label};
+pub(crate) use field::{CHOOSE_STARTS, deal_again, framed, free_marker, marker, nearest, spanning_tree, text_link, you_label};
 pub(crate) use plan::on_the_wall;
 
 use plan::{Plan, RULES};
@@ -64,7 +64,7 @@ impl Menu {
     }
 
     /// Settles the seats on the map chosen: the player's among those in view, each of those a
-    /// colour of its own, and no start chosen on another map.
+    /// colour of its own.
     fn settle_seats(&mut self, assets: &Assets) {
         // (A seat nobody plays is gone: seats are added and taken away whole. A skirmish kept
         // from before had closed ones.)
@@ -76,14 +76,6 @@ impl Menu {
         // share one.
         let shown = self.slots.len().min(room.max(2));
         settle_colours(&mut self.slots[..shown], None);
-        // (Starts chosen on another map are no choice on this one.)
-        let map = assets.selectable_maps.get(self.selected_map).map_or_else(String::new, |m| m.name.clone());
-        if !self.starts_map.eq_ignore_ascii_case(&map) {
-            for slot in &mut self.slots {
-                slot.start = None;
-            }
-            self.starts_map = map;
-        }
     }
 
     /// The dialog of the maps, while it is open.

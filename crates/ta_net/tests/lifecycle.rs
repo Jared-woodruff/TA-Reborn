@@ -10,6 +10,7 @@ fn joined() -> (Host, Client, StartInfo) {
     until(|| { host.poll(); client.poll(); client.peer.is_some() });
     let slot = |peer, name: &str, color| LobbySlot {
         kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color, team: color, ready: true,
+        start: None,
     };
     let start = StartInfo { map: "Test".into(), seed: 7,
         slots: vec![slot(0, "Host", 0), slot(client.peer.unwrap(), "Guest", 1)],
@@ -117,7 +118,7 @@ fn simultaneous_player_bursts_fit_every_receivers_memory_budget() {
         let mut client = Client::connect(address, &name, 7).unwrap();
         until(|| { host.poll(); client.poll(); client.peer.is_some() });
         start.slots.push(LobbySlot { kind: SlotKind::Human { peer: client.peer.unwrap(), name },
-            side: "ARM".into(), color: player, team: player, ready: true });
+            side: "ARM".into(), color: player, team: player, ready: true, start: None });
         clients.push(client);
     }
     let mut host = Session::host(host, &start);
@@ -174,7 +175,7 @@ fn a_disconnected_players_id_is_not_reused_by_strangers_during_a_battle() {
     until(|| { host.poll(); other.poll(); other.peer.is_some() });
     let token = other.reconnect_token();
     start.slots.push(LobbySlot { kind: SlotKind::Human { peer: other.peer.unwrap(), name: "Other".into() },
-        side: "CORE".into(), color: 2, team: 2, ready: true });
+        side: "CORE".into(), color: 2, team: 2, ready: true, start: None });
     let mut host = Session::host(host, &start);
     client.send(&Msg::Bye);
     other.send(&Msg::Bye);

@@ -42,7 +42,7 @@ fn connected_pair() -> (Session, Session) {
     let addr = ta_net::resolve(&format!("127.0.0.1:{}", host.port)).unwrap();
     let mut client = Client::connect(addr, "Guest", 1).expect("connect");
     let peer = let_in(&mut host, &mut client);
-    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color, start: None };
     let start = StartInfo {
         map: "Test".into(),
         seed: 1,
@@ -190,7 +190,7 @@ fn a_player_who_left_can_come_back() {
     let mut client = Client::connect(addr, "Guest", 1).expect("connect");
     let peer = let_in(&mut host, &mut client);
     let reconnect = client.reconnect_token();
-    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color, start: None };
     let start = StartInfo {
         map: "Test".into(),
         seed: 1,
@@ -320,7 +320,7 @@ fn after_a_rematch_a_player_can_still_come_back_to_the_next_battle() {
     let mut client = Client::connect(addr, "Guest", 1).expect("connect");
     let peer = let_in(&mut host, &mut client);
     let token = client.reconnect_token();
-    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color, start: None };
     let start = StartInfo {
         map: "Test".into(),
         seed: 1,
@@ -355,7 +355,7 @@ fn a_spectator_that_reads_while_it_loads_has_every_tick_since() {
     let (host, client) = connected_pair();
     let ta_net::Role::Host(host) = host.role else { unreachable!() };
     let peer = host.peers()[0].0;
-    let slot = |name: &str| LobbySlot { kind: SlotKind::Human { peer: 0, name: name.into() }, side: "ARM".into(), color: 0, ready: true, team: 0 };
+    let slot = |name: &str| LobbySlot { kind: SlotKind::Human { peer: 0, name: name.into() }, side: "ARM".into(), color: 0, ready: true, team: 0, start: None };
     let start = StartInfo { map: "Test".into(), seed: 1, slots: vec![slot("Host")], rules: Default::default(), spectators: vec![(peer, "Guest".into())] };
     let mut host = Session::host(host, &start);
     let mut client = client;
@@ -390,7 +390,7 @@ fn a_player_still_in_the_last_battle_goes_into_the_next() {
     let lobby = ta_net::Lobby::default();
     let (mut host, _) = host.with_lobby(&lobby).into_host().expect("the host's session");
     host.broadcast(&Msg::Rematch(lobby));
-    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color, start: None };
     let peer = host.peers()[0].0;
     let start = StartInfo { map: "Next".into(), seed: 3, slots: vec![slot(SlotKind::Human { peer: 0, name: "Host".into() }, 0), slot(SlotKind::Human { peer, name: "Guest".into() }, 1)], rules: Default::default(), spectators: Vec::new() };
     host.broadcast(&Msg::Start(start));
@@ -419,7 +419,7 @@ fn a_player_back_before_their_old_connection_is_noticed_takes_its_place() {
     let mut old = Client::connect(addr, "Guest", 1).expect("connect");
     let peer = let_in(&mut host, &mut old);
     let token = old.reconnect_token();
-    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color, start: None };
     let start = StartInfo { map: "Test".into(), seed: 1, slots: vec![slot(SlotKind::Human { peer: 0, name: "Host".into() }, 0), slot(SlotKind::Human { peer, name: "Guest".into() }, 1)], rules: Default::default(), spectators: Vec::new() };
     host.accepting = false;
     let mut host = Session::host(host, &start);

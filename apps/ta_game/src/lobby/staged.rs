@@ -63,7 +63,7 @@ pub(super) fn set_up(lobby: &mut NetLobby, assets: &Assets) {
     lobby.state.slots.truncate(1);
     for kind in (0..people).map(|_| SlotKind::Open).chain((0..computers).map(|k| computer(k, assets))).take(max - 1) {
         let seat = lobby.state.slots.len();
-        lobby.state.slots.push(LobbySlot { ready: kind.computer(), kind, side: seat_side(&lobby.sides, seat), color: seat as u8, team: seat as u8 });
+        lobby.state.slots.push(LobbySlot { ready: kind.computer(), kind, side: seat_side(&lobby.sides, seat), color: seat as u8, team: seat as u8, start: None });
     }
     if asked("TA_LOBBY_TEAMS") == "2" {
         let half = lobby.state.slots.len().div_ceil(2);

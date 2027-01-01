@@ -21,6 +21,8 @@ step. And every battle recorded, to watch back as a broadcast or save as a film.
 Before every battle its map stands in front of you as a lit relief on a command table: hills and
 cliffs raised, sea and lava at their level, the sides cut like a slab of ground, everyone's start on a
 pin. Drag it to turn and tilt it; click a start to begin there, or drag any player's pin onto another.
+Set the teams as you like: everybody stays where they are until you say otherwise. In a multiplayer
+lobby the host moves anyone, and a guest picks any start that is free.
 As the battle loads, the same table wakes, and the battle opens out of it with no cut in between.
 
 ## Skirmish

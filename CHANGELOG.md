@@ -50,6 +50,13 @@
   metal worlds as soon as before. Close to the ground, leaves and grass and all, it takes no longer than it did, but for
   14% more beside water in a wood.
   A battle of 5,000 units runs at some 155 frames a second at 4K, where it ran at 141.
+- Starting places stay put while you set the teams, in a skirmish and in a multiplayer lobby. Every change of a
+  team dealt them all out again. Who joins starts beside their allies, or as far from everybody as can be where
+  they have none there yet; a match-up at a click (2 V 2, TWO TEAMS) still puts allies side by side. Where teams
+  you set yourself leave allies apart, ALLIES TOGETHER by the map deals the starts again.
+- In a multiplayer lobby you choose where you start, as in a skirmish: click a free start, or a computer player's
+  to swap with it. The host moves anyone by dragging their picture onto another start. (Everyone in the game needs
+  the same version.)
 - Battles of thousands run smoother, and play out exactly as before. With 20,000 units in close fight a frame takes
   15.5 ms on average where it took 20.2, and the slowest take 22 where they took 32 (on a Ryzen 9 5950X with an
   RTX 4080). Smaller battles gain in their slowest frames.

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ta_data::map::Origin;
 use ta_data::{GameData, MapInfo};
+use ta_net::Start;
 use ta_render::Renderer;
 use ta_sim::UnitTypes;
 use ta_ui::i18n::{n, t, td};
@@ -1087,9 +1088,9 @@ impl QuickBattle {
 
 /// Deals out start positions: in slot order, or with random starts `players` of the map's
 /// `available` positions drawn from `seed` (every peer draws the same). In a team game, where
-/// the map's start `spots` are known, allies take neighbouring spots and the teams spread round
-/// the map (from the first spot, in slot order; random, from a turn and an order of the teams
-/// drawn from the seed).
+/// the map's start `spots` are known, allies take neighbouring spots, each team a stretch of its
+/// own round the map, with a share of the free spots after it (from the first spot, in slot
+/// order; random, from a turn and an order of the teams drawn from the seed).
 pub fn assign_starts(players: &mut [SlotSetup], available: usize, seed: u64, random: bool, spots: &[(f32, f32)]) {
     let total = available.max(players.len());
     let mut teams: Vec<u8> = Vec::new();
@@ -1116,15 +1117,13 @@ pub fn assign_starts(players: &mut [SlotSetup], available: usize, seed: u64, ran
             }
             turn = (next() % n as u64) as usize;
         }
-        let mut taken = vec![false; n];
-        for (t, team) in teams.iter().enumerate() {
-            let mut k = (turn + t * n / teams.len()) % n;
-            for p in players.iter_mut().filter(|p| p.team == *team) {
-                while taken[k] {
-                    k = (k + 1) % n;
-                }
-                taken[k] = true;
-                p.start = order[k];
+        // (As there are at least as many spots as players, no stretch reaches into the next.)
+        let (all, mut before) = (players.len(), 0);
+        for team in teams {
+            let first = turn + before * n / all;
+            for (k, p) in players.iter_mut().filter(|p| p.team == team).enumerate() {
+                p.start = order[(first + k) % n];
+                before += 1;
             }
         }
         return;
@@ -1172,18 +1171,95 @@ pub fn pin_starts(players: &mut [SlotSetup], pins: &[Option<usize>], available: 
             moving.push(i);
         }
     }
-    let distance = |a: usize, b: usize| match (spots.get(a), spots.get(b)) {
-        (Some(&(ax, az)), Some(&(bx, bz))) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz),
-        _ => 0.0,
-    };
     for i in moving {
         let from = players[i].start;
-        let nearest = (0..total).filter(|&s| !taken[s]).min_by(|&a, &b| distance(from, a).total_cmp(&distance(from, b)).then(a.cmp(&b)));
+        let nearest = (0..total).filter(|&s| !taken[s]).min_by(|&a, &b| apart(spots, from, a).total_cmp(&apart(spots, from, b)).then(a.cmp(&b)));
         if let Some(start) = nearest {
             players[i].start = start;
             taken[start] = true;
         }
     }
+}
+
+/// How far starts `a` and `b` lie apart, to compare (the distance squared; none where the map's `spots` are not known).
+fn apart(spots: &[(f32, f32)], a: usize, b: usize) -> f32 {
+    match (spots.get(a), spots.get(b)) {
+        (Some(&(ax, az)), Some(&(bx, bz))) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz),
+        _ => 0.0,
+    }
+}
+
+/// A player of a battle being set up: their team, and where they start (none: nowhere yet).
+pub type Seated = (u8, Option<Start>);
+
+/// Where everyone starts on a map with `available` starts, at `spots`: as they have it. A start once given stays its
+/// player's, whatever teams are set; only who has none is given one: the free start nearest to an ally's, or, with no
+/// ally there yet, the one farthest from everybody. (Where nobody has one yet, on a map just chosen, all are dealt:
+/// [`deal_starts`].)
+pub fn settle_starts(seats: &mut [Seated], available: usize, spots: &[(f32, f32)]) {
+    let total = available.max(seats.len());
+    let mut taken = vec![false; total];
+    // (One past the map's, or someone else's already, is none. Those chosen come before those dealt.)
+    for chosen in [true, false] {
+        for (_, start) in seats.iter_mut() {
+            let Some(own) = start.filter(|s| s.chosen == chosen) else { continue };
+            match taken.get_mut(usize::from(own.at)) {
+                Some(taken) if !*taken => *taken = true,
+                _ => *start = None,
+            }
+        }
+    }
+    if seats.iter().all(|(_, start)| start.is_none()) {
+        return deal_starts(seats, available, spots);
+    }
+    for i in 0..seats.len() {
+        let (team, None) = seats[i] else { continue };
+        let of = |team: Option<u8>| -> Vec<usize> {
+            seats.iter().filter(|(other, _)| team.is_none_or(|team| *other == team)).filter_map(|(_, start)| start.map(|s| usize::from(s.at))).collect()
+        };
+        let allies = of(Some(team));
+        let (others, alone) = if allies.is_empty() { (of(None), true) } else { (allies, false) };
+        let to_them = |at: usize| others.iter().map(|&other| apart(spots, other, at)).fold(f32::INFINITY, f32::min);
+        // (Of two as good, the first of the map's.)
+        let best = (0..total).filter(|&s| !taken[s]).min_by(|&a, &b| {
+            let nearer = to_them(a).total_cmp(&to_them(b));
+            if alone { nearer.reverse() } else { nearer }.then(a.cmp(&b))
+        });
+        if let Some(at) = best {
+            taken[at] = true;
+            seats[i].1 = Some(Start { at: at as u8, chosen: false });
+        }
+    }
+}
+
+/// Deals the starts of `seats` as [`assign_starts`] does, allies side by side; those chosen stay where they are.
+pub fn deal_starts(seats: &mut [Seated], available: usize, spots: &[(f32, f32)]) {
+    let pins: Vec<Option<usize>> = seats.iter().map(|(_, start)| start.filter(|s| s.chosen).map(|s| usize::from(s.at))).collect();
+    let mut players: Vec<SlotSetup> =
+        seats.iter().map(|(team, _)| SlotSetup { side: String::new(), color: 0, controller: Controller::Human, start: 0, team: *team, name: String::new() }).collect();
+    assign_starts(&mut players, available, 0, false, spots);
+    pin_starts(&mut players, &pins, available, spots);
+    for ((_, start), (player, pin)) in seats.iter_mut().zip(players.iter().zip(pins)) {
+        *start = Some(Start { at: player.start as u8, chosen: pin == Some(player.start) });
+    }
+}
+
+/// The starts of `seats` once a match-up has set their teams: as they are ([`settle_starts`]), but dealt anew where
+/// allies lie apart.
+pub fn bring_allies_together(seats: &mut [Seated], available: usize, spots: &[(f32, f32)]) {
+    settle_starts(seats, available, spots);
+    if allies_apart(seats, spots) {
+        deal_starts(seats, available, spots);
+    }
+}
+
+/// Whether allies lie apart: going round the map, some team's starts have another's between them.
+pub fn allies_apart(seats: &[Seated], spots: &[(f32, f32)]) -> bool {
+    let of = |at: usize| seats.iter().find(|(_, start)| start.is_some_and(|s| usize::from(s.at) == at)).map(|(team, _)| *team);
+    let round: Vec<u8> = angular_order(spots).into_iter().filter_map(of).collect();
+    let teams: std::collections::BTreeSet<u8> = round.iter().copied().collect();
+    let turns = (0..round.len()).filter(|&i| round[i] != round[(i + 1) % round.len()]).count();
+    turns > teams.len().max(1)
 }
 
 /// The spots' indices round their middle, one way round from one place: with integer
@@ -1296,9 +1372,8 @@ impl MapEntry {
     }
 }
 
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// New battles have the unit limit and the movement the player's settings have, and TA Reborn's own rules for the rest;
@@ -1551,6 +1626,124 @@ mod tests {
         let mut ffa = players(4);
         assign_starts(&mut ffa, 4, 1, false, &corners);
         assert_eq!(ffa.iter().map(|p| p.start).collect::<Vec<_>>(), [0, 1, 2, 3]);
+    }
+
+    /// Starts round a circle, so many of them.
+    pub(crate) fn circle(n: usize) -> Vec<(f32, f32)> {
+        (0..n).map(|i| (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| (5000.0 + (4000.0 * s).round(), 5000.0 - (4000.0 * c).round())).collect()
+    }
+
+    /// What a map says of itself whose starts lie so.
+    pub(crate) fn map_with_starts(spots: &[(f32, f32)]) -> ta_data::MapInfo {
+        let start_positions = spots.iter().enumerate().map(|(i, &(x, z))| (i as u32, x, z)).collect();
+        ta_data::MapInfo { schemas: vec![ta_data::map::MapSchema { start_positions, ..Default::default() }], ..Default::default() }
+    }
+
+    fn given(seats: &[Seated]) -> Vec<Option<u8>> {
+        seats.iter().map(|(_, start)| start.map(|s| s.at)).collect()
+    }
+
+    /// However strong each team is, and wherever the dealing begins, allies are side by side.
+    #[test]
+    fn teams_of_any_size_are_dealt_side_by_side() {
+        for starts in 2..=10 {
+            let spots = circle(starts);
+            // (Every way to put so many players on up to four teams, the first on the first.)
+            for count in 2..=starts.min(7) {
+                for way in 0..4usize.pow(count as u32 - 1) {
+                    let mut ps = players(count);
+                    for (i, p) in ps.iter_mut().enumerate() {
+                        p.team = if i == 0 { 0 } else { (way / 4usize.pow(i as u32 - 1) % 4) as u8 };
+                    }
+                    let teams: std::collections::BTreeSet<u8> = ps.iter().map(|p| p.team).collect();
+                    for (seed, random) in [(0, false), (way as u64 * 31 + 7, true)] {
+                        assign_starts(&mut ps, starts, seed, random, &spots);
+                        let seats: Vec<Seated> = ps.iter().map(|p| (p.team, Some(Start { at: p.start as u8, chosen: false }))).collect();
+                        let all: std::collections::BTreeSet<usize> = ps.iter().map(|p| p.start).collect();
+                        assert_eq!(all.len(), count, "a start each");
+                        // (Everyone alone: as the map numbers them.)
+                        if teams.len() < count {
+                            assert!(!allies_apart(&seats, &spots), "{seats:?} of {starts}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Teams set one after another, in every way there is, move nobody.
+    #[test]
+    fn a_start_stays_its_players_whatever_teams_are_set() {
+        let spots = circle(6);
+        let mut seats: Vec<Seated> = (0..4).map(|team| (team, None)).collect();
+        settle_starts(&mut seats, 6, &spots);
+        let first = given(&seats);
+        assert_eq!(first, [Some(0), Some(1), Some(2), Some(3)], "everyone alone: as the map numbers its starts");
+        for way in 0..4usize.pow(4) {
+            seats[way % 4].0 = (way / 4 % 4) as u8;
+            settle_starts(&mut seats, 6, &spots);
+            assert_eq!(given(&seats), first, "{seats:?}");
+        }
+        // One goes: nobody takes their place.
+        seats.remove(1);
+        settle_starts(&mut seats, 6, &spots);
+        assert_eq!(given(&seats), [Some(0), Some(2), Some(3)]);
+    }
+
+    /// Who comes to a battle being set up starts beside their allies, or as far from everybody as can be where they have
+    /// none there yet; a map just chosen deals everyone's, allies side by side.
+    #[test]
+    fn newcomers_start_beside_their_allies() {
+        let spots = circle(8);
+        let dealt = |at| Some(Start { at, chosen: false });
+        let mut seats: Vec<Seated> = vec![(0, dealt(0)), (1, dealt(4)), (1, None), (2, None), (0, None)];
+        settle_starts(&mut seats, 8, &spots);
+        assert_eq!(given(&seats), [Some(0), Some(4), Some(3), Some(6), Some(1)], "beside 4, far from all three, beside 0");
+        // So a battle of two teams fills as people come, in whatever order: each team a side of the map.
+        for teams in [[0, 0, 1, 1], [0, 1, 0, 1], [0, 1, 1, 0]] {
+            let mut seats: Vec<Seated> = vec![];
+            for team in teams {
+                seats.push((team, None));
+                settle_starts(&mut seats, 8, &spots);
+            }
+            assert!(!allies_apart(&seats, &spots), "{seats:?}");
+            let far = |a: usize, b: usize| apart(&spots, usize::from(seats[a].1.unwrap().at), usize::from(seats[b].1.unwrap().at)).sqrt();
+            for (a, b) in (0..4).flat_map(|a| (0..a).map(move |b| (a, b))) {
+                // (Next to each other on that circle: some 3,060.)
+                assert_eq!(far(a, b) < 4000.0, teams[a] == teams[b], "{seats:?}");
+            }
+        }
+        let mut seats: Vec<Seated> = [0, 1, 0, 1].map(|team| (team, None)).to_vec();
+        settle_starts(&mut seats, 8, &spots);
+        assert!(!allies_apart(&seats, &spots), "{seats:?}");
+        // What cannot be is put right: past the map's starts, or two at one (the one who chose it has it).
+        let mut seats: Vec<Seated> = vec![(0, dealt(2)), (1, Some(Start { at: 2, chosen: true })), (2, dealt(9))];
+        settle_starts(&mut seats, 4, &circle(4));
+        assert_eq!(given(&seats), [Some(0), Some(2), Some(1)]);
+        // A map whose starts are not known: in turn.
+        let mut seats: Vec<Seated> = vec![(0, None), (0, None), (1, None)];
+        settle_starts(&mut seats, 4, &[]);
+        assert_eq!(given(&seats), [Some(0), Some(1), Some(2)]);
+        assert!(!allies_apart(&seats, &[]));
+    }
+
+    /// A match-up at a click moves nobody while allies are side by side; else it deals anew, round those who chose theirs.
+    #[test]
+    fn a_match_up_deals_only_where_allies_are_apart() {
+        let spots = circle(8);
+        let at = |at, chosen| Some(Start { at, chosen });
+        let together: Vec<Seated> = vec![(0, at(6, false)), (0, at(7, false)), (1, at(2, false)), (1, at(4, false))];
+        let mut seats = together.clone();
+        bring_allies_together(&mut seats, 8, &spots);
+        assert_eq!(seats, together, "side by side already, a free start between two of them");
+        let mut seats: Vec<Seated> = vec![(0, at(0, false)), (1, at(1, false)), (0, at(2, false)), (1, at(3, true))];
+        assert!(allies_apart(&seats, &spots));
+        bring_allies_together(&mut seats, 8, &spots);
+        assert_eq!(seats[3].1, at(3, true), "the start chosen");
+        assert_eq!(given(&seats).into_iter().collect::<std::collections::BTreeSet<_>>().len(), 4, "a start each");
+        seats[3].1 = None;
+        deal_starts(&mut seats, 8, &spots);
+        assert!(!allies_apart(&seats, &spots));
     }
 
     #[test]

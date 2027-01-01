@@ -2,6 +2,7 @@
 //! battle: MENU BACKDROP), and the pages it leads to.
 
 use egui::{Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use ta_net::Start;
 use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
@@ -10,7 +11,7 @@ use ta_ui::steel::Lamp;
 use ta_ui::title;
 use ta_ui::widgets::{self as w, ActionButton, ListLook};
 
-use crate::setup::{Assets, Controller, GameSetup, REBORN_AI, SlotSetup};
+use crate::setup::{Assets, Controller, GameSetup, REBORN_AI, Seated, SlotSetup};
 use crate::theme::*;
 
 mod medals;
@@ -27,7 +28,7 @@ pub(crate) use tests::assets as test_assets;
 
 pub use record_prompt::installed_now;
 pub(crate) use rules::{ModPreset, mutator_tags, read_mod_presets};
-pub(crate) use skirmish::{free_marker, marker, on_the_wall, spanning_tree, you_label};
+pub(crate) use skirmish::{CHOOSE_STARTS, deal_again, framed, free_marker, marker, nearest, on_the_wall, spanning_tree, text_link, you_label};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -145,9 +146,9 @@ struct Slot {
     /// The mod's computer player playing it (a seat of the kind `ModAi`): which, and the choices
     /// made for its options (its bonus is the seat's).
     computer: Option<crate::setup::ModComputer>,
-    /// The start the player chose for it on the skirmish's map (its index among the map's
-    /// starts); none: dealt as the others are ([`crate::setup::pin_starts`]).
-    start: Option<usize>,
+    /// Where it starts on the skirmish's map ([`Menu::starts_map`]): dealt to it, or chosen by the
+    /// player; none until it is dealt one ([`crate::setup::settle_starts`]).
+    start: Option<Start>,
 }
 
 impl Slot {
@@ -224,9 +225,12 @@ struct KeptSlot {
     computer: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     options: Vec<(String, String)>,
-    /// The start chosen for it on the map (none: dealt).
+    /// Where it starts on the map, and whether that was dealt to it, not chosen for it. (Kept up to 1.2.0 only where it
+    /// was chosen.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    start: Option<usize>,
+    start: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dealt: bool,
 }
 
 // (One action a frame at most: the size difference between its variants costs nothing.)
@@ -1140,6 +1144,22 @@ impl Menu {
         assets.selectable_maps.get(self.selected_map).map_or(2, |m| m.start_positions.min(10))
     }
 
+    /// Does `work` on where everyone starts on `map`, with room for `room` of them: each one's team and their start, how
+    /// many starts there are and where they lie. (Starts given on another map are none on this one.)
+    fn with_starts<T>(&mut self, assets: &Assets, map: &str, room: usize, work: impl FnOnce(&mut [Seated], usize, &[(f32, f32)]) -> T) -> T {
+        if !self.starts_map.eq_ignore_ascii_case(map) {
+            self.slots.iter_mut().for_each(|slot| slot.start = None);
+            self.starts_map = map.to_owned();
+        }
+        let playing: Vec<usize> = (0..self.slots.len().min(room)).filter(|&i| self.slots[i].kind != SlotKind::Closed).collect();
+        let mut seats: Vec<Seated> = playing.iter().map(|&i| (self.slots[i].team, self.slots[i].start)).collect();
+        let told = work(&mut seats, room, &crate::setup::start_spots(assets, map));
+        for (i, (_, start)) in playing.into_iter().zip(seats) {
+            self.slots[i].start = start;
+        }
+        told
+    }
+
     /// Keeps the player among the seats a map with `room` for so many plays: on a seat past them
     /// (a map with fewer starts was chosen) they change places with the last of those, or the last
     /// that leaves two teams to fight (START BATTLE started the battle without them, to watch).
@@ -1758,7 +1778,8 @@ impl Menu {
                         mod_id: computer.map_or_else(String::new, |m| m.mod_id.clone()),
                         computer: computer.map_or_else(String::new, |m| m.id.clone()),
                         options: computer.map_or_else(Vec::new, |m| m.options.clone()),
-                        start: s.start,
+                        start: s.start.map(|start| start.at),
+                        dealt: s.start.is_some_and(|start| !start.chosen),
                     }
                 })
                 .collect(),
@@ -1811,7 +1832,7 @@ impl Menu {
                     log::info!("the skirmish kept from last time had the computer player {:?} of the mod {:?}, not on offer now: TA Reborn's own plays its seat", k.computer, k.mod_id);
                     kind = SlotKind::AiNormal;
                 }
-                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona, bonus, computer, start: k.start.filter(|&s| s < 10) })
+                Some(Slot { kind, side, color: k.color.min(9), team: k.team.min(9), persona, bonus, computer, start: k.start.filter(|&at| at < 10).map(|at| Start { at, chosen: !k.dealt }) })
             })
             .collect();
         // (One of them the player's, at most, and the first.)
@@ -1847,12 +1868,9 @@ impl Menu {
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let sides = crate::setup::side_choices(&assets.data);
         let mut players = Vec::new();
-        let mut pins = Vec::new();
         let mut local = None;
-        // (Starts chosen on another map are no choice on this one.)
-        let chosen_here = self.starts_map.eq_ignore_ascii_case(map);
+        self.with_starts(assets, map, max_players, crate::setup::settle_starts);
         for slot in self.slots.iter().take(max_players).filter(|s| s.kind != SlotKind::Closed) {
-            pins.push(slot.start.filter(|_| chosen_here));
             let controller = match (slot.kind, &slot.computer) {
                 (SlotKind::Human, _) => {
                     local = Some(players.len() as u8);
@@ -1867,14 +1885,12 @@ impl Menu {
                 (kind, _) => Controller::Ai(kind.difficulty().unwrap_or(ta_ai::Difficulty::Normal), slot.persona, slot.bonus),
             };
             let side = sides[slot.side.min(sides.len() - 1)].key.clone();
-            players.push(SlotSetup { side, color: slot.color, controller, start: players.len(), team: slot.team, name: String::new() });
+            let start = slot.start.map_or(players.len(), |start| usize::from(start.at));
+            players.push(SlotSetup { side, color: slot.color, controller, start, team: slot.team, name: String::new() });
         }
         let seed = self.seed ^ 0x5EED;
-        let spots = crate::setup::start_spots(assets, map);
-        crate::setup::assign_starts(&mut players, max_players, seed, self.rules.random_starts, &spots);
-        // (The starts the player chose on the map: none with random starts.)
-        if !self.rules.random_starts {
-            crate::setup::pin_starts(&mut players, &pins, max_players, &spots);
+        if self.rules.random_starts {
+            crate::setup::assign_starts(&mut players, max_players, seed, true, &crate::setup::start_spots(assets, map));
         }
         GameSetup { map: map.to_string(), players, local_player: local, seed, mission: None, rules: self.rules.clone(), conquest: None, scenario: None }
     }

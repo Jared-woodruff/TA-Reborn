@@ -343,6 +343,9 @@ impl Menu {
             Some(Fight::Against) => super::you_against_all(&mut self.slots[..shown]),
             None => {}
         }
+        if let Some(map) = assets.selectable_maps.get(self.selected_map).filter(|_| chosen.is_some()) {
+            self.with_starts(assets, &map.name, room, crate::setup::bring_allies_together);
+        }
         if let Some((told, words, colour)) = told {
             let at = screen::level_with(&told, strip.max.x - told.size().x, middle);
             let response = ui.interact(Rect::from_min_size(at, told.size()), Id::new("skirmish_told"), Sense::hover());

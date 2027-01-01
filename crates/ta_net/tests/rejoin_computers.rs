@@ -30,13 +30,14 @@ fn joined() -> (Host, Client, u8) {
 
 /// The host and the guest against a mod's computer player.
 fn start(peer: u8) -> StartInfo {
-    let slot = |peer, name: &str, color| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color, team: color, ready: true };
+    let slot = |peer, name: &str, color| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color, team: color, ready: true, start: None };
     let computer = LobbySlot {
         kind: SlotKind::ModAi { mod_id: "ta42".into(), id: "ta42".into(), name: "TA42 AI".into(), options: Vec::new(), bonus: ta_sim::AiBonus::Off },
         side: "CORE".into(),
         color: 2,
         team: 2,
         ready: true,
+        start: None,
     };
     StartInfo { map: "pack map".into(), seed: 1, slots: vec![slot(0, "Host", 0), slot(peer, "Guest", 1), computer], rules: Default::default(), spectators: Vec::new() }
 }

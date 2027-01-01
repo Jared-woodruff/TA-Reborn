@@ -11,7 +11,7 @@ use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
-use super::{LobbyAction, NetLobby, Role, max_slots, set_seat_kind, set_spectator, take_seat};
+use super::{LobbyAction, NetLobby, Role, max_slots, move_start, set_seat_kind, set_spectator, take_seat};
 use crate::hud::UnitPic;
 use crate::page_fit::PageFit;
 use crate::palette::team_color;
@@ -115,6 +115,8 @@ pub(super) enum Request {
     Watch(u8, bool),
     /// Take this open seat.
     Sit(usize),
+    /// Start this seat (a guest's: their own) at that start of the map's.
+    Start(usize, usize),
     /// Host: start the countdown, or call it off.
     Countdown(bool),
     /// Host: what sits at this seat nobody holds (open, closed, a computer).
@@ -189,28 +191,8 @@ impl NetLobby {
             self.spoken = self.state.countdown;
             self.spoken_at = ctx.input(|i| i.time);
         }
-        let host = self.is_host();
-        // (A guest without the map cannot tell how many it has starts for: every seat, as far as they
-        // know.)
-        let known = host || assets.maps.iter().any(|m| m.name == self.state.map);
-        let max = if known { max_slots(&self.state, assets) } else { self.state.slots.len().max(2) };
-        // (As tall as the screen leaves it, and as wide as its columns have a use for.)
-        let fit = PageFit::of(&ctx, "lobby", (ctx.content_rect().width() - 84.0).clamp(900.0, 1470.0).floor(), (400.0, 820.0));
-        let mut v = View {
-            assets,
-            fit,
-            host,
-            counting: self.state.countdown.is_some(),
-            max,
-            sides: crate::setup::side_choices(&assets.data),
-            offered: crate::mod_ai::on_offer(assets),
-            faces: self.faces(&ctx, assets, portraits),
-            hot: ctx.data(|d| d.get_temp::<Option<usize>>(hot_id())).flatten(),
-            hot_now: None,
-            changed: false,
-            mine: false,
-            requests: Vec::new(),
-        };
+        let mut v = self.view(&ctx, assets, portraits);
+        let (host, max, fit) = (v.host, v.max, v.fit);
         // (Our first lobby still to come from the host.)
         let waiting = self.state.slots.is_empty();
         let title = if self.state.title.trim().is_empty() { t("LOBBY").to_string() } else { upper(&self.state.title) };
@@ -258,6 +240,30 @@ impl NetLobby {
         action
     }
 
+    /// What the page's parts are told this frame.
+    fn view<'a>(&mut self, ctx: &egui::Context, assets: &'a Assets, portraits: &mut crate::encyclopaedia::Portraits) -> View<'a> {
+        let host = self.is_host();
+        // (A guest without the map cannot tell how many it has starts for: every seat, as far as they
+        // know.)
+        let known = host || assets.maps.iter().any(|m| m.name == self.state.map);
+        View {
+            assets,
+            // (As tall as the screen leaves it, and as wide as its columns have a use for.)
+            fit: PageFit::of(ctx, "lobby", (ctx.content_rect().width() - 84.0).clamp(900.0, 1470.0).floor(), (400.0, 820.0)),
+            host,
+            counting: self.state.countdown.is_some(),
+            max: if known { max_slots(&self.state, assets) } else { self.state.slots.len().max(2) },
+            sides: crate::setup::side_choices(&assets.data),
+            offered: crate::mod_ai::on_offer(assets),
+            faces: self.faces(ctx, assets, portraits),
+            hot: ctx.data(|d| d.get_temp::<Option<usize>>(hot_id())).flatten(),
+            hot_now: None,
+            changed: false,
+            mine: false,
+            requests: Vec::new(),
+        }
+    }
+
     /// The way out taken (`exit`: LEAVE was clicked): the host leaving closes the lobby on everyone
     /// in it, asked first while anyone is.
     fn way_out(&mut self, ctx: &egui::Context, host: bool, exit: bool) -> LobbyAction {
@@ -301,6 +307,8 @@ impl NetLobby {
                 (Request::Watch(_, watch), Some(Role::Client(c))) => c.send(&Msg::SetSpectator(watch)),
                 (Request::Sit(seat), Some(Role::Host(_))) => changed |= take_seat(&mut self.state, 0, seat, max),
                 (Request::Sit(seat), Some(Role::Client(c))) => c.send(&Msg::TakeSlot(seat as u8)),
+                (Request::Start(seat, at), Some(Role::Host(_))) => changed |= move_start(&mut self.state, seat, at),
+                (Request::Start(_, at), Some(Role::Client(c))) => c.send(&Msg::TakeStart(at as u8)),
                 (Request::Countdown(on), Some(Role::Host(_))) => {
                     if on {
                         ta_ui::sound::play(ctx, ta_ui::sound::UiSound::BigButton);
@@ -590,7 +598,7 @@ mod tests {
     /// A map of so many starts, and assets with it alone.
     fn assets(starts: usize) -> Assets {
         let mut assets = super::super::tests::empty_assets();
-        let map = crate::setup::MapEntry { name: "field".into(), title: "The Field".into(), description: "A field, wide and level.".into(), planet: "Green planet".into(), size: "16 x 16".into(), start_positions: starts, origin: Default::default(), info: Default::default(), favourite: false };
+        let map = crate::setup::MapEntry { name: "field".into(), title: "The Field".into(), description: "A field, wide and level.".into(), planet: "Green planet".into(), size: "16 x 16".into(), start_positions: starts, origin: Default::default(), info: crate::setup::tests::map_with_starts(&crate::setup::tests::circle(starts)), favourite: false };
         (assets.maps, assets.selectable_maps) = (vec![map.clone()], vec![map]);
         assets
     }
@@ -599,7 +607,7 @@ mod tests {
     fn state(people: u8, computers: u8, teams: u8) -> Lobby {
         let person = |peer: u8| SlotKind::Human { peer, name: ["Valkyrie of the Northern Reach", "Ironside", "Hex"][peer as usize % 3].into() };
         let kinds = (0..people).map(person).chain((0..computers).map(|k| SlotKind::Ai { difficulty: k % 3, persona: k % 7, bonus: ta_sim::AiBonus::Plus100 }));
-        let slots = kinds.enumerate().map(|(i, kind)| LobbySlot { kind, side: ["ARM", "CORE"][i % 2].into(), color: i as u8, ready: i != 1, team: i as u8 % teams }).collect();
+        let slots = kinds.enumerate().map(|(i, kind)| LobbySlot { kind, side: ["ARM", "CORE"][i % 2].into(), color: i as u8, ready: i != 1, team: i as u8 % teams, start: None }).collect();
         Lobby { map: "field".into(), slots, spectators: vec![(9, "Someone who watches".into())], title: "Friday night, everyone welcome".into(), ..Default::default() }
     }
 
@@ -611,6 +619,162 @@ mod tests {
         }
         let client = Client::connect(([127, 0, 0, 1], there.port).into(), "Ironside", assets.network_hash()).unwrap();
         (NetLobby { me: 1, seen: state.clone(), state, ..NetLobby::new(Role::Client(client), "Ironside", None) }, Some(there))
+    }
+
+    /// The lobby's map alone, eight starts round it, flat in a window of 800 by 800 points, and what is asked for on it
+    /// carried out as the page does.
+    struct Field {
+        ctx: egui::Context,
+        assets: Assets,
+        lobby: NetLobby,
+        time: f64,
+        words: Vec<(String, Pos2)>,
+    }
+
+    impl Field {
+        const SIDE: f32 = 800.0;
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.1;
+            let rect = Rect::from_min_size(Pos2::ZERO, egui::Vec2::splat(Self::SIDE));
+            let input = egui::RawInput { screen_rect: Some(rect), time: Some(self.time), events, ..Default::default() };
+            let (lobby, assets) = (&mut self.lobby, &self.assets);
+            let mut output = self.ctx.run_ui(input, |ui| {
+                let mut v = lobby.view(ui.ctx(), assets, &mut Default::default());
+                lobby.pins(ui, &mut v, &crate::map_preview::Placed::flat(rect, (10_000.0, 10_000.0)));
+                lobby.dealing(ui, &mut v, rect);
+                let View { host, max, changed, mine, requests, .. } = v;
+                lobby.carry_out(ui.ctx(), host, max, changed, mine, requests);
+            });
+            output.textures_delta.clear();
+            self.words = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.rect.translate(text.pos.to_vec2()).center())),
+                _ => None,
+            }).collect();
+        }
+
+        /// The pointer pressed at `from`, moved to `to` and let go there (a click, where they are one), all settled.
+        fn drag(&mut self, from: Pos2, to: Pos2) {
+            let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.frame(vec![egui::Event::PointerMoved(from)]);
+            self.frame(vec![button(from, true)]);
+            for k in 1..=4 {
+                self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))]);
+            }
+            self.frame(vec![button(to, false)]);
+            self.frame(vec![egui::Event::PointerGone]);
+            self.frame(Vec::new());
+        }
+
+        /// Where the map's start `start` is.
+        fn at(&self, start: usize) -> Pos2 {
+            let (x, z) = crate::setup::tests::circle(8)[start];
+            egui::pos2(x, z) * (Self::SIDE / 10_000.0)
+        }
+
+        fn click(&mut self, start: usize) {
+            let at = self.at(start);
+            self.drag(at, at);
+        }
+
+        fn starts(&self) -> Vec<Option<u8>> {
+            self.lobby.state.slots.iter().map(|s| s.start.map(|start| start.at)).collect()
+        }
+    }
+
+    /// The host begins at a start with a click and moves anyone's by dragging it, those at both ends swapping; a word in
+    /// the corner deals them again. Nothing moves while the countdown runs or where starts are random.
+    #[test]
+    fn the_host_moves_starts_on_the_map() {
+        let assets = assets(8);
+        let (lobby, _) = lobby(&assets, true, state(2, 2, 4));
+        let mut field = Field { ctx: egui::Context::default(), assets, lobby, time: 0.0, words: Vec::new() };
+        ta_ui::theme::install_compact(&field.ctx);
+        field.frame(Vec::new());
+        field.frame(Vec::new());
+        assert_eq!(field.starts(), [Some(0), Some(1), Some(2), Some(3)]);
+        let word = |field: &Field, word: &str| field.words.iter().find(|(said, _)| said == t(word)).map(|(_, at)| *at);
+        assert_eq!((word(&field, "ALLIES TOGETHER"), word(&field, "DEAL AGAIN")), (None, None), "nothing to deal again");
+        field.click(6);
+        assert_eq!(field.starts(), [Some(6), Some(1), Some(2), Some(3)], "a free start");
+        field.click(2);
+        assert_eq!(field.starts(), [Some(2), Some(1), Some(6), Some(3)], "a computer player's: the two swap");
+        field.drag(field.at(1), field.at(3));
+        assert_eq!(field.starts(), [Some(2), Some(3), Some(6), Some(1)], "a guest's dragged onto a computer player's");
+        field.drag(field.at(6), field.at(7));
+        assert_eq!(field.starts(), [Some(2), Some(3), Some(7), Some(1)]);
+        field.drag(field.at(7), field.at(7) + vec2(150.0, 90.0));
+        field.drag(field.at(5), field.at(4));
+        assert_eq!(field.starts(), [Some(2), Some(3), Some(7), Some(1)], "onto no start, and from one nobody has: nothing");
+        // Teams that leave allies apart: the word for it in the corner, and allies side by side at a click on it.
+        for (slot, team) in field.lobby.state.slots.iter_mut().zip([0, 1, 0, 1]) { slot.team = team; }
+        field.lobby.changed();
+        field.frame(Vec::new());
+        assert_eq!(field.starts(), [Some(2), Some(3), Some(7), Some(1)], "teams move nobody");
+        let corner = word(&field, "ALLIES TOGETHER").expect("allies lie apart");
+        field.drag(corner, corner);
+        let seats: Vec<crate::setup::Seated> = field.lobby.state.slots.iter().map(|s| (s.team, s.start)).collect();
+        assert!(!crate::setup::allies_apart(&seats, &crate::setup::tests::circle(8)), "{seats:?}");
+        assert_eq!((word(&field, "ALLIES TOGETHER"), word(&field, "DEAL AGAIN")), (None, None));
+        // Random starts: nothing to move, and a word to choose them.
+        let before = field.starts();
+        field.lobby.state.rules.random_starts = true;
+        field.click(7);
+        field.drag(field.at(usize::from(before[1].unwrap())), field.at(7));
+        assert_eq!(field.starts(), before);
+        let corner = word(&field, "CHOOSE STARTS").expect("starts are random");
+        field.drag(corner, corner);
+        assert_eq!((field.lobby.state.rules.random_starts, field.starts()), (false, before), "as they were before");
+        // The countdown: nothing but it is the host's to change.
+        let before = field.starts();
+        field.lobby.state.countdown = Some(3);
+        let free = (0..8).find(|&at| !before.contains(&Some(at as u8))).unwrap();
+        field.click(free);
+        assert_eq!(field.starts(), before);
+        assert_eq!(field.lobby.state.countdown, Some(3), "nor is it called off");
+    }
+
+    /// A guest chooses a start of their own: a free one or a computer player's, by a click on it or their own dragged
+    /// there; another person's stays theirs, and nobody else's is a guest's to drag.
+    #[test]
+    fn a_guest_chooses_their_own_start_on_the_map() {
+        let assets = assets(8);
+        let mut state = state(3, 1, 4);
+        for (k, slot) in state.slots.iter_mut().enumerate() { slot.start = Some(ta_net::Start { at: k as u8, chosen: false }); }
+        let (mut lobby, there) = lobby(&assets, false, state);
+        let mut there = there.unwrap();
+        let until = std::time::Instant::now() + crate::PATIENCE;
+        let mut joined = || {
+            let Some(Role::Client(client)) = &mut lobby.role else { unreachable!() };
+            client.poll();
+            client.peer.is_some()
+        };
+        while !joined() {
+            there.poll();
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut field = Field { ctx: egui::Context::default(), assets, lobby, time: 0.0, words: Vec::new() };
+        ta_ui::theme::install_compact(&field.ctx);
+        field.frame(Vec::new());
+        assert!(field.words.iter().all(|(said, _)| said != t("ALLIES TOGETHER") && said != t("DEAL AGAIN")), "the host's word");
+        // (What the host hears: each start asked for, in turn, and last the one that ends them.)
+        field.click(5);
+        field.click(0);
+        field.click(2);
+        field.click(1);
+        field.click(3);
+        field.drag(field.at(1), field.at(7));
+        field.drag(field.at(1), field.at(2));
+        field.drag(field.at(3), field.at(6));
+        field.click(4);
+        let mut asked = Vec::new();
+        while asked.last() != Some(&4) {
+            asked.extend(there.poll().into_iter().filter_map(|e| match e { ta_net::HostEvent::Message(_, Msg::TakeStart(at)) => Some(at), _ => None }));
+            assert!(std::time::Instant::now() < until, "{asked:?}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(asked, [5, 3, 7, 4], "free, the computer player's, dragged to a free one, free");
     }
 
     /// The page once it has settled, in a window of `size` points: how large it is shown, its place,

@@ -5,9 +5,9 @@
 use std::collections::BTreeMap;
 
 use ta_net::lan::{Announcement, Beacon};
-use ta_net::{Client, Host, HostEvent, Lobby, LobbySlot, MapStatus, Msg, Session, SlotKind, StartInfo};
+use ta_net::{Client, Host, HostEvent, Lobby, LobbySlot, MapStatus, Msg, Session, SlotKind, Start, StartInfo};
 
-use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
+use crate::setup::{Assets, Controller, GameSetup, Seated, SlotSetup};
 const MAX_SLOTS: usize = 10;
 mod chat;
 mod connect;
@@ -136,6 +136,10 @@ pub struct NetLobby {
     titles: BTreeMap<String, String>,
     /// Host: each map's seats (`max_slots`), by name: the slots a battle plays.
     seats: BTreeMap<String, usize>,
+    /// Host: where each map's players start, by name; and the map everyone's starts in the lobby
+    /// ([`LobbySlot::start`]) are on.
+    spots: BTreeMap<String, Vec<(f32, f32)>>,
+    starts_map: String,
     /// Host: the mods we have on that count only where a battle seats one of their computer
     /// players (id, name, digest), what each person's are checked against.
     own_computer_mods: Vec<(String, String, [u8; 16])>,
@@ -207,7 +211,7 @@ impl NetLobby {
     fn hosting(host: Host, name: &str, assets: &Assets, title: &str, rules: &ta_sim::GameRules) -> NetLobby {
         let map = assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case("Painted Desert")).or(assets.selectable_maps.first()).map(|m| m.name.clone()).unwrap_or_default();
         let sides = side_keys(assets);
-        let slot = |kind, seat: usize| LobbySlot { kind, side: seat_side(&sides, seat), color: seat as u8, ready: false, team: seat as u8 };
+        let slot = |kind, seat: usize| LobbySlot { kind, side: seat_side(&sides, seat), color: seat as u8, ready: false, team: seat as u8, start: None };
         let state = Lobby {
             map,
             slots: vec![
@@ -235,8 +239,34 @@ impl NetLobby {
         let own_maps = assets.compatibility.map_digests().into_iter().collect();
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();
         let seats = assets.maps.iter().map(|m| (m.name.clone(), start_positions(assets, &m.name))).collect();
+        let spots = assets.maps.iter().map(|m| (m.name.clone(), crate::setup::start_spots(assets, &m.name))).collect();
         let own_computer_mods = data::our_computer_mods(assets);
-        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), title_sent: state.title.clone(), state, me: 0, usual: usual.clone(), ..NetLobby::new(Role::Host(host), name, None) }
+        let mut lobby = NetLobby { beacon, address, seed, own_maps, titles, seats, spots, starts_map: state.map.clone(), own_computer_mods, sides: side_keys(assets), seen: state.clone(), title_sent: state.title.clone(), state, me: 0, usual: usual.clone(), ..NetLobby::new(Role::Host(host), name, None) };
+        lobby.with_starts(crate::setup::settle_starts);
+        lobby
+    }
+
+    /// Host: does `work` on where everyone who plays starts: each one's team and their start, how many starts the
+    /// battle's map has and where they lie. (Nobody has one where nobody plays, nor one given on another map.)
+    fn with_starts<T>(&mut self, work: impl FnOnce(&mut [Seated], usize, &[(f32, f32)]) -> T) -> T {
+        let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
+        let moved = self.starts_map != self.state.map;
+        self.starts_map.clone_from(&self.state.map);
+        let slots = &mut self.state.slots;
+        let mut playing = Vec::new();
+        for (i, slot) in slots.iter_mut().enumerate() {
+            let plays = i < max && slot.kind.plays();
+            if plays {
+                playing.push(i);
+            }
+            slot.start = slot.start.filter(|_| plays && !moved);
+        }
+        let mut seats: Vec<Seated> = playing.iter().map(|&i| (slots[i].team, slots[i].start)).collect();
+        let told = work(&mut seats, max, self.spots.get(&self.state.map).map_or(&[], Vec::as_slice));
+        for (i, (_, start)) in playing.into_iter().zip(seats) {
+            slots[i].start = start;
+        }
+        told
     }
 
     fn joined(client: Client, name: &str, key: reconnect::Key, address: Option<String>) -> NetLobby {
@@ -328,6 +358,8 @@ impl NetLobby {
             own_maps: BTreeMap::new(),
             titles: BTreeMap::new(),
             seats: BTreeMap::new(),
+            spots: BTreeMap::new(),
+            starts_map: String::new(),
             own_computer_mods: Vec::new(),
             held: None,
         }
@@ -408,7 +440,7 @@ impl NetLobby {
             for _ in 0..ais.min(max.saturating_sub(self.state.slots.len())) {
                 let team = first_free_team(&self.state);
                 let side = seat_side(&self.sides, self.state.slots.len());
-                self.state.slots.push(LobbySlot { kind: SlotKind::Ai { difficulty: 2, persona: 0, bonus: Default::default() }, side, color: first_free_color(&self.state), ready: true, team });
+                self.state.slots.push(LobbySlot { kind: SlotKind::Ai { difficulty: 2, persona: 0, bonus: Default::default() }, side, color: first_free_color(&self.state), ready: true, team, start: None });
             }
             // `TA_NET_MOD_AIS=<mod id>/<id>[:k=v,...];...`: mods' computer players join them, as
             // offered (the options given, the others at their defaults; every machine runs them).
@@ -427,7 +459,7 @@ impl NetLobby {
                 let kind = SlotKind::ModAi { mod_id: seat.mod_id, id: seat.id, name: seat.name, options: offered.player.settle(&options), bonus: Default::default() };
                 let team = first_free_team(&self.state);
                 let side = seat_side(&self.sides, self.state.slots.len());
-                self.state.slots.push(LobbySlot { kind, side, color: first_free_color(&self.state), ready: true, team });
+                self.state.slots.push(LobbySlot { kind, side, color: first_free_color(&self.state), ready: true, team, start: None });
             }
             return Some(self.start(max, assets));
         }
@@ -439,6 +471,10 @@ impl NetLobby {
     }
 
     fn broadcast_lobby(&mut self) {
+        // (Whoever has just come gets a start; everyone else keeps theirs.)
+        if self.is_host() {
+            self.with_starts(crate::setup::settle_starts);
+        }
         if let Some(Role::Host(h)) = &mut self.role {
             // (Who has the map as it now is: a map just chosen goes out with its own, and its name.)
             self.state.map_status = map_status(h, &self.state, self.own_maps.get(&self.state.map.to_ascii_lowercase()).copied());
@@ -526,7 +562,7 @@ impl NetLobby {
                 for e in events {
                     match e {
                         HostEvent::Joined(peer, name) => {
-                            let slot = LobbySlot { kind: SlotKind::Human { peer, name }, side: seat_side(&self.sides, self.state.slots.len()), color: first_free_color(&self.state), ready: false, team: first_free_team(&self.state) };
+                            let slot = LobbySlot { kind: SlotKind::Human { peer, name }, side: seat_side(&self.sides, self.state.slots.len()), color: first_free_color(&self.state), ready: false, team: first_free_team(&self.state), start: None };
                             let max = max_slots(&self.state, assets);
                             place_player(&mut self.state, slot, max);
                             changed = true;
@@ -545,6 +581,10 @@ impl NetLobby {
                         HostEvent::Message(peer, Msg::TakeSlot(seat)) => {
                             let max = max_slots(&self.state, assets);
                             changed |= take_seat(&mut self.state, peer, seat as usize, max);
+                        }
+                        HostEvent::Message(peer, Msg::TakeStart(at)) => {
+                            let max = max_slots(&self.state, assets);
+                            changed |= take_start(&mut self.state, peer, usize::from(at), max);
                         }
                         HostEvent::Message(peer, Msg::SetSlot { side, color, ready }) => {
                             let updated = set_slot(&mut self.state, peer, side, color, ready, &self.sides);
@@ -773,6 +813,7 @@ impl NetLobby {
     /// Host: freeze the lobby into a start message and begin.
     fn start(&mut self, max: usize, assets: &Assets) -> LobbyAction {
         let Some(Role::Host(mut host)) = self.role.take() else { return LobbyAction::None };
+        self.with_starts(crate::setup::settle_starts);
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let slots: Vec<LobbySlot> = self.state.slots.iter().take(max).cloned().collect();
         // Players whose slots the map has no room for watch, too.
@@ -878,25 +919,48 @@ fn set_seat_kind(state: &mut Lobby, seat: usize, kind: SlotKind) -> bool {
     true
 }
 
+/// Starts seat `seat` at the map's start `at`; whoever starts there takes the seat's own in its place. True if they
+/// moved.
+fn move_start(state: &mut Lobby, seat: usize, at: usize) -> bool {
+    let Some(from) = state.slots.get(seat).and_then(|s| s.start).filter(|start| usize::from(start.at) != at && at < MAX_SLOTS) else { return false };
+    let chosen = |at: u8| Some(Start { at, chosen: true });
+    if let Some(there) = state.slots.iter_mut().find(|s| s.start.is_some_and(|start| usize::from(start.at) == at)) {
+        there.start = chosen(from.at);
+    }
+    state.slots[seat].start = chosen(at as u8);
+    true
+}
+
+/// A guest's choice of a start: one of the map's `max` that is free, or a computer player's, which takes theirs; true if
+/// they moved.
+fn take_start(state: &mut Lobby, peer: u8, at: usize, max: usize) -> bool {
+    let there = state.slots.iter().take(max).find(|s| s.kind.plays() && s.start.is_some_and(|start| usize::from(start.at) == at));
+    if state.rules.random_starts || at >= max || there.is_some_and(|s| !s.kind.computer()) {
+        return false;
+    }
+    let seat = state.slots.iter().take(max).position(|s| matches!(&s.kind, SlotKind::Human { peer: p, .. } if *p == peer));
+    seat.is_some_and(|seat| move_start(state, seat, at))
+}
+
 /// Seats a person (a player elsewhere, or watching) at an open seat within the map's `max`,
-/// with their side and colour and the seat's team; true if they moved.
+/// with their side, their colour and their start, and the seat's team; true if they moved.
 fn take_seat(state: &mut Lobby, peer: u8, seat: usize, max: usize) -> bool {
     if seat >= max.min(state.slots.len()) || state.slots[seat].kind != SlotKind::Open {
         return false;
     }
     let held = state.slots.iter().position(|s| matches!(&s.kind, SlotKind::Human { peer: p, .. } if *p == peer));
-    let (name, side, color, ready) = match held {
+    let (name, side, color, ready, start) = match held {
         Some(i) => {
             let s = &mut state.slots[i];
             let SlotKind::Human { name, .. } = std::mem::replace(&mut s.kind, SlotKind::Open) else { return false };
-            let was = (name, s.side.clone(), s.color, s.ready && peer == 0);
+            let was = (name, s.side.clone(), s.color, s.ready && peer == 0, s.start.take());
             s.ready = false;
             was
         }
         None => match state.spectators.iter().position(|(p, _)| *p == peer) {
             Some(i) => {
                 let (_, name) = state.spectators.remove(i);
-                (name, state.slots[seat].side.clone(), first_free_color(state), peer == 0)
+                (name, state.slots[seat].side.clone(), first_free_color(state), peer == 0, None)
             }
             None => return false,
         },
@@ -906,6 +970,7 @@ fn take_seat(state: &mut Lobby, peer: u8, seat: usize, max: usize) -> bool {
     s.side = side;
     s.color = color;
     s.ready = ready;
+    s.start = start;
     true
 }
 
@@ -913,7 +978,7 @@ fn take_seat(state: &mut Lobby, peer: u8, seat: usize, max: usize) -> bool {
 fn vacate(state: &mut Lobby, peer: u8) -> Option<String> {
     let s = state.slots.iter_mut().find(|s| matches!(&s.kind, SlotKind::Human { peer: p, .. } if *p == peer))?;
     let SlotKind::Human { name, .. } = std::mem::replace(&mut s.kind, SlotKind::Open) else { return None };
-    s.ready = false;
+    (s.ready, s.start) = (false, None);
     Some(name)
 }
 
@@ -935,7 +1000,7 @@ fn set_spectator(state: &mut Lobby, peer: u8, watch: bool, max: usize, sides: &[
                 return false;
             }
             let (peer, name) = state.spectators.remove(i);
-            let slot = LobbySlot { kind: SlotKind::Human { peer, name }, side: seat_side(sides, state.slots.len()), color: first_free_color(state), ready: peer == 0, team: first_free_team(state) };
+            let slot = LobbySlot { kind: SlotKind::Human { peer, name }, side: seat_side(sides, state.slots.len()), color: first_free_color(state), ready: peer == 0, team: first_free_team(state), start: None };
             place_player(state, slot, max);
             true
         }
@@ -1008,6 +1073,11 @@ fn setup_from(info: &StartInfo, local: Option<u8>, available: usize, spots: &[(f
         })
         .collect();
     crate::setup::assign_starts(&mut players, available, info.seed, info.rules.random_starts, spots);
+    // (Everyone where the lobby has them, but with random starts.)
+    if !info.rules.random_starts {
+        let starts: Vec<Option<usize>> = info.slots.iter().filter(|s| s.kind.plays()).map(|s| s.start.map(|start| usize::from(start.at))).collect();
+        crate::setup::pin_starts(&mut players, &starts, available, spots);
+    }
     GameSetup { map: info.map.clone(), players, local_player: local, seed: info.seed, mission: None, rules: info.rules.clone(), conquest: None, scenario: None }
 }
 
@@ -1373,6 +1443,118 @@ mod tests {
         assert!(!set_slot(&mut lobby, 9, "ARM".into(), 4, true, &sides));
     }
 
+    /// A map of eight starts round it, `field`, and another of four, `pond`.
+    fn assets_with_fields() -> Assets {
+        let map = |name: &str, starts: usize| crate::setup::MapEntry { name: name.into(), title: name.into(), description: String::new(), planet: String::new(), size: String::new(), start_positions: starts, origin: Default::default(), info: crate::setup::tests::map_with_starts(&crate::setup::tests::circle(starts)), favourite: false };
+        let maps = vec![map("field", 8), map("pond", 4)];
+        Assets { maps: maps.clone(), selectable_maps: maps, ..empty_assets() }
+    }
+
+    fn starts(lobby: &Lobby) -> Vec<Option<u8>> {
+        lobby.slots.iter().map(|s| s.start.map(|start| start.at)).collect()
+    }
+
+    /// The host sets the teams, one after another: nobody's start moves. Who sits down elsewhere takes theirs along, who
+    /// comes starts beside their allies, a seat nobody plays at has none, and another map deals everyone's.
+    #[test]
+    fn starts_stay_their_players_whatever_teams_are_set() {
+        let assets = assets_with_fields();
+        let computer = || slot(SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() });
+        let on = |mut slot: LobbySlot, team: u8| { slot.team = team; slot };
+        let state = Lobby { map: "field".into(), slots: vec![on(human(0, "Host"), 0), on(computer(), 1), on(computer(), 2), on(computer(), 3)], ..Default::default() };
+        let mut lobby = NetLobby::hosting_with(Host::bind(0, 7).unwrap(), "Host", &assets, state, &Default::default());
+        let first = starts(&lobby.state);
+        assert_eq!(first, [Some(0), Some(1), Some(2), Some(3)]);
+        for (seat, team) in [(2, 0), (3, 1), (0, 1), (1, 0), (3, 0), (2, 1)] {
+            lobby.state.slots[seat].team = team;
+            lobby.changed();
+            assert_eq!(starts(&lobby.state), first, "seat {seat} on team {team}");
+        }
+        // (The host and seat 2 on team 1, seats 1 and 3 on team 0.) An open seat has none; the host sits down there.
+        lobby.state.slots.push(on(slot(SlotKind::Open), 0));
+        lobby.changed();
+        assert_eq!(starts(&lobby.state)[4], None);
+        assert!(take_seat(&mut lobby.state, 0, 4, 8));
+        lobby.changed();
+        assert_eq!(starts(&lobby.state), [None, Some(1), Some(2), Some(3), Some(0)], "their start goes with them");
+        // A computer player where the host was, on team 1: beside start 2, where 1 and 3 are taken.
+        assert!(set_seat_kind(&mut lobby.state, 0, computer().kind));
+        lobby.changed();
+        assert_eq!(starts(&lobby.state), [Some(4), Some(1), Some(2), Some(3), Some(0)]);
+        // A start of the host's choosing: that one alone moves, and the one it takes the place of.
+        assert!(move_start(&mut lobby.state, 4, 2));
+        lobby.changed();
+        assert_eq!(starts(&lobby.state), [Some(4), Some(1), Some(0), Some(3), Some(2)]);
+        assert!(!move_start(&mut lobby.state, 4, 2), "there already");
+        // Another map, of four starts: everyone's dealt anew, as far as there are any.
+        lobby.state.map = "pond".into();
+        lobby.changed();
+        let given: Vec<u8> = starts(&lobby.state).into_iter().flatten().collect();
+        assert_eq!(given.iter().collect::<std::collections::BTreeSet<_>>().len(), 4, "{given:?}");
+        assert_eq!(starts(&lobby.state)[4], None, "the seat past the map's starts waits for a larger one");
+        assert!(lobby.state.slots.iter().all(|s| s.start.is_none_or(|start| !start.chosen)));
+    }
+
+    /// A guest may have a free start, or a computer player's, which takes theirs; not another person's, nor one the map
+    /// has not, nor any while starts are random; and someone who watches has none.
+    #[test]
+    fn a_guest_takes_a_free_start_or_a_computer_players() {
+        let at = |mut slot: LobbySlot, at: u8| { slot.start = Some(Start { at, chosen: false }); slot };
+        let computer = slot(SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() });
+        let mut lobby = Lobby { slots: vec![at(human(0, "Host"), 0), at(human(1, "Ironside"), 1), at(human(2, "Hex"), 2), at(computer, 3)], spectators: vec![(3, "Nova".into())], ..Default::default() };
+        assert!(take_start(&mut lobby, 1, 5, 8));
+        assert_eq!(starts(&lobby), [Some(0), Some(5), Some(2), Some(3)]);
+        assert!(take_start(&mut lobby, 1, 3, 8));
+        assert_eq!(starts(&lobby), [Some(0), Some(3), Some(2), Some(5)]);
+        for (peer, start) in [(1, 0), (1, 2), (1, 3), (1, 8), (1, 255), (3, 6), (9, 6)] {
+            assert!(!take_start(&mut lobby, peer, start, 8), "{peer} at {start}");
+        }
+        lobby.rules.random_starts = true;
+        assert!(!take_start(&mut lobby, 1, 6, 8));
+        assert_eq!(starts(&lobby), [Some(0), Some(3), Some(2), Some(5)]);
+    }
+
+    /// What a guest asked for comes back in everyone's lobby, and the battle begins on every computer where it had them.
+    #[test]
+    fn the_battle_begins_where_the_lobby_has_everyone() {
+        let assets = assets_with_fields();
+        let host = Host::bind(0, 7).unwrap();
+        let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", 7).unwrap();
+        let computer = slot(SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() });
+        let slots = [human(0, "Host"), computer.clone(), computer].into_iter().zip(0..).map(|(slot, team)| LobbySlot { team, ..slot }).collect();
+        let mut lobby = NetLobby::hosting_with(host, "Host", &assets, Lobby { map: "field".into(), slots, ..Default::default() }, &Default::default());
+        // (What the guest hears, until `found` finds what it waits for in it, the lobby looked after as the menus do.)
+        fn heard<T>(lobby: &mut NetLobby, client: &mut Client, assets: &Assets, found: impl Fn(Msg) -> Option<T>) -> T {
+            let deadline = std::time::Instant::now() + crate::PATIENCE;
+            loop {
+                if lobby.role.is_some() {
+                    lobby.pump(assets);
+                }
+                if let Some(told) = client.poll().into_iter().find_map(&found) {
+                    return told;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let ours = heard(&mut lobby, &mut client, &assets, |msg| match msg { Msg::Lobby(state) => state.slots.get(3)?.start, _ => None });
+        assert_eq!(ours, Start { at: 5, chosen: false }, "with nobody's ally there yet, as far from everyone as can be");
+        client.send(&Msg::TakeStart(6));
+        let shown = heard(&mut lobby, &mut client, &assets, |msg| match msg { Msg::Lobby(state) if state.slots[3].start?.chosen => Some(starts(&state)), _ => None });
+        assert_eq!(shown, [Some(0), Some(1), Some(2), Some(6)]);
+        // Two teams, which would have had every start dealt again.
+        lobby.state.slots.iter_mut().zip([0, 1, 0, 1]).for_each(|(slot, team)| slot.team = team);
+        lobby.changed();
+        let LobbyAction::Start(ours, session) = lobby.start(8, &assets) else { panic!("a battle") };
+        let info = heard(&mut lobby, &mut client, &assets, |msg| match msg { Msg::Start(info) => Some(info), _ => None });
+        drop(session);
+        let theirs = setup_from(&info, info.player_of(client.peer.unwrap()), 8, &crate::setup::start_spots(&assets, &info.map));
+        assert_eq!((ours.local_player, theirs.local_player), (Some(0), Some(3)));
+        for setup in [&ours, &theirs] {
+            assert_eq!(setup.players.iter().map(|p| Some(p.start as u8)).collect::<Vec<_>>(), shown);
+        }
+    }
+
     #[test]
     fn client_map_visibility_cannot_change_network_start_positions() {
         let vfs = std::sync::Arc::new(ta_vfs::Vfs::new());
@@ -1392,7 +1574,7 @@ mod tests {
     }
 
     fn slot(kind: SlotKind) -> LobbySlot {
-        LobbySlot { kind, side: "ARM".into(), color: 0, ready: true, team: 0 }
+        LobbySlot { kind, side: "ARM".into(), color: 0, ready: true, team: 0, start: None }
     }
 
     fn human(peer: u8, name: &str) -> LobbySlot {
