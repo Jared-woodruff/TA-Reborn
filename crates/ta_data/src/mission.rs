@@ -574,7 +574,20 @@ pub fn briefing_path(brief: &str) -> String {
 /// (a mission code) and the closing "END" dropped. What a mod's translation of a briefing gives a
 /// paragraph at a time (`ta_data::lang`).
 pub fn briefing_lines(vfs: &Vfs, brief: &str) -> Option<Vec<String>> {
-    let bytes = vfs.read_opt(&briefing_path(brief))?;
+    lines_of(vfs, &briefing_path(brief))
+}
+
+/// The briefing `brief` as the original's own files have it in the language `code` (German, French,
+/// Spanish or Italian, for some of its missions: `camps/briefs-german/...`), where the briefing
+/// is the original's: a mod's own of the same name is another story.
+fn own_lines(vfs: &Vfs, brief: &str, code: &str) -> Option<Vec<String>> {
+    let path = ta_vfs::normalize(&format!("camps/briefs-{}/{brief}.txt", crate::lang::own_name(code)?));
+    let layer = |path: &str| vfs.origin(path).map(|source| source.layer.as_str());
+    (layer(&path)? == layer(&briefing_path(brief))?).then(|| lines_of(vfs, &path))?
+}
+
+fn lines_of(vfs: &Vfs, path: &str) -> Option<Vec<String>> {
+    let bytes = vfs.read_opt(path)?;
     let text: String = bytes.iter().map(|&b| b as char).collect();
     let mut lines: Vec<&str> = text.lines().collect();
     if lines.first().is_some_and(|l| l.trim_start().to_ascii_uppercase().starts_with("MISSION")) {
@@ -589,14 +602,19 @@ pub fn briefing_lines(vfs: &Vfs, brief: &str) -> Option<Vec<String>> {
 /// A briefing's text with its markup parsed into coloured runs. The first line (a mission
 /// code) and the closing "END" are dropped.
 pub fn briefing(vfs: &Vfs, brief: &str) -> Option<Vec<(BriefColor, String)>> {
-    briefing_in(vfs, brief, &|line| line.to_string())
+    briefing_in(vfs, brief, "", &|line| line.to_string())
 }
 
-/// [`briefing`] in the player's language: each paragraph as `translate` gives it (a mod's
-/// translation, the paragraph itself where there is none), markup and all.
-pub fn briefing_in(vfs: &Vfs, brief: &str, translate: &dyn Fn(&str) -> String) -> Option<Vec<(BriefColor, String)>> {
-    let lines = briefing_lines(vfs, brief)?;
-    let body = lines.iter().map(|line| if line.trim().is_empty() { line.clone() } else { translate(line) }).collect::<Vec<_>>().join("\n");
+/// [`briefing`] in the player's language `code`: each paragraph as `translate` gives it (a mod's
+/// translation, the paragraph itself where there is none), markup and all; the original's own
+/// translation of the whole where no mod gives a word of it (`camps/briefs-german/...`).
+pub fn briefing_in(vfs: &Vfs, brief: &str, code: &str, translate: &dyn Fn(&str) -> String) -> Option<Vec<(BriefColor, String)>> {
+    let english = briefing_lines(vfs, brief)?;
+    let mut lines: Vec<String> = english.iter().map(|line| if line.trim().is_empty() { line.clone() } else { translate(line) }).collect();
+    if lines == english && let Some(own) = own_lines(vfs, brief, code) {
+        lines = own;
+    }
+    let body = lines.join("\n");
     // `&Y...&` yellow, `&R...&` red; anything else is plain.
     let mut out: Vec<(BriefColor, String)> = Vec::new();
     let mut rest = body.as_str();
@@ -651,8 +669,37 @@ mod tests {
         let plain = |text: &str| (BriefColor::Plain, text.to_string());
         let yellow = |text: &str| (BriefColor::Yellow, text.to_string());
         assert_eq!(briefing(&vfs, "test1").unwrap(), [plain("The "), yellow("Core"), plain(" is near.\n\nGo north.")]);
-        let german = briefing_in(&vfs, "test1", &|line| if line == "The &YCore& is near." { "Der &YCore& ist nah.".into() } else { line.to_string() }).unwrap();
+        let german = briefing_in(&vfs, "test1", "de", &|line| if line == "The &YCore& is near." { "Der &YCore& ist nah.".into() } else { line.to_string() }).unwrap();
         assert_eq!(german, [plain("Der "), yellow("Core"), plain(" ist nah.\n\nGo north.")]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The original's own translation of a briefing is shown where no mod gives a word of it, and only of the original's briefing.
+    #[test]
+    fn a_briefing_is_told_as_the_original_translated_it() {
+        let dir = std::env::temp_dir().join(format!("ta_data_briefing_own_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (game, a_mod) = (dir.join("game"), dir.join("mod"));
+        for folder in [game.join("camps/briefs"), game.join("camps/briefs-german"), a_mod.join("camps/briefs")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(game.join("camps/briefs/test1.txt"), b"MISSION 1\r\nGo north.\r\nEND\r\n").unwrap();
+        std::fs::write(game.join("camps/briefs-german/test1.txt"), b"MISSION 1\r\nNach &YNorden&, \xfcber den Fluss.\r\nEND\r\n").unwrap();
+        std::fs::write(a_mod.join("camps/briefs/test1.txt"), b"MISSION 1\r\nGo south.\r\nEND\r\n").unwrap();
+        let as_it_is = |line: &str| line.to_string();
+        let told = |vfs: &Vfs, code: &str, translate: &dyn Fn(&str) -> String| briefing_in(vfs, "test1", code, translate).unwrap().into_iter().map(|(_, text)| text).collect::<String>();
+        let mut vfs = Vfs::new();
+        vfs.mount_game_dir(&game, "base").unwrap();
+        assert_eq!(told(&vfs, "de", &as_it_is), "Nach Norden, über den Fluss.");
+        // (Told in English where there is no such file: for a language the original had no words in, or a briefing it left out.)
+        assert_eq!(told(&vfs, "nl", &as_it_is), "Go north.");
+        assert_eq!(told(&vfs, "fr", &as_it_is), "Go north.");
+        assert_eq!(told(&vfs, "", &as_it_is), "Go north.");
+        // (A mod's own words come first.)
+        assert_eq!(told(&vfs, "de", &|_| "Ab nach Norden.".into()), "Ab nach Norden.");
+        // (A mod's own briefing of that name is another.)
+        vfs.mount_mod_dir(&a_mod, "a-mod").unwrap();
+        assert_eq!(told(&vfs, "de", &as_it_is), "Go south.");
         std::fs::remove_dir_all(&dir).ok();
     }
 

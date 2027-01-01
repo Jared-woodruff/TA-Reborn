@@ -269,7 +269,7 @@ mod tests {
             assert!((0..3).all(|c| first[c].abs_diff(plain[c]) <= 2), "{first:?} beside {plain:?} at {y}");
         }
         for (name, canvas) in [("header", header), ("welcome", welcome)] {
-            let green = canvas.pixels.iter().filter(|p| p[1] > 120 && p[1] > p[0] + 60 && p[1] > p[2] + 60).count();
+            let green = canvas.pixels.iter().filter(|p| p[1] > 120 && p[1] > p[0].saturating_add(60) && p[1] > p[2].saturating_add(60)).count();
             assert!(green > 500, "{name}: {green}");
         }
     }

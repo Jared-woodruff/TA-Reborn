@@ -5,7 +5,7 @@
 use egui::{Align, Color32, Context, Id, Layout, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use ta_ui::steel::{self, Works};
 
-pub use ta_ui::screen::{Screen, WASH, apart, between, by, heat, lettered, level_with, placed, shared, standing_on, wash};
+pub use ta_ui::screen::{Screen, WASH, apart, between, by, clear_of, heat, lettered, level_with, placed, shared, standing_on, wash};
 
 use crate::theme::*;
 
@@ -241,7 +241,7 @@ pub fn title_size(weight: f32) -> f32 {
 pub fn title(ui: &mut Ui, name: &str, before: Vec2) -> Response {
     let (size, width) = (title_size(weight(ui.ctx())), ui.available_width());
     let room = (width - before.x).max(1.0);
-    let words = name.to_uppercase();
+    let words = ta_ui::i18n::upper_name(name);
     let set = |size: f32| egui::RichText::new(&words).font(display(size));
     let galley = crate::widgets::fitted_galley(ui, set, size, room, 0.68);
     let galley = if galley.elided { crate::widgets::wrapped_galley(ui, set(size * 0.68), room) } else { galley };

@@ -17,7 +17,12 @@
 ; Setup command line: /S (silent), /DESKTOPSHORTCUT, /GAMEDIR=<original game folder>, /UPDATE
 ; (the launcher updating itself: over an installed version, only the progress shows and the
 ; launcher starts again when it is done), and /D=<install folder> (last, unquoted). Test builds
-; also accept /NODETECT, which makes Setup behave as if the original game were not installed.
+; also accept /NODETECT, which makes Setup behave as if the original game were not installed, and
+; /LANG=<number>, which makes it speak that language whatever Windows' is (1031 German, 1041 Japanese).
+;
+; What Setup says stands in texts.toml, in English. texts.nsh has it in every language, $(TXT_<id>), and is
+; written by `ta-tools i18n lang` from there and from the translations in lang\. What it only notes down in
+; its details (DetailPrint) stays English.
 ;
 ; TA Reborn ships no original game data. Setup looks for the user's own Total Annihilation
 ; install (GOG registry key, Steam, default folders) and records it for the launcher; if there
@@ -34,8 +39,6 @@ Unicode true
   SetCompressorDictSize 64
 !endif
 ManifestDPIAware true
-; A scalable Windows UI font keeps the wizard's text as crisp as its artwork.
-SetFont "Segoe UI" 9
 
 ;--------------------------------------------------------------------------------------------
 ; Product
@@ -167,6 +170,14 @@ Var GameUseRadio
 Var GameLaterRadio
 Var GameStatusLabel
 Var BoldFont
+; How that page is laid out (TA_TEXT): the page, its width in pixels, a hundred dialog units across and down
+; in pixels, and where the next control goes.
+Var GamePage
+Var GamePageWidth
+Var UnitsAcross
+Var UnitsDown
+Var GameX
+Var GameY
 ; Folder of an existing installation (upgrade), or "".
 Var PrevInstDir
 ; Folder of an installation under the game's old name, to replace, or "".
@@ -204,8 +215,8 @@ Var HeaderBitmap
 ; (NSIS bug #443): the finish page's "Launch" box read black on the dark page. Unthemed, it takes
 ; the light text colour (MUI2 only changes the finish page's check boxes for this).
 !define MUI_FORCECLASSICCONTROLS
-!define MUI_WELCOMEPAGE_TITLE "Welcome to ${APP_NAME}"
-!define MUI_WELCOMEPAGE_TEXT "Setup will install ${APP_NAME} ${APP_VERSION} on your computer.$\r$\n$\r$\nAn unofficial, clean-room reimplementation of the Total Annihilation engine.$\r$\n$\r$\nYou will need your own copy of Total Annihilation, such as Commander Pack from GOG.com or Steam. Setup will help you find it.$\r$\n$\r$\nNo original game data is included.$\r$\n$\r$\n$_CLICK"
+!define MUI_WELCOMEPAGE_TITLE "$(TXT_WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(TXT_Welcome)$\r$\n$\r$\n$_CLICK"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenUpdating
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeArtwork
 !insertmacro MUI_PAGE_WELCOME
@@ -220,7 +231,7 @@ Page custom GamePageCreate GamePageLeave
 !define MUI_FINISHPAGE_TEXT "$FinishText"
 !define MUI_FINISHPAGE_TEXT_LARGE
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "$(TXT_Launch)"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchLauncher
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenUpdating
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishArtwork
@@ -229,7 +240,8 @@ Page custom GamePageCreate GamePageLeave
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
-!insertmacro MUI_LANGUAGE "English"
+; The languages, each with its font, and what Setup says in it.
+!include /CHARSET=UTF8 texts.nsh
 
 ReserveFile /plugin System.dll
 ReserveFile /plugin nsDialogs.dll
@@ -276,6 +288,26 @@ FunctionEnd
 
 Function FinishArtwork
   !insertmacro TA_SMOOTH_BITMAP $mui.FinishPage.Image "$PLUGINSDIR\modern-wizard.bmp" 656 1256 $mui.FinishPage.Image.Bitmap
+  ; NSIS gives the words here seven lines, and some languages need an eighth: eighteen dialog units more are two
+  ; further lines, and the check box goes down by as much.
+  ${If} ${RebootFlag}
+    Return
+  ${EndIf}
+  System::Call '*(i 0, i 0, i 0, i 18) p .r0'
+  System::Call 'user32::MapDialogRect(p $mui.FinishPage, p r0)'
+  System::Call '*$0(i, i, i, i .r1)'
+  System::Call 'user32::GetWindowRect(p $mui.FinishPage.Text, p r0)'
+  System::Call '*$0(i .r2, i .r3, i .r4, i .r5)'
+  IntOp $4 $4 - $2
+  IntOp $5 $5 - $3
+  IntOp $5 $5 + $1
+  System::Call 'user32::SetWindowPos(p $mui.FinishPage.Text, p 0, i 0, i 0, i r4, i r5, i 0x16)' ; where it is
+  System::Call 'user32::GetWindowRect(p $mui.FinishPage.Run, p r0)'
+  System::Call 'user32::MapWindowPoints(p 0, p $mui.FinishPage, p r0, i 2)'
+  System::Call '*$0(i .r2, i .r3, i, i)'
+  IntOp $3 $3 + $1
+  System::Call 'user32::SetWindowPos(p $mui.FinishPage.Run, p 0, i r2, i r3, i 0, i 0, i 0x15)' ; as large as it is
+  System::Free $0
 FunctionEnd
 
 !macro TA_DEFINE_SHARED_FUNCTIONS UN
@@ -357,7 +389,7 @@ Function ${UN}EnsureNotRunning
       Sleep 250
       ${Continue}
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} is running ($0).$\r$\n$\r$\nClose the launcher, the game and ta-tools, then click Retry." /SD IDCANCEL IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(TXT_Running)" /SD IDCANCEL IDRETRY retry
     StrCpy $1 0
     ${ExitDo}
   retry:
@@ -381,6 +413,53 @@ Function ${UN}GetUserDataDir
     StrCpy $0 "$0\${APP_NAME}"
   ${EndIf}
   Exch $0
+FunctionEnd
+
+; Setup speaks Windows' language: NSIS has picked it, or one it has of the same family. That is not always the
+; nearest: Hong Kong and Macao read the traditional Chinese that Taiwan does, everyone else the simplified; and
+; Serbian and Bosnian are of Croatian's family for Windows, while the launcher is in English there.
+Function ${UN}PickLanguage
+  Push $0
+  Push $1
+  ; (Two setups started in the same moment can come to share the folder that their plug-ins are unpacked into; the one
+  ; that asked while the other was still writing there took the answer it did not get for "no 64-bit Windows". It waits.)
+  StrCpy $1 0
+  ${Do}
+    StrCpy $0 ""
+    System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
+    ${If} $0 != ""
+    ${OrIf} $1 >= 50
+      ${ExitDo}
+    ${EndIf}
+    Sleep 100
+    IntOp $1 $1 + 1
+  ${Loop}
+  IntOp $0 $0 & 0xFFFF
+  IntOp $1 $0 & 0x3FF
+  ${If} $1 = 0x04
+    ${If} $0 = 0x0404
+    ${OrIf} $0 = 0x0C04
+    ${OrIf} $0 = 0x1404
+      StrCpy $LANGUAGE 1028
+    ${Else}
+      StrCpy $LANGUAGE 2052
+    ${EndIf}
+  ${ElseIf} $1 = 0x1A
+  ${AndIf} $0 <> 0x041A
+  ${AndIf} $0 <> 0x101A
+    StrCpy $LANGUAGE 1033
+  ${EndIf}
+!ifdef TEST_PER_USER
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/LANG=" $1
+  ${IfNot} ${Errors}
+    StrCpy $LANGUAGE $1
+  ${EndIf}
+  ClearErrors
+!endif
+  Pop $1
+  Pop $0
 FunctionEnd
 
 !macroend
@@ -697,7 +776,7 @@ Function RemoveOldVersion
   ${If} ${Errors}
   ${OrIf} $0 <> 0
     DetailPrint "${OLD_APP_NAME} was not removed (is it running?): remove it in Settings, Apps."
-    MessageBox MB_OK|MB_ICONEXCLAMATION "${OLD_APP_NAME}, this game's earlier name, could not be removed (is it running?).$\r$\n$\r$\nRemove it in Settings, Apps, once Setup has finished." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(TXT_OldStays)" /SD IDOK
     Return
   ${EndIf}
   Delete "$OldInstDir\${UNINSTALL_EXE}"
@@ -730,7 +809,7 @@ FunctionEnd
 ; The uninstaller removes the assets and docs folders: keep TA Reborn out of the original
 ; game's folder (which has a Docs folder of its own).
 !macro TA_REFUSE_GAME_FOLDER
-  MessageBox MB_OK|MB_ICONEXCLAMATION "$INSTDIR$\r$\ncontains the original Total Annihilation.$\r$\n$\r$\nInstall ${APP_NAME} into a folder of its own, for example $PROGRAMFILES64\${APP_NAME}. It finds the original game wherever it is installed." /SD IDOK
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(TXT_GameFolder)" /SD IDOK
 !macroend
 
 Function DirectoryPageLeave
@@ -742,6 +821,114 @@ FunctionEnd
 
 ;--------------------------------------------------------------------------------------------
 ; "Original game" page: confirms the detected install, or explains what is needed.
+
+; The page is laid out from the top down by the room its words take: those of some languages are half as long
+; again as the English. The macros below put one thing each at $GameY and move that on below it; lengths are in
+; dialog units. ($R0 to $R4 are theirs.)
+
+; The room the words of control $R0 take, as $R2 pixels across by $R3 down: over $R1 pixels, or (0) in one line.
+Function RoomForWords
+  Push $R4
+  Push $R5
+  Push $R6
+  Push $R7
+  ${NSD_GetText} $R0 $R4
+  SendMessage $R0 ${WM_GETFONT} 0 0 $R7
+  System::Call 'user32::GetDC(p R0) p .R5'
+  System::Call 'gdi32::SelectObject(p R5, p R7) p .R7'
+  System::Call '*(i 0, i 0, i R1, i 0) p .R6'
+  ${If} $R1 = 0
+    System::Call 'user32::DrawTextW(p R5, w R4, i -1, p R6, i 0x420)' ; DT_CALCRECT|DT_SINGLELINE
+  ${Else}
+    System::Call 'user32::DrawTextW(p R5, w R4, i -1, p R6, i 0x410)' ; DT_CALCRECT|DT_WORDBREAK
+  ${EndIf}
+  System::Call '*$R6(i, i, i .R2, i .R3)'
+  System::Free $R6
+  System::Call 'gdi32::SelectObject(p R5, p R7)'
+  System::Call 'user32::ReleaseDC(p R0, p R5)'
+  Pop $R7
+  Pop $R6
+  Pop $R5
+  Pop $R4
+FunctionEnd
+
+; LENGTH dialog units across (ACROSS) or down (DOWN), as pixels, into RESULT.
+!macro TA_PIXELS WAY LENGTH RESULT
+  IntOp ${RESULT} ${LENGTH} * $Units${WAY}
+  IntOp ${RESULT} ${RESULT} / 100
+!macroend
+
+; Moves $GameY on by LENGTH.
+!macro TA_DOWN LENGTH
+  !insertmacro TA_PIXELS Down ${LENGTH} $R4
+  IntOp $GameY $GameY + $R4
+!macroend
+
+; Words from X on, WIDTH wide, in FONT ("": the page's).
+!macro TA_TEXT X WIDTH FONT WORDS
+  ${NSD_CreateLabel} ${X}u $GameY ${WIDTH}u 10u "${WORDS}"
+  Pop $R0
+  !if "${FONT}" != ""
+    SendMessage $R0 ${WM_SETFONT} ${FONT} 0
+  !endif
+  !insertmacro TA_PIXELS Across ${WIDTH} $R1
+  Call RoomForWords
+  System::Call 'user32::SetWindowPos(p R0, p 0, i 0, i 0, i R1, i R3, i 0x16)' ; no move, no order, not activated
+  IntOp $GameY $GameY + $R3
+!macroend
+
+; A button as wide as its words, beside the one before it, or under it where the row is full.
+!macro TA_BUTTON WORDS CLICK
+  ${NSD_CreateButton} $GameX $GameY 60u 14u "${WORDS}"
+  Pop $R0
+  ${NSD_OnClick} $R0 ${CLICK}
+  StrCpy $R1 0
+  Call RoomForWords
+  !insertmacro TA_PIXELS Across 16 $R4
+  IntOp $R2 $R2 + $R4
+  IntOp $R1 $GameX + $R2
+  ${If} $R1 > $GamePageWidth
+  ${AndIf} $GameX > 0
+    StrCpy $GameX 0
+    !insertmacro TA_DOWN 16
+  ${EndIf}
+  !insertmacro TA_PIXELS Down 14 $R3
+  System::Call 'user32::SetWindowPos(p R0, p 0, i $GameX, i $GameY, i R2, i R3, i 0x14)'
+  !insertmacro TA_PIXELS Across 5 $R4
+  IntOp $GameX $GameX + $R2
+  IntOp $GameX $GameX + $R4
+!macroend
+
+; One of the page's two choices.
+!macro TA_CHOICE WORDS RADIO
+  ${NSD_CreateRadioButton} 0 $GameY 100% 10u "${WORDS}"
+  Pop ${RADIO}
+  ${NSD_OnClick} ${RADIO} GameChoiceClick
+  StrCpy $R0 ${RADIO}
+  !insertmacro TA_PIXELS Across 14 $R4
+  IntOp $R1 $GamePageWidth - $R4
+  Call RoomForWords
+  !insertmacro TA_PIXELS Down 2 $R4
+  IntOp $R3 $R3 + $R4
+  System::Call 'user32::SetWindowPos(p R0, p 0, i 0, i 0, i $GamePageWidth, i R3, i 0x16)'
+  IntOp $GameY $GameY + $R3
+!macroend
+
+; The game's folder from X on, with the button to look for another, and the line that says what it is.
+!macro TA_FOLDER X FOLDER
+  IntOp $R0 236 - ${X}
+  ${NSD_CreateDirRequest} ${X}u $GameY $R0u 12u "${FOLDER}"
+  Pop $GameDirField
+  !insertmacro TA_PIXELS Down 1 $R1
+  IntOp $R1 $GameY - $R1
+  ${NSD_CreateBrowseButton} 242u $R1 58u 14u "$(^BrowseBtn)"
+  Pop $GameBrowseButton
+  !insertmacro TA_DOWN 15
+  IntOp $R0 300 - ${X}
+  ${NSD_CreateLabel} ${X}u $GameY $R0u 10u ""
+  Pop $GameStatusLabel
+  !insertmacro TA_DOWN 10
+!macroend
 
 Function GamePageCreate
   ; (An update keeps the game as it was set up.)
@@ -774,58 +961,50 @@ Function GamePageCreate
   ${EndIf}
 
   ${If} $GameFound = 1
-    !insertmacro MUI_HEADER_TEXT "Original game" "Setup found your copy of Total Annihilation."
+    !insertmacro MUI_HEADER_TEXT "$(TXT_Original)" "$(TXT_OriginalFound)"
   ${Else}
-    !insertmacro MUI_HEADER_TEXT "Original game required" "${APP_NAME} needs your own copy of Total Annihilation."
+    !insertmacro MUI_HEADER_TEXT "$(TXT_Needed)" "$(TXT_NeededWhy)"
   ${EndIf}
 
   nsDialogs::Create 1018
-  Pop $2
-  ${If} $2 == error
+  Pop $GamePage
+  ${If} $GamePage == error
     Abort
   ${EndIf}
+  System::Call '*(i 0, i 0, i 100, i 100) p .R0'
+  System::Call 'user32::MapDialogRect(p $HWNDPARENT, p R0)'
+  System::Call '*$R0(i, i, i .s, i .s)'
+  Pop $UnitsAcross
+  Pop $UnitsDown
+  System::Call 'user32::GetClientRect(p $GamePage, p R0)'
+  System::Call '*$R0(i, i, i .s, i)'
+  Pop $GamePageWidth
+  System::Free $R0
+  StrCpy $GameX 0
+  StrCpy $GameY 0
 
   ${If} $GameFound = 1
-    ${NSD_CreateLabel} 0 0 100% 28u "${APP_NAME} plays the data files of your copy of Total Annihilation, read in place from its folder: nothing there is copied or changed. Setup found the game here:"
-    Pop $2
-    ${NSD_CreateDirRequest} 0 32u 236u 12u "$0"
-    Pop $GameDirField
-    ${NSD_CreateBrowseButton} 242u 31u 58u 14u "$(^BrowseBtn)"
-    Pop $GameBrowseButton
-    ${NSD_CreateLabel} 0 50u 100% 10u ""
-    Pop $GameStatusLabel
-    ${NSD_CreateLabel} 0 70u 100% 20u "To use a different installation, click Browse and select the folder that contains totala1.hpi. You can also change it later on the launcher's Play page."
-    Pop $2
+    !insertmacro TA_TEXT 0 300 "" "$(TXT_Found)"
+    !insertmacro TA_DOWN 5
+    !insertmacro TA_FOLDER 0 "$0"
+    !insertmacro TA_DOWN 8
+    !insertmacro TA_TEXT 0 300 "" "$(TXT_Another)"
   ${Else}
-    ${NSD_CreateLabel} 0 0 100% 34u "Setup could not find Total Annihilation on this PC. ${APP_NAME} contains none of the original game's units, maps, artwork, sound or music: it needs a legitimately owned copy, such as $\"Total Annihilation: Commander Pack$\" from GOG.com or Steam (which include both expansions)."
-    Pop $2
-    ${NSD_CreateButton} 0 37u 92u 14u "&Get it on GOG.com"
-    Pop $2
-    ${NSD_OnClick} $2 GameStoreClick
-    ${NSD_CreateButton} 98u 37u 80u 14u "Get it on &Steam"
-    Pop $2
-    ${NSD_OnClick} $2 GameSteamClick
-    ${NSD_CreateButton} 184u 37u 70u 14u "&Detect again"
-    Pop $2
-    ${NSD_OnClick} $2 GameDetectClick
-    ${NSD_CreateRadioButton} 0 57u 100% 10u "&Use my existing installation in this folder:"
-    Pop $GameUseRadio
-    ${NSD_OnClick} $GameUseRadio GameChoiceClick
-    ${NSD_CreateDirRequest} 12u 69u 224u 12u "$GameDirText"
-    Pop $GameDirField
-    ${NSD_CreateBrowseButton} 242u 68u 58u 14u "$(^BrowseBtn)"
-    Pop $GameBrowseButton
-    ${NSD_CreateLabel} 12u 84u 288u 10u ""
-    Pop $GameStatusLabel
-    ${NSD_CreateRadioButton} 0 98u 100% 10u "&Continue without it and set it up later in the launcher"
-    Pop $GameLaterRadio
-    ${NSD_OnClick} $GameLaterRadio GameChoiceClick
-    ${NSD_CreateLabel} 12u 110u 288u 28u "Warning: ${APP_NAME} cannot be played until the original game is installed. Once it is, start ${APP_NAME} and select the game's folder on the launcher's Play page."
-    Pop $2
+    !insertmacro TA_TEXT 0 300 "" "$(TXT_NotFound)"
+    !insertmacro TA_DOWN 3
+    !insertmacro TA_BUTTON "$(KEY_Gog)" GameStoreClick
+    !insertmacro TA_BUTTON "$(KEY_Steam)" GameSteamClick
+    !insertmacro TA_BUTTON "$(KEY_Detect)" GameDetectClick
+    !insertmacro TA_DOWN 18
+    !insertmacro TA_CHOICE "$(KEY_UseFolder)" $GameUseRadio
+    !insertmacro TA_DOWN 1
+    !insertmacro TA_FOLDER 12 "$GameDirText"
+    !insertmacro TA_DOWN 2
+    !insertmacro TA_CHOICE "$(KEY_Later)" $GameLaterRadio
     ${If} $BoldFont == ""
       CreateFont $BoldFont "$(^Font)" "$(^FontSize)" "700"
     ${EndIf}
-    SendMessage $2 ${WM_SETFONT} $BoldFont 0
+    !insertmacro TA_TEXT 12 288 $BoldFont "$(TXT_LaterMeans)"
     ${If} $GameChoice == "use"
       ${NSD_Check} $GameUseRadio
     ${Else}
@@ -866,16 +1045,16 @@ Function GameUpdatePage
   ${AndIf} $GameChoice != "use"
     StrCpy $1 ""
   ${ElseIf} $0 == ""
-    StrCpy $1 "Choose the folder that contains totala1.hpi and totala2.hpi."
+    StrCpy $1 "$(TXT_ChooseFolder)"
   ${Else}
     Push $0
     Call IsGameDir
     Pop $3
     ${If} $3 == 1
-      StrCpy $1 "Total Annihilation found in this folder."
+      StrCpy $1 "$(TXT_FolderRight)"
       StrCpy $2 1
     ${Else}
-      StrCpy $1 "This folder does not contain totala1.hpi and totala2.hpi."
+      StrCpy $1 "$(TXT_FolderWrong)"
       StrCpy $2 2
     ${EndIf}
   ${EndIf}
@@ -933,7 +1112,7 @@ Function GameBrowseClick
     StrCpy $0 "$0\GOG Games"
     ${IfNotThen} ${FileExists} "$0\*.*" ${|} StrCpy $0 "" ${|}
   ${EndIf}
-  nsDialogs::SelectFolderDialog "Select the folder where Total Annihilation is installed (the one that contains totala1.hpi):" "$0"
+  nsDialogs::SelectFolderDialog "$(TXT_SelectFolder)" "$0"
   Pop $0
   ${If} $0 == error
     Return
@@ -961,7 +1140,7 @@ Function GameBrowseClick
     Push $0
     Call GameUseFolder
   ${Else}
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$0$\r$\ndoes not look like a Total Annihilation installation: totala1.hpi and totala2.hpi are not in this folder.$\r$\n$\r$\nSelect the folder where Total Annihilation is installed, for example C:\GOG Games\Total Annihilation, or Total Annihilation in Steam's steamapps\common folder."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(TXT_NotTheGame)"
   ${EndIf}
 FunctionEnd
 
@@ -970,7 +1149,8 @@ Function GameStoreClick
   Push "${GOG_STORE_URL}"
   Call OpenAsUser
   ${If} ${Errors}
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Your web browser could not be opened. Please visit:$\r$\n${GOG_STORE_URL}"
+    StrCpy $0 "${GOG_STORE_URL}"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(TXT_NoBrowser)"
   ${EndIf}
 FunctionEnd
 
@@ -979,7 +1159,8 @@ Function GameSteamClick
   Push "${STEAM_STORE_URL}"
   Call OpenAsUser
   ${If} ${Errors}
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Your web browser could not be opened. Please visit:$\r$\n${STEAM_STORE_URL}"
+    StrCpy $0 "${STEAM_STORE_URL}"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(TXT_NoBrowser)"
   ${EndIf}
 FunctionEnd
 
@@ -990,9 +1171,9 @@ Function GameDetectClick
   ${If} $0 != ""
     Push $0
     Call GameUseFolder
-    MessageBox MB_OK|MB_ICONINFORMATION "Total Annihilation was found in:$\r$\n$0"
+    MessageBox MB_OK|MB_ICONINFORMATION "$(TXT_FoundIn)"
   ${Else}
-    MessageBox MB_OK|MB_ICONINFORMATION "Total Annihilation still could not be found. If you have just bought it, install it with GOG Galaxy, the GOG offline installer or Steam, then click $\"Detect again$\". (A Steam library on another drive: click Browse and select the game's folder.)"
+    MessageBox MB_OK|MB_ICONINFORMATION "$(TXT_StillMissing)"
   ${EndIf}
 FunctionEnd
 
@@ -1008,9 +1189,9 @@ Function GamePageLeave
     Pop $1
     ${If} $1 != 1
       ${If} $GameFound = 1
-        MessageBox MB_OK|MB_ICONEXCLAMATION "The selected folder does not contain totala1.hpi and totala2.hpi.$\r$\n$\r$\nChoose the folder where Total Annihilation is installed, for example C:\GOG Games\Total Annihilation."
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(TXT_WrongFolder)"
       ${Else}
-        MessageBox MB_OK|MB_ICONEXCLAMATION "The selected folder does not contain totala1.hpi and totala2.hpi.$\r$\n$\r$\nChoose the folder where Total Annihilation is installed (for example C:\GOG Games\Total Annihilation), or select $\"Continue without it and set it up later in the launcher$\"."
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(TXT_WrongFolderOrLater)"
       ${EndIf}
       Abort
     ${EndIf}
@@ -1053,7 +1234,7 @@ FunctionEnd
 ;--------------------------------------------------------------------------------------------
 ; Sections
 
-Section "${APP_NAME} (required)" SecProgram
+Section "$(TXT_Required)" SecProgram
   SectionIn RO
   SetShellVarContext ${SHELL_CONTEXT}
   SetRegView 64
@@ -1101,15 +1282,15 @@ Section "${APP_NAME} (required)" SecProgram
 
   ; Shortcuts start in $OUTDIR, the program folder.
   CreateDirectory "${SM_DIR}"
-  CreateShortcut "${SM_DIR}\${APP_NAME}.lnk" "$INSTDIR\${LAUNCHER_EXE}" "" "" 0 SW_SHOWNORMAL "" "Launch ${APP_NAME}"
-  CreateShortcut "${SM_DIR}\${APP_NAME} (direct).lnk" "$INSTDIR\${GAME_EXE}" "" "" 0 SW_SHOWNORMAL "" "Start the game without the launcher"
-  CreateShortcut "${SM_DIR}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\${UNINSTALL_EXE}" "" "" 0 SW_SHOWNORMAL "" "Uninstall ${APP_NAME}"
+  CreateShortcut "${SM_DIR}\${APP_NAME}.lnk" "$INSTDIR\${LAUNCHER_EXE}" "" "" 0 SW_SHOWNORMAL "" "$(TXT_Launch)"
+  CreateShortcut "${SM_DIR}\${APP_NAME} (direct).lnk" "$INSTDIR\${GAME_EXE}" "" "" 0 SW_SHOWNORMAL "" "$(TXT_Direct)"
+  CreateShortcut "${SM_DIR}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\${UNINSTALL_EXE}" "" "" 0 SW_SHOWNORMAL "" "$(TXT_Uninstall)"
 SectionEnd
 
-Section /o "Desktop shortcut" SecDesktop
+Section /o "$(TXT_Shortcut)" SecDesktop
   SetShellVarContext ${SHELL_CONTEXT}
   SetOutPath "$INSTDIR"
-  CreateShortcut "${DESKTOP_LNK}" "$INSTDIR\${LAUNCHER_EXE}" "" "" 0 SW_SHOWNORMAL "" "Launch ${APP_NAME}"
+  CreateShortcut "${DESKTOP_LNK}" "$INSTDIR\${LAUNCHER_EXE}" "" "" 0 SW_SHOWNORMAL "" "$(TXT_Launch)"
 SectionEnd
 
 Section "-Register"
@@ -1136,16 +1317,16 @@ Section "-Register"
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD ${UNINST_ROOT} "${UNINST_KEY}" "EstimatedSize" $0
 
-  !insertmacro TA_ASSOCIATE ".tarep" "TAReborn.Replay" "${APP_NAME} replay"
-  !insertmacro TA_ASSOCIATE ".tasav" "TAReborn.SavedGame" "${APP_NAME} saved game"
+  !insertmacro TA_ASSOCIATE ".tarep" "TAReborn.Replay" "$(TXT_Replay)"
+  !insertmacro TA_ASSOCIATE ".tasav" "TAReborn.SavedGame" "$(TXT_SavedGame)"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)' ; SHCNE_ASSOCCHANGED
 
   Call WriteLauncherConfig
 
   ${If} $GameDir == ""
-    StrCpy $FinishText "${APP_NAME} has been installed on your computer.$\r$\n$\r$\nBefore you can play, install Total Annihilation (for example $\"Total Annihilation: Commander Pack$\" from GOG.com), then select its folder on the launcher's Play page.$\r$\n$\r$\nClick Finish to close Setup."
+    StrCpy $FinishText "$(TXT_DoneNoGame)"
   ${Else}
-    StrCpy $FinishText "${APP_NAME} has been installed on your computer.$\r$\n$\r$\nClick Finish to close Setup."
+    StrCpy $FinishText "$(TXT_Done)"
   ${EndIf}
 SectionEnd
 
@@ -1153,15 +1334,16 @@ SectionEnd
 ; Installer initialisation
 
 Function .onInit
+  Call PickLanguage
   ${IfNot} ${AtLeastWin10}
-    MessageBox MB_OK|MB_ICONSTOP "${APP_NAME} requires Windows 10 or later." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(TXT_OldWindows)" /SD IDOK
     SetErrorLevel 1633 ; ERROR_INSTALL_PLATFORM_UNSUPPORTED
     Abort
   ${EndIf}
 !if "${APP_ARCH}" == "arm64"
   ${IfNot} ${IsNativeARM64}
   ${OrIfNot} ${AtLeastWin11}
-    MessageBox MB_OK|MB_ICONSTOP "This ARM64 package requires Windows 11 on an ARM64 processor. Use the x64 package for an Intel or AMD computer." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(TXT_Arm64Only)" /SD IDOK
     SetErrorLevel 1633
     Abort
   ${EndIf}
@@ -1171,7 +1353,7 @@ Function .onInit
     ; operating system's x64 emulation. Windows 10 ARM does not support this payload.
     ${IfNot} ${IsNativeARM64}
     ${OrIfNot} ${AtLeastWin11}
-      MessageBox MB_OK|MB_ICONSTOP "This x64 package requires 64-bit Intel/AMD Windows 10 or later, or Windows 11 ARM64 with x64 emulation." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(TXT_X64Only)" /SD IDOK
       SetErrorLevel 1633
       Abort
     ${EndIf}
@@ -1183,7 +1365,7 @@ Function .onInit
   UserInfo::GetAccountType
   Pop $0
   ${If} $0 != "admin"
-    MessageBox MB_OK|MB_ICONSTOP "Administrator rights are required to install ${APP_NAME}." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(TXT_AdminInstall)" /SD IDOK
     SetErrorLevel 740 ; ERROR_ELEVATION_REQUIRED
     Quit
   ${EndIf}
@@ -1281,13 +1463,14 @@ FunctionEnd
 ; Uninstaller
 
 Function un.onInit
+  Call un.PickLanguage
   SetRegView 64
   SetShellVarContext ${SHELL_CONTEXT}
 !ifndef TEST_PER_USER
   UserInfo::GetAccountType
   Pop $0
   ${If} $0 != "admin"
-    MessageBox MB_OK|MB_ICONSTOP "Administrator rights are required to uninstall ${APP_NAME}." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(TXT_AdminUninstall)" /SD IDOK
     SetErrorLevel 740 ; ERROR_ELEVATION_REQUIRED
     Quit
   ${EndIf}
@@ -1366,7 +1549,7 @@ Section "Uninstall"
   Pop $0
   ${If} $0 != ""
   ${AndIf} ${FileExists} "$0\*.*"
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Do you also want to delete your ${APP_NAME} settings, campaign progress, saved games, replays, personal mods and logs?$\r$\n$\r$\n$0$\r$\n$\r$\nChoose No to keep them, for example to reinstall ${APP_NAME} later." /SD IDNO IDNO keep_user_data
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(TXT_DeleteMine)" /SD IDNO IDNO keep_user_data
     RMDir /r "$0"
     DetailPrint "Deleted $0"
   keep_user_data:

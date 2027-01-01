@@ -558,7 +558,7 @@ impl LauncherApp {
         let mut pile = Pile::default();
         for (at, entry) in self.maps.catalogue.entries.iter().enumerate().filter(|(_, entry)| !entry.shadowed) {
             let can = |wish: Wish| wish.within(&self.map_menu_entries(entry, false));
-            let answer = sought.answer(&[&entry.title, &entry.stem], &format!("{} {}", entry.planet, entry.source), can);
+            let answer = sought.answer(&[&entry.title, &entry.stem], &format!("{} {} {}", entry.planet, ta_ui::i18n::td(&entry.planet), entry.source), can);
             if answer.is_some() {
                 // (Those to play on first, the favourites before the others; then the campaigns' missions, and what has to be put right first.)
                 let standing = match (entry.available(&self.config.maps), entry.campaign) {
@@ -712,7 +712,7 @@ impl LauncherApp {
                 let status = (!available && !entry.campaign).then(|| t(entry.status(&self.config.maps)));
                 let detail = status.into_iter().chain([facts.as_str()]).collect::<Vec<_>>().join(" · ");
                 let favourite = self.config.maps.is_favourite(&entry.stem);
-                Said { name: entry.title.clone(), detail, kind: t(if favourite { "FAVOURITE MAP" } else { "MAP" }).to_string(), title: entry.title.clone(), facts, text: entry.blurb.clone(), lamp: None, there: entry.active && entry.unreadable.is_none() }
+                Said { name: entry.title.clone(), detail, kind: t(if favourite { "FAVOURITE MAP" } else { "MAP" }).to_string(), title: entry.title.clone(), facts, text: ta_ui::i18n::of_map(&entry.blurb), lamp: None, there: entry.active && entry.unreadable.is_none() }
             }
             What::Mod(id) => {
                 let Some(item) = Item::of(&self.mods, id) else { return Said::default() };

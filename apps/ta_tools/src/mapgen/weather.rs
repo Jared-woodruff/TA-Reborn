@@ -137,7 +137,7 @@ pub fn cut_off(before: (&Field, &[bool]), after: (&Field, &[bool]), sea: f32, si
             .filter_map(|k| {
                 let (dx, dz) = (k % 11 - 5, k / 11 - 5);
                 let (xx, zz) = (x as i64 + dx, z as i64 + dz);
-                let i = (xx >= 0 && zz >= 0 && xx < w as i64 && zz < h as i64).then_some(zz as usize * w + xx as usize)?;
+                let i = (xx >= 0 && zz >= 0 && xx < w as i64 && zz < h as i64).then(|| zz as usize * w + xx as usize)?;
                 (of[i] != NONE).then_some((dx * dx + dz * dz, i, of[i]))
             })
             .collect()
@@ -785,7 +785,7 @@ mod tests {
         let at = |x: usize, z: usize| z * w + x;
         let mut placed = Placed::none(w, h);
         placed.names = ["Palm", "Rock", "Ore"].map(String::from).to_vec();
-        let mut stand = |placed: &mut Placed, ground: &mut Field, i: usize, kind: u16| {
+        let stand = |placed: &mut Placed, ground: &mut Field, i: usize, kind: u16| {
             (placed.cells[i], placed.blocked[i]) = (kind, kind < 2);
             placed.count += 1;
             ground.data[i] = sea + 1.0;

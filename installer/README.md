@@ -10,6 +10,7 @@ matrix, CI workflow, signing requirements and local commands. Windows setup uses
 | `build_installer.ps1` | Builds the release binaries, stages the files, runs the NSIS compiler (`makensis`). |
 | `ta_reborn.nsi` | The NSIS script (files, shortcuts, uninstaller, original-game detection and page, settings). |
 | `artwork.nsh` | Filtered scaling of the installer and uninstaller artwork to the displayed control size. |
+| `texts.toml`, `texts.nsh` | What the setup and the Linux desktop entry say: in English, and in every language of the game's as NSIS reads it, written from that and `lang/*.toml` by `ta-tools i18n lang`. |
 | `files/README.txt` | Read-me installed into the program folder. |
 | `files/mods/README.txt` | Read-me installed into the (otherwise empty) `mods` folder. |
 | `licenses/` | Standard licence texts, for the third-party libraries that ship none of their own. |
@@ -83,9 +84,10 @@ masters at **656 × 1256** and **600 × 228** (four times the original dimension
 the unchanged multi-resolution application icon. Commit the generated BMPs with the generator
 in `apps/ta_tools/src/brand.rs`.
 
-Setup uses Segoe UI and resamples these masters to the actual control dimensions with GDI
-HALFTONE filtering, preserving the emblem's proportions even when font metrics change the
-panel's shape. This avoids enlarging a small logo or using MUI's basic bitmap resizing.
+Setup uses Segoe UI, and for Japanese, Korean and Chinese the Windows interface font of each
+(`font` in `apps/ta_tools/src/i18n/setup.rs`). It resamples these masters to the actual control
+dimensions with GDI HALFTONE filtering, preserving the emblem's proportions even when font metrics
+change the panel's shape. This avoids enlarging a small logo or using MUI's basic bitmap resizing.
 The same treatment applies to the uninstaller header. MUI retains its default image if a GDI
 operation fails; page images are released when leaving the page and the header when closing.
 
@@ -312,8 +314,9 @@ page lists what was done, including whether `config.toml` was written.
 Compiling with `/DTEST_PER_USER` produces a per-user test build that runs without elevation,
 installs only to the folder given with `/D=` (it refuses to run without one unless a test install
 exists), registers its uninstaller under `HKCU`, creates its shortcuts in the current user's Start
-menu, and also accepts `/NODETECT` to behave as if the original game were not installed. Never
-publish it. With `APPDATA` pointed at a scratch folder, it leaves your real settings alone:
+menu, and also accepts `/NODETECT` to behave as if the original game were not installed, and
+`/LANG=<number>` to speak another language than Windows' (1031 German, 1041 Japanese; the numbers
+stand in `texts.nsh`). Never publish it. With `APPDATA` pointed at a scratch folder, it leaves your real settings alone:
 
 ```powershell
 $test = "$PWD\scratch\nsis_test"

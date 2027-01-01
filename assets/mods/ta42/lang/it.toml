@@ -1,8 +1,9 @@
-# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml (de, fr, es, it,
-# pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans or zh-Hant), set the language's name and fill in the
-# translations; empty ones keep the English. A text is translated by its English as the game
-# shows it, whatever data it comes from. `ta-tools i18n mod <folder>` adds new texts to every
-# language.
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
 
 [language]
 name = "Italiano"

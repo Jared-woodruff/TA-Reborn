@@ -16,6 +16,9 @@ use crate::words::{en, enf, Fill, Words};
 /// How many strings a finding names (the rest counted).
 const NAMED: usize = 12;
 
+/// How a language's file is named, with the code of every language ([`lang::LANGUAGES`]).
+const NAMED_SO: &str = en("Name the file after the language as the game names it: lang/<code>.toml, the code one of de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr, bg, el, ru, uk, tr, ja, ko, zh-Hans and zh-Hant.");
+
 /// Checks the translations of the folder mod `dir`, its findings on `layer`, against the text the
 /// game shows with it (`vfs`: the original game, the mods it needs and the mod, mounted as the
 /// game mounts them) and its own name and description: the findings added to `report`, and the
@@ -47,7 +50,7 @@ pub fn check(report: &mut Report, dir: &Path, manifest: &ModManifest, layer: &st
             let suggestion = if code.eq_ignore_ascii_case("en") || code.to_ascii_lowercase().starts_with("en-") {
                 en("Change the English in the data's own files (a unit's Name and Description in its FBI file), or remove the file.")
             } else {
-                en("Name the file after the language as the game names it: lang/<code>.toml, the code one of de, fr, es, it, pt-BR, pl, ru, uk, tr, ja, ko, zh-Hans and zh-Hant.")
+                NAMED_SO
             };
             tell(Severity::Warning, "lang.language", None, words, suggestion);
             continue;
@@ -133,6 +136,12 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_modder_is_told_the_code_of_every_language() {
+        let (last, others) = lang::LANGUAGES.split_last().unwrap();
+        assert!(NAMED_SO.ends_with(&format!("the code one of {} and {last}.", others.join(", "))), "{NAMED_SO}");
+    }
+
     fn checked(dir: &Folder) -> Report {
         let mut vfs = Vfs::new();
         vfs.mount_mod_dir(&dir.0, "mod:tanks").unwrap();
@@ -151,7 +160,7 @@ mod tests {
             .put("lang/es.toml", b"[strings]\n\"Heavy Tank\" = \"Tanque\n")
             .put("lang/pt.toml", b"")
             .put("lang/en.toml", b"")
-            .put("lang/nl.toml", b"")
+            .put("lang/th.toml", b"")
             .put("lang/template.toml", b"[strings]\n\"Heavy Tank\" = \"\"\n");
         let report = checked(&dir);
         let found = |code: &str| report.issues.iter().filter(|i| i.code == code).map(|i| (i.path.as_str(), i.message.as_str(), i.line)).collect::<Vec<_>>();
@@ -164,7 +173,7 @@ mod tests {
         assert_eq!(languages.len(), 3, "{languages:?}");
         assert!(languages.iter().any(|(path, message, _)| *path == "lang/pt.toml" && message.contains("pt-BR")), "{languages:?}");
         assert!(languages.iter().any(|(path, message, _)| *path == "lang/en.toml" && message.contains("English")), "{languages:?}");
-        assert!(languages.iter().any(|(path, _, _)| *path == "lang/nl.toml"));
+        assert!(languages.iter().any(|(path, _, _)| *path == "lang/th.toml"));
         assert!(found("lang.not_text")[0].1.contains("\"Count\""));
         assert!(found("lang.placeholders")[0].1.contains("\"{n} tanks\""));
         let unused = found("lang.unused");

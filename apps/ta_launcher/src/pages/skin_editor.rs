@@ -8,7 +8,7 @@ use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, Id, Layout, Rangef, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, pos2, vec2};
 use ta_ui::metal;
 use ta_skins::{Colour, Livery, Pattern};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::tooltip::TooltipExt as _;
 
 use crate::app::{Action, LauncherApp};
@@ -138,7 +138,7 @@ impl LauncherApp {
         let buttons: f32 = ["UNDO", "REDO", "REVERT", "SAVE AS…", "SAVE"].iter().map(|label| APART + ActionButton::secondary(label).height(30.0).width_in(ui)).sum();
         let state = APART + [18.0 + APART + said(t("Saved")), said(t("Unsaved changes")), said(t("Not saved yet"))].into_iter().fold(0.0, f32::max);
         // (In capitals, as every page's name.)
-        let (shown, size) = (name.to_uppercase(), by(screen::weight(ui.ctx()), 22.0, 32.0));
+        let (shown, size) = (upper_name(&name), by(screen::weight(ui.ctx()), 22.0, 32.0));
         let title = ta_ui::panel::back_button_width(ui, "ALL SKINS") + APART + widgets::galley(ui, RichText::new(&shown).font(display(size))).size().x + state;
         let one_row = title + 2.0 * APART + buttons <= ui.available_width();
         let mut save_as = false;

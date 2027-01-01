@@ -751,12 +751,13 @@ impl LauncherApp {
         // (A state in capitals is lettered as such; what counts, or tells, in the page's own words.)
         let state = !line.contains(|c: char| c.is_lowercase() || c.is_ascii_digit()) && line.contains(char::is_uppercase);
         let words = match failed { Some((why, _)) => why, None => lines(ui, &line, if state { strong(10.0) } else { body(11.5) }, room, 1) };
-        let tall = name.size().y + LINES + words.size().y + if rail { 6.0 + 9.0 } else if again_under.is_some() { UNDER + ASKED } else { 0.0 };
+        let down = (name.size().y + LINES).max(screen::clear_of(&name, &words));
+        let tall = down + words.size().y + if rail { 6.0 + 9.0 } else if again_under.is_some() { UNDER + ASKED } else { 0.0 };
         let top = (rect.center().y - tall * 0.5).round();
         let painter = ui.painter();
         metal::embossed(painter, pos2(left, top), name.clone(), TEXT_BRIGHT);
         if let Some(percent) = percent { painter.galley(pos2(left + room - percent.size().x, top + 1.0), percent, CREAM_BRIGHT); }
-        let under = top + name.size().y + LINES;
+        let under = top + down;
         let cut = words.elided;
         painter.galley(pos2(left, under), words.clone(), ink);
         if rail && let At::Working(share, _) = &stands {

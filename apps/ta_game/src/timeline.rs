@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use egui::text::{CCursor, LayoutJob, TextFormat};
 use egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, pos2, vec2};
 use ta_data::mission::{Campaign, Mission};
-use ta_ui::i18n::{n, t, tf, upper};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -772,7 +772,7 @@ fn strip(ui: &mut egui::Ui, nodes: &[Node], selected: usize, planets: &mut crate
             if room > 10.0 {
                 planets.paint(&painter, orb, 7.5, world, crate::planet::seed_of(world), || crate::conquest_ui::paint_planet(&painter, orb, 7.5, crate::conquest_ui::planet_color(world)));
             }
-            let label = painter.layout_no_wrap(world.to_uppercase(), strong(10.0), TEXT_BRIGHT);
+            let label = painter.layout_no_wrap(upper(td(world)), strong(10.0), TEXT_BRIGHT);
             if label.size().x <= room - 2.0 {
                 let x = band.min.x + 22.0 + (room - label.size().x) / 2.0;
                 painter.galley(pos2(x, band.center().y - label.size().y / 2.0), label, TEXT_BRIGHT);
@@ -808,7 +808,7 @@ fn strip(ui: &mut egui::Ui, nodes: &[Node], selected: usize, planets: &mut crate
         };
         painter.text(pos2(c.x, line_y + 22.0), egui::Align2::CENTER_CENTER, &node.label, strong(10.5), color);
         w::focus_ring(ui, &response, hit.shrink(4.0));
-        let response = if node.world.is_empty() { response.on_hover_text(&node.label) } else { response.on_hover_text(node.world.to_uppercase()) };
+        let response = if node.world.is_empty() { response.on_hover_text(&node.label) } else { response.on_hover_text(upper(td(&node.world))) };
         if response.clicked() {
             clicked = Some(k);
         }

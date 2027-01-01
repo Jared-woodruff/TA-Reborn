@@ -1447,7 +1447,7 @@ pub fn card_seen(ui: &mut Ui, id: Id, rect: Rect, well: f32, card: Card<'_>, pic
     let lamps = if card.keep > 0.0 { right } else { card_lamps(ui, right, under.center().y, &card) };
     // (The chosen one's lamps have their room beside every name: choosing it changes no letter of it.)
     let room = (lamps.min(if card.keep > 0.0 { right } else { right - CHOSEN_ROOM }) - left - if card.star { 18.0 } else { 0.0 }).max(1.0);
-    let title = card.title.to_uppercase();
+    let title = ta_ui::i18n::upper_name(&card.title);
     let title = widgets::fitted_galley(ui, |size| RichText::new(&title).font(strong(size)), by(k, 14.0, 17.0), room, 0.72);
     let detail = parts_in(ui, card.detail, by(k, 12.5, 14.2), (lamps - left).max(1.0));
     let tall = under.height();
@@ -1651,7 +1651,7 @@ fn row(ui: &mut Ui, id: Id, rect: Rect, aspect: f32, card: Card<'_>, columns: &[
     let start = left + name_room + 16.0;
     // (As for a card: the chosen one's lamps have their room beside every row's words.)
     let room = if columns.is_empty() { x.min(end - CHOSEN_ROOM) - left - 10.0 } else { name_room }.max(1.0);
-    let title = card.title.to_uppercase();
+    let title = ta_ui::i18n::upper_name(&card.title);
     // (A long one in letters as small as a low row's, before any of it is left out.)
     let (large, small) = (15.0 + 9.0 * high, 12.8 + 1.7 * high);
     let name = widgets::fitted_galley(ui, |size| RichText::new(&title).font(strong(size)), large, room, 12.0 / large);

@@ -748,12 +748,13 @@ fn run() -> Result<()> {
             }
         }
     }
-    // (The mods' translations of the data, shown in the language picked.)
-    in_play.translate();
+    // (The mods' and the original's own translations of the data, shown in the language picked.)
+    let vfs = std::sync::Arc::new(mounted.vfs);
+    in_play.translate(&vfs);
     if let Some(sitting) = sitting {
-        return app::launcher_pictures::run(args, mounted.vfs, in_play, config, sitting);
+        return app::launcher_pictures::run(args, vfs, in_play, config, sitting);
     }
-    app::run(args, mounted.vfs, in_play, config, profile)
+    app::run(args, vfs, in_play, config, profile)
 }
 
 #[cfg(test)]

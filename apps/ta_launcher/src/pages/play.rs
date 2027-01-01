@@ -843,12 +843,10 @@ enum BattleChoice {
 }
 
 /// Seconds to a tenth as the language `code` writes them ("" English): "2.5 s", "2,5 s" with
-/// the decimal comma of the languages that group thousands with a point or a space (as
-/// `ta_ui::i18n::grouped` does), the unit translated.
+/// a decimal comma (`ta_ui::i18n::decimal_comma`), the unit translated.
 fn seconds_in(secs: f32, code: &str) -> String {
     let tenths = format!("{:.1}", secs.max(0.0));
-    let comma = matches!(code.split('-').next().unwrap_or(""), "de" | "es" | "fr" | "it" | "pl" | "pt" | "ru" | "tr" | "uk");
-    tf("{seconds} s", &[("seconds", &if comma { tenths.replace('.', ",") } else { tenths })])
+    tf("{seconds} s", &[("seconds", &if ta_ui::i18n::decimal_comma(code) { tenths.replace('.', ",") } else { tenths })])
 }
 
 /// What the game says of a replay recorded by another version, as it plays it back.

@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Nederlands"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Een computerspeler die met TA Reborn wordt meegeleverd: Reborn AI, verder uitgewerkt. Hij verdeelt de kaart in zones, houdt per zone de dreigingen bij, bouwt wat de strijd vraagt, stuurt zijn troepen op het rijkste gebied van de vijand af, roept ze terug als de basis in gevaar is en trekt beschadigde eenheden terug voor reparatie. Hij kan zich aan de eenhedenlimieten van het AI-profiel van de kaart houden, zoals de eigen computerspeler van TA deed."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Verdeelt de kaart in zones en houdt per zone de dreigingen bij; bouwt wat de strijd vraagt, roept zijn troepen terug om de basis te verdedigen en trekt beschadigde eenheden terug voor reparatie."
+"Difficulty" = "Moeilijkheid"
+"Easy" = "Makkelijk"
+"Normal" = "Normaal"
+"Hard" = "Moeilijk"
+"Style" = "Stijl"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Zijn prioriteiten bij dezelfde zones en dreigingen: een allround spel, een vroege stormloop, een vesting, een race naar hogere techniveaus, of een oorlog in de lucht, te land of ter zee."
+"General" = "Gebalanceerd"
+"Rush" = "Aanvaller"
+"Turtle" = "Verdediger"
+"Tech" = "Techneut"
+"Air" = "Lucht"
+"Land" = "Land"
+"Naval" = "Zee"
+"Random" = "Willekeurig"
+"Map's unit limits" = "Eenhedenlimieten van de kaart"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Elke kaart van TA noemt een AI-profiel: hoeveel van elke eenheid de computerspeler mag bouwen, per moeilijkheid (op een zeekaart weinig grondeenheden). Houdt TA42 AI zich aan de limieten, dan speelt hij naar het thema van de kaart, zoals de eigen computerspeler van TA deed; zonder limieten speelt hij sterker."
+"Ignore them" = "Negeren"
+"Keep to them" = "Naleven"
+"Pushing into enemy ground with {count} units." = "Oprukken in vijandelijk gebied met {count} eenheden."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 online. {zones} zones in kaart gebracht, met {deposits} metaalafzettingen."
+"Base under threat: {count} units called home to defend it." = "Basis bedreigd: {count} eenheden teruggeroepen ter verdediging."

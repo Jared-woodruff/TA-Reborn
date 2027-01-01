@@ -42,13 +42,12 @@ use crate::menu::{Menu, MenuAction};
 use crate::minimap::Minimap;
 use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
 
-pub fn run(args: Args, vfs: Vfs, mods: crate::record_mods::InPlay, config: ta_config::Config, profile: Option<ta_config::profiles::Profile>) -> Result<()> {
+pub fn run(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, config: ta_config::Config, profile: Option<ta_config::profiles::Profile>) -> Result<()> {
     // (A film captured on a fixed clock, `TA_CAPTURE_FPS`, waits for the paint of the models with
     // surfaces it draws: it shows a unit in its paint from its first frame, whatever the workers
     // making it take. Other captures take the paint as the game does, as it comes.)
     let film = std::env::var("TA_CAPTURE_FPS").ok().and_then(|v| v.parse::<f32>().ok()).is_some_and(|f| f > 0.0);
     ta_render::model::surfaced::set_paint_waits(args.screenshot.is_some() && film);
-    let vfs = Arc::new(vfs);
     // What of the assets needs no graphics is read from now, while the window and the graphics
     // card open (`State::prepare` takes it).
     let reading = crate::setup::Assets::begin(vfs.clone(), &mods, ta_render::gpu::MOST_TEXTURE_LAYERS).map_err(|e| log::warn!("assets: reading them ahead: {e}")).ok();

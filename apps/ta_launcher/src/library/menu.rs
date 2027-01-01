@@ -418,7 +418,7 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
     // The heading: the item's name over what it is.
     let room = width - 2.0 * PAD;
     let line = |text: &str, font: egui::FontId| egui::WidgetText::from(RichText::new(text).font(font)).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-    let title = line(&menu.title.to_uppercase(), strong(14.5));
+    let title = line(&ta_ui::i18n::upper_name(&menu.title), strong(14.5));
     let caption = (!menu.caption.is_empty()).then(|| line(&menu.caption, body(11.5)));
     let bare = menu.title.is_empty();
     let heading = if bare { 3.0 } else { 9.0 + title.size().y + caption.as_ref().map_or(0.0, |c| c.size().y + 1.0) + 8.0 };

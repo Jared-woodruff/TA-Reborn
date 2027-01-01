@@ -10,34 +10,37 @@ screens. You are translating that interface into ONE language.
 ## What to produce
 
 The English strings to translate are in `scratch/i18n/chunks/`: `chunk_NN.toml` files of
-about 140 strings each (a whole new language), or `topup.toml` (the strings added since a
-language was translated). `#` comments name the source file a group comes from, which tells
-you where the text appears; read that source for context when a string is unclear. For each
-of those files write one of the same name in `scratch/i18n/<code>/`, with exactly the same
-keys and your translations as the values:
+about 250 strings each (a whole new language), or `topup.toml` (the strings added since a
+language was translated). Each string has a number. `#` comments name the source file a group
+comes from, which tells you where the text appears; read that source for context when a string
+is unclear. For each of those files write one of the same name in `scratch/i18n/<code>/`: the
+same numbers with your translations, nothing else (no English, no comments):
 
 ```toml
-# apps/ta_game/src/menu.rs
-"SKIRMISH" = "GEFECHT"
-"{done} of {total} done" = "{done} von {total} erledigt"
+412 = "GEFECHT"
+413 = "{done} von {total} erledigt"
 ```
 
-* Copy each key exactly as it is in the chunk (byte for byte, escapes included). Only the
-  value after `=` is yours.
+* Every number of the chunk, each on a line of its own, in the chunk's order. Translate each
+  string by itself: never let one slip to its neighbour's number.
 * Values are TOML basic strings: write `\"` for a quote and `\\` for a backslash; keep any
-  `\n` from the English as `\n`. Everything else (accents, CJK, Cyrillic) is written as is.
-* Every key gets a non-empty value. When the best translation is the English itself (a
+  `\n` from the English as `\n`. Everything else (accents, CJK, Cyrillic, Greek) is written
+  as is.
+* Every number gets a non-empty value. When the best translation is the English itself (a
   symbol, a number format, a proper name), repeat it.
 * Your language's glossary is `tools/i18n/glossary/<code>.md`: read it first when it exists,
   stay consistent with it and with `lang/<code>.toml` (the translations so far: grep it for
-  any term), and add the terms you choose.
-* Write each chunk file in one go (a Write of the whole file), then move on.
+  any term), and add the terms you choose. For a new language write it FIRST, from the game
+  terms below, the unit names in `crates/ta_data/src/game_words.rs` and a look through the
+  chunks, in the form of the others (`tools/i18n/glossary/de.md`), then keep to it.
+* Write each chunk file in one go (a Write of the whole file), then move on to the next.
 * When all are written run, from the repository root:
-  `python tools/i18n/merge.py <code> "<language name>"`
+  `python tools/i18n/merge.py <code> "<the language's own name>"`
   It writes `lang/<code>.toml` (the translations so far with yours over them) and lists
-  anything MISSING (keys left out) and every PROBLEM (placeholders that differ, keys not in
-  the template, invalid TOML). Fix your chunk files and run it again until it reports no
-  MISSING and no PROBLEM lines (exit code 0).
+  anything MISSING, every PROBLEM (placeholders that differ, numbers of no string, invalid
+  TOML) and what it would LOOK at again (left in English, capitals lost, too long for a
+  button, a separator or a line break gone). Fix your chunk files and run it again until it
+  reports no MISSING and no PROBLEM (exit code 0) and every LOOK left is right as it is.
 * Do not edit any other file of the repository than your chunks, the glossary and (through
   merge.py) `lang/<code>.toml`.
 
@@ -48,12 +51,18 @@ keys and your translations as the values:
 * Do not translate: Total Annihilation, TA, TA Reborn, Cavedog, GOG, ModDB, Windows,
   Sofia Sans, Steam, file extensions (.tarep, .tasav, .toml, .ufo...), chat commands that
   start with `+` (+atm, +cdplay...), environment variable names, URLs, keyboard key names
-  (Ctrl, Shift, Alt, Enter, Esc, Tab, Space, Backspace, Delete, F1-F12, PageUp...), and the
-  faction names Arm and Core (ARM and CORE in capitals). Unit and map names come from the
-  game data in English: where the tutorial or a briefing names one, keep it as it is.
+  (Ctrl, Shift, Alt, Enter, Esc, Tab, Space, Backspace, Delete, F1-F12, PageUp...), the
+  faction names Arm and Core (ARM and CORE in capitals), the names of maps and missions, and
+  units' names that are names: Peewee, Zeus, Samson, Big Bertha, Krogoth, A.K.
+* Units named by what they are are translated: `crates/ta_data/src/game_words.rs` has all of
+  them (Metal Extractor, Kbot Lab, Solar Collector, Light Laser Tower...), with the units'
+  descriptions, weapons, map features and kinds of world. The interface shows these names on
+  its buttons and cards, so wherever a tutorial, a tip or a briefing names such a unit, use
+  exactly the name you gave it there (inflected as the sentence needs).
 * Capitals: strings in CAPITALS are buttons, captions and titles; write them in capitals
   too (scripts without case, like Chinese, Japanese and Korean, just translate). Turkish:
-  i becomes İ in capitals. German: ß becomes SS in capitals.
+  i becomes İ in capitals. German: ß becomes SS in capitals. Greek: capitals bear no accents
+  (ΝΕΑ ΜΑΧΗ), but keep the diaeresis. Dutch: ij becomes IJ.
 * Length matters: buttons, captions and labels have little room. Keep a translation of a
   short string (up to about three words) within roughly 1.3 times the English length; use
   the shorter of two good options, an established abbreviation if needed. Sentences
@@ -65,8 +74,11 @@ keys and your translations as the values:
   use full-width punctuation in sentences where natural (，。：！？), but keep `·` and `×`.
 * Voice: terse and matter-of-fact, like a military game interface; don't add exclamation
   marks the English lacks. Use the register your language's games normally use for
-  addressing the player (German: du; French: vous; Spanish: tú; Japanese: plain polite
-  です/ます in sentences, nouns for labels).
+  addressing the player (German: du; French: vous; Spanish: tú; Dutch: je; the Scandinavian
+  languages: du; Finnish: sinä, passive on buttons; Czech, Slovak, Hungarian, Romanian, Greek,
+  Bulgarian, Croatian: what big strategy games translated into them do, the same throughout;
+  Japanese: plain polite です/ます in sentences, nouns for labels). Buttons are commands or
+  nouns, as the system programs of your language have them.
 * Where the text appears (the `#` comment above it):
   * `chatter.rs`: the computer players' chat, taunting banter between commanders: translate
     it idiomatically, keep the attitude and the jokes' intent, not word for word.

@@ -3,7 +3,7 @@
 //! without it. The battle has it once it is chosen, not every one looked at on the way.
 
 use egui::{Align, Color32, Layout, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{of_map, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::widgets::{self as w};
@@ -228,14 +228,15 @@ pub fn at_random(maps: &[MapEntry], choice: &mut Choice, seed: &mut u64, players
 /// What map `m` is, under its name (`across` wide): its world, its size and how many it is for; what
 /// is said of it, two lines at most (the rest under the pointer); its wind, tides and gravity.
 fn facts(ui: &mut Ui, m: &MapEntry, across: f32) {
-    ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.5)).color(CREAM));
+    ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &upper(td(&m.planet))), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.5)).color(CREAM));
     if !m.description.is_empty() {
-        let mut words = egui::text::LayoutJob::simple(m.description.clone(), body(13.0), TEXT, across);
+        let told = of_map(&m.description);
+        let mut words = egui::text::LayoutJob::simple(told.clone(), body(13.0), TEXT, across);
         words.wrap.max_rows = 2;
         words.wrap.overflow_character = Some('…');
         let shown = ui.add(egui::Label::new(words));
         if shown.rect.height() > 0.0 {
-            shown.on_hover_text(&m.description);
+            shown.on_hover_text(told);
         }
     }
     ui.add_space(2.0);

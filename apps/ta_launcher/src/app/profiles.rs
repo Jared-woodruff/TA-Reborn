@@ -133,6 +133,8 @@ pub(super) struct Profiles {
     /// it stays on show until the new one has come.
     pub(super) details_stale: bool,
     pub(super) details_pending: Option<Receiver<DetailsRead>>,
+    /// The language it was last read in (`ta_ui::i18n::generation`).
+    pub(super) details_language: Option<u32>,
     pub(super) details_error: Option<String>,
     /// Every commander's career (and whose could not be read) as the last record had them: shown from
     /// a switch until the new commander's record has come.
@@ -154,7 +156,7 @@ impl Profiles {
         let mut state = Self { store: None, active: None, list: Vec::new(), pictures: BTreeMap::new(), unreadable: Vec::new(), career: Career::default(),
             career_file: CareerFile::Unknown, career_stale: false, unlock_due: false, notify_unlocks: false, career_pending: None,
             error: None, list_error: None, editor: None, editing: false, required, save_failed: false, confirm_leave: false, tab: ProfileTab::Overview, open_page: None,
-            view: CareerView::default(), details: None, details_stale: false, details_pending: None, details_error: None, known: Default::default(),
+            view: CareerView::default(), details: None, details_stale: false, details_pending: None, details_language: None, details_error: None, known: Default::default(),
             looked: None, confirm_delete: None, confirm_fresh: false, open_menu: false, toasts: Default::default() };
         let result = (|| -> std::io::Result<()> {
             let store = ProfileStore::open(root.clone())?;

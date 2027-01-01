@@ -382,12 +382,14 @@ fn medal_words(ui: &mut Ui, medal: &Medal, career: &Career, weight: f32) {
     };
     let spoken = [Some(name.clone()), Some(medal.worth(career)), Some(asks.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let from = ui.cursor().min;
-    for line in title_lines(ui, &upper(&name), screen::title_size(weight), width) {
-        let at = put(ui, line.clone());
-        metal::embossed(ui.painter(), at, line, TEXT_BRIGHT);
-    }
-    ui.add_space(by(weight, 1.0, 3.0));
     let worth = widgets::fitted_galley(ui, |size| RichText::new(medal.worth(career)).font(label(size)), by(weight, 11.0, 12.4), width, 0.72);
+    let titles = title_lines(ui, &upper(&name), screen::title_size(weight), width);
+    for (k, line) in titles.iter().enumerate() {
+        let at = put(ui, line.clone());
+        metal::embossed(ui.painter(), at, line.clone(), TEXT_BRIGHT);
+        let (gap, next) = titles.get(k + 1).map_or((by(weight, 1.0, 3.0), &worth), |next| (0.0, next));
+        ui.add_space(gap.max(screen::clear_of(line, next) - line.size().y.ceil()));
+    }
     let at = put(ui, worth.clone());
     ui.painter().galley_with_override_text_color(at, worth, STEEL);
     ui.add_space(by(weight, 5.0, 8.0));
@@ -642,7 +644,7 @@ mod tests {
     /// Every name goes into its bay whole, no word of it broken, in every language: in two lines, or in three small ones.
     #[test]
     fn every_name_goes_under_its_medal() {
-        crate::app::driven::in_languages("pages::medals::tests::every_name_goes_under_its_medal", &["en", "de", "es", "fr", "it", "pl", "pt-BR", "ru", "tr", "uk"], || {
+        crate::app::driven::in_every_lettered_language("pages::medals::tests::every_name_goes_under_its_medal", || {
             let ctx = egui::Context::default();
             install(&ctx);
             ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() }, |ui| {

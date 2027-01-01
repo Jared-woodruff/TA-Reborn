@@ -25,7 +25,7 @@ use egui::{Align2, Color32, Id, LayerId, Order, Rect, RichText, Sense, Slider, S
 use glam::{Vec2, Vec3};
 use ta_render::post::{DepthOfField, DofMode, Look, PostSettings, Sight};
 use ta_render::{Camera, CameraMode, Screenshot};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -1179,8 +1179,8 @@ fn stamp(shot: &mut Screenshot, caption: &Caption) {
     let line_base = h - margin;
     let title_base = line_base - line_px * 1.45;
     let tint = |c: Color32| [c.r(), c.g(), c.b()].map(|v| v as f32 / 255.0);
-    write(&line_font, &caption.line.to_uppercase(), line_px, margin, line_base, line_px * 0.04, tint(TEXT), &mut blend);
-    let width = write(&title_font, &caption.title.to_uppercase(), title_px, margin, title_base, title_px * 0.04, tint(CREAM_BRIGHT), &mut blend);
+    write(&line_font, &upper_name(&caption.line), line_px, margin, line_base, line_px * 0.04, tint(TEXT), &mut blend);
+    let width = write(&title_font, &upper_name(&caption.title), title_px, margin, title_base, title_px * 0.04, tint(CREAM_BRIGHT), &mut blend);
     // The lit rule over them.
     let rule_y = (title_base - title_px * 1.05) as i64;
     let thick = (h * 0.0025).max(1.0) as i64;

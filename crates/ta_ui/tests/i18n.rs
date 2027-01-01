@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use ta_ui::i18n::{PSEUDO_CODE, generation, language, languages, letters, set_language, t, tf};
+use ta_ui::i18n::{PSEUDO_CODE, generation, language, languages, letters, of_map, set_language, t, tf, upper, upper_name};
 use ta_ui::theme::{self, Weight};
 
 /// How wide a title is in `ctx`, by the letters it is set in.
@@ -67,6 +67,22 @@ fn languages_translate_and_fall_back_to_english() {
     assert_eq!((letters(), title(&ctx)), (vec!['ა', 'Ა'], ours));
     set_language("yy", &dirs).unwrap();
     assert_eq!(title(&ctx), theirs, "back in one it can");
+
+    // A name in capitals: a word of ours as the language writes them, anyone else's name with its own i in Turkish.
+    std::fs::write(dir.join("tr.toml"), "[language]\nname = \"Türkçe\"\n[strings]\n\"Digital\" = \"Dijital\"\n").unwrap();
+    std::fs::write(dir.join("el.toml"), "[language]\nname = \"Ελληνικά\"\n[strings]\n\"Reborn\" = \"Αναγέννηση\"\n").unwrap();
+    set_language("tr", &dirs).unwrap();
+    assert_eq!((upper("gemi").as_str(), upper_name(t("Digital")).as_str(), upper_name("Timberline").as_str()), ("GEMİ", "DİJİTAL", "TIMBERLINE"));
+    set_language("el", &dirs).unwrap();
+    assert_eq!((upper_name(t("Reborn")).as_str(), upper_name("Timberline").as_str()), ("ΑΝΑΓΕΝΝΗΣΗ", "TIMBERLINE"));
+    // What a map says of itself, with how many it is for: one sentence after the other as the language writes them.
+    let dunes = ta_data::game_words::OWN_MAPS.iter().find(|words| words.starts_with("A sea of dunes")).unwrap();
+    std::fs::write(dir.join("ja.toml"), format!("[language]\nname = \"日本語\"\n[strings]\n\"{dunes}\" = \"砂丘の海。\"\n\"Up to {{n}} players.\" = \"最大{{n}}人。\"\n")).unwrap();
+    std::fs::write(dir.join("de.toml"), format!("[language]\nname = \"Deutsch\"\n[strings]\n\"{dunes}\" = \"Ein Dünenmeer.\"\n\"Up to {{n}} players.\" = \"Bis zu {{n}} Spieler.\"\n")).unwrap();
+    for (code, said) in [("ja", "砂丘の海。最大4人。"), ("de", "Ein Dünenmeer. Bis zu 4 Spieler.")] {
+        set_language(code, &dirs).unwrap();
+        assert_eq!(of_map(&format!("{dunes} Up to 4 players.")), said);
+    }
 
     set_language(PSEUDO_CODE, &dirs).unwrap();
     assert_eq!(t("CAMPAIGN"), "[CÁMPÁÍGN]");

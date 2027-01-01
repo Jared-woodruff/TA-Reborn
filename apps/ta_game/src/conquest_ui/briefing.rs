@@ -5,7 +5,7 @@
 //! BACK returns to the galaxy.
 
 use egui::{RichText, Sense, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -27,7 +27,7 @@ impl ConquestPage {
         let subtitle = if s.planet.trim().is_empty() {
             tf("CONQUEST · BATTLE {n}", &[("n", &(c.battles + 1))])
         } else {
-            tf("CONQUEST · BATTLE {n} · {world}", &[("n", &(c.battles + 1)), ("world", &s.planet.to_uppercase())])
+            tf("CONQUEST · BATTLE {n} · {world}", &[("n", &(c.battles + 1)), ("world", &upper(td(&s.planet)))])
         };
         let room = ctx.content_rect();
         let width = page_width(room.width(), 900.0);

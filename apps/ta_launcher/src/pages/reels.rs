@@ -12,7 +12,7 @@ use std::path::Path;
 use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, CornerRadius, Layout, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_config::profiles::MatchMode;
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::steel::{self, Lamp, Piece, Works};
 use ta_ui::{metal, motion};
@@ -312,7 +312,7 @@ fn foot(ui: &Ui, inside: Rect, hot: f32, name: &str, details: &[String], note: O
     let room = inside.width() - 20.0;
     let large = if inside.width() >= 340.0 { 19.0 } else if inside.width() >= 240.0 { 16.5 } else { 15.0 };
     // (In capitals, as the maps and the missions are named on every bay.)
-    let name = widgets::fitted_galley(ui, |size| RichText::new(name.to_uppercase()).font(strong(size)), large, room, 0.72);
+    let name = widgets::fitted_galley(ui, |size| RichText::new(upper_name(name)).font(strong(size)), large, room, 0.72);
     let line = |words: &str| painter.layout_no_wrap(words.to_string(), body(12.0), Color32::PLACEHOLDER);
     let details = details.iter().map(|words| line(words)).find(|words| words.size().x <= room);
     let note = note.map(|(words, colour)| (widgets::fitted_galley(ui, |size| RichText::new(words).font(body(size)), 12.0, room - 12.0, 1.0), colour));

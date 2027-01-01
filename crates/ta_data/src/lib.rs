@@ -16,6 +16,7 @@ pub mod effect;
 pub mod enhancement;
 pub mod feature;
 pub mod font;
+pub mod game_words;
 pub mod icon;
 pub mod lang;
 pub mod launch;
