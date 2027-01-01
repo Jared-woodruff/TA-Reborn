@@ -40,6 +40,7 @@ pub(crate) use events::UpdateWait;
 mod profile_page;
 mod profiles;
 mod polish;
+mod whats_new;
 mod frame;
 use frame::Plan;
 pub(crate) use frame::{Plan as FramePlan, WALL};
@@ -1721,7 +1722,7 @@ impl LauncherApp {
         // the launcher's own Maps page.)
         if self.film.is_some() && !matches!(action, Action::Rescan | Action::RescanMods | Action::LookForMods | Action::RescanSkins | Action::UseAutoDetect | Action::ClearExtraModsDir
             | Action::EnableMod(_) | Action::DisableMod(_) | Action::TurnOffGone(_) | Action::UseModOrder(_) | Action::UseModSet(_) | Action::SaveModSetAs(_) | Action::RestoreModSets(_)
-            | Action::HideMod(..) | Action::UnhideAllMods | Action::ShowMap(_) | Action::QuickBattle(_) | Action::SurpriseSkin(_) | Action::SelectSkin(_) | Action::SelectEnemySkin(_)) {
+            | Action::HideMod(..) | Action::UnhideAllMods | Action::ReleaseNotes | Action::ShowMap(_) | Action::QuickBattle(_) | Action::SurpriseSkin(_) | Action::SelectSkin(_) | Action::SelectEnemySkin(_)) {
             return;
         }
         match action {
@@ -2073,7 +2074,7 @@ impl LauncherApp {
                 if let UpdateState::Available(release) = &self.update {
                     if release.notes.trim().is_empty() {
                         let url = release.url.clone();
-                        self.open_web(&url);
+                        if self.film.is_none() { self.open_web(&url); }
                     } else {
                         self.whats_new = Some((crate::update::display_version(&release.version), release.notes.clone()));
                     }
@@ -3138,6 +3139,8 @@ impl LauncherApp {
         self.debriefs.poll(ctx);
         self.look_at_battles(None);
         self.rest_the_land(ctx);
+        // (Posters a page asked for that has been left since are taken in all the same.)
+        if self.posters.loading() { self.posters.take_in(ctx); }
         let flat = self.reliefs.refused();
         if self.page != Page::Play || flat && self.battles.loading() {
             return;
@@ -3323,7 +3326,8 @@ impl LauncherApp {
                     });
                 });
             });
-            ui.add_space(margin);
+            // (The line's own spacing is under it already: a page that ends where it fades at its foot had a bar for it.)
+            ui.add_space((margin - ui.spacing().item_spacing.y - 1.0).max(0.0));
         });
         self.paint_notice(ui);
         self.paint_launch(ui, rect);

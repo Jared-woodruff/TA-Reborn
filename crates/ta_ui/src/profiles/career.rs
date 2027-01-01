@@ -7,6 +7,9 @@ use crate::theme::*;
 use crate::tooltip::TooltipExt as _;
 use crate::widgets;
 
+/// What a mission's briefing says: its words as its file colours them, one run after another.
+pub type Briefing = std::sync::Arc<[(ta_data::mission::BriefColor, String)]>;
+
 #[derive(Clone, Default)]
 pub struct CampaignSummary {
     pub id: String,
@@ -14,6 +17,8 @@ pub struct CampaignSummary {
     pub missions: Vec<String>,
     /// Their maps' names, as far as whoever shows them asks for pictures of them.
     pub maps: Vec<String>,
+    /// Their briefings, as far as whoever shows them has use for them (an empty one: it has none).
+    pub briefings: Vec<Briefing>,
 }
 
 #[derive(Clone, Default)]

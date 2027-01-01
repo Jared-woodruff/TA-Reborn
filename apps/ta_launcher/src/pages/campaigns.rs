@@ -1,18 +1,23 @@
 //! The campaigns of a career, the Profile page's CAMPAIGN: a bay each with the land of the mission to play next, its name,
 //! and its missions, a numbered light each, lit where it was won and starred where it was won on Hard.
-//! Beside them the chosen campaign's next mission: its land large, its name, and its briefing. The pointer on a mission's
-//! light shows that one there, a press keeps it. In a page with no room beside the list a press opens the briefing.
+//! Beside them the chosen campaign's next mission: its land large, its name, how it was won and what it is about, in the
+//! words of its briefing. The pointer on a mission's light shows that one there, a press keeps it. In a page with no room
+//! beside the list a press opens the briefing.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use egui::{Color32, Id, Rect, Response, RichText, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use ta_config::profiles::Allegiance;
+use ta_config::profiles::{Allegiance, MatchRecord};
+use ta_data::mission::BriefColor;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::profiles::{CampaignSummary, CareerData, campaign_side};
 use ta_ui::steel::{Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::metal;
 
+use super::annals;
 use super::deck::{self, Mode};
 use super::plate::Asked;
 use super::service::{land_name, nothing_yet};
@@ -39,6 +44,17 @@ pub(crate) struct Marches {
     chosen: Option<(String, Option<usize>)>,
     /// The mission whose light was looked at last, as long as the pointer is over that campaign.
     over: Option<(String, usize)>,
+    /// The campaigns as the record has them: which reading of it that was, and in which language they are told.
+    known: Option<((u64, u32), Rc<[March]>)>,
+}
+
+impl Marches {
+    /// The campaigns of `data`, the `read`th reading of the record: gone through once for each.
+    fn of(&mut self, data: &CareerData, read: u64) -> Rc<[March]> {
+        let by = (read, ta_ui::i18n::generation());
+        if self.known.as_ref().is_none_or(|(of, _)| *of != by) { self.known = Some((by, March::all(data).into())); }
+        self.known.as_ref().map(|(_, marches)| marches.clone()).unwrap_or_default()
+    }
 }
 
 /// A campaign, as far as the commander has come in it.
@@ -54,6 +70,8 @@ struct March {
     /// The missions won on Hard, and how many of those won count for achievements.
     hard: Vec<u32>,
     counted: usize,
+    /// How missions were won, as far as the history goes back: the best of each one's victories, in words.
+    wins: BTreeMap<usize, String>,
 }
 
 impl March {
@@ -65,8 +83,10 @@ impl March {
                 campaigns.push(CampaignSummary { id: id.clone(), title: id.clone(), ..Default::default() });
             }
         }
+        let best = victories(&data.history);
         campaigns.into_iter().map(|campaign| {
             let (progress, missions) = (&data.progress, campaign.missions.len());
+            let id = campaign.id.to_ascii_lowercase();
             let won: Vec<bool> = (0..missions).map(|mission| progress.is_won(&campaign.id, mission)).collect();
             March {
                 side: campaign_side(&campaign.id),
@@ -76,6 +96,7 @@ impl March {
                 won,
                 hard: data.career.hard_completed.get(&campaign.id).cloned().unwrap_or_default(),
                 counted: data.career.campaign_completed.get(&campaign.id).map_or(0, Vec::len),
+                wins: (0..missions).filter_map(|mission| Some((mission, won_as(best.get(&(id.as_str(), mission))?)))).collect(),
                 campaign,
             }
         }).collect()
@@ -105,6 +126,11 @@ impl March {
 
     fn map(&self, mission: usize) -> Option<&str> {
         self.campaign.maps.get(mission).map(String::as_str).filter(|map| !map.is_empty())
+    }
+
+    /// What `mission` is about, as its briefing has it: nothing of one that is not open yet, or has none.
+    fn briefing(&self, mission: usize) -> Option<&[(BriefColor, String)]> {
+        self.campaign.briefings.get(mission).filter(|words| !words.is_empty() && self.is_open(mission)).map(|words| &words[..])
     }
 
     /// What the game is started with: the briefing of `mission`; or, with none, at this campaign.
@@ -163,6 +189,62 @@ impl March {
     }
 }
 
+/// The best victory of each mission in the `history`, by its campaign (in small letters) and its place in that: the one on the
+/// hardest level, of those the shortest.
+fn victories(history: &[MatchRecord]) -> BTreeMap<(&str, usize), &MatchRecord> {
+    let level = |record: &MatchRecord| match record.context.difficulty.as_str() { "hard" => 3, "normal" | "medium" => 2, "easy" => 1, _ => 0 };
+    let worth = |record: &MatchRecord| (level(record), std::cmp::Reverse(match record.counters.played_seconds { 0 => u64::MAX, seconds => seconds }));
+    let mut best: BTreeMap<(&str, usize), &MatchRecord> = BTreeMap::new();
+    for record in history.iter().filter(|record| record.counters.won) {
+        let Some(mission) = &record.context.mission else { continue };
+        let of = best.entry((mission.campaign.as_str(), mission.index as usize)).or_insert(record);
+        if worth(record) > worth(of) { *of = record; }
+    }
+    best
+}
+
+/// How a mission was won: on which level, in how long, and when.
+fn won_as(record: &MatchRecord) -> String {
+    let length = Some(record.counters.played_seconds).filter(|seconds| *seconds > 0).map(crate::battles::length);
+    [annals::difficulty(record), length, annals::day(record)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// A briefing's words as paragraphs, parted where it leaves a line free; `size` high, its emphasis as its file has it: what
+/// that has in red, in strong letters (red is for what is wrong here).
+fn paragraphs(briefing: &[(BriefColor, String)], size: f32) -> Vec<egui::text::LayoutJob> {
+    let mut all: Vec<Vec<(BriefColor, &str)>> = vec![Vec::new()];
+    // (Whether the line so far has nothing on it.)
+    let mut free = true;
+    for (color, words) in briefing {
+        for (at, part) in words.split('\n').enumerate() {
+            if at > 0 {
+                let under_way = all.last_mut().expect("there is always one");
+                if !free { under_way.push((*color, "\n")); } else if !under_way.is_empty() { all.push(Vec::new()); }
+                free = true;
+            }
+            let part = if free { part.trim_start() } else { part.trim_end_matches('\r') };
+            if part.is_empty() { continue; }
+            free = false;
+            all.last_mut().expect("there is always one").push((*color, part));
+        }
+    }
+    for words in &mut all {
+        while words.last().is_some_and(|(_, part)| *part == "\n") { words.pop(); }
+    }
+    all.into_iter().filter(|words| !words.is_empty()).map(|words| {
+        let mut job = egui::text::LayoutJob::default();
+        for (color, part) in words {
+            let (font_id, color) = match color {
+                BriefColor::Plain => (body(size), TEXT),
+                BriefColor::Yellow => (body(size), CREAM_BRIGHT),
+                BriefColor::Red => (strong(size + 0.4), CREAM_BRIGHT),
+            };
+            job.append(part, 0.0, egui::TextFormat { font_id, color, line_height: Some((size * 1.36).round()), ..Default::default() });
+        }
+        job
+    }).collect()
+}
+
 /// Where the lights of `missions` stand on a road `at`.
 fn lights(at: Rect, missions: usize) -> Vec<Rect> {
     let pitch = (at.width() / missions.max(1) as f32).min(LIGHT.0 + 3.0);
@@ -191,13 +273,14 @@ struct Touched {
 }
 
 impl LauncherApp {
-    /// The campaigns of `data` on the `list`'s screen, the chosen one where that `stand`s. What was asked for.
-    pub(crate) fn campaigns(&mut self, ui: &mut Ui, data: &CareerData, list: &Screen, stand: Option<&Stand>) -> Option<Asked> {
+    /// The campaigns of `data` (the `read`th reading of the record) on the `list`'s screen, the chosen one where that
+    /// `stand`s. What was asked for.
+    pub(crate) fn campaigns(&mut self, ui: &mut Ui, data: &CareerData, read: u64, list: &Screen, stand: Option<&Stand>) -> Option<Asked> {
         let mut list = *list;
         if let Some(error) = &data.warning {
             screen::noted(ui, &mut list, &tf("Some campaign progress could not be loaded: {error}", &[("error", error)]), WARN);
         }
-        let marches = March::all(data);
+        let marches = self.marches.of(data, read);
         if marches.is_empty() {
             list.glass(ui);
             nothing_yet(ui, list.path, self.way_picture(ui.ctx(), Mode::Campaign), t("Your campaign story starts here."), t("Complete a campaign mission to add it to your service record."));
@@ -352,8 +435,8 @@ impl LauncherApp {
         widgets::focus_ring(ui, response, response.rect.shrink(4.0));
     }
 
-    /// A `mission` of the campaign where it `stand`s (None: its next, or its last): its land, what there is to say of it, its
-    /// briefing.
+    /// A `mission` of the campaign where it `stand`s (None: its next, or its last): its land, how it was won, what it is about,
+    /// and the way to its briefing.
     fn told_march(&mut self, ui: &mut Ui, march: &March, mission: Option<usize>, stand: &Stand) -> Option<Asked> {
         let (weight, known) = (stand.screen.weight, march.missions() > 0);
         let at = mission.unwrap_or(march.at());
@@ -381,14 +464,35 @@ impl LauncherApp {
                 let number = tf("MISSION {n} OF {total}", &[("n", &(at + 1)), ("total", &march.missions())]);
                 ui.label(RichText::new(number).font(label(by(weight, 11.4, 12.4))).color(STEEL));
             }
+            // How it was won: the best of its victories; of one the history no longer has, that it was on Hard.
+            if let Some(won) = march.wins.get(&at).filter(|won| !won.is_empty()) {
+                library::facts(ui, &[Fact::new(n("VICTORY"), won.clone())]);
+            } else if march.hard.contains(&(at as u32)) {
+                ui.label(RichText::new(t("You have won this mission on Hard.")).font(body(by(weight, 12.6, 14.0))).color(TEXT));
+            }
+            // What it is about; of one that is not open yet, how it comes to be; and with no more to say, how far the campaign is.
+            let size = by(weight, 12.8, 14.2);
+            if let Some(briefing) = march.briefing(at) {
+                ui.add_space(1.0);
+                let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().add(metal::seam(rule.x_range(), rule.top()));
+                ui.add_space(1.0);
+                for words in paragraphs(briefing, size) { ui.add(egui::Label::new(words).wrap()); }
+                return;
+            }
+            let why = if !known {
+                Some(t("The mod this campaign is from is turned off."))
+            } else if !march.is_open(at) {
+                Some(t("Win the mission before this one first, or turn on UNLOCK ALL MISSIONS under CHEATS in a battle."))
+            } else {
+                None
+            };
+            if let Some(why) = why { widgets::pretty_label(ui, RichText::new(why).font(body(size)).color(TEXT)); }
             ui.add_space(by(weight, 1.0, 4.0));
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 library::facts(ui, &march.facts());
             });
-            if march.hard.contains(&(at as u32)) {
-                ui.label(RichText::new(t("You have won this mission on Hard.")).font(body(by(weight, 12.6, 14.0))).color(TEXT));
-            }
         };
         stand.show(ui, Id::new(("campaign_told", &march.campaign.id, at)), None, land, words);
         let mut asked = asked.into_inner();
@@ -455,8 +559,8 @@ mod tests {
     fn record() -> CareerData {
         let mut data = CareerData::default();
         data.campaigns = vec![
-            CampaignSummary { id: "arm campaign".into(), title: "Arm Campaign".into(), missions: (1..=25).map(|k| format!("{k}: Mission")).collect(), maps: (1..=25).map(|k| format!("AC{k:02}")).collect() },
-            CampaignSummary { id: "core campaign".into(), title: "Core Campaign".into(), missions: (1..=3).map(|k| format!("{k}: Mission")).collect(), maps: (1..=3).map(|k| format!("CC{k:02}")).collect() },
+            CampaignSummary { id: "arm campaign".into(), title: "Arm Campaign".into(), missions: (1..=25).map(|k| format!("{k}: Mission")).collect(), maps: (1..=25).map(|k| format!("AC{k:02}")).collect(), ..Default::default() },
+            CampaignSummary { id: "core campaign".into(), title: "Core Campaign".into(), missions: (1..=3).map(|k| format!("{k}: Mission")).collect(), maps: (1..=3).map(|k| format!("CC{k:02}")).collect(), ..Default::default() },
         ];
         data.progress.completed.insert("arm campaign".into(), 11);
         data.progress.completed.insert("core campaign".into(), 9);
@@ -510,6 +614,44 @@ mod tests {
         (0..25).for_each(|mission| data.progress.complete("arm campaign", mission));
         let arm = march(&data);
         assert_eq!((arm.done, arm.next, arm.map(arm.at()), arm.complete()), (25, None, Some("AC25"), true));
+    }
+
+    /// What a mission is about is told once it is open, in the paragraphs and with the emphasis of its briefing.
+    #[test]
+    fn a_briefing_is_told_of_a_mission_that_is_open() {
+        let mut data = record();
+        let run = |color: BriefColor, words: &str| (color, words.to_string());
+        let words: ta_ui::profiles::Briefing = vec![run(BriefColor::Plain, "\nThe "), run(BriefColor::Yellow, "Core"), run(BriefColor::Plain, " is near.\n \n\nGo north.\nThen east."), run(BriefColor::Red, " Hurry."), run(BriefColor::Plain, "\n")].into();
+        data.campaigns[0].briefings = vec![Vec::new().into(); 25];
+        data.campaigns[0].briefings[11] = words.clone();
+        data.campaigns[0].briefings[12] = words;
+        let arm = March::all(&data).remove(0);
+        assert!(arm.briefing(12).is_none(), "not reached yet");
+        assert!(arm.briefing(3).is_none() && arm.briefing(99).is_none(), "it has none");
+        let told = paragraphs(arm.briefing(11).expect("its words"), 14.0);
+        assert_eq!(told.iter().map(|words| words.text.as_str()).collect::<Vec<_>>(), ["The Core is near.", "Go north.\nThen east. Hurry."]);
+        let coloured = |words: &egui::text::LayoutJob, color: Color32| words.sections.iter().filter(|section| section.format.color == color).map(|section| &words.text[section.byte_range.start.0..section.byte_range.end.0]).collect::<String>();
+        assert_eq!((coloured(&told[0], CREAM_BRIGHT).as_str(), coloured(&told[1], CREAM_BRIGHT).as_str()), ("Core", " Hurry."));
+        assert!(paragraphs(&[run(BriefColor::Plain, " \n\n ")], 14.0).is_empty());
+    }
+
+    /// A mission won is told by the best of its victories: on the hardest level, of those in the least time.
+    #[test]
+    fn a_mission_is_told_by_its_best_victory() {
+        let battle = |campaign: &str, index: u32, level: &str, seconds: u64, won: bool| {
+            let mut record = MatchRecord { id: format!("{campaign}{index}{level}{seconds}{won}"), context: Default::default(), counters: Default::default(), earned_xp: 0, started_at: 1_790_000_000, updated_at: 1_790_003_600 };
+            record.context.mission = Some(ta_config::profiles::CampaignMission { campaign: campaign.into(), index });
+            record.context.difficulty = level.into();
+            (record.counters.won, record.counters.finished, record.counters.played_seconds) = (won, true, seconds);
+            record
+        };
+        let mut data = record();
+        data.campaigns[0].id = "ARM Campaign".into();
+        data.history = vec![battle("arm campaign", 0, "easy", 300, true), battle("arm campaign", 0, "hard", 900, true), battle("arm campaign", 0, "hard", 754, true), battle("arm campaign", 0, "hard", 200, false),
+            battle("arm campaign", 1, "normal", 0, true), battle("core campaign", 2, "easy", 61, true)];
+        let marches = March::all(&data);
+        assert_eq!(marches[0].wins.iter().map(|(mission, won)| (*mission, won.as_str())).collect::<Vec<_>>(), [(0, "Hard · 12:34 · 2026-09-21"), (1, "Normal · 2026-09-21")]);
+        assert_eq!(marches[1].wins.get(&2).map(String::as_str), Some("Easy · 01:01 · 2026-09-21"));
     }
 
     /// The lights of a campaign's missions stand side by side on its road, however many they are.

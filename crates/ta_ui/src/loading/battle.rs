@@ -235,9 +235,9 @@ impl LoadingScreen {
             let ends = [Rect::from_x_y_ranges(screen.min.x..=rail.min.x, rail.y_range()), Rect::from_x_y_ranges(rail.max.x..=screen.max.x, rail.y_range())];
             crate::seasonal::rail(&foot, rail, Some(ends), 12.0 * s, screen.max.y - rail.max.y);
         }
-        let lamp = (4.2 * s).max(3.0);
-        foot.add(metal::faded_lamp(pos2(left + lamp + 1.0, stage_top + stage.size().y * 0.5), lamp, GREEN, 1.0, 1.0));
-        let words = left + lamp * 2.0 + 11.0 * s.max(0.7);
+        let lamp = (14.0 * s).max(9.0);
+        steel::lamp(&foot, pos2(left + lamp * 0.21 + 1.5, stage_top + stage.size().y * 0.5), lamp, Lamp::Green, 1.0);
+        let words = left + lamp * 0.42 + 12.0 * s.max(0.7);
         let (before, change) = said(ctx, (status, detail), elapsed);
         let change = if still || before.as_ref().is_none_or(|(old, _)| old == status) { 1.0 } else { change };
         let (going, there) = shares(change);

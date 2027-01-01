@@ -1396,7 +1396,7 @@ fn steps_row(ui: &mut Ui, kind: Kind, step: Step, brief: bool) {
 fn fate_mark(ui: &mut Ui, fate: &Fate) {
     let lamp = |ui: &mut Ui, colour: Color32, on: f32| {
         let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-        ui.painter().add(ta_ui::metal::lamp(rect.center(), 4.0, colour, on));
+        ta_ui::steel::lamp(ui.painter(), rect.center(), 13.0, ta_ui::steel::Lamp::told(colour), on);
     };
     match fate {
         Fate::Waiting(_) => lamp(ui, STEEL, 0.0),

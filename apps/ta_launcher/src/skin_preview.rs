@@ -180,6 +180,10 @@ impl Preview {
     /// sets beside it.
     pub const FOOT: f32 = 25.5;
 
+    /// A picture lower than this is no more than the unit: its name is left out, and what its page has to set there
+    /// keeps to its foot.
+    pub const LOW: f32 = 150.0;
+
     /// Visibility belongs to this frame. A wide details pane can disappear when
     /// the library reflows, without another call to `show` to clear the flag. The thumbnails no
     /// card has shown for a while are let go (the page left, or scrolled past them).
@@ -348,7 +352,7 @@ impl Preview {
         }
         painter.add(ta_ui::metal::shade_inside(inner, 13.0, 0.75));
         // (Not in a picture so low that it would lie on the unit.)
-        if there && inner.height() >= 150.0 && let Some(name) = self.names.get(self.stance.front()) {
+        if there && inner.height() >= Self::LOW && let Some(name) = self.names.get(self.stance.front()) {
             let mut words = egui::text::LayoutJob::simple(name.clone(), strong(13.0), TEXT, (inner.width() - self.aside - 32.0).max(1.0));
             words.wrap.max_rows = 1;
             words.wrap.break_anywhere = true;

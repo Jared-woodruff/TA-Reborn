@@ -1,8 +1,7 @@
 //! What is new: the changelog that ships with the game (`docs/CHANGELOG.md` in the package's
 //! resources, or the repository's own in a build folder), its newest release's heading and the
 //! paragraph that sums it up (the launcher shows it once after an update), and a release's
-//! whole section, shown in a dialog ([`show`]: the changelog's headings, bold lines, lists
-//! and paragraphs).
+//! whole section taken apart ([`notes`]) for the dialog that shows it (`app/whats_new.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -126,80 +125,133 @@ pub fn cut(summary: &str, fits: impl Fn(&str) -> bool) -> String {
     short(clause.unwrap_or(last))
 }
 
-/// Shows changelog text (or a release's notes): `##` and `###` headings, lines in bold (and list
-/// items all in bold) as small headings, `- ` lists (nested ones indented, their lines run on),
-/// paragraphs; `**` and backquotes dropped, links read as their words, pictures left out.
-pub fn show(ui: &mut egui::Ui, text: &str) {
-    use crate::theme::*;
-    use egui::RichText;
+/// A release's notes taken apart: what stands before their first heading, and a part for each heading.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notes {
+    /// The paragraphs they begin with, as their words read.
+    pub summary: Vec<String>,
+    pub parts: Vec<Part>,
+}
+
+/// What stands under one of their headings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    /// "Added".
+    pub heading: String,
+    pub blocks: Vec<Block>,
+}
+
+/// A piece of them as it is set, its words without markdown's marks.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    /// A line in bold, or a list's item all in bold: what follows is under it.
+    Heading(String),
+    /// A list's item, so deep in (0: not inside another).
+    Entry(usize, String),
+    Words(String),
+}
+
+impl Part {
+    /// How many things it tells of: its entries, not those inside others.
+    pub fn count(&self) -> usize { self.blocks.iter().filter(|block| matches!(block, Block::Entry(0, _))).count() }
+}
+
+/// Changelog text (or a release's notes) taken apart: `##` and `###` headings, lines in bold (and list items all in bold),
+/// `- ` lists (nested ones too, an item's lines run on), paragraphs.
+pub fn notes(text: &str) -> Notes {
+    let mut notes = Notes::default();
+    let mut lines: Vec<String> = Vec::new();
     // (Where a list item stands: not one, or one so deep in.)
-    let mut block: Vec<String> = Vec::new();
     let mut bullet: Option<usize> = None;
-    let flush = |ui: &mut egui::Ui, block: &mut Vec<String>, bullet: Option<usize>| {
-        if block.is_empty() {
-            return;
+    fn flush(notes: &mut Notes, lines: &mut Vec<String>, bullet: Option<usize>) {
+        if lines.is_empty() { return; }
+        let words = plain(&std::mem::take(lines).join(" "));
+        if words.trim().is_empty() { return; }
+        match (notes.parts.last_mut(), bullet) {
+            (Some(part), Some(depth)) => part.blocks.push(Block::Entry(depth, words)),
+            (Some(part), None) => part.blocks.push(Block::Words(words)),
+            (None, _) => notes.summary.push(words),
         }
-        let text = plain(&block.join(" "));
-        block.clear();
-        match bullet {
-            Some(depth) => {
-                ui.horizontal_top(|ui| {
-                    ui.add_space(18.0 * depth as f32);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(RichText::new(if depth == 0 { "•" } else { "◦" }).font(strong(14.0)).color(CREAM));
-                    ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
-                });
-            }
-            None => {
-                ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
-            }
-        }
-        ui.add_space(4.0);
-    };
-    let small_heading = |ui: &mut egui::Ui, text: &str, depth: usize| {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(18.0 * depth as f32);
-            ui.label(RichText::new(plain(text).trim_end_matches(':').to_uppercase()).font(strong(12.5)).color(CREAM));
-        });
+    }
+    let heading = |notes: &mut Notes, words: &str| {
+        let words = plain(words).trim_end_matches(':').to_string();
+        match notes.parts.last_mut() { Some(part) => part.blocks.push(Block::Heading(words)), None => notes.summary.push(words) }
     };
     let bold = |s: &str| s.len() > 4 && s.starts_with("**") && s.ends_with("**") && !s[2..s.len() - 2].contains("**");
     for line in text.lines() {
         let trimmed = line.trim();
         let depth = (line.len() - line.trim_start().len()) / 2;
-        if let Some(heading) = trimmed.strip_prefix("### ").or_else(|| trimmed.strip_prefix("## ")) {
-            flush(ui, &mut block, bullet);
+        if let Some(words) = trimmed.strip_prefix("### ").or_else(|| trimmed.strip_prefix("## ")) {
+            flush(&mut notes, &mut lines, bullet);
             bullet = None;
-            ui.add_space(10.0);
-            ta_ui::metal::embossed_label(ui, RichText::new(plain(heading).to_uppercase()).font(display(20.0)), TEXT_BRIGHT);
-            ui.add_space(4.0);
+            notes.parts.push(Part { heading: plain(words), blocks: Vec::new() });
         } else if bold(trimmed) {
-            flush(ui, &mut block, bullet);
+            flush(&mut notes, &mut lines, bullet);
             bullet = None;
-            small_heading(ui, trimmed, 0);
+            heading(&mut notes, trimmed);
         } else if let Some(item) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            flush(ui, &mut block, bullet);
+            flush(&mut notes, &mut lines, bullet);
             if bold(item.trim()) {
-                // (An item all in bold heads the items under it.)
-                small_heading(ui, item.trim(), depth);
+                heading(&mut notes, item.trim());
                 bullet = None;
             } else {
                 bullet = Some(depth);
-                block.push(item.to_string());
+                lines.push(item.to_string());
             }
         } else if trimmed.is_empty() {
-            flush(ui, &mut block, bullet);
+            flush(&mut notes, &mut lines, bullet);
             bullet = None;
         } else {
             // (A list item's lines run on, indented; a paragraph's run on as they are.)
             if bullet.is_some() && !line.starts_with(' ') {
-                flush(ui, &mut block, bullet);
+                flush(&mut notes, &mut lines, bullet);
                 bullet = None;
             }
-            block.push(trimmed.to_string());
+            lines.push(trimmed.to_string());
         }
     }
-    flush(ui, &mut block, bullet);
+    flush(&mut notes, &mut lines, bullet);
+    notes.parts.retain(|part| !part.blocks.is_empty());
+    notes
+}
+
+/// A paragraph's sentences, each by itself. (A full stop inside brackets ends none.)
+pub fn sentences(text: &str) -> Vec<&str> {
+    let (mut found, mut from, mut brackets) = (Vec::new(), 0, 0i32);
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' | '[' => brackets += 1,
+            ')' | ']' => brackets -= 1,
+            '.' | '!' | '?' if brackets <= 0 && text[at + 1..].starts_with(' ') => {
+                found.push(text[from..=at].trim());
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(text[from..].trim());
+    found.retain(|sentence| !sentence.is_empty());
+    found
+}
+
+/// An entry's first words, up to its first colon or full stop, and what it says after them (nothing, where it is all one
+/// sentence). Not the colon of a name ("TA: Escalation"), nor one inside brackets.
+pub fn lead(entry: &str) -> (&str, &str) {
+    const NAMES: [&str; 2] = ["TA", "Supreme Commander"];
+    let mut brackets = 0i32;
+    for (at, c) in entry.char_indices() {
+        match c {
+            '(' | '[' => brackets += 1,
+            ')' | ']' => brackets -= 1,
+            ':' | '.' if brackets <= 0 && entry[at + 1..].starts_with(' ') => {
+                let before = &entry[..at];
+                let named = c == ':' && NAMES.iter().any(|name| before.strip_suffix(name).is_some_and(|rest| !rest.ends_with(char::is_alphanumeric)));
+                if !named { return (before, entry[at + 1..].trim_start()); }
+            }
+            _ => {}
+        }
+    }
+    (entry.strip_suffix('.').unwrap_or(entry), "")
 }
 
 /// Markdown's marks taken out of a line: bold and code marks, a link as its words, a picture
@@ -274,6 +326,40 @@ mod tests {
         assert_eq!(newest(marked).map(|r| r.summary).as_deref(), Some("TA Reborn 2.2.0 brings ta-tools and the kit."));
     }
 
+    /// A release's notes taken apart: what they begin with, and under each heading its entries with their lines run on.
+    #[test]
+    fn notes_are_taken_apart() {
+        let notes = notes("**TA Reborn** brings\n`two` things.\n\nAnd a word more.\n\n### Added\n\n- One thing: it runs\n  on.\n  - A part of it.\n- **The world**\n- Another.\n\n### Nothing\n\n### Fixed\n- A fix.\n\nA paragraph.\n");
+        assert_eq!(notes.summary, ["TA Reborn brings two things.", "And a word more."]);
+        let names: Vec<(&str, usize)> = notes.parts.iter().map(|part| (part.heading.as_str(), part.count())).collect();
+        assert_eq!(names, [("Added", 2), ("Fixed", 1)], "an empty part is none");
+        assert_eq!(notes.parts[0].blocks, [Block::Entry(0, "One thing: it runs on.".into()), Block::Entry(1, "A part of it.".into()), Block::Heading("The world".into()), Block::Entry(0, "Another.".into())]);
+        assert_eq!(notes.parts[1].blocks[1], Block::Words("A paragraph.".into()));
+        assert_eq!(super::notes(""), Notes::default());
+    }
+
+    #[test]
+    fn a_paragraphs_sentences_are_told_apart() {
+        assert_eq!(sentences("Version 1.2.0 is out. Games of 1.1.6 (saved. or not) can't be resumed. So?"), ["Version 1.2.0 is out.", "Games of 1.1.6 (saved. or not) can't be resumed.", "So?"]);
+        assert_eq!(sentences("One"), ["One"]);
+        assert!(sentences(" ").is_empty());
+    }
+
+    /// An entry's first words end at its first colon or full stop: none in a name, in brackets or in a number.
+    #[test]
+    fn an_entrys_first_words_stand_by_themselves() {
+        for (entry, first, rest) in [
+            ("HOW UNITS MOVE (Settings, GAMEPLAY): in formation, or as in TA.", "HOW UNITS MOVE (Settings, GAMEPLAY)", "in formation, or as in TA."),
+            ("Battles with TA: Escalation load in half the time. They took a minute.", "Battles with TA: Escalation load in half the time", "They took a minute."),
+            ("Supreme Commander: Forged Alliance's menus: three looks.", "Supreme Commander: Forged Alliance's menus", "three looks."),
+            ("Rain (it was dry: a fault) falls again. Everywhere.", "Rain (it was dry: a fault) falls again", "Everywhere."),
+            ("Games of 1.1.6 and 1.2.0 can't play together.", "Games of 1.1.6 and 1.2.0 can't play together", ""),
+            ("No end", "No end", ""),
+        ] {
+            assert_eq!(lead(entry), (first, rest));
+        }
+    }
+
     /// A summary is cut to its room at a sentence's end, else a clause's, else a word's: whole
     /// sentences as many as fit, "…" only where one is cut short, a clause that leaves most of
     /// the room empty passed over, none ended inside brackets.
@@ -327,5 +413,8 @@ mod tests {
         let release = newest(&text).expect("a release");
         assert!(!release.summary.is_empty(), "{release:?}");
         assert!(!crate::update::newer(&release.version, env!("CARGO_PKG_VERSION")), "{} is newer than this build", release.version);
+        // (Taken apart, nothing of it is lost: a summary, and parts that each have something to say.)
+        let notes = notes(&section(&text, &release.version).expect("its section"));
+        assert!(!notes.summary.is_empty() && notes.parts.iter().all(|part| part.count() > 0), "{:?}", notes.parts.iter().map(|part| (&part.heading, part.count())).collect::<Vec<_>>());
     }
 }

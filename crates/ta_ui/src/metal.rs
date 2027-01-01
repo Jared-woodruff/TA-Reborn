@@ -827,14 +827,16 @@ pub fn outlined(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color3
 }
 
 /// Where the capitals of a line of text are: the top and the foot of a letter's ink, relative to the galley (an
-/// estimate when it has no letter): the first of its first line that is flat at both ends, else the first there is (an
-/// O reaches past its line, an É over it). (The ink, not the baseline: the theme moves the glyphs down in their line.)
+/// estimate when it has no letter): the first of its first line that is flat at both ends, else one as round above as
+/// below (an O reaches past its line on both sides, its middle where the others' is), else the first there is (a Q has
+/// its tail under the line, an É its accent over it). (The ink, not the baseline: the theme moves the glyphs down in
+/// their line.)
 pub fn cap_band(galley: &Galley) -> (f32, f32) {
     const FLAT: &str = "HEFILTKMNXZBDPRAVWY147НИПМКТЕГВРШЛЯЖЫ";
+    const ROUND: &str = "OCGSU0235689ОСЭЮФЗ";
     for placed in &galley.rows {
-        let mut letters = placed.row.glyphs.iter().filter(|glyph| glyph.chr.is_alphanumeric() && !glyph.uv_rect.is_nothing());
-        let first = letters.next();
-        if let Some(glyph) = first.into_iter().chain(letters).find(|glyph| FLAT.contains(glyph.chr)).or(first) {
+        let letters = || placed.row.glyphs.iter().filter(|glyph| glyph.chr.is_alphanumeric() && !glyph.uv_rect.is_nothing());
+        if let Some(glyph) = [FLAT, ROUND].iter().find_map(|of| letters().find(|glyph| of.contains(glyph.chr))).or_else(|| letters().next()) {
             let top = placed.pos.y + glyph.pos.y + glyph.uv_rect.offset.y;
             return (top, top + glyph.uv_rect.size.y);
         }

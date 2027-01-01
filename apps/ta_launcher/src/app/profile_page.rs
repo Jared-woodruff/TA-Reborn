@@ -36,16 +36,23 @@ enum Choice { Edit, Folder, New }
 
 /// How what is chosen in a part of the record shares its screen: a picture, what there is to say of it, one thing to do
 /// with it, and under that what is nearly earned. None: the part has nothing beside it.
-fn share(tab: ProfileTab) -> Option<Share> {
+fn share(tab: ProfileTab, weight: f32) -> Option<Share> {
     let near = Some(Notice { least: (230.0, 290.0), tall: (132.0, 178.0), named: true });
     let share = |words, between, notice| Share { words, shape: 0.8, least: 0.4, between, lone: true, notice };
     match tab {
         ProfileTab::Overview => Some(share((96.0, 124.0), Between::Bar, near)),
         ProfileTab::Achievements => Some(share((126.0, 166.0), Between::Glass, near)),
         ProfileTab::History => Some(share((160.0, 200.0), Between::Bar, None)),
-        ProfileTab::Campaign => Some(share((132.0, 168.0), Between::Bar, None)),
+        // (A briefing is to be read: its picture is a wide one, but where a large window has the room for both.)
+        ProfileTab::Campaign => Some(Share { shape: if weight < 0.95 { 0.64 } else { 0.84 }, least: 0.34, ..share((150.0, 216.0), Between::Bar, None) }),
         ProfileTab::Commanders => Some(Share { lone: false, ..share((172.0, 218.0), Between::Bar, None) }),
     }
+}
+
+/// What the briefing of the mission in `file` says, as the game has it: nothing where there is none.
+fn briefing(vfs: &ta_vfs::Vfs, file: &str) -> ta_ui::profiles::Briefing {
+    use ta_data::mission::{Mission, briefing};
+    Mission::load(vfs, file).and_then(|mission| briefing(vfs, &mission.brief)).unwrap_or_default().into()
 }
 
 impl LauncherApp {
@@ -127,7 +134,7 @@ impl LauncherApp {
         let open = by(weight, 2.0, 6.0).round();
         library::needs(ui, Page::Profile, if plated { whole } else { list + if sifted { open + control } else { 0.0 } });
         let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.available_height().max(80.0)));
-        let (left, stand) = match share(tab).filter(|_| wide) {
+        let (left, stand) = match share(tab, weight).filter(|_| wide) {
             Some(share) => {
                 let (left, right) = library::side_by_side(&ctx, room);
                 (left, Some(Stand::of(&ctx, right, false, share)))
@@ -271,7 +278,7 @@ impl LauncherApp {
                 if let Some(stand) = stand { stand.unlit(ui); }
                 None
             }
-            ProfileTab::Campaign => self.campaigns(ui, &details.record, list, stand),
+            ProfileTab::Campaign => self.campaigns(ui, &details.record, details.read(), list, stand),
             ProfileTab::Overview | ProfileTab::Commanders => self.overview(ui, profile, &details.record, list, stand),
         };
         self.profiles.details = Some(details);
@@ -341,7 +348,7 @@ impl LauncherApp {
             let wide = ui.available_width() >= SPLIT;
             library::needs(ui, Page::Profile, over + LIST + if wide { 0.0 } else { head::control(weight).round() + deeds_clear(weight) });
             let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.available_height().max(80.0)));
-            let (left, stand) = match share(ProfileTab::Commanders).filter(|_| wide) {
+            let (left, stand) = match share(ProfileTab::Commanders, weight).filter(|_| wide) {
                 Some(share) => {
                     let (left, right) = library::side_by_side(&ctx, room);
                     (left, Some(Stand::of(&ctx, right, false, share)))
@@ -418,6 +425,7 @@ impl LauncherApp {
                 game.mods.map_err(|e| e.to_string())?;
                 Ok(ta_data::mission::campaigns(&game.vfs).into_iter().map(|c|
                     ta_ui::profiles::CampaignSummary { id: c.id, title: c.title,
+                        briefings: c.missions.iter().map(|m| briefing(&game.vfs, &m.file)).collect(),
                         maps: c.missions.iter().map(|m| m.file.rsplit_once('.').map_or(m.file.as_str(), |(stem, _)| stem).to_string()).collect(),
                         missions: c.missions.into_iter().map(|m| m.name).collect() }).collect())
             });
@@ -466,7 +474,7 @@ impl LauncherApp {
         let sections: Vec<library::Section<'_>> = headed.into_iter().filter(|(_, count)| *count > 0)
             .map(|(title, count)| library::Section { title, note: None, count, star: false, tally: &[] }).collect();
         let counts: Vec<usize> = sections.iter().map(|section| section.count).collect();
-        let high = by(screen.weight, roster::ROW.0, roster::ROW.1).round();
+        let high = roster::row_height(screen.weight, screen.view().height(), ids.len());
         let layout = library::bays(&screen, &counts, |width| library::rows(width, high));
         let reveal = self.capture_scroll.map(|offset| ((offset / high) as usize).min(ids.len().saturating_sub(1)));
         let mut pressed = None;

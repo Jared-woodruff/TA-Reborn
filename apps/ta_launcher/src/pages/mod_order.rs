@@ -1,26 +1,30 @@
-//! The Mods page's load order: the mods that are on, a row each on a great screen, in the order the game loads
-//! them, under the game itself (where two change the same file, the lower one wins). To drag into place, or move
-//! with the keys or the buttons (`sliding.rs`: the row in hand follows the pointer, the others slide apart). A row
-//! says which of the others share files with it, and who wins them; where there is nothing to say, it
-//! says nothing. With the pointer on it, it is joined to theirs; and while one is in hand all of this is
-//! as it would be, were it let go there. What is wrong with the order stands over it, with what puts it
-//! right; under it, which mods the game loads elsewhere than they stand; and at its foot the mods that
-//! are off, to turn on from here. Over them, the mod sets: load orders saved by name, one chosen to make
-//! it the order on (the Play page has the chooser too).
+//! The Mods page's load order: the mods that are on, a drawer each in a rack on a great screen (`mod_rack.rs`), in the
+//! order the game loads them, under the game's own plate (where two change the same file, the lower one wins). To drag
+//! into place, or move with the keys or the buttons (`sliding.rs`: the drawer in hand follows the pointer, the others
+//! slide apart). A drawer says which of the others share files with it, and who wins them; where there is nothing to
+//! say, it says nothing. With the pointer on it, the lamps on their handles come on in the colour of who wins; and while
+//! one is in hand all of this is as it would be, were it let go there. What is wrong with the order stands over it, with
+//! what puts it right; under it, which mods the game loads elsewhere than they stand; and at its foot, in bays as the
+//! library's, the mods that are off, to turn on from here. Over them, the mod sets: load orders saved by name, one
+//! chosen to make it the order on (the Play page has the chooser too).
 
 use std::collections::BTreeMap;
 
-use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, PointerButton, Pos2, Rangef, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::emath::GuiRounding as _;
+use egui::{Align, Color32, CornerRadius, Id, Layout, PointerButton, Pos2, Rangef, Rect, Response, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
+use ta_ui::rows::{self, Rows, Under};
 use ta_ui::tooltip::TooltipExt as _;
-use ta_ui::steel::{self, Works};
+use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::{metal, motion};
 
+use super::mod_rack::{self, BASE_ROW, PICTURE_AT, ROW, Rack, picture_width, words_at};
 use super::{getmods, mod_wall, sentence};
 use crate::app::{Action, LauncherApp, ModsTab};
 use crate::catalogue::Entry;
 use crate::getmods::Stage;
-use crate::library::screen::{self, Screen, wash};
+use crate::library;
+use crate::library::screen::{self, Screen, by, lettered, level_with, standing_on, wash};
 use crate::mod_library::{self, Pressed, Step, Would};
 use crate::modlist::{self, Blocker, Resolution};
 use crate::shares::Shared;
@@ -28,26 +32,13 @@ use crate::sliding;
 use crate::theme::*;
 use crate::widgets::{self, Glyph, ListLook as _, Mark};
 
-/// From one row to the next, in a window no higher than most: six of them and more.
-const ROW: f32 = 52.0;
-/// The game's own row, at the head of the order.
-const BASE_ROW: f32 = 42.0;
-/// Down the left of the rows, where those of mods that share files are joined.
-const LANE: f32 = 20.0;
-/// Across a row: its grip, its number, its picture ([`words_at`]: and the words).
-const GRIP_AT: f32 = LANE + 10.0;
-const NUMBER_AT: f32 = LANE + 26.0;
-const PICTURE_AT: f32 = LANE + 60.0;
-/// At its other end: how far in, its switch, and its four moves before it.
+/// At the other end of a row: how far in, its switch (so tall on a low row and on a high one), and its four moves before it.
 const END: f32 = 14.0;
-const SWITCH: f32 = 66.0;
+const SWITCH: (f32, f32) = (24.0, 30.0);
 const MOVES: f32 = 4.0 * 26.0 + 3.0 * 4.0;
-/// The mods that are off, a tile each: no narrower than this, so high, so far apart.
-const TILE: Vec2 = vec2(236.0, 46.0);
-const APART: f32 = 8.0;
-/// The strip over them.
-const OFF_HEAD: f32 = 34.0;
-/// How long a mod is waited for that was turned on from its tile (it may have been asked about first).
+/// From here on a row is high: its mod's sentence over the files it shares, its switch as tall as the library's.
+const HIGH: f32 = 76.0;
+/// How long a mod is waited for that was turned on from its bay (it may have been asked about first).
 const COMES: f64 = 1.0;
 /// How long the word on who wins takes to turn over, and what is not about the mod in hand to go dim.
 const TURN: f32 = 0.24;
@@ -61,14 +52,13 @@ const SAME_PLACE: f32 = 4.0;
 /// How high a mod moved by a button or the keys goes over the others on its way (1: in hand).
 pub(super) const HOP: f32 = 0.7;
 
-/// How far one row is from the next in this window: higher where there is room, for their pictures.
-fn pitch(ctx: &egui::Context) -> f32 {
-    (ROW + (ctx.content_rect().height() - 720.0) * 0.045).round().clamp(ROW, 68.0)
-}
+/// How far one row is from the next, as the order last stood.
+#[cfg(test)]
+fn pitch(ctx: &egui::Context) -> f32 { ctx.data(|data| data.get_temp(pitch_id())).unwrap_or(ROW) }
+fn pitch_id() -> Id { Id::new("load_order_pitch") }
 
-/// How wide the picture is on a row so wide, and where the words start past it.
-fn picture_width(row: f32) -> f32 { ((row - 480.0) * 0.55).round().clamp(84.0, 280.0) }
-fn words_at(row: f32) -> f32 { PICTURE_AT + picture_width(row) + 10.0 }
+/// How tall the switch on a row so high is.
+fn switch_tall(row: f32) -> f32 { if row >= HIGH { SWITCH.1 } else { SWITCH.0 } }
 
 /// A row of the order, as it is drawn this frame.
 struct Row<'a> {
@@ -87,6 +77,8 @@ struct Row<'a> {
     hand: Option<&'a str>,
     /// The click this frame is another mod's.
     deaf: bool,
+    /// The mod looked at, or in hand, shares files with it: who wins them (0: that one, 1: this one).
+    signal: Option<f32>,
 }
 
 impl Row<'_> {
@@ -155,7 +147,6 @@ impl LauncherApp {
         self.think_ahead(&enabled);
         let foot = self.order_foot(self.mod_library.order.would.as_ref().map_or(&enabled, |would| &would.on));
         let under = if foot.is_empty() { 0.0 } else { FOOT + space::S + ui.spacing().item_spacing.y };
-        let pitch = pitch(&ctx);
         let weight = screen::weight(&ctx);
         let least = ROW * 1.5 + BASE_ROW + Screen::over(weight) + 2.0 * steel::half(weight);
         self.order_needs(ui, least + under);
@@ -164,6 +155,13 @@ impl LauncherApp {
         let list = screen::of(&ctx, room);
         list.glass(ui);
         let seen = list.view();
+        // How its screen is shared: the rows as high as there is room for with those off under them. (As one comes or
+        // goes the others give way to it, or close up.)
+        let off = self.order_off(&enabled);
+        let mut rack = Rack::of(vec2(list.path.width(), seen.height()), ctx.content_rect().height(), weight, enabled.len(), off.len());
+        let pitch = if enabled.is_empty() { rack.pitch } else { motion::glide(&ctx, pitch_id(), rack.pitch * enabled.len() as f32, TURN) / enabled.len() as f32 };
+        rack.pitch = pitch;
+        ctx.data_mut(|data| data.insert_temp(pitch_id(), pitch));
 
         let (pointer, clicked, wheel, dt, now) = ctx.input(|i| (i.pointer.interact_pos().filter(|_| i.pointer.any_down() || i.pointer.any_released()).or(i.pointer.latest_pos()),
             i.pointer.primary_clicked(), i.smooth_scroll_delta().y, i.stable_dt.min(0.1), i.time));
@@ -215,13 +213,15 @@ impl LauncherApp {
         let mut own = ui.new_child(UiBuilder::new().max_rect(Rect::from_x_y_ranges(list.path.x_range(), seen.y_range())).layout(Layout::top_down(Align::Min)));
         let mut out = ta_ui::scroll::show_list(&mut own, area, ta_ui::scroll::Behind::Sheet, steel::half(weight), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_width(ui.available_width());
             let shift = self.mod_library.order.rows.all();
-            if self.base_plate(ui, shift) { actions.push(Action::SaveModSetAs(enabled.clone())); }
+            let rows_left = ui.max_rect().left();
+            if self.base_plate(ui, rack, shift) { actions.push(Action::SaveModSetAs(enabled.clone())); }
             // (The plates' room at once, each in it where it is drawn: on its way to its place, or in hand.)
-            let (list, _) = ui.allocate_exact_size(vec2(ui.available_width(), enabled.len() as f32 * pitch), Sense::hover());
-            let place_of = |at: usize| Rect::from_min_size(pos2(list.left(), list.top() + at as f32 * pitch), vec2(list.width(), pitch));
-            let mut over = ui.new_child(UiBuilder::new().max_rect(list));
-            // (A mod just turned on from its tile comes from there.)
+            let (room, _) = ui.allocate_exact_size(vec2(rack.width, enabled.len() as f32 * pitch), Sense::hover());
+            let place_of = |at: usize| Rect::from_min_size(pos2(room.left(), room.top() + at as f32 * pitch), vec2(room.width(), pitch));
+            let mut over = ui.new_child(UiBuilder::new().max_rect(room));
+            // (A mod just turned on from its bay comes from there.)
             if let Some((id, top, until)) = self.mod_library.order.coming.take() {
                 match enabled.iter().position(|on| *on == id) {
                     Some(at) => {
@@ -237,7 +237,7 @@ impl LauncherApp {
             if let Some(at) = pointer {
                 // (Clear of where the list fades away at its edges, as far as it is long enough.)
                 let view = ui.clip_rect().y_range();
-                rows.hold(at.y, list.top(), view.shrink(((view.span() - pitch) * 0.25).clamp(0.0, FADES)));
+                rows.hold(at.y, room.top(), view.shrink(((view.span() - pitch) * 0.25).clamp(0.0, FADES)));
             }
             // (A tick as it passes each of the others, as a slider's: not a rattle where the list
             // runs on.)
@@ -252,45 +252,56 @@ impl LauncherApp {
             let rows = &self.mod_library.order.rows;
             let hand = rows.hand.as_ref().map(|hand| hand.id.clone());
             if let Some(held) = &rows.hand {
-                // (Where it would land: a slot in the list.)
+                // (Where it would land: an empty place in the rack.)
                 let slot = place_of(held.slot);
-                ui.painter().add(metal::well(Rect::from_min_max(pos2(slot.left() + LANE, slot.top() + 2.0), slot.max - vec2(2.0, 2.0)), INSET));
+                let mut works = Works::new(&ctx, weight);
+                works.fill(slot, INSET);
+                works.shade_inside(slot, 26.0, 1.0);
+                ui.painter().add(works.done());
             }
             let rects: Vec<Rect> = enabled.iter().enumerate().map(|(at, id)| place_of(at).translate(vec2(0.0, rows.off(id, at)))).collect();
-            lane(ui, list.left(), &std::iter::once(list.top() - BASE_ROW * 0.5 + shift).chain(rects.iter().map(|rect| rect.center().y)).collect::<Vec<_>>());
             if let Some(at) = self.mod_library.order.reveal.take().and_then(|id| enabled.iter().position(|on| *on == id)) {
                 ui.scroll_to_rect(place_of(at), None);
                 revealed = true;
             }
-            // (The mod in hand, or that the pointer or the keys are on, and those it shares files with:
-            // their plates joined to its own once all are drawn.)
+            // (The mod in hand, or that the pointer or the keys are on: the lamps of those it shares files with say who
+            // wins them.)
             let keys = self.mod_library.order.focus.as_ref().map(|(_, id)| id.clone());
-            let mut told: [Option<(usize, Vec<String>, Vec<String>)>; 2] = [None, None];
+            let shared: Vec<Shared> = enabled.iter().map(|id| self.mod_library.shares.of(id, &place, whole)).collect();
+            let looked_at = match &hand {
+                Some(hand) => enabled.iter().position(|id| id == hand),
+                None => rects.iter().position(|rect| ui.rect_contains_pointer(*rect)).or_else(|| keys.as_ref().and_then(|keys| enabled.iter().position(|id| id == keys))),
+            };
+            let signal = |other: &String| {
+                let at = looked_at?;
+                let Shared::Known { over, under } = &shared[at] else { return None };
+                let wins = |of: &[(String, usize)]| of.iter().any(|(id, _)| id == other);
+                let turned = if wins(over) { 0.0 } else if wins(under) { 1.0 } else { return None };
+                Some(motion::glide(&ctx, turn_id(&enabled[at], other), turned, TURN))
+            };
             let mut last = None;
             for (at, id) in enabled.iter().enumerate() {
                 let rows = &self.mod_library.order.rows;
                 let lift = rows.lifted().filter(|(lifted, _)| lifted == id).map(|(_, height)| height);
                 let row = Row {
-                    id, at, count: enabled.len(), number: rows.number(at), rect: rects[at], shared: self.mod_library.shares.of(id, &place, whole),
-                    lift: lift.unwrap_or(0.0), held: rows.holds(id), hand: hand.as_deref(), deaf: again,
+                    id, at, count: enabled.len(), number: rows.number(at), rect: rects[at], shared: shared[at].clone(),
+                    lift: lift.unwrap_or(0.0), held: rows.holds(id), hand: hand.as_deref(), deaf: again, signal: signal(id),
                 };
-                let first = match &hand { Some(_) => row.held, None => ui.rect_contains_pointer(row.rect) };
-                if (first || hand.is_none() && keys.as_ref() == Some(id)) && let Shared::Known { over, under } = &row.shared {
-                    let ids = |shared: &[(String, usize)]| shared.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
-                    told[if first { 0 } else { 1 }] = Some((at, ids(over), ids(under)));
-                }
                 // (The one lifted over the others goes over them.)
                 if lift.is_some() { last = Some(row); } else { asked.push((at, self.load_order_row(&mut over, &row))); }
             }
-            let told = told.into_iter().flatten().next();
-            if let Some((at, over, under)) = &told { join_shared(ui, &rects, &enabled, *at, over, under); }
-            let (tiles, across) = self.off_tiles(ui, &enabled, shift, again, &mut actions);
+            // (The rack's bars: what slides into its place goes under them, what is in hand over them.)
+            mod_rack::bars(ui, &list, rows_left + rack.width, (0..=enabled.len()).map(|at| room.top() + at as f32 * pitch + if at == 0 { shift } else { 0.0 }).filter(|y| ui.clip_rect().y_range().expand(8.0).contains(*y)));
+            let bays = self.off_bays(ui, &list, rack, &off, shift, again, &mut actions);
             if let Some(row) = last { asked.push((row.at, self.load_order_row(&mut over, &row))); }
             // (The arrows go from mod to mod, on into those off, and along a row to its buttons.)
-            order_arrows(ui, enabled.iter().map(|id| Id::new(("load_order_row", id))).zip(rects).collect(), tiles, across);
+            order_arrows(ui, enabled.iter().map(|id| Id::new(("load_order_row", id))).zip(rects).collect(), bays, rack.columns);
         });
 
-        list.steel(ui, |_| {});
+        list.steel(ui, |works| {
+            // (Closed off from the channel its scroll bar runs in, where there is more of it than is seen.)
+            if rack.lane { works.divider(list.path.min.x + rack.width, list.path.min.y, list.path.max.y); }
+        });
 
         // What was asked of the rows.
         let mut focus = None;
@@ -339,7 +350,7 @@ impl LauncherApp {
             // (The list runs on at its edges, as far as its last mod, and with the wheel: egui
             // scrolls nothing while something is dragged.)
             let by = run_on(at.y, out.inner_rect.y_range()) * dt - wheel;
-            let end = (BASE_ROW + count as f32 * pitch - out.inner_rect.height()).clamp(0.0, most).max(offset);
+            let end = (rack.base + count as f32 * pitch - out.inner_rect.height()).clamp(0.0, most).max(offset);
             next = (offset + by).clamp(0.0, end);
         }
         if let Some((from, to, by)) = moved.filter(|(from, to, _)| from != to) {
@@ -543,31 +554,31 @@ impl LauncherApp {
         let (mut save, mut cancel, mut turned) = (false, false, None);
         let response = ta_ui::panel::modal(ctx, "launcher_mod_set", ta_ui::panel::Panel::new(&title).exit(ta_ui::panel::Exit::Close).width(width).max_height(height), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.add(egui::Label::new(RichText::new(tf("A mod set keeps a load order by a name: {mods}.", &[("mods", &order)])).color(TEXT)).wrap());
+            widgets::pretty_label(ui, RichText::new(tf("A mod set keeps a load order by a name: {mods}.", &[("mods", &order)])).color(TEXT));
+            ui.add_space(space::XS);
             ui.label(widgets::caption("NAME"));
-            let field = widgets::field(ui, egui::TextEdit::singleline(&mut dialog.name).char_limit(ta_config::MOD_SET_NAME).desired_width(ui.available_width().min(360.0)).hint_text(t("Escalation nights, Naval battles…")));
+            let field = widgets::field(ui, egui::TextEdit::singleline(&mut dialog.name).char_limit(ta_config::MOD_SET_NAME).desired_width(ui.available_width()).hint_text(t("Escalation nights, Naval battles…")));
             if std::mem::take(&mut dialog.focus) { field.request_focus(); }
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             let named = !dialog.name.trim().is_empty();
             let replaces = sets.iter().any(|set| set.name.trim().to_lowercase() == dialog.name.trim().to_lowercase());
             if !dialog.sets.is_empty() {
-                ui.add_space(space::XS);
+                ui.add_space(space::S);
                 ui.label(widgets::caption("YOUR SETS"));
                 // (One forgotten keeps its row while this is open: its button puts it back, and no
                 // other set's comes under the pointer.)
-                for set in &dialog.sets {
+                Rows::show(ui, |ui, list| for set in &dialog.sets {
                     let gone = dialog.forgotten.contains(&set.name);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let mods = if set.mods.is_empty() { t("No mods").to_string() } else { names(&set.mods) };
+                    let (holds, mods) = (super::mods_counted(set.mods.len()), names(&set.mods));
+                    let (word, under) = if gone { (t("Forgotten"), Under::Nothing) } else { (holds.as_str(), if set.mods.is_empty() { Under::Nothing } else { Under::Line(&mods) }) };
+                    // (Alight: the order that is on is this set's.)
+                    let row = rows::Row { gone, word: Some((word, if gone { STEEL_DIM } else { STEEL })), under, ..rows::Row::of(Lamp::Green, !gone && set.mods == dialog.mods, &set.name) };
+                    list.row(ui, &row, |ui| {
                         let button = if gone { widgets::icon_button(ui, Glyph::Undo, true).hover_tip(t("Put it back")) }
                             else { widgets::icon_button(ui, Glyph::Trash, true).hover_tip(tf("Forget the set {name} (its mods stay as they are)", &[("name", &set.name)])) };
                         if button.clicked() { turned = Some(set.name.clone()); }
-                        let name = RichText::new(&set.name).font(strong(13.5));
-                        ui.add(egui::Label::new(if gone { name.strikethrough().color(STEEL_DIM) } else { name.color(TEXT_BRIGHT) }).truncate()).on_hover_text(&mods);
-                        ui.add(egui::Label::new(if gone { RichText::new(t("Forgotten")).color(STEEL_DIM) } else { RichText::new(mods.clone()).color(STEEL) }).truncate());
                     });
-                }
+                });
             }
             ui.add_space(space::XS);
             ui.horizontal(|ui| {
@@ -647,25 +658,27 @@ impl LauncherApp {
         let looked_at = row.held || row.hand.is_none() && (ui.rect_contains_pointer(rect) || in_keys);
         let lit = motion::glide(&ctx, response.id.with("lit"), if looked_at { 1.0 } else { 0.0 }, DIM);
         let words_at = words_at(rect.width());
+        // (Its lamp, in the colour of who wins what it shares with the one looked at; red where something is wrong with it.)
+        let signal = response.id.with("signal");
+        let on = motion::glide(&ctx, signal, if row.signal.is_some() { 1.0 } else { 0.0 }, DIM);
+        let turned = row.signal.unwrap_or_else(|| ctx.data(|data| data.get_temp(signal.with("who"))).unwrap_or(0.0));
+        if row.signal.is_some() { ctx.data_mut(|data| data.insert_temp(signal.with("who"), turned)); }
+        let fault = entry.is_none() || self.check_tells(id).is_some_and(|(_, colour)| colour == RED);
         if ui.is_rect_visible(rect) {
             plate(ui, rect, lit, row.lift);
-            let painter = ui.painter();
-            for bar in 0..3 {
-                let at = Rect::from_min_size(pos2(rect.left() + GRIP_AT - 2.0, (rect.center().y - 6.0 + bar as f32 * 5.0).round()), vec2(9.0, 2.0));
-                painter.rect_filled(at.translate(vec2(1.0, 1.0)), CornerRadius::ZERO, Color32::from_black_alpha(190));
-                painter.rect_filled(at, CornerRadius::ZERO, STEEL_DIM.lerp_to_gamma(TEXT, lit));
+            if on > 0.0 {
+                let words = Rect::from_min_max(pos2(rect.left() + PICTURE_AT + picture_width(rect.width()), rect.top()), rect.max);
+                ui.painter().add(metal::hgrad(words.with_max_x(words.center().x), who_wins(turned).gamma_multiply(0.20 * on), who_wins(turned).gamma_multiply(0.0)));
             }
-            let number = widgets::galley(ui, RichText::new(format!("{:02}", row.number + 1)).font(display(21.0)));
-            let at = pos2(rect.left() + NUMBER_AT, rect.center().y - number.size().y * 0.5);
-            painter.galley_with_override_text_color(at + vec2(1.0, 1.5), number.clone(), Color32::from_black_alpha(190));
-            painter.galley_with_override_text_color(at, number, if row.held { CREAM_BRIGHT } else { CREAM_DIM.lerp_to_gamma(CREAM, lit) });
+            let (lamp, alight) = if on > 0.0 { (Lamp::Own(who_wins(turned)), on) } else if fault { (Lamp::Red, 1.0) } else { (Lamp::Green, 0.0) };
+            mod_rack::handle(ui, rect, &mod_rack::Handle { number: row.number + 1, lit, held: row.held, lamp, on: alight });
             self.order_picture(ui, row, &response, lit);
             if row.lift > 0.0 {
                 let mut works = Works::new(&ctx, 0.62);
                 works.of(whole(rect)).tint(Color32::WHITE.gamma_multiply(row.lift.min(1.0))).slim(whole(rect));
-                painter.add(works.done());
+                ui.painter().add(works.done());
             }
-            widgets::focus_ring(ui, &response, Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max).shrink(3.0));
+            widgets::focus_ring(ui, &response, whole(rect).shrink(steel::rib_half(screen::weight(&ctx))));
             if row.hand.is_none() && response.hovered() && !view.finger {
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
                 hold.hover_tip(t("Drag it to its place, or use Alt with the arrow keys"));
@@ -677,7 +690,8 @@ impl LauncherApp {
         };
         // Its words, as far as its switch: its moves come up over the end of them. (A finger has the moves
         // in sight, and the words before them.)
-        let end = rect.right() - END - SWITCH - END;
+        let tall = switch_tall(rect.height());
+        let end = rect.right() - END - widgets::toggle_size_of(ui, tall).x - END;
         let words = Rect::from_min_max(pos2(rect.left() + words_at, rect.top()), pos2((end - if view.finger { MOVES + END } else { 0.0 }).max(rect.left() + words_at + 60.0), rect.bottom()));
         if ui.is_rect_visible(words) {
             // (Its tags are its first line's: the check's leads to its report.)
@@ -703,7 +717,7 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.x = 4.0;
             if entry.is_some() {
                 let mut on = true;
-                let switch = widgets::toggle_named(ui, &mut on, &name).hover_tip(t("Turn the mod on or off for the next game"));
+                let switch = widgets::toggle_tall(ui, &mut on, &name, tall, false).hover_tip(t("Turn the mod on or off for the next game"));
                 keys(&switch, true);
                 if switch.changed() { asked.action = Some(Action::DisableMod(id.to_string())); }
             } else {
@@ -726,7 +740,7 @@ impl LauncherApp {
         // (Over all of it.)
         let veil = motion::glide(&ctx, response.id.with("veil"), if about { 0.0 } else { 1.0 }, DIM);
         if veil > 0.0 && ui.is_rect_visible(rect) {
-            ui.painter().rect_filled(Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max), CornerRadius::ZERO, PANEL.gamma_multiply(0.62 * veil));
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, PANEL.gamma_multiply(0.62 * veil));
         }
         asked
     }
@@ -755,12 +769,10 @@ impl LauncherApp {
     /// A mod's picture along its row, the glass going on past it where the words begin.
     fn order_picture(&self, ui: &Ui, row: &Row<'_>, response: &Response, lit: f32) {
         let rect = row.rect;
-        // (Clear of the line under each row, whatever the pixels.)
-        let ppp = ui.pixels_per_point();
-        let on_pixel = |y: f32| (y * ppp).round() / ppp;
-        let frame = Rect::from_min_max(pos2(rect.left() + PICTURE_AT, on_pixel(rect.top())), pos2(rect.left() + PICTURE_AT + picture_width(rect.width()), on_pixel(rect.bottom() - 1.0)));
+        // (From bar to bar, under them.)
+        let frame = Rect::from_min_max(pos2(rect.left() + PICTURE_AT, rect.top()), pos2(rect.left() + PICTURE_AT + picture_width(rect.width()), rect.bottom()));
         let on = lit > 0.0 && response.hovered() && row.hand.is_none();
-        let room = frame.shrink2(vec2(4.0, 3.0));
+        let room = frame.shrink2(vec2(4.0, 3.0 + steel::rib_half(screen::weight(ui.ctx()))));
         if let Some(item) = mod_library::Item::of(&self.mods, row.id) {
             self.mod_picture(ui, frame, &item, &mod_wall::Seen { room, large: false, on, hot: lit, turn: row.at, lit: None, unmarked: false });
             self.mod_coming(ui, frame, rect.bottom(), row.id, None);
@@ -769,282 +781,291 @@ impl LauncherApp {
             let lights = super::bay::Lights { lamps: motion::lerp(0.20, 0.34, lit), floods: 0.0 };
             self.hangar.paint(ui.painter(), frame, room, &super::bay::Bay { face: None, hue: [1.0, 0.24, 0.16], lights });
         }
-        // (Behind the glass: in the shade at its sides.)
-        let painter = ui.painter();
-        painter.add(metal::hgrad(Rect::from_min_max(frame.min, pos2(frame.left() + 8.0, frame.bottom())), Color32::from_black_alpha(150), Color32::TRANSPARENT));
-        painter.add(metal::hgrad(Rect::from_min_max(pos2(frame.right() - 12.0, frame.top()), frame.max), Color32::TRANSPARENT, Color32::from_black_alpha(170)));
+        ui.painter().add(metal::shade_inside(frame, 13.0 * screen::weight(ui.ctx()), 0.8));
     }
 
-    /// A row's words: the mod's name, its version, what there is to say of it (`tags`: the words, their
-    /// colour, and the check's own label where it leads to the report); at their end, where there is room,
-    /// what it brings; under them the mods it shares files with, where there are any. Returns the check's tag.
+    /// A row's words, as the library's rows have theirs: the mod's name in capitals, what is to be seen to (`tags`: the
+    /// words, their colour, and the check's own label where it leads to the report), what it is and its version; under
+    /// them the mods it shares files with, where there are any. What is said of it in a sentence has the room that
+    /// leaves. Returns the check's tag.
     fn order_words(&self, ui: &mut Ui, row: &Row<'_>, name: &str, words: Rect, tags: Vec<(String, Color32, Option<&'static str>)>) -> Option<Response> {
         let ctx = ui.ctx().clone();
-        let key = Id::new(("load_order_words", row.id));
-        // (Its second line comes in as what it says is known, the first making room.)
-        let second = matches!(&row.shared, Shared::Known { over, under } if !over.is_empty() || !under.is_empty()) || row.held;
-        let second = motion::glide(&ctx, key, if second { 1.0 } else { 0.0 }, DIM);
-        let tag = |(words, colour, _): &(String, Color32, Option<&'static str>)| widgets::galley(ui, RichText::new(words).font(strong(10.0)).color(*colour));
-        let marks: Vec<_> = tags.iter().map(|one| (tag(one), one.1, one.2)).collect();
-        let taken: f32 = marks.iter().map(|(words, ..)| words.size().x + 12.0 + 8.0).sum();
-        let beside = self.beside_name(row.id).map(|words| line(ui, &words, body(12.0), STEEL_DIM, 170.0)).filter(|beside| words.width() - taken - beside.size().x > 120.0);
-        let room = words.width() - taken - beside.as_ref().map_or(0.0, |beside| beside.size().x + 8.0);
-        let title = line(ui, name, strong(15.5), TEXT_BRIGHT, room);
-        let top = words.center().y - (title.size().y + second * (CHIP + 3.0)) * 0.5;
-        let painter = ui.painter();
-        let shadow = Color32::from_black_alpha(170);
-        painter.galley_with_override_text_color(pos2(words.left() + 1.0, top + 1.0), title.clone(), shadow);
-        painter.galley(pos2(words.left(), top), title.clone(), TEXT_BRIGHT);
-        let holds = self.mod_holds(row.id);
-        if !holds.is_empty() && !self.mod_library.order.finger {
-            let holds = line(ui, &holds.join(" · "), body(12.0), STEEL_DIM, 220.0);
-            if room - title.size().x > holds.size().x + 48.0 {
-                painter.galley(pos2(words.right() - 6.0 - holds.size().x, words.center().y - holds.size().y * 0.5), holds, STEEL_DIM);
-            }
-        }
-        let mut x = words.left() + title.size().x + 8.0;
-        if let Some(beside) = beside {
-            // (On the name's own line of writing.)
-            let at = pos2(x, top + title.rows.first().map_or(0.0, |row| row.max_y()) - beside.rows.first().map_or(0.0, |row| row.max_y()) - 1.0);
-            x += beside.size().x + 8.0;
-            painter.galley(at, beside, STEEL_DIM);
-        }
+        let (k, tall) = (screen::weight(&ctx), words.height());
+        let high = tall >= HIGH;
+        let item = mod_library::Item::of(&self.mods, row.id);
+        let (kind, sentence) = item.as_ref().map_or_else(Default::default, |item| self.mod_row_words(item, None));
+        // (The line of the files it shares comes in as what it says is known, the others making room.)
+        let shares = matches!(&row.shared, Shared::Known { over, under } if !over.is_empty() || !under.is_empty()) || row.held;
+        let shares = motion::glide(&ctx, Id::new(("load_order_words", row.id)), if shares { 1.0 } else { 0.0 }, DIM);
+        let told = !sentence.is_empty();
+        let share = |alone: f32, under: f32| motion::lerp(alone, under, shares);
+        let down = |share: f32| words.top() + tall * share;
+        // Its name's middle; its sentence's first line, standing; the middle of the files'.
+        let (first, says, files) = match (high, told) {
+            (true, true) => (down(share(0.25, 0.22)), down(share(0.53, 0.50)), down(0.77)),
+            (true, false) => (down(share(0.5, 0.33)), 0.0, down(0.66)),
+            (false, true) => (down(0.32), down(0.74), down(0.68)),
+            (false, false) => (down(share(0.5, 0.32)), 0.0, down(0.68)),
+        };
+        // What is to be seen to, each with a lamp before it.
+        let marks: Vec<_> = tags.iter().map(|(words, colour, check)| (widgets::galley(ui, RichText::new(words).font(label(by(k, 11.0, 12.0)))), *colour, *check)).collect();
+        let taken: f32 = marks.iter().map(|(words, ..)| words.size().x + MARK + 14.0).sum();
+        // (Larger in a drawer higher than most are.)
+        let great = ((tall - 114.0) / 40.0).clamp(0.0, 1.0);
+        let size = if high { by(k, 15.0, 17.0) + 4.0 * great } else { by(k, 14.5, 16.0) };
+        let name = name.to_uppercase();
+        let title = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), size, (words.width() - taken).max(60.0), 0.8);
+        let mut x = words.left() + title.size().x + 14.0;
+        lettered(ui, level_with(&title, words.left(), first), title, TEXT_BRIGHT);
         let mut report = None;
-        for (words, colour, check) in marks {
-            let rect = Rect::from_min_size(pos2(x, top + (title.size().y - 17.0) * 0.5), vec2(words.size().x + 12.0, 17.0));
-            painter.rect(rect, CornerRadius::ZERO, Color32::from_black_alpha(110), Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
-            painter.galley(rect.center() - words.size() * 0.5, words.clone(), colour);
-            x += rect.width() + 8.0;
-            if let Some(label) = check {
+        for (said, colour, check) in marks {
+            let rect = Rect::from_min_size(pos2(x - 4.0, first - 10.0), vec2(said.size().x + MARK + 8.0, 20.0));
+            let mut works = Works::new(&ctx, 1.0);
+            works.one_lamp(Rect::from_min_size(pos2(x, first - 5.5), vec2(5.0, 11.0)), 1.0, Lamp::of(colour));
+            ui.painter().add(works.done());
+            let at = level_with(&said, x + MARK, first);
+            if let Some(check) = check {
                 let tag = ui.interact(rect, Id::new(("mod_order_report", row.id)), Sense::click());
-                tag.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t(label)));
-                widgets::focus_ring(ui, &tag, rect.expand(1.0));
+                tag.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t(check)));
+                widgets::focus_ring(ui, &tag, rect);
+                let ink = if tag.hovered() { TEXT_BRIGHT } else { colour };
+                ui.painter().galley_with_override_text_color(at, said, ink);
                 report = Some(tag.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Open the mod's report (MOD INFO)")));
-            } else if self.mods.get(row.id).is_some() {
-                ui.interact(rect, Id::new(("load_order_hidden", row.id)), Sense::hover()).hover_tip(t("Hidden from the library: it still loads, in this order."));
+            } else {
+                ui.painter().galley_with_override_text_color(at, said, colour);
+                if item.is_some() {
+                    ui.interact(rect, Id::new(("load_order_hidden", row.id)), Sense::hover()).hover_tip(t("Hidden from the library: it still loads, in this order."));
+                }
             }
+            x += rect.width() + 6.0;
         }
-        if second > 0.0 { self.shared_chips(ui, row, pos2(words.left(), top + title.size().y + 3.0), words.width(), second); }
+        // (What it merely is gives way to all of that.)
+        let version = self.mods.get(row.id).and_then(|entry| super::mods::version_told(&entry.info.manifest));
+        let whats = [Some(kind.as_str()).filter(|kind| !kind.is_empty()), version].into_iter().flatten().collect::<Vec<_>>();
+        for whats in [whats.join(" · "), whats.first().map_or_else(String::new, |first| first.to_string())] {
+            let caption = widgets::galley(ui, RichText::new(whats).font(label(by(k, 11.4, 12.4))));
+            if caption.size().x > words.right() - 8.0 - x { continue; }
+            ui.painter().galley_with_override_text_color(level_with(&caption, x, first), caption, CREAM_DIM);
+            break;
+        }
+        // Its sentence: on two lines where nothing is under it.
+        let says_shown = if high { 1.0 } else { 1.0 - shares };
+        if told && says_shown > 0.0 {
+            let mut job = egui::text::LayoutJob::simple(sentence, body(by(k, 12.6, 14.2) + 0.8 * great), Color32::PLACEHOLDER, (words.width() - 8.0).max(1.0));
+            job.wrap.max_rows = if high && shares < 0.5 { 2 } else { 1 };
+            let sentence = ui.painter().layout_job(job);
+            ui.painter().galley_with_override_text_color(standing_on(&sentence, words.left(), says), sentence, library::said(0.0, false).gamma_multiply(says_shown));
+        }
+        if shares > 0.0 { self.shared_files(ui, row, pos2(words.left(), files), words.width() - 8.0, shares); }
         report
     }
 
-    /// Beside a mod's name in the order: its version; and that it is a computer player, where it is
-    /// nothing else (it changes nothing another mod does).
-    fn beside_name(&self, id: &str) -> Option<String> {
-        let entry = self.mods.get(id)?;
-        let mut parts = Vec::new();
-        if entry.computer_players_only {
-            parts.push(ta_ui::i18n::upper(t(mod_library::computer_players_word(entry.info.manifest.computer_players.len()))));
-        }
-        parts.extend(super::mods::version_told(&entry.info.manifest).map(str::to_string));
-        (!parts.is_empty()).then(|| parts.join(" · "))
-    }
-
-    /// The mods a mod shares files with, as chips from `at` across `width`, those with the most of them
-    /// first: green, an arrow up, where its files win over that one's; amber, an arrow down, where that
-    /// one's win over its own; how many. They turn over where they are as that changes. The mod in hand says
-    /// it in words, and so it does where there is nothing to win or lose.
-    fn shared_chips(&self, ui: &Ui, row: &Row<'_>, at: Pos2, width: f32, shown: f32) {
+    /// The mods a mod shares files with, in a line from `at` (its middle) across `width`: those whose files its own win
+    /// over, in green, an arrow up before them; those whose files win over its own, in amber, an arrow down; each with
+    /// how many they are, the most first. While a mod is in hand each is told by itself, and they turn over as they
+    /// would; the one in hand says it in words, and so it does where there is nothing to win or lose.
+    fn shared_files(&self, ui: &Ui, row: &Row<'_>, at: Pos2, width: f32, shown: f32) {
         let ctx = ui.ctx();
+        let k = screen::weight(ctx);
         let mut painter = ui.painter().clone();
         painter.multiply_opacity(shown);
+        let size = by(k, 12.2, 13.6);
         // (Cut short with "…" where it does not fit, as every other line of the row is.)
         let say = |words: &str| {
-            let words = line(ui, words, body(12.0), STEEL, width);
-            painter.galley(pos2(at.x, at.y + (CHIP - words.size().y) * 0.5), words, STEEL);
+            let words = line(ui, words, body(size), STEEL, width);
+            painter.galley(level_with(&words, at.x, at.y), words, STEEL);
         };
         let Shared::Known { over, under } = &row.shared else {
             if row.held && matches!(row.shared, Shared::Working) { say(t("Working it out…")); }
             return;
         };
-        let mut all: Vec<(bool, &String, usize)> = over.iter().map(|(other, n)| (true, other, *n)).chain(under.iter().map(|(other, n)| (false, other, *n))).collect();
-        if all.is_empty() {
+        if over.is_empty() && under.is_empty() {
             if row.held { say(t("It shares no files with the others: its place makes no difference.")); }
             return;
         }
-        all.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(b.1)));
+        let most = |of: &[(String, usize)]| {
+            let mut of = of.to_vec();
+            of.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            of
+        };
+        let groups = [(true, WINS_OVER, most(over)), (false, GIVES_WAY, most(under))];
         let tell = |up: bool, other: &str, n: usize| if up {
             tf("Files of {source} it replaces: {n}", &[("n", &n), ("source", &self.mod_name(other))])
         } else {
             tf("Its files {source} replaces (loaded later): {n}", &[("n", &n), ("source", &self.mod_name(other))])
         };
+        // (What the arrows mean, said before each of the two where there is room for every name as well.)
+        let named = |other: &str| line(ui, &self.mod_name(other), body(size), TEXT, 190.0);
+        let counted = |n: usize, colour: Color32| widgets::galley(ui, RichText::new(n.to_string()).font(label(size)).color(colour));
+        let captions: Vec<_> = groups.iter().map(|(up, caption, _)| widgets::galley(ui, RichText::new(t(caption)).font(label(by(k, 10.6, 11.6))).color(who_wins(if *up { 0.0 } else { 1.0 })))).collect();
+        let long: f32 = groups.iter().zip(&captions).filter(|((_, _, of), _)| !of.is_empty())
+            .map(|((_, _, of), caption)| ARROW + caption.size().x + 10.0 + of.iter().map(|(other, n)| named(other).size().x + 5.0 + counted(*n, TEXT).size().x + NEXT).sum::<f32>() + 4.0).sum();
+        let captioned = row.hand.is_none() && long - NEXT <= width;
+        let all: Vec<(bool, &String, usize)> = groups.iter().flat_map(|(up, _, of)| of.iter().map(move |(other, n)| (*up, other, *n))).collect();
+        let arrow = |painter: &egui::Painter, x: f32, turned: f32| {
+            let turn = egui::emath::Rot2::from_angle(turned * std::f32::consts::PI);
+            let points = [vec2(0.0, -4.5), vec2(4.5, 3.5), vec2(-4.5, 3.5)].map(|corner| pos2(x + 5.0, at.y) + turn * corner);
+            painter.add(egui::Shape::convex_polygon(points.to_vec(), who_wins(turned), Stroke::NONE));
+        };
         let mut x = at.x;
-        for (k, &(up, other, n)) in all.iter().enumerate() {
+        for (i, &(up, other, n)) in all.iter().enumerate() {
             let turned = motion::glide(ctx, turn_id(row.id, other), if up { 0.0 } else { 1.0 }, TURN);
             let colour = who_wins(turned);
-            let name = self.mod_name(other);
-            let words = if row.held { tf(if turned < 0.5 { WINS } else { YIELDS }, &[("name", &name)]) } else { name };
-            let words = line(ui, &words, body(11.5), TEXT, if row.held { 230.0 } else { 150.0 });
-            let count = widgets::galley(ui, RichText::new(n.to_string()).font(strong(11.0)).color(colour));
-            let wide = 21.0 + words.size().x + 6.0 + count.size().x + 8.0;
+            let name = if row.held { line(ui, &tf(if turned < 0.5 { WINS } else { YIELDS }, &[("name", &self.mod_name(other))]), body(size), TEXT, 260.0) } else { named(other) };
+            let count = counted(n, colour);
+            let heads = captioned && (i == 0 || all[i - 1].0 != up);
+            let before = if !captioned { ARROW } else if heads { ARROW + captions[usize::from(!up)].size().x + 10.0 } else { 0.0 };
+            let wide = before + name.size().x + 5.0 + count.size().x;
             // (What does not fit: how many more, the rest under the pointer.)
-            let left = all.len() - k;
-            if x + wide > at.x + width - if left > 1 { 34.0 } else { 0.0 } {
-                let more = all[k..].iter().map(|&(up, other, n)| tell(up, other, n)).collect::<Vec<_>>().join("\n");
-                let rect = Rect::from_min_size(pos2(x, at.y), vec2(30.0, CHIP));
-                painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(90));
-                painter.text(rect.center(), Align2::CENTER_CENTER, format!("+{left}"), strong(11.0), STEEL);
+            let left = all.len() - i;
+            if x + wide > at.x + width - if left > 1 { 30.0 } else { 0.0 } {
+                let more = all[i..].iter().map(|&(up, other, n)| tell(up, other, n)).collect::<Vec<_>>().join("\n");
+                let words = widgets::galley(ui, RichText::new(format!("+{left}")).font(label(size)));
+                let rect = Rect::from_min_size(pos2(x - 4.0, at.y - 10.0), vec2(words.size().x + 8.0, 20.0));
+                painter.galley_with_override_text_color(level_with(&words, x, at.y), words, STEEL);
                 if row.hand.is_none() { ui.interact(rect, Id::new(("load_order_more", row.id)), Sense::hover()).hover_tip(more); }
                 break;
             }
-            // (With a mod in hand, what it has no part in steps back.)
+            // (To its new place as they change about; and with a mod in hand, what it has no part in steps back.)
+            let own = turn_id(row.id, other);
+            let from = at.x + motion::glide(ctx, own.with("along"), x - at.x, TURN);
             let about = row.hand.is_none_or(|held| row.held || held == other);
             let mut painter = painter.clone();
-            painter.multiply_opacity(motion::glide(ctx, turn_id(row.id, other).with("about"), if about { 1.0 } else { 0.35 }, DIM));
-            let rect = Rect::from_min_size(pos2(x, at.y), vec2(wide, CHIP));
-            // (Lit up as it turns.)
-            let flare = (4.0 * turned * (1.0 - turned)).clamp(0.0, 1.0);
-            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(130));
-            painter.rect(rect, CornerRadius::ZERO, colour.gamma_multiply(0.07 + 0.25 * flare), Stroke::new(1.0, colour.gamma_multiply(0.45 + 0.55 * flare)), StrokeKind::Inside);
-            let turn = egui::emath::Rot2::from_angle(turned * std::f32::consts::PI);
-            let arrow = [vec2(0.0, -4.0), vec2(4.0, 3.0), vec2(-4.0, 3.0)].map(|corner| pos2(rect.left() + 12.0, rect.center().y) + turn * corner);
-            painter.add(egui::Shape::convex_polygon(arrow.to_vec(), colour, Stroke::NONE));
-            painter.galley(pos2(rect.left() + 21.0, rect.center().y - words.size().y * 0.5), words, TEXT);
-            painter.galley(pos2(rect.right() - 8.0 - count.size().x, rect.center().y - count.size().y * 0.5), count, colour);
+            painter.multiply_opacity(motion::glide(ctx, own.with("about"), if about { 1.0 } else { 0.35 }, DIM));
+            if before > 0.0 { arrow(&painter, from, turned); }
+            if heads {
+                let caption = captions[usize::from(!up)].clone();
+                painter.galley(level_with(&caption, from + ARROW, at.y), caption, colour);
+            }
+            let end = from + before + name.size().x + 5.0;
+            painter.galley(level_with(&name, from + before, at.y), name, TEXT);
+            painter.galley(level_with(&count, end, at.y), count, colour);
             // (In hand, it says it itself: nothing comes up over the others then.)
-            if row.hand.is_none() { ui.interact(rect, Id::new(("load_order_shared", row.id, other.as_str())), Sense::hover()).hover_tip(tell(up, other, n)); }
-            x += wide + 6.0;
+            if row.hand.is_none() {
+                let rect = Rect::from_min_size(pos2(x + if heads { before } else { 0.0 } - 3.0, at.y - 10.0), vec2(wide - if heads { before } else { 0.0 } + 6.0, 20.0));
+                ui.interact(rect, Id::new(("load_order_shared", row.id, other.as_str())), Sense::hover()).hover_tip(tell(up, other, n));
+            }
+            let parted = captioned && all.get(i + 1).is_some_and(|next| next.0 != up);
+            x += wide + NEXT + if parted { 8.0 } else { 0.0 };
         }
     }
 
-    /// The game itself, at the head of the order: what the others lie on, and how the order works
-    /// (or that nothing lies on it). `shift` under its place, the list's view having gone
-    /// along with a mod. Until a mod set is saved it has the button that saves one: whether that was pressed.
-    fn base_plate(&self, ui: &mut Ui, shift: f32) -> bool {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BASE_ROW), Sense::hover());
+    /// The game itself, at the head of the rack: what all the others are bolted onto, and how the order works (or that
+    /// nothing is on it). `shift` under its place, the list's view having gone along with a mod. Until a mod set is saved
+    /// it has the button that saves one: whether that was pressed.
+    fn base_plate(&self, ui: &mut Ui, rack: Rack, shift: f32) -> bool {
+        let (rect, _) = ui.allocate_exact_size(vec2(rack.width, rack.base), Sense::hover());
         let rect = rect.translate(vec2(0.0, shift));
         if !ui.is_rect_visible(rect) { return false; }
-        let whole = rect;
-        ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(90));
-        ui.painter().add(metal::seam(rect.x_range(), rect.bottom() - 1.0));
-        let mut end = whole.right() - END;
+        let k = screen::weight(ui.ctx());
+        mod_rack::nameplate(ui, rect, k);
+        let mut end = rect.right() - END;
         let mut save = false;
         let mods = &self.config.mods;
         let works = if mods.enabled.is_empty() { t("No mods are on: the game plays as it came.") } else { t(LOWER_WINS) };
         if mods.sets.is_empty() && !mods.enabled.is_empty() {
-            let spot = Rect::from_min_max(pos2(whole.left() + 200.0, whole.top()), pos2(end, whole.bottom()));
+            let spot = Rect::from_min_max(pos2(rect.left() + 200.0, rect.top()), pos2(end, rect.bottom()));
             let mut right = ui.new_child(UiBuilder::new().id(Id::new("load_order_save")).max_rect(spot).layout(Layout::right_to_left(Align::Center)));
-            let button = right.add(widgets::ActionButton::secondary("SAVE AS SET…").height(26.0)).hover_tip(t(SAVE_TIP));
+            let button = right.add(widgets::ActionButton::secondary("SAVE AS SET…").height(28.0)).hover_tip(t(SAVE_TIP));
             save = button.clicked();
             end = button.rect.left() - 14.0;
         }
-        let words = Rect::from_min_max(pos2(rect.left() + GRIP_AT - 2.0, whole.top()), pos2(end, whole.bottom()));
+        let words = Rect::from_min_max(pos2(rect.left() + words_at(rect.width()), rect.top()), pos2(end, rect.bottom()));
         let mut job = egui::text::LayoutJob::default();
-        job.append(t("Base game"), 0.0, egui::TextFormat::simple(strong(14.0), CREAM));
-        job.append(works, 12.0, egui::TextFormat::simple(body(12.0), STEEL));
+        job.append(t("Base game"), 0.0, egui::TextFormat::simple(strong(by(k, 13.5, 15.0)), CREAM));
+        job.append(works, 12.0, egui::TextFormat::simple(body(by(k, 12.2, 13.8)), STEEL));
         job.wrap = egui::text::TextWrapping { max_width: words.width().max(1.0), max_rows: 2, ..Default::default() };
         let words_laid = ui.painter().layout_job(job);
-        let said = ui.interact(words, Id::new("load_order_base"), Sense::hover());
+        let said = ui.interact(rect.with_max_x(end), Id::new("load_order_base"), Sense::hover());
         said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}. {works}", t("Base game"))));
-        ui.painter().galley(pos2(words.left(), words.center().y - words_laid.size().y * 0.5), words_laid, TEXT);
+        ui.painter().galley(pos2(words.left(), words.center().y - words_laid.size().y * 0.5).round_ui(), words_laid, TEXT);
         said.hover_tip(t("Total Annihilation and TA Reborn's own files, loaded first: every mod goes over them."));
         save
     }
 
-    /// The mods installed but off, under the order, by name (those hidden from the library left out, as
-    /// there): a heading, then a tile each to turn it on from here, as many beside each other as there is
-    /// room for, all `shift` under their places (the list's view having gone along with a mod). Where none
-    /// is, a place for one: the way to the library. `deaf`: the click this frame is another mod's. Each tile
-    /// and where it is, and how many are beside each other.
-    fn off_tiles(&mut self, ui: &mut Ui, enabled: &[String], shift: f32, deaf: bool, actions: &mut Vec<Action>) -> (Vec<(Id, Rect)>, usize) {
-        // (By name already: as the mods folders were looked through.)
-        let off: Vec<&modlist::ModEntry> = self.mods.mods.iter()
-            .filter(|entry| !enabled.iter().any(|on| on == entry.id()) && !self.config.mods.is_hidden(entry.id()))
-            .collect();
-        if off.is_empty() {
-            ui.add_space(space::M);
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), TILE.y), Sense::hover());
-            let rect = Rect::from_min_size(row.min + vec2(LANE, shift), vec2(TILE.x.min(row.width() - LANE), TILE.y));
-            let library = super::loadouts::empty_place(ui, rect, Id::new("load_order_library"), t("TO THE LIBRARY"), true);
-            if library.clicked() && !deaf { self.mods_tab = ModsTab::Library; }
-            return (vec![(library.id, rect)], 1);
+    /// The mods installed but off, by name (as the mods folders were looked through), those hidden from the library left
+    /// out as there.
+    fn order_off(&self, enabled: &[String]) -> Vec<modlist::ModEntry> {
+        self.mods.mods.iter().filter(|entry| !enabled.iter().any(|on| on == entry.id()) && !self.config.mods.is_hidden(entry.id())).cloned().collect()
+    }
+
+    /// The mods that are `off`, under the order: a strip that says so, then a bay each to turn it on from here, as the
+    /// library has them, all `shift` under their places (the list's view having gone along with a mod); and what is left
+    /// of their last row an empty one, the way to the library. `deaf`: the click this frame is another mod's. Each bay
+    /// and where it is.
+    fn off_bays(&mut self, ui: &mut Ui, list: &Screen, rack: Rack, off: &[modlist::ModEntry], shift: f32, deaf: bool, actions: &mut Vec<Action>) -> Vec<(Id, Rect)> {
+        let (all, _) = ui.allocate_exact_size(vec2(rack.width, (rack.length() - rack.under_rows()).max(1.0)), Sense::hover());
+        let all = all.translate(vec2(0.0, shift));
+        let head = all.with_max_y(all.top() + rack.head);
+        if rack.head > 0.0 && ui.is_rect_visible(head) {
+            let end = library::strip_words(ui, list, head, &tf("OFF · {n}", &[("n", &off.len())]));
+            let under = line(ui, t("Installed, not loaded: turn one on to add it to the order."), body(12.5), STEEL, head.right() - END - end - 14.0);
+            ui.painter().galley(level_with(&under, end + 14.0, head.center().y), under, STEEL);
         }
-        // (A strip of its own under the order, as a library's sections have.)
-        ui.add_space(if enabled.is_empty() { 0.0 } else { space::S });
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), OFF_HEAD), Sense::hover());
-        let head = head.translate(vec2(0.0, shift));
-        if ui.is_rect_visible(head) {
-            let title = widgets::galley(ui, RichText::new(tf("OFF · {n}", &[("n", &off.len())])).font(strong(14.0)));
-            let left = head.left() + GRIP_AT - 2.0;
-            let under = line(ui, t("Installed, not loaded: turn one on to add it to the order."), body(12.5), STEEL, head.right() - END - left - title.size().x - 14.0);
-            let painter = ui.painter();
-            painter.rect_filled(head, CornerRadius::ZERO, Color32::from_black_alpha(90));
-            for y in [head.top(), head.bottom() - 1.0] { painter.add(metal::seam(head.x_range(), y)); }
-            let after = left + title.size().x + 14.0;
-            screen::lettered(ui, screen::level_with(&title, left, head.center().y), title, CREAM);
-            painter.galley(screen::level_with(&under, after, head.center().y), under, STEEL);
-        }
-        ui.add_space(APART);
-        let width = ui.available_width() - LANE - END;
-        let across = (((width + APART) / (TILE.x + APART)).floor() as usize).max(1);
-        let tile = vec2(((width - (across - 1) as f32 * APART) / across as f32).floor(), TILE.y);
-        let down = off.len().div_ceil(across);
-        let (list, _) = ui.allocate_exact_size(vec2(ui.available_width(), down as f32 * (tile.y + APART)), Sense::hover());
-        let mut over = ui.new_child(UiBuilder::new().max_rect(list));
+        let (bay, wide) = (rack.bay(), rack.width / rack.columns as f32);
+        let place = |at: usize| Rect::from_min_size(pos2(all.left() + (at % rack.columns) as f32 * wide, head.bottom() + (at / rack.columns) as f32 * bay), vec2(wide, bay));
+        let mut over = ui.new_child(UiBuilder::new().max_rect(all));
         let mut turned = None;
-        let tiles = off.into_iter().enumerate().map(|(at, entry)| {
-            let (row, column) = (at / across, at % across);
-            let rect = Rect::from_min_size(pos2(list.left() + LANE + column as f32 * (tile.x + APART), list.top() + row as f32 * (tile.y + APART) + shift), tile);
-            if self.off_tile(&mut over, rect, entry) && !deaf { turned = Some((entry.id().to_string(), rect.top())); }
-            (Id::new(("load_order_off", entry.id())), rect)
-        }).collect();
+        let mut bays: Vec<(Id, Rect)> = Vec::new();
+        for (at, entry) in off.iter().enumerate() {
+            let rect = place(at);
+            if self.off_bay(&mut over, rect, rack, entry, at) && !deaf { turned = Some((entry.id().to_string(), rect.top())); }
+            bays.push((Id::new(("load_order_off", entry.id())), rect));
+        }
+        let last = place(off.len()).with_max_x(all.right());
+        if off.is_empty() || !off.len().is_multiple_of(rack.columns) {
+            let library = super::loadouts::empty_place(&over, last, Id::new("load_order_library"), t("TO THE LIBRARY"), true, false);
+            if library.clicked() && !deaf { self.mods_tab = ModsTab::Library; }
+            bays.push((library.id, last));
+        }
+        // (Its bars: under the strip, and from bay to bay, a node where two cross.)
+        let rows = bays.len().div_ceil(rack.columns);
+        for row in 0..rows {
+            let rect = Rect::from_min_size(pos2(all.left(), head.bottom() + row as f32 * bay), vec2(rack.width, bay));
+            let first = row * rack.columns;
+            let taken = bays.len().saturating_sub(first).min(rack.columns);
+            if !ui.is_rect_visible(rect.expand(8.0)) { continue; }
+            mod_rack::parted(ui, list, rect, rack, taken, row == 0 && rack.head == 0.0, row + 1 == rows && all.bottom() - shift > list.view().bottom() - 6.0);
+        }
         if let Some((id, top)) = turned {
             // (It goes up into the order from here.)
             self.mod_library.order.coming = Some((id.clone(), top, ui.input(|i| i.time) + COMES));
             actions.push(Action::EnableMod(id));
         }
-        (tiles, across)
+        bays
     }
 
-    /// A mod installed but off, under the order: its picture in the dark, its name and what it is. A click
-    /// turns it on (back where it was in the order, else at its end); its menu on a right-click. Whether it
-    /// is to be turned on.
-    fn off_tile(&self, ui: &mut Ui, rect: Rect, entry: &modlist::ModEntry) -> bool {
+    /// The bay of a mod installed but off, as the library has it: in the dark, its switch beside its words. A press
+    /// anywhere on it turns the mod on (back where it was in the order, else at its end); its menu on a right-click.
+    /// Whether it is to be turned on.
+    fn off_bay(&self, ui: &mut Ui, rect: Rect, rack: Rack, entry: &modlist::ModEntry, turn: usize) -> bool {
         let id = entry.id();
         let name = crate::supcom::mod_name(&entry.info.manifest);
         let why = self.switch_blocked(id);
         let may = why.is_none();
-        let tile = ui.interact(rect, Id::new(("load_order_off", id)), Sense::click());
-        tile.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, may, tf("TURN ON {name}", &[("name", &name)])));
-        widgets::reveal_focus(ui, &tile);
-        if let Some((at, keys)) = crate::library::menu::asked(ui, &tile) {
-            crate::library::menu::open(ui.ctx(), super::mods::mod_menu_id(), id, at, keys.then_some(tile.id));
+        let Some(item) = mod_library::Item::of(&self.mods, id) else { return false };
+        let spoken = tf("TURN ON {name}", &[("name", &name)]);
+        let (caption, sentence) = self.mod_row_words(&item, why.as_deref());
+        let well = rack.well();
+        let tall = if well.is_some() { SWITCH.0 } else { switch_tall(rect.height()) };
+        let switch = widgets::toggle_size_of(ui, tall);
+        let brings = self.off_detail(entry).unwrap_or_default();
+        let words = mod_wall::Words {
+            name, caption: if may { &caption } else { "" }, line: if well.is_some() { &brings } else { &sentence }, ink: None, spoken: &spoken, chosen: false, dim: !may, keep: switch.x + 8.0, turn, press: Some(may),
+        };
+        let picture = |ui: &Ui, frame: Rect, seen: &mod_wall::Seen| { self.mod_picture(ui, frame, &item, seen); };
+        let key = Id::new(("load_order_off", id));
+        let (bay, frame) = match well { Some(well) => mod_wall::card(ui, key, rect, well, &words, picture), None => mod_wall::row(ui, key, rect, &words, picture) };
+        if let Some((at, keys)) = library::menu::asked(ui, &bay) {
+            library::menu::open(ui.ctx(), super::mods::mod_menu_id(), id, at, keys.then_some(bay.id));
         }
-        let clicked = tile.clicked() && may;
-        if clicked { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
-        let mut tip = why;
         if ui.is_rect_visible(rect) {
-            let lit = motion::glide(ui.ctx(), tile.id.with("lit"), if may && (tile.hovered() || tile.has_focus()) { 1.0 } else { 0.0 }, DIM);
-            let picture = Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2((rect.width() * 0.31).min(120.0), rect.height() - 2.0));
-            let words = Rect::from_min_max(pos2(picture.right() + 10.0, rect.top()), pos2(rect.right() - 30.0, rect.bottom()));
-            let painter = ui.painter();
-            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(80));
-            painter.add(wash(rect, lit));
-            if let Some(item) = mod_library::Item::of(&self.mods, id) {
-                let room = picture.shrink(3.0);
-                self.mod_picture(ui, picture, &item, &mod_wall::Seen { room, large: false, on: false, hot: lit, turn: 0, lit: None, unmarked: false });
-            }
-            painter.add(metal::hgrad(picture.with_min_x(picture.right() - 12.0), Color32::TRANSPARENT, Color32::from_black_alpha(170)));
-            painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE.lerp_to_gamma(STEEL, 0.6 * lit)), StrokeKind::Inside);
-            widgets::focus_ring(ui, &tile, rect.shrink(2.0));
-            // (What a click does: into the order. One that cannot come on says why under the pointer.)
-            let cross = pos2(rect.right() - 17.0, rect.center().y);
-            if may {
-                let ink = Stroke::new(2.2, STEEL_DIM.lerp_to_gamma(LIVE_BRIGHT, lit));
-                for along in [vec2(5.5, 0.0), vec2(0.0, 5.5)] { painter.line_segment([cross - along, cross + along], ink); }
-            } else {
-                painter.text(cross, Align2::CENTER_CENTER, "!", strong(15.0), WARN);
-            }
-            let title = widgets::fitted_galley(ui, |size| RichText::new(name).font(strong(size)).color(STEEL.lerp_to_gamma(TEXT_BRIGHT, lit)), 13.5, words.width(), 0.86);
-            if title.elided { tip.get_or_insert_with(|| name.to_string()); }
-            let under = self.off_detail(entry).map(|words_under| line(ui, &words_under, body(11.5), STEEL_DIM, words.width()));
-            let top = words.center().y - (title.size().y + under.as_ref().map_or(0.0, |under| under.size().y)) * 0.5;
-            let below = top + title.size().y;
-            painter.galley(pos2(words.left(), top), title, STEEL);
-            if let Some(under) = under { painter.galley(pos2(words.left(), below), under, STEEL_DIM); }
+            // (The switch it will have in the order: all of the bay turns it here.)
+            let spot = Rect::from_center_size(mod_wall::control(rect, frame, switch.x, screen::weight(ui.ctx())), switch);
+            widgets::paint_switch(ui, spot, false, screen::heat(ui, &bay), !may);
         }
-        let tile = if may { tile.on_hover_cursor(egui::CursorIcon::PointingHand) } else { tile };
-        if let Some(tip) = tip { tile.hover_tip(tip); }
+        let clicked = bay.clicked() && may;
+        if let Some(why) = why { bay.hover_tip(why); } else { bay.hover_tip(t("Turn the mod on or off for the next game")); }
         clicked
     }
 
@@ -1210,23 +1231,23 @@ fn run_on(y: f32, view: Rangef) -> f32 {
 /// The glass under a row, `lift`ed over the others (1: in hand).
 fn glass(lift: f32) -> Color32 { PANEL.lerp_to_gamma(PANEL_HI, lift.min(1.0)) }
 
-/// All of the row at `rect` that is lifted with it: right of the lane.
-fn whole(rect: Rect) -> Rect { Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), pos2(rect.right() - 4.0, rect.bottom())) }
+/// All of the row at `rect` that is lifted with it: clear of the conduits at the rack's sides.
+fn whole(rect: Rect) -> Rect { rect.shrink2(vec2(8.0, 0.0)) }
 
-/// What a row of the order lies on: the screen's own glass, green on it as far as it is `lit`, a hairline under it.
-/// Lifted, it is glass of its own over them all, its shadow on theirs.
+/// What a row of the order lies on: the screen's own glass, green on its words as far as it is `lit`. Lifted, it is glass
+/// of its own over them all, its shadow on theirs.
 fn plate(ui: &Ui, rect: Rect, lit: f32, lift: f32) {
     let painter = ui.painter();
+    let words = rect.with_min_x(rect.left() + PICTURE_AT + picture_width(rect.width()));
     if lift > 0.0 {
         let whole = whole(rect);
         let shadow = egui::Shadow { offset: [0, (10.0 * lift) as i8], blur: (26.0 * lift) as u8, spread: (2.0 * lift) as u8, color: Color32::from_black_alpha((190.0 * lift) as u8) };
         painter.add(shadow.as_shape(whole, CornerRadius::ZERO));
         painter.rect_filled(whole, CornerRadius::ZERO, glass(lift));
-        painter.add(wash(whole, lit.max(lift)));
+        painter.add(wash(words.with_max_x(whole.right()), lit.max(lift)));
         return;
     }
-    painter.add(wash(Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max), lit));
-    painter.add(metal::seam(Rangef::new(rect.left() + LANE, rect.right()), rect.bottom() - 1.0));
+    if lit > 0.0 { painter.add(wash(words, 0.6 * lit)); }
 }
 
 /// `glass` again over `rect`, as far as `shown`, coming up over `melts` before it: under what comes up over the words.
@@ -1237,9 +1258,14 @@ fn glass_over(ui: &Ui, rect: Rect, melts: f32, glass: Color32, shown: f32) {
     ui.painter().add(metal::hgrad(rect, glass, glass));
 }
 
-/// A chip's height, on a row's second line.
-const CHIP: f32 = 18.0;
+/// A lamp before words, and how far they are from its left; an arrow before others; one after the other.
+const MARK: f32 = 12.0;
+const ARROW: f32 = 15.0;
+const NEXT: f32 = 14.0;
 
+/// What is said of the mods a mod shares files with, before those it wins over and before those that win over it.
+const WINS_OVER: &str = n("WINS OVER");
+const GIVES_WAY: &str = n("GIVES WAY TO");
 /// What the mod in hand says of those it shares files with; and how the order works, on the game's row.
 const WINS: &str = n("wins over {name}");
 const YIELDS: &str = n("gives way to {name}");
@@ -1252,48 +1278,8 @@ pub(super) const NONE_ON: &str = n("Turn mods on first: a set is the order of th
 fn turn_id(id: &str, other: &str) -> Id { Id::new(("load_order_turn", id, other)) }
 fn who_wins(turned: f32) -> Color32 { GREEN.lerp_to_gamma(WARN, turned) }
 
-/// The groove down the left of the rows, from the game's to the last, a tap from it to each (`taps`: how
-/// far down): what joins those that share files lights up in it. None where nothing lies on the game's.
-fn lane(ui: &Ui, left: f32, taps: &[f32]) {
-    if taps.len() < 2 { return; }
-    let x = left + LANE * 0.5 - 1.0;
-    let painter = ui.painter();
-    for y in taps { painter.hline(Rangef::new(x, left + LANE), *y, Stroke::new(3.0, Color32::from_black_alpha(120))); }
-    let down = taps.iter().fold(Rangef::NOTHING, |down, y| Rangef::new(down.min.min(*y), down.max.max(*y)));
-    painter.vline(x, down.expand(1.5), Stroke::new(5.0, Color32::from_black_alpha(130)));
-    painter.vline(x + 3.0, down, Stroke::new(1.0, Color32::from_white_alpha(16)));
-}
-
-/// The rows of the mods the one at `index` shares files with, joined to it down the lane at their left:
-/// green to those whose files it replaces (`over`), amber to those replacing its own (`under`), turning
-/// over as its chips do; a light of that colour on them.
-fn join_shared(ui: &Ui, rows: &[Rect], order: &[String], index: usize, over: &[String], under: &[String]) {
-    let (Some(&from), Some(id)) = (rows.get(index), order.get(index)) else { return };
-    let painter = ui.painter();
-    let x = from.left() + LANE * 0.5 - 1.0;
-    let mut joined: Vec<(Rect, Color32)> = [(over, 0.0), (under, 1.0)].into_iter().flat_map(|(others, turned)| others.iter().map(move |other| (other, turned)))
-        .filter_map(|(other, turned)| Some((*order.iter().position(|id| id == other).and_then(|at| rows.get(at))?, who_wins(motion::glide(ui.ctx(), turn_id(id, other), turned, TURN))))).collect();
-    if joined.is_empty() { return; }
-    // (The farthest first: each line lies over the ones that go on past it.)
-    let far = |rect: &Rect| (rect.center().y - from.center().y).abs();
-    joined.sort_by(|a, b| far(&b.0).total_cmp(&far(&a.0)));
-    let ends = joined.iter().fold(Rangef::point(from.center().y), |ends, (rect, _)| Rangef::new(ends.min.min(rect.center().y), ends.max.max(rect.center().y)));
-    painter.vline(x, ends, Stroke::new(5.0, Color32::from_black_alpha(190)));
-    for (to, colour) in &joined {
-        let plate = Rect::from_min_max(pos2(to.left() + LANE, to.top() + 1.0), to.max);
-        painter.add(metal::hgrad(plate.with_max_x(plate.left() + 70.0), colour.gamma_multiply(0.20), colour.gamma_multiply(0.0)));
-        painter.rect_filled(plate.with_max_x(plate.left() + 3.0), CornerRadius::ZERO, *colour);
-        painter.vline(x, Rangef::new(from.center().y.min(to.center().y), from.center().y.max(to.center().y)), Stroke::new(2.0, colour.gamma_multiply(0.9)));
-    }
-    for (at, colour) in joined.iter().map(|(rect, colour)| (rect.center().y, *colour)).chain(std::iter::once((from.center().y, LIVE_BRIGHT))) {
-        painter.hline(Rangef::new(x, from.left() + LANE), at, Stroke::new(2.0, colour.gamma_multiply(0.9)));
-        painter.rect_filled(Rect::from_center_size(pos2(x, at), Vec2::splat(8.0)), CornerRadius::ZERO, Color32::from_black_alpha(210));
-        painter.rect_filled(Rect::from_center_size(pos2(x, at), Vec2::splat(5.0)), CornerRadius::ZERO, colour);
-    }
-}
-
 /// The arrow keys in the order: from mod to mod down its `plates`, along one to its buttons, and on into the
-/// `tiles` of those off, so many `across`.
+/// bays of those off (`tiles`), so many `across`.
 fn order_arrows(ui: &Ui, plates: Vec<(Id, Rect)>, tiles: Vec<(Id, Rect)>, across: usize) {
     let (on, off) = (plates.len(), tiles.len());
     let drawn: Vec<crate::library::Drawn> = plates.into_iter().chain(tiles).enumerate().map(|(at, (id, rect))| (at, id, rect)).collect();
@@ -1342,8 +1328,8 @@ pub(super) mod tests {
         ctx.read_response(Id::new(("load_order_row", id))).expect("its row").rect
     }
 
-    /// Where a row's ▼ is (its switch right of it, and the button to the bottom), and its words.
-    fn down(row: Rect) -> Pos2 { pos2(row.right() - 135.0, row.center().y) }
+    /// Where a row's ▼ is (its switch right of it, as large as the row has it, and the button to the bottom), and its words.
+    fn down(row: Rect) -> Pos2 { pos2(row.right() - if row.height() >= HIGH { 162.0 } else { 135.0 }, row.center().y) }
     fn words(row: Rect) -> Pos2 { pos2(row.left() + words_at(row.width()) + 20.0, row.center().y) }
 
     fn press(at: Pos2, pressed: bool) -> Event {
@@ -1628,7 +1614,11 @@ pub(super) mod tests {
         let turn = |app: &mut LauncherApp, name: &str| {
             let shown = settle(&ctx, app);
             let row = shown.iter().rfind(|(text, _)| text == name).expect("its row").1;
-            for events in click(pos2(row.left() - 21.0, row.center().y)) { whole_frame(&ctx, app, events); }
+            // (What can be done with it stands at its row's end.)
+            let button = ctx.viewport(|view| view.prev_pass.widgets.layers().flat_map(|(_, widgets)| widgets)
+                .filter(|widget| widget.sense.senses_click() && widget.rect.height() < 40.0 && widget.rect.left() > row.right() && widget.rect.y_range().contains(row.center().y))
+                .map(|widget| widget.rect).last()).expect("its button");
+            for events in click(button.center()) { whole_frame(&ctx, app, events); }
         };
         turn(&mut app, "Second");
         assert_eq!(names(&app), ["First", "Third"]);
@@ -1680,8 +1670,13 @@ pub(super) mod tests {
             let other = format!("{second} mod");
             let said = plate_says(&ctx, &mut app, held);
             assert!(said.contains(&other) && !said.iter().any(|text| text.contains("wins over") || text.contains("gives way")), "its chip: {said:?}");
-            // (In hand where it was: first of the two, unless it asks to come after the other.)
+            // (Looked at, the lamp of the one it shares files with says who wins them, and no other's.)
+            let signal = |id: &str| ctx.data(|data| data.get_temp::<f32>(Id::new(("load_order_row", id)).with("signal").with("who")));
+            assert_eq!((signal(second), signal("c")), (None, None));
             let from = words(row(&ctx, held));
+            for _ in 0..30 { whole_frame(&ctx, &mut app, vec![Event::PointerMoved(from)]); }
+            assert_eq!((signal(second), signal("c")), (Some(if asks.is_empty() { 1.0 } else { 0.0 }), None), "{asks:?}");
+            // (In hand where it was: first of the two, unless it asks to come after the other.)
             drag(&ctx, &mut app, from, from + vec2(0.0, 9.0));
             for _ in 0..30 { whole_frame(&ctx, &mut app, Vec::new()); }
             let word = if asks.is_empty() { "gives way to" } else { "wins over" };
@@ -1730,6 +1725,52 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// What is left of the last row of those that are off is an empty bay, by which the library is reached: by a click, and
+    /// by the arrows and Enter. With none off it is all there is under the order.
+    #[test]
+    fn an_empty_bay_leads_to_the_library() {
+        for off in [0, 2] {
+            let (ctx, mut app, dir) = order_of("to_library", &["a", "b", "c", "d"]);
+            app.config.mods.enabled.truncate(4 - off);
+            app.mods.refresh(&app.config.mods.enabled);
+            rest(&ctx, &mut app);
+            let bay = ctx.read_response(Id::new("load_order_library")).expect("an empty bay").rect;
+            let last = row(&ctx, if off == 0 { "d" } else { "b" });
+            assert!(bay.top() > last.bottom() - 0.5, "under the order: {bay:?}, {last:?}");
+            for events in click(bay.center()) { whole_frame(&ctx, &mut app, events); }
+            assert_eq!(app.mods_tab, ModsTab::Library);
+            app.mods_tab = ModsTab::LoadOrder;
+            rest(&ctx, &mut app);
+            ctx.memory_mut(|memory| memory.request_focus(Id::new(("load_order_row", if off == 0 { "d" } else { "b" }))));
+            whole_frame(&ctx, &mut app, Vec::new());
+            let go = |app: &mut LauncherApp, to: Key| { whole_frame(&ctx, app, vec![key(to, Modifiers::NONE)]); whole_frame(&ctx, app, Vec::new()); };
+            go(&mut app, Key::ArrowDown);
+            for _ in 0..off { go(&mut app, Key::ArrowRight); }
+            assert_eq!(ctx.memory(|memory| memory.focused()), Some(Id::new("load_order_library")), "{off} off");
+            go(&mut app, Key::Enter);
+            assert_eq!(app.mods_tab, ModsTab::Library);
+            drop(app);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// A few mods stand in high drawers, as many as there are keep to the least a drawer is: the more of them, the lower.
+    #[test]
+    fn the_drawers_are_as_high_as_there_is_room_for() {
+        let high = |count: usize| {
+            let many: Vec<String> = (0..count).map(|at| format!("m{at:02}")).collect();
+            let (ctx, app, dir) = order_of("drawers", &many.iter().map(String::as_str).collect::<Vec<_>>());
+            let (first, second) = (row(&ctx, "m00"), row(&ctx, "m01"));
+            assert!((second.top() - first.bottom()).abs() < 0.5, "one under the other: {first:?} {second:?}");
+            drop(app);
+            let _ = std::fs::remove_dir_all(dir);
+            first.height()
+        };
+        let (two, eight, thirty) = (high(2), high(8), high(30));
+        assert!(two > eight && eight >= thirty && thirty >= ROW, "{two} {eight} {thirty}");
+        assert!(two >= HIGH, "room for a picture to be seen: {two}");
+    }
+
     /// In a window of 1120 by 720, six plates and the game's are in sight whole, with the mod sets' cards over them too.
     #[test]
     fn six_plates_are_in_sight_in_a_window_of_the_usual_size() {
@@ -1739,7 +1780,8 @@ pub(super) mod tests {
         let mut frame = eframe::Frame::_new_kittest();
         for sets in [0, 1, 20] {
             for at in 0..sets { app.config.mods.save_set(&format!("Set {at}"), &ids(&["m00", "m01"])); }
-            for _ in 0..4 {
+            // (Until the rows are as high as they are there.)
+            for _ in 0..40 {
                 use eframe::App as _;
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1120.0, 720.0))), ..Default::default() };
                 let mut output = ctx.run_ui(raw, |ui| {

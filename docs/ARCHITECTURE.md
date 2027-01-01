@@ -147,7 +147,9 @@ The launcher's Profile page (`apps/ta_launcher/src/app/profile_page.rs`) reads t
 (`CareerData`, the campaigns from the mounted game) and every commander's career on a
 worker, and shows it on pages of its own: the commander's plate (`pages/plate.rs`) and under it
 the last battles and what is within reach (`service.rs`), the case of medals (`medals.rs`), the
-campaigns' roads (`campaigns.rs`), the battles (`annals.rs`) and the commanders (`roster.rs`).
+campaigns' roads (`campaigns.rs`: beside them the mission looked at, with the best of its victories
+and its briefing, read from the game as the page opens, `CampaignSummary::briefings`), the battles
+(`annals.rs`) and the commanders (`roster.rs`).
 Medals, rank plates, the benchmark's class medals and the emblem are struck by the program, in the
 launcher and the game alike (`ta_ui::mint`): the devices come as one picture of dies
 (`crates/ta_ui/dies/dies.png`: how far each place lies from a shape's edge, cut by
@@ -3696,11 +3698,18 @@ TOOLTIPS), its words made for the picture pointed at alone.
   navigation (three lamps alight on the page shown); `panel` the chrome: `Panel` (a screen in its
   frame; a header with the title, a subtitle, lamps where something is wrong or wants seeing to, back
   or close, over a bar; its contents use the roomy style; with `max_height` its body scrolls, and
-  `show_with_footer` / `modal_with_footer` keep a footer, a dialog's buttons, in sight under it),
+  `show_with_footer` / `modal_with_footer` keep a footer, a dialog's buttons, in sight under it; a body parted
+  into bays from conduit to conduit, a picture in one of them, paints them with `bays` and joins their bars to
+  the frame with `bolted`, or `bars_across` where they only cross it),
   shown as a `page` over what is behind the menus (which they dim with `page_backdrop`, lighter than
   a modal's; the renderer grades it down too, `Post::backdrop`) or as a `modal` (dimmed backdrop,
-  input blocked), plus list rows, key caps, the busy bar and the great button a page is for, five
-  lamps in it (`hero_button`). Every front-end
+  input blocked), plus list rows, the busy bar and the great button a page is for, five
+  lamps in it (`hero_button`). `rows` is what a dialog lists, from side to side of its panel: a lamp for
+  how each thing stands, its name and a word on it, a line under them (a path on one line, its middle
+  left out: `widgets::path_galley`), what can be done with it at the right; `caps` a keyboard's keys and
+  a controller's buttons as they look, cut out of steel by `Works::cut_plate` along any outline, for a
+  list of what they do. A lamp is a segment or a bar of them (`steel::lamp`, `Works::lamps`), never a
+  round dot. Every front-end
   page (title, skirmish, campaign, records, multiplayer, lobby) and battle dialog (pause,
   options, statistics, controls, victory/defeat) is built from them; `--open <page>`
   (records, multiplayer, options, `options-<category>`, `options-search` with
@@ -3802,7 +3811,8 @@ TOOLTIPS), its words made for the picture pointed at alone.
   which opens it. Each setting is a line: its name on the left, its control on the right; what it
   does is told in one place for all of them (`settings/plaque.rs`), of the row the pointer or the
   keys are on. What the player changed is marked, can be put back alone and is listed under
-  CHANGED (`settings/own.rs`): changed from how it came, which is how the first start set it up
+  CHANGED (`settings/own.rs`; how many of a category's, on a plate clasped round its conduit): changed from
+  how it came, which is how the first start set it up
   for this computer (`Config::as_it_came`), and RESTORE DEFAULTS (the shown category; the name and
   the language stay) goes back to that. CONTROLS has the keyboard drawn at its foot
   (`settings/board.rs`), a picture of the list over it for the eye and the mouse.
@@ -6317,8 +6327,9 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   (`benchmark/ability.rs`) sets the battle's size against the frame rate, with the graphics levels
   at three screen sizes and the recommendation; THE RUN (`run.rs`) the run in time and each scene's
   figures; HARDWARE (`hardware.rs`) this computer, the scores with their reasons, and the stress
-  test; ALL RUNS (`runs.rs`) the scores over time and one run against another. `sheet.rs` lays the
-  four out in cells divided by steel. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
+  test; ALL RUNS (`runs.rs`) the run on show and what has come of it since the one before, what all of
+  them came to as columns of lamps, the run set against another, and the list. `sheet.rs` lays the
+  four out in cells divided by steel, and has the last of them fill the page. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
   without a graphics card (`raster.rs`: egui's own shapes laid out in a context of its own), so that
   it is the same from every window. **The About page** opens on the great logo as it hangs in its
   yard, the nanolathe building its last letter over and over (`pages/yard.rs`): layers rendered by
@@ -6329,7 +6340,13 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
 * **The box for everything** (`pages/finder.rs`; what it finds `pages/finder/found.rs`, how near a
   name comes `matching.rs`): Ctrl+K, Ctrl+F on pages without a search of their own, or the plate in
   the header. It is searched at a key press, not each frame; what can be done with a thing is what
-  its own menu in its library has.
+  its own menu in its library has. One dialog, its search in the header's place and under it what was
+  found beside the picture of the one chosen.
+* **What is new** (`news.rs` reads the changelog that ships with the game, `app/whats_new.rs` shows a
+  release's section, after an update and before one alike): its summary under a picture of the
+  release's (`posters::release_picture`, the same for a version every time), then its parts, one at
+  a time behind a switch with their counts, the first words of each entry strong. Lines are as long
+  as they are read well, and in a wide window the picture stands beside them.
 * **The button on the taskbar** (Windows): `taskbar.rs` fills it with what the player set going and
   waits for, red once something came to nothing until they look, and calls them once when it is
   done behind another window; `jump_list.rs` puts the ways back into a battle into its menu, each
@@ -6360,7 +6377,11 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
 * **The mod library** (the Mods page: `mod_library.rs` holds its items, filters, order
   and the background work out of what a mod changes, `pages/mods.rs` the library and the
   details, `pages/mod_order.rs` the load order, `pages/loadouts.rs` the mod sets over it; the
-  shared grid, cards and pictures are `library.rs`'s). A mod stands in a bay of a hangar
+  shared grid, cards and pictures are `library.rs`'s). The load order is a rack (`pages/mod_rack.rs`: how
+  its screen is shared, and its steel): the game's own plate at its head, a drawer under it for each mod
+  that is on, as high as there is room for (`Rack`), and bays as the library's for those that are off. A
+  drawer says with whom it shares files and who wins (`shares.rs`); what it says while one is dragged is
+  how it would be, were it let go there. A mod stands in a bay of a hangar
   (`pages/mod_wall.rs`, `pages/bay.rs`): the hangar is TA Reborn's own art in three parts laid over
   one another (`bay/*.jpg`, `tools/launcher/hangar.py`), so that a mod turned on has its lights
   come up. Where a mod brings no picture its own units stand there (`mod_faces.rs`,

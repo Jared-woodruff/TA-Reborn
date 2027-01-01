@@ -2,7 +2,7 @@
 
 pub use ta_ui::widgets::*;
 
-/// A status lamp is geometry, so font fallback cannot move it off the text's centre.
+/// How something stands, in words by a mark for it: a check, a cross, an exclamation mark; else a lamp.
 pub fn status_label(ui: &mut egui::Ui, text: &str, color: egui::Color32, mark: char) -> egui::Response {
     use egui::{RichText, Sense, Stroke, vec2};
     let galley = wrapped_galley(ui, RichText::new(text).font(crate::theme::strong(10.0)).color(color), (ui.available_width() - 17.0).max(1.0));
@@ -16,7 +16,7 @@ pub fn status_label(ui: &mut egui::Ui, text: &str, color: egui::Color32, mark: c
         '✓' => { painter.line_segment([center + vec2(-4., 0.), center + vec2(-1., 3.)], Stroke::new(1.5, color)); painter.line_segment([center + vec2(-1., 3.), center + vec2(5., -3.)], Stroke::new(1.5, color)); }
         '×' => { for direction in [-1.0, 1.0] { painter.line_segment([center + vec2(-3., -3. * direction), center + vec2(3., 3. * direction)], Stroke::new(1.5, color)); } }
         '!' => { painter.line_segment([center + vec2(0., -4.), center], Stroke::new(1.5, color)); painter.circle_filled(center + vec2(0., 3.), 1., color); }
-        _ => { painter.circle_filled(center, 2.5, color); }
+        _ => ta_ui::steel::lamp(painter, center, 10.0, ta_ui::steel::Lamp::told(color), 1.0),
     }
     painter.galley(origin, galley, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));

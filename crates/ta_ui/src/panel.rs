@@ -16,7 +16,7 @@ use std::hash::Hash;
 use egui::emath::TSTransform;
 use egui::{
     Align, Align2, Area, Color32, Context, CornerRadius, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Order,
-    Pos2, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2,
+    Pos2, Rangef, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2,
     vec2,
 };
 
@@ -217,9 +217,18 @@ impl<'a> Panel<'a> {
             let kept = ui.ctx().data(|d| d.get_temp::<f32>(wide_id));
             let wide = kept.unwrap_or(0.0).max(self.width);
             ui.set_width(wide);
+            let start = ui.min_rect().min;
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(sides_id(), Rangef::new(start.x - body_in(), start.x + wide + body_in()));
+                // (With no header, the frame's own conduit is over the body: [`body_path`].)
+                let top = start.y - margin.top as f32 + edge_in();
+                data.insert_temp(top_id(), top);
+                data.insert_temp(bar_id(), top);
+            });
             if !self.title.is_empty() || self.exit != Exit::None {
                 ui.horizontal(|ui| {
-                    let top = ui.min_rect().min.y;
+                    // (Of the row: what it has so far begins in its middle.)
+                    let top = ui.max_rect().min.y;
                     let mut title_mid = None;
                     let beacon = self.lamps.map(|light| (light, ui.painter().add(Shape::Noop)));
                     let lead = if beacon.is_some() && !self.title.is_empty() { TITLE_LAMPS + space::M } else { 0.0 };
@@ -233,8 +242,9 @@ impl<'a> Panel<'a> {
                             Exit::Back => back_button_width(ui, "BACK") + space::S,
                             Exit::Leave => back_button_width(ui, "LEAVE") + space::S,
                         };
+                    // (The lamps begin where the body does.)
                     if lead > 0.0 {
-                        ui.add_space(lead - ui.spacing().item_spacing.x);
+                        ui.add_space(lead);
                     }
                     ui.vertical(|ui| {
                         ui.set_max_width(room.max(40.0));
@@ -250,10 +260,11 @@ impl<'a> Panel<'a> {
                             let line = words.rows.first().map_or(words.size().y, |row| row.height());
                             let slack = (full.y - line) / 2.0;
                             ui.add_space(slack);
+                            let (head, foot) = metal::cap_band(&words);
                             let title = metal::embossed_galley(ui, words, TEXT_BRIGHT);
                             ui.add_space(slack);
-                            // (The middle of its capitals, its first line's: under them is their shadow.)
-                            let middle = title.rect.min.y + line / 2.0;
+                            // (The middle of its capitals, its first line's: they stand low in it.)
+                            let middle = title.rect.min.y + (head + foot) / 2.0;
                             title_mid = Some(middle);
                             if let Some((light, slot)) = beacon {
                                 let tall = (size * 0.62).round();
@@ -266,9 +277,10 @@ impl<'a> Panel<'a> {
                             ui.add(egui::Label::new(RichText::new(t(subtitle)).font(strong(12.0)).color(STEEL)).wrap());
                         }
                     });
-                    // The way out on the right, level with the title's capitals.
+                    // The way out on the right, level with the title's capitals, as far as the title's own room goes.
                     let height = if self.exit == Exit::Close { 26.0 } else { 30.0 };
-                    let drop = title_mid.map_or(0.0, |mid| (mid - top - height / 2.0).max(0.0));
+                    let most = (ui.min_rect().height() - height).max(0.0);
+                    let drop = title_mid.map_or(0.0, |mid| (mid - top - height / 2.0).clamp(0.0, most));
                     ui.with_layout(Layout::top_down(Align::Max), |ui| {
                         ui.add_space(drop);
                         match self.exit {
@@ -285,10 +297,12 @@ impl<'a> Panel<'a> {
                         }
                     });
                 });
-                // The bar under the header: from side to side of the frame, drawn with it.
-                ui.add_space(if low { 0.0 } else { space::S });
+                // The bar under the header: from side to side of the frame, drawn with it. (A title alone stands in the
+                // middle between that and the conduit over it.)
+                ui.add_space(if low || self.subtitle.is_none() { 0.0 } else { space::S });
                 let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
                 bar = Some(rule.center().y);
+                ui.ctx().data_mut(|data| data.insert_temp(bar_id(), rule.center().y));
                 ui.add_space(if low { 2.0 } else { space::M });
             }
             let apart = if low { space::XS } else { space::M };
@@ -332,6 +346,91 @@ impl<'a> Panel<'a> {
         ui.ctx().data_mut(|d| d.insert_temp(typing_id(), typing));
         PanelResponse { inner: inner.inner, exit, beside: false, rect }
     }
+}
+
+fn bar_id() -> Id {
+    Id::new("ta_ui::panel::bar")
+}
+
+fn top_id() -> Id {
+    Id::new("ta_ui::panel::top")
+}
+
+fn sides_id() -> Id {
+    Id::new("ta_ui::panel::sides")
+}
+
+/// How far in from a panel's edge the middle of the conduit round it runs.
+fn edge_in() -> f32 {
+    metal::pipe_frame_path(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0)), PANEL_PIPE).min.x
+}
+
+/// How far in a panel's body begins from the middle of the conduit beside it.
+fn body_in() -> f32 {
+    (metal::pipe_inset(PANEL_PIPE) + space::L).round() - edge_in()
+}
+
+/// The weight of a panel's steel: for the bars between the bays of its body.
+pub fn weight() -> f32 {
+    crate::steel::weight_of(PANEL_PIPE)
+}
+
+/// What is seen of `bay`, which goes from the middle of one bar or conduit to the next: what the steel leaves of it.
+pub fn seen_of(bay: Rect) -> Rect {
+    bay.shrink(crate::steel::half(weight()))
+}
+
+/// The middles of the conduits at the sides of the panel whose body this is: from where to where a bar across it goes. (Its
+/// contents end before the right one, and where they scroll a little further from it.)
+pub fn sides(ui: &Ui) -> Rangef {
+    ui.ctx().data(|data| data.get_temp(sides_id())).unwrap_or_else(|| ui.max_rect().x_range().expand(body_in()))
+}
+
+/// The middles of the conduits round a panel's body, seen from inside it: the frame's at its sides and its foot, and the bar
+/// under its header, or with none the frame's over it. It is where bars between the bays of a body go from and to. (`body`:
+/// all the room it has, in a panel of a [`Panel::max_height`]. Not of a [`Panel::low`] one, nor of one with a footer.)
+pub fn body_path(ui: &Ui, body: Rect) -> Rect {
+    let out = body_in();
+    let top = ui.ctx().data(|data| data.get_temp(bar_id())).unwrap_or(body.min.y - out);
+    Rect::from_min_max(pos2(body.min.x - out, top), body.max + vec2(out, out))
+}
+
+/// A ui of its own over `body` (as [`body_path`] has it) for bays that go as far as the conduits round it, further than what
+/// scrolls in a dialog is seen; and where those conduits are.
+pub fn bays(ui: &mut Ui, body: Rect) -> (Ui, Rect) {
+    let path = body_path(ui, body);
+    let mut bays = ui.new_child(egui::UiBuilder::new().id_salt("ta_ui::panel::bays").max_rect(body));
+    bays.set_clip_rect(path.expand(crate::steel::half(weight())));
+    (bays, path)
+}
+
+/// The bars between [`bays`], put up by `more` from the middle of one conduit or bar to the next; and over their ends, and over
+/// what the bays hold at their edges, the steel round them once more (`path`: theirs).
+pub fn bolted(bays: &Ui, path: Rect, more: impl FnOnce(&mut Works)) {
+    let mut works = Works::new(bays.ctx(), weight());
+    more(&mut works);
+    let top = bays.ctx().data(|data| data.get_temp(top_id())).unwrap_or(path.min.y).min(path.min.y);
+    if path.min.y > top + 1.0 {
+        works.divider_across(path.min.y, path.min.x, path.max.x);
+    }
+    works.frame(Rect::from_min_max(pos2(path.min.x, top), path.max).expand(crate::steel::reach(weight())));
+    bays.painter().add(works.done());
+}
+
+/// Bars across a panel's body at each of `ys`, from the one conduit at its sides to the other ([`sides`]).
+pub fn bars_across(ui: &Ui, ys: &[f32]) {
+    let sides = sides(ui);
+    // (In a frame of a skin's own art, the seam its header has.)
+    if art().is_some() {
+        let inner = sides.expand(edge_in() - 28.0);
+        ui.painter().extend(ys.iter().map(|&y| metal::seam(inner, y)));
+        return;
+    }
+    let mut works = Works::new(ui.ctx(), weight());
+    for &y in ys {
+        works.divider_up_to(y, sides.min, sides.max);
+    }
+    ui.painter().add(works.done());
 }
 
 /// How wide the lamps before a panel's title are.
@@ -1659,6 +1758,38 @@ mod tests {
             assert!(lines > 1 && words.height() > 30.0, "{lines} lines, {words:?}");
             assert_eq!(panel.width(), one.width(), "the panel as wide as ever");
             assert!(words.left() > panel.left() && words.right() <= panel.right() - 26.0 - space::S, "{words:?} in {panel:?}");
+        }
+    }
+
+    /// The way out stands level with the capitals of the title, whether that stands alone or over a line of its own.
+    #[test]
+    fn the_way_out_is_level_with_the_title() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        // (Not interface text: kept out of the languages' template.)
+        let (title, under) = (String::from("A PAGE"), String::from("UNDER IT"));
+        for exit in [Exit::Close, Exit::Back] {
+            for subtitle in [None, Some(under.as_str())] {
+                let mut level = None;
+                for _ in 0..2 {
+                    let mut way_out = None;
+                    let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() }, |ui| {
+                        let panel = Panel { subtitle, ..Panel::new(&title).width(420.0).exit(exit) };
+                        panel.show(ui, |ui| ui.allocate_space(vec2(100.0, 40.0)));
+                        // (Words can be marked with the pointer too: it is the last at the right.)
+                        way_out = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(ui.layer_id()).filter(|w| w.sense.senses_click()).map(|w| w.rect).max_by(|a, b| a.max.x.total_cmp(&b.max.x)));
+                    });
+                    output.textures_delta.clear();
+                    // (The last of the title's letters are its own, over those of its edge and its shadow.)
+                    let letters = output.shapes.iter().rev().find_map(|shape| match &shape.shape {
+                        Shape::Text(text) if text.galley.text() == title => { let (head, foot) = metal::cap_band(&text.galley); Some(text.pos.y + (head + foot) / 2.0) }
+                        _ => None,
+                    });
+                    level = way_out.zip(letters);
+                }
+                let (way_out, letters) = level.expect("a title and a way out");
+                assert!((way_out.center().y - letters).abs() < 1.5, "{exit:?} {subtitle:?}: {way_out:?}, the letters' middle at {letters}");
+            }
         }
     }
 

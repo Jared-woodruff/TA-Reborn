@@ -141,7 +141,7 @@ fn timeline(ui: &mut Ui, r: &Report) {
         if let Some(s) = samples.iter().min_by(|a, b| (a.t + 0.125 - at).abs().total_cmp(&(b.t + 0.125 - at).abs())) {
             let x = x_of(s.t + 0.125);
             painter.vline(x, fps_area.min.y..=work_area.max.y, Stroke::new(1.0, TEXT_BRIGHT.gamma_multiply(0.5)));
-            painter.circle_filled(pos2(x, y_fps(s.fps)), 3.5, FPS);
+            painter.rect_filled(Rect::from_center_size(pos2(x, y_fps(s.fps)), vec2(6.0, 6.0)), 0.0, FPS);
             let id = r.parts.get(s.part as usize).map_or("", |p| p.id.as_str());
             let s = *s;
             response.hover_tip_ui(|ui| {
