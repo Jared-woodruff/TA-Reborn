@@ -153,7 +153,7 @@ pub struct WaterPipeline {
 /// (`shores`) or as TA painted them (as [`crate::terrain::shader_source_for`]).
 pub(crate) fn shader_source_for(far_land: bool, shores: bool) -> String {
     format!(
-        "const FAR_LAND: bool = {far_land};\nconst SHORES: bool = {shores};\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "const FAR_LAND: bool = {far_land};\nconst SHORES: bool = {shores};\nconst WATER: bool = true;\nconst DEEP: bool = false;\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         crate::wgsl!("ground_mesh.wgsl"),
         crate::wgsl!("terrain_common.wgsl"),
         crate::wgsl!("noise.wgsl"),

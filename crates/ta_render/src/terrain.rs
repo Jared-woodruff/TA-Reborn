@@ -9,16 +9,15 @@ use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::ground_cover::{PlainTiles, Standing};
+use crate::ground_mesh::{Mesh, Part, Run, Sight};
+use crate::ground_places::{self, Liquid, PaintedTiles, Place};
 use crate::terrain_detail::WorldLook;
 use crate::terrain_pads::GroundPad;
 use crate::terrain_painting::{SmallTile, small_tile};
 use crate::util::{linear_to_srgb, srgb_to_linear_lut};
 
-/// Cells per chunk edge; each chunk is one instance of a grid mesh drawn from the heightmap.
+/// Cells per chunk edge: the ground is culled, and its triangles made, chunk by chunk (see ground_mesh.rs).
 pub const CHUNK_CELLS: u32 = 32;
-/// Vertices a chunk is drawn with: six a cell (each cell's split is its own, see
-/// [`split_flipped`]).
-const CHUNK_VERTICES: u32 = CHUNK_CELLS * CHUNK_CELLS * 6;
 /// Atlas mip levels stored (32 px down to 2 px per tile); from level 5 on the painting's (terrain_painting.rs).
 const ATLAS_LEVELS: u32 = 5;
 
@@ -34,7 +33,9 @@ pub(crate) struct TerrainParams {
     plated: f32,
     /// The art's mip that the painting put together begins with (see terrain_painting.rs).
     painting_from: u32,
-    _pad: [u32; 3],
+    /// The sea's level as drawn; 0: the map has none.
+    sea: f32,
+    _pad: [u32; 2],
 }
 
 /// How the map's tiles are shown (see [`TerrainGpu::show_tiles`]).
@@ -264,19 +265,25 @@ pub struct TerrainGpu {
     around: wgpu::Buffer,
     around_shape: [[f32; 4]; crate::surroundings::AROUND],
     bind_group: wgpu::BindGroup,
-    /// Chunk instances: this frame's visible chunks, those drawn with their shores last (from
-    /// `plain_chunks` on), then (from `chunks.x * chunks.y`) those the reflection pass draws.
-    instance_buffer: wgpu::Buffer,
-    visible_chunks: u32,
-    plain_chunks: u32,
-    reflected_chunks: u32,
+    /// The triangles it is drawn in, and of those this frame's, in the order they are drawn in, by the kind of ground they
+    /// are; and those of the reflection.
+    mesh: Mesh,
+    drawn: Vec<(GroundKind, Vec<Run>)>,
+    reflected: Vec<Run>,
     chunks: UVec2,
     /// Highest vertex of each chunk (row-major): chunks entirely under the sea mirror nothing.
     chunk_tops: Vec<u8>,
-    /// Which chunks have a shore near (row-major, see [`chunks_by_shores`]), and the painted land's
-    /// and sea's colours they were told by (as the shaders have them, `PaintedSea::shore_uniforms`).
-    by_shore: Vec<bool>,
+    /// Where its ground lies, square by square, row by row (ground_places.rs), and how often that changed; what its sea is
+    /// drawn as, and the painted land's and sea's colours they were told by (as the shaders have them,
+    /// `PaintedSea::shore_uniforms`).
+    places: Vec<Place>,
+    /// The places that any of it lies in.
+    there: Vec<Place>,
+    told: u32,
+    liquid: Liquid,
     painted: Option<[Vec3; 2]>,
+    /// Which chunks have a square by a shore (row-major).
+    by_shore: Vec<bool>,
     /// Map overlay colours, one RGBA texel per heightmap cell (see `set_overlay`).
     overlay: wgpu::Texture,
     cells: (u32, u32),
@@ -354,6 +361,20 @@ struct TerrainEdit {
     avg_levels: Vec<(u32, u32, Vec<[f32; 3]>)>,
 }
 
+/// What the shader of a stretch of ground has in it of the map's sea.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sea {
+    /// All there is: shores as TA painted them, its bed however deep, the melt of a lava world.
+    Any,
+    /// Its shores drawn (see "The shore as drawn" in water_common.wgsl), not as TA painted them: for what has one near.
+    /// (A lava world's never are.)
+    Drawn,
+    /// Nothing: the ground is dry, and none of it is near ([`Place::Dry`]).
+    None,
+    /// The ground lies so deep in it that nothing of what it is made of shows ([`Place::Deep`]).
+    Deep,
+}
+
 /// What a stretch of ground is, as far as its shader goes: what only some of it needs is in the code of
 /// that kind's pipelines alone (see [`shader_source_for`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -361,45 +382,100 @@ pub(crate) struct GroundKind {
     /// It lies beyond the map's edges (the skirt, sky.rs: the same fragment shader, the skirt mesh's
     /// vertices); the map's own ground has none that does.
     pub beyond: bool,
-    /// Its shores are drawn (see "The shore as drawn" in water_common.wgsl), not as TA painted them: the
-    /// chunks that have one near ([`TerrainGpu::cull`]).
-    pub shores: bool,
+    pub sea: Sea,
     /// It is a metal world's, shown as plating (see terrain_plating.rs).
     pub plated: bool,
+    /// It is seen from so far off that nothing of what it is made of shows ([`crate::ground_mesh::Seen::afar`]).
+    pub afar: bool,
     /// It is that of rocks adrift in space ([`TerrainGpu::in_space`]): their edges are ragged, and what is built across
-    /// the void is of steel. (No ground lies beyond such a map, nor has it shores.)
+    /// the void is of steel. (No ground lies beyond such a map.)
     pub space: bool,
 }
 
 impl GroundKind {
-    /// Every kind, in the order of its [`GroundKind::index`].
-    pub(crate) const ALL: [GroundKind; 9] = {
-        let mut all = [GroundKind { beyond: false, shores: false, plated: false, space: false }; 9];
-        let mut i = 0;
-        while i < 8 {
-            all[i] = GroundKind { beyond: i & 1 != 0, shores: i & 2 != 0, plated: i & 4 != 0, space: false };
-            i += 1;
-        }
-        all[8].space = true;
-        all
-    };
+    /// The map's own ground, with all that any of it needs but shores drawn and plating.
+    pub(crate) const PLAIN: GroundKind = GroundKind { beyond: false, sea: Sea::Any, plated: false, afar: false, space: false };
 
-    fn index(self) -> usize {
-        if self.space { 8 } else { self.beyond as usize | (self.shores as usize) << 1 | (self.plated as usize) << 2 }
+    /// Every kind there is a shader for.
+    pub(crate) fn all() -> Vec<GroundKind> {
+        let plain = GroundKind::PLAIN;
+        // (The deep's bed is the same on a metal world, and from however far; few maps in space have a sea.)
+        let mut all = vec![GroundKind { space: true, ..plain }, GroundKind { space: true, sea: Sea::None, ..plain }, GroundKind { sea: Sea::Deep, ..plain }];
+        for sea in [Sea::Any, Sea::Drawn, Sea::None] {
+            for (beyond, afar) in [(false, false), (true, false), (false, true)] {
+                all.extend([false, true].map(|plated| GroundKind { beyond, sea, plated, afar, space: false }));
+            }
+        }
+        all
+    }
+
+    /// The map's ground with all in it that any of it may need, but shores drawn; `space`, a map's adrift in it.
+    pub(crate) fn whole(shown: &GroundShown, space: bool) -> GroundKind {
+        GroundKind { sea: if shown.sea { Sea::Any } else { Sea::None }, plated: shown.plated && !space, space, ..GroundKind::PLAIN }
+    }
+
+    /// The map's ground that lies in `place`, seen from `afar` or from nearer.
+    fn lying(place: Place, afar: bool, shown: &GroundShown, space: bool) -> GroundKind {
+        let whole = GroundKind { afar: afar && !space, ..GroundKind::whole(shown, space) };
+        match place {
+            _ if space => whole,
+            Place::Dry => GroundKind { sea: Sea::None, ..whole },
+            Place::Shore if shown.shores => GroundKind { sea: Sea::Drawn, ..whole },
+            Place::Deep if shown.murky => GroundKind { sea: Sea::Deep, ..GroundKind::PLAIN },
+            _ => whole,
+        }
+    }
+
+    /// Whether another kind draws the same ground as well, though not as fast: what it is for is then not waited for.
+    pub(crate) fn leaner(self) -> bool {
+        !self.space && (self.afar || matches!(self.sea, Sea::None | Sea::Deep))
+    }
+
+    /// The kinds that may draw its ground until it is there itself, the best of them first. The first two draw it just the
+    /// same; those after them as TA painted it, without plating.
+    fn instead(self) -> [GroundKind; 4] {
+        let near = GroundKind { afar: false, ..self };
+        let whole = GroundKind { sea: if self.sea == Sea::Drawn { Sea::Drawn } else { Sea::Any }, ..near };
+        [near, whole, GroundKind { plated: false, ..near }, GroundKind { plated: false, ..whole }]
     }
 
     /// Its name, for its pipeline's label and its shader's in the tests.
     pub(crate) fn name(self) -> String {
-        let told = [(self.space, "_space"), (self.beyond, "_far"), (self.shores, "_shores"), (self.plated, "_plated")];
+        let sea = match self.sea {
+            Sea::Any => "",
+            Sea::Drawn => "_shores",
+            Sea::None => "_dry",
+            Sea::Deep => "_deep",
+        };
+        let told = [(self.space, "_space"), (self.beyond, "_far"), (true, sea), (self.plated, "_plated"), (self.afar, "_afar")];
         told.iter().filter(|(is, _)| *is).fold("terrain".to_owned(), |name, (_, word)| name + word)
     }
 }
 
+/// How a frame shows the map's ground.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GroundShown {
+    /// It has a sea, of water or of lava.
+    pub sea: bool,
+    /// Its shores are drawn, not as TA painted them.
+    pub shores: bool,
+    /// It is a metal world's, shown as plating.
+    pub plated: bool,
+    /// Its void is the sky's, not as TA painted it.
+    pub open: bool,
+    /// The deep's murk hides its bed (it does, but where the water's caustics are turned down).
+    pub murky: bool,
+}
+
+/// Pipelines by the kind of ground they draw.
+type ByKind = Vec<(GroundKind, std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>>)>;
+
 pub struct TerrainPipeline {
     pub layout: wgpu::BindGroupLayout,
     /// The scene pass's, one for each [`GroundKind`]: the plain ones and, but on Direct3D 12, the shores'
-    /// are made with the renderer, the rest for the first map that needs them ([`crate::Renderer::make_ground`]).
-    scene: [std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>>; 9],
+    /// are made with the renderer, the rest for the first map that needs them ([`crate::Renderer::make_ground`]), and
+    /// those that only draw faster what others draw as well beside its first frames ([`crate::Renderer::want_ground`]).
+    scene: ByKind,
     /// The map's ground and the ground beyond it mirrored in the water (reflection.rs): only what
     /// stands above it, its shores as TA painted them.
     pub(crate) reflection: wgpu::RenderPipeline,
@@ -417,19 +493,21 @@ pub struct TerrainPipeline {
 /// points. `common.wgsl` is prepended by [`crate::util::shader`].
 ///
 /// The terrain shader for one kind of ground: with what only the ground beyond the map's edges needs,
-/// or its shores drawn, or a metal world's plating, or a world in space, or without. Only the pipelines that need it carry
-/// that code: a fragment shader runs as slowly as its longest path makes it, however rarely taken, and
-/// the map's ground drew some tenth slower for the far land's, again for the shores' and a twentieth for
-/// the plating's.
+/// or its shores drawn, or a metal world's plating, or a world in space, or without; and without what ground with no water
+/// near never shows, nor the bed of the deep, nor any ground from afar. Only the pipelines that need it carry
+/// that code: a fragment shader runs as slowly as its longest path makes it, however rarely taken (what may be needed at
+/// its worst is kept free for every pixel), and the map's ground drew some tenth slower for the far land's, again for the
+/// shores' and a twentieth for the plating's; dry ground a quarter slower for the sea's.
 pub(crate) fn shader_source_for(kind: GroundKind) -> String {
     shader_with(kind, false)
 }
 
 /// The same, or with `rock` the shader of the crags set into its hills (crags.rs).
-pub(crate) fn shader_with(GroundKind { beyond, shores, plated, space }: GroundKind, rock: bool) -> String {
+pub(crate) fn shader_with(GroundKind { beyond, sea, plated, afar, space }: GroundKind, rock: bool) -> String {
+    let (shores, water, deep) = (sea == Sea::Drawn, sea != Sea::None, sea == Sea::Deep);
     format!(
-        "const FAR_LAND: bool = {beyond};\nconst SHORES: bool = {shores};\nconst PLATED: bool = {plated};\nconst SPACE: bool = {space};\nconst ROCKWORK: bool = {rock};\n{}\n{}\n{}\n{}\n{}\n{}",
-        crate::wgsl!("ground_mesh.wgsl"),
+        "const FAR_LAND: bool = {beyond};\nconst SHORES: bool = {shores};\nconst WATER: bool = {water};\nconst DEEP: bool = {deep};\nconst AFAR: bool = {afar};\nconst PLATED: bool = {plated};\nconst SPACE: bool = {space};\nconst ROCKWORK: bool = {rock};\n{}\n{}\n{}\n{}\n{}\n{}",
+        crate::ground_mesh::shader_constants() + crate::wgsl!("ground_mesh.wgsl"),
         crate::wgsl!("terrain_common.wgsl"),
         crate::wgsl!("noise.wgsl"),
         crate::wgsl!("water_common.wgsl"),
@@ -820,6 +898,13 @@ pub(crate) fn halves(values: &[f32]) -> Vec<u8> {
     out
 }
 
+/// Height `h` as the card has it: see [`halves`].
+pub(crate) fn card_height(h: f32) -> f32 {
+    let x = h / 255.0;
+    // (A half keeps ten bits of the mantissa: the largest not above a number over nothing is that with the others off.)
+    if x >= 1.0 / 16384.0 { f32::from_bits(x.to_bits() & !0x1FFF) * 255.0 } else { half_value(half_bits_floor(x)) * 255.0 }
+}
+
 /// `x` (0 or a normal number below 65504) as the bits of the largest half-precision number not
 /// above it.
 fn half_bits_floor(x: f32) -> u16 {
@@ -874,6 +959,31 @@ fn write_float_region(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, 
     write_packed(queue, texture, level, rect, &packed, channels as u32 * 2);
 }
 
+/// Which layer of the occlusion's texture has the ground's normals.
+const NORMALS: u32 = 4;
+
+/// The ground's normals at the vertices of `rect` (`[x0, z0, x1, z1)`) of a map `w` by `h`, as `ground_normal` in
+/// terrain_common.wgsl reads them: where each, seen from the lowest point of a ball it is a point of, lies on the ball's
+/// middle plane, x and z in sixteen bits each. (The ground's triangles are as large as it is even, ground_mesh.rs: its
+/// light cannot go by their corners.) They are the slopes over two cells, the land carried on as its mirror image beyond
+/// the west and the north edges, as the ground beyond them is; past the east and south edges the last vertex repeats.
+pub(crate) fn normals(heights: &[f32], w: u32, h: u32, [x0, z0, x1, z1]: [u32; 4]) -> Vec<[u8; 4]> {
+    use rayon::prelude::*;
+    let at = |x: u32, z: u32| heights[(z.min(h - 1) * w + x.min(w - 1)) as usize];
+    let normal = |x: u32, z: u32| {
+        let (dx, dz) = (at(x.abs_diff(1), z) - at(x + 1, z), at(x, z.abs_diff(1)) - at(x, z + 1));
+        let long = (dx * dx + dz * dz + 32.0 * 32.0).sqrt() + 32.0;
+        let [a, b] = [dx, dz].map(|d| ((d / long * 0.5 + 0.5) * 65535.0).round() as u16).map(u16::to_be_bytes);
+        [a[0], a[1], b[0], b[1]]
+    };
+    let across = (x1 - x0) as usize;
+    let mut out = vec![[0; 4]; across * (z1 - z0) as usize];
+    let row = |(z, row): (usize, &mut [[u8; 4]])| row.iter_mut().zip(x0..).for_each(|(n, x)| *n = normal(x, z0 + z as u32));
+    // (A whole map's on every core; a building's sooner than the others wake.)
+    if out.len() > 1 << 15 { out.par_chunks_mut(across).enumerate().for_each(row) } else { out.chunks_mut(across.max(1)).enumerate().for_each(row) }
+    out
+}
+
 /// What the ground's pipelines are made with.
 #[derive(Clone)]
 struct GroundPipelines {
@@ -883,7 +993,7 @@ struct GroundPipelines {
     samples: u32,
 }
 
-/// The map's ground is drawn a chunk an instance.
+/// A chunk an instance: how the water is drawn.
 pub(crate) const CHUNK_INSTANCES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: 8,
     step_mode: wgpu::VertexStepMode::Instance,
@@ -901,12 +1011,13 @@ impl GroundPipelines {
     /// terrain_common.wgsl). In `space` it picks the samples it covers: its rocks' edges are ragged.
     fn make(&self, label: &str, shader: &wgpu::ShaderModule, skirt: bool, mirrored: bool, space: bool) -> wgpu::RenderPipeline {
         let blended = skirt && !mirrored;
-        let buffers = [Some(if skirt { crate::sky::SKIRT_VERTEX_LAYOUT } else { CHUNK_INSTANCES })];
+        // (The map's own takes its vertices from the heightmap: see ground_mesh.rs.)
+        let buffers: &[_] = if skirt { &[Some(crate::sky::SKIRT_VERTEX_LAYOUT)] } else { &[] };
         let constants = [("SCENE_SAMPLES", self.samples as f64)];
         self.device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&self.layout),
-            vertex: wgpu::VertexState { module: shader, entry_point: Some(if skirt { "vs_skirt" } else { "vs_main" }), buffers: &buffers, compilation_options: Default::default() },
+            vertex: wgpu::VertexState { module: shader, entry_point: Some(if skirt { "vs_skirt" } else { "vs_main" }), buffers, compilation_options: Default::default() },
             primitive: if mirrored { crate::reflection::primitive() } else { wgpu::PrimitiveState { cull_mode: None, ..Default::default() } },
             depth_stencil: Some(crate::util::depth_state(true)),
             multisample: wgpu::MultisampleState { count: if mirrored { 1 } else { self.samples }, ..Default::default() },
@@ -930,7 +1041,7 @@ impl GroundPipelines {
         self.device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("terrain depth prepass"),
             layout: Some(&self.layout),
-            vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_main"), buffers: &[Some(CHUNK_INSTANCES)], compilation_options: Default::default() },
+            vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
             depth_stencil: Some(crate::util::depth_state(true)),
             multisample: wgpu::MultisampleState::default(),
@@ -942,14 +1053,21 @@ impl GroundPipelines {
 }
 
 impl TerrainPipeline {
+    fn of_kind(&self, kind: GroundKind) -> &std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>> {
+        // (One of `GroundKind::all`, each of which has its own.)
+        let at = self.scene.iter().position(|(k, _)| *k == kind);
+        debug_assert!(at.is_some(), "{kind:?}");
+        &self.scene[at.unwrap_or(0)].1
+    }
+
     /// Whether what draws ground of this kind is there.
     pub(crate) fn made(&self, kind: GroundKind) -> bool {
-        std::sync::LazyLock::get(&*self.scene[kind.index()]).is_some()
+        std::sync::LazyLock::get(&**self.of_kind(kind)).is_some()
     }
 
     /// What draws ground of this kind, to make it (`LazyLock::force`).
     pub(crate) fn later(&self, kind: GroundKind) -> std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>> {
-        self.scene[kind.index()].clone()
+        self.of_kind(kind).clone()
     }
 
     /// What draws the depth of ground in space for ray tracing, where rays are traced, to make it.
@@ -957,15 +1075,15 @@ impl TerrainPipeline {
         self.space_prepass.clone()
     }
 
-    /// The pipeline that draws ground of this kind, or while that is not there one with less. (But in space, where
-    /// none other will do.)
+    /// The pipeline that draws ground of this kind, or while that is not there another ([`GroundKind::instead`]). (But in
+    /// space, where none other will do.)
     pub(crate) fn of(&self, kind: GroundKind) -> &wgpu::RenderPipeline {
         if kind.space {
-            return std::sync::LazyLock::force(&self.scene[kind.index()]);
+            return std::sync::LazyLock::force(self.of_kind(kind));
         }
-        let plain = GroundKind { plated: false, ..kind };
-        let there = |kind: GroundKind| std::sync::LazyLock::get(&*self.scene[kind.index()]);
-        there(kind).or_else(|| there(plain)).unwrap_or_else(|| std::sync::LazyLock::force(&self.scene[GroundKind { shores: false, ..plain }.index()]))
+        let there = |kind: GroundKind| std::sync::LazyLock::get(&**self.of_kind(kind));
+        let other = || kind.instead().into_iter().find_map(there);
+        there(kind).or_else(other).unwrap_or_else(|| std::sync::LazyLock::force(self.of_kind(GroundKind { beyond: kind.beyond, ..GroundKind::PLAIN })))
     }
 
     /// The layout of the terrain's own bind group (group 1 of its pipelines and the water's).
@@ -1030,21 +1148,26 @@ impl TerrainPipeline {
             immediate_size: 0,
         });
         let ground = GroundPipelines { device: device.clone(), layout: pl, hdr_format, samples };
-        let [map, beyond] = [false, true].map(|beyond| GroundKind { beyond, shores: false, plated: false, space: false });
+        let [map, beyond] = [false, true].map(|beyond| GroundKind { beyond, ..GroundKind::PLAIN });
         let (shader, skirt_shader) = (ground.shader(map), ground.shader(beyond));
         let prepass = crate::util::ray_traced().then(|| ground.make_prepass(&shader, false));
         let space_prepass = crate::util::ray_traced().then(|| {
             let ground = ground.clone();
             std::sync::Arc::new(crate::util::Later::new(Box::new(move || ground.make_prepass(&ground.shader(GroundKind { space: true, ..map }), true))))
         });
-        let scene = GroundKind::ALL.map(|kind| {
-            let ground = ground.clone();
-            // (The plain kinds' shaders are the reflection's as well.)
-            let shared = [(map, &shader), (beyond, &skirt_shader)].into_iter().find(|&(k, _)| k == kind).map(|(_, module)| module.clone());
-            std::sync::Arc::new(crate::util::Later::new(Box::new(move || ground.make(&kind.name(), &shared.unwrap_or_else(|| ground.shader(kind)), kind.beyond, false, kind.space))))
-        });
+        let scene: ByKind = GroundKind::all()
+            .into_iter()
+            .map(|kind| {
+                let ground = ground.clone();
+                // (The plain kinds' shaders are the reflection's as well.)
+                let shared = [(map, &shader), (beyond, &skirt_shader)].into_iter().find(|&(k, _)| k == kind).map(|(_, module)| module.clone());
+                let make = move || ground.make(&kind.name(), &shared.unwrap_or_else(|| ground.shader(kind)), kind.beyond, false, kind.space);
+                (kind, std::sync::Arc::new(crate::util::Later::new(Box::new(make) as Box<dyn FnOnce() -> _ + Send>)))
+            })
+            .collect();
         // (Side by side where their shaders take long to compile: see `util::side_by_side`.)
-        let now: Vec<_> = scene.iter().zip(GroundKind::ALL).filter(|(_, kind)| !kind.plated && !kind.space && (shores || !kind.shores)).map(|(later, _)| &**later).collect();
+        let first = |kind: GroundKind| !kind.plated && !kind.space && !kind.leaner() && (shores || kind.sea != Sea::Drawn);
+        let now: Vec<_> = scene.iter().filter(|(kind, _)| first(*kind)).map(|(_, later)| &**later).collect();
         let [reflection, skirt_reflection] = crate::util::with_laters(&now, || {
             crate::util::side_by_side([&|| ground.make("terrain reflection", &shader, false, true, false), &|| ground.make("terrain skirt reflection", &skirt_shader, true, true, false)])
         });
@@ -1235,11 +1358,12 @@ impl TerrainGpu {
         occlusion_texels.extend(shore.strand.as_flattened());
         // (The ground at large, once its world and what stands on it are known: `lay_cover`.)
         occlusion_texels.resize(occlusion_texels.len() * 2, 0);
+        occlusion_texels.extend(normals(&display, map.width, map.height, [0, 0, map.width, map.height]).as_flattened());
         let occlusion = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
                 label: Some("terrain occlusion"),
-                size: wgpu::Extent3d { width: map.width, height: map.height, depth_or_array_layers: 4 },
+                size: wgpu::Extent3d { width: map.width, height: map.height, depth_or_array_layers: NORMALS + 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -1304,7 +1428,8 @@ impl TerrainGpu {
             detail: 0.6,
             plated: 0.0,
             painting_from: painting.from,
-            _pad: [0; 3],
+            sea,
+            _pad: [0; 2],
         };
         let params_buf = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain params"),
@@ -1350,15 +1475,9 @@ impl TerrainGpu {
         });
 
         let chunks = UVec2::new(map.width.div_ceil(CHUNK_CELLS), map.height.div_ceil(CHUNK_CELLS));
-        // Room for two lists: the scene's chunks and the reflection's.
-        let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("terrain chunks"),
-            size: (chunks.x * chunks.y * 8 * 2) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let chunk_tops = chunk_tops(&field, chunks);
         let by_shore = vec![false; (chunks.x * chunks.y) as usize];
+        let places = ground_places::places(&field, Liquid::Nothing, None, ground_places::within(&field, [0, 0, map.width, map.height]));
         let edit = TerrainEdit {
             heightmap,
             height_mips,
@@ -1403,14 +1522,17 @@ impl TerrainGpu {
             around,
             around_shape: surroundings.shape,
             bind_group,
-            instance_buffer,
-            visible_chunks: 0,
-            plain_chunks: 0,
-            reflected_chunks: 0,
+            mesh: Mesh::new(chunks.to_array()),
+            drawn: Vec::new(),
+            reflected: Vec::new(),
             chunks,
             chunk_tops,
-            by_shore,
+            places,
+            there: vec![Place::Dry],
+            told: 0,
+            liquid: Liquid::Nothing,
             painted: None,
+            by_shore,
             overlay,
             cells: (map.width, map.height),
             edit,
@@ -1523,18 +1645,56 @@ impl TerrainGpu {
         list
     }
 
-    /// Selects chunks overlapping the visible ground rectangle; with `shores` drawn, those that have
-    /// one near apart from the others.
-    pub fn cull(&mut self, queue: &wgpu::Queue, min: Vec2, max: Vec2, shores: bool) {
-        let mut list = self.chunks_in(min, max, |i| !(shores && self.by_shore[i]));
-        self.plain_chunks = list.len() as u32;
-        if shores {
-            list.extend(self.chunks_in(min, max, |i| self.by_shore[i]));
+    /// Makes the triangles of the ground that changed since the last frame (ground_mesh.rs).
+    pub(crate) fn lay_mesh(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let marks: &[f32] = if self.edit.space { &self.edit.marks } else { &[] };
+        self.mesh.lay(device, queue, &crate::ground_mesh::Ground::of(&self.field, marks, &self.places));
+    }
+
+    /// Selects the chunks overlapping the visible ground rectangle that `sight` sees, and sorts their ground by the kind it
+    /// is, as the frame shows it.
+    pub(crate) fn cull(&mut self, sight: &Sight, [min, max]: [Vec2; 2], shown: &GroundShown) {
+        let seen = self.mesh.seen(sight, self.chunks_in(min, max, |_| true));
+        self.drawn.iter_mut().for_each(|(_, runs)| runs.clear());
+        let mut lists = std::mem::take(&mut self.drawn).into_iter();
+        let mut list = |kind| (kind, lists.next().map_or_else(Vec::new, |(_, runs)| runs));
+        let mut drawn = Vec::with_capacity(11);
+        let space = self.in_space();
+        let whole = GroundKind::whole(shown, space);
+        for afar in [false, true] {
+            let those = || seen.iter().filter(|s| s.afar == afar);
+            for place in Place::ALL {
+                let (kind, mut runs) = list(GroundKind::lying(place, afar, shown, space));
+                self.mesh.add(Part::Ground(place), those(), &mut runs);
+                drawn.push((kind, runs));
+            }
         }
-        if !list.is_empty() {
-            queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&list));
+        if !shown.open {
+            let (kind, mut runs) = list(whole);
+            self.mesh.add(Part::Void, seen.iter(), &mut runs);
+            drawn.push((kind, runs));
         }
-        self.visible_chunks = list.len() as u32;
+        // (The hems last, each chunk's by what has all in it that any of its ground has.)
+        for (near, kind) in [(true, GroundKind::lying(Place::Shore, false, shown, space)), (false, whole)] {
+            let (kind, mut runs) = list(kind);
+            self.mesh.add(Part::Hem, seen.iter().filter(|s| self.by_shore[s.chunk] == near), &mut runs);
+            drawn.push((kind, runs));
+        }
+        self.drawn = drawn;
+    }
+
+    /// The kinds of ground that are drawn faster by a shader of their own: those of this map near by, as it is `shown`, and
+    /// those the last frame saw from afar.
+    pub(crate) fn leaner_kinds(&self, shown: &GroundShown) -> Vec<GroundKind> {
+        let near = self.there.iter().map(|&place| GroundKind::lying(place, false, shown, self.in_space()));
+        let afar = self.drawn.iter().filter(|(_, runs)| !runs.is_empty()).map(|(kind, _)| *kind);
+        let mut kinds: Vec<GroundKind> = Vec::new();
+        for kind in near.chain(afar).filter(|kind| kind.leaner()) {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        kinds
     }
 
     /// Which chunks (row-major) have a shore near.
@@ -1542,41 +1702,74 @@ impl TerrainGpu {
         &self.by_shore
     }
 
-    /// Tells the chunks with a shore near by the colours of the map's painted land and sea
-    /// (`PaintedSea::shore_uniforms`, `None` where they are not known), once the map is loaded.
-    pub(crate) fn tell_shores(&mut self, painted: Option<[Vec3; 2]>) {
-        self.painted = painted;
-        self.mark_shores([0, 0, self.field.width, self.field.height]);
+    /// What the map's sea was told to be drawn as ([`TerrainGpu::tell_sea`]).
+    pub(crate) fn liquid(&self) -> Liquid {
+        self.liquid
     }
 
-    /// Tells the chunks near the vertices of `rect` (`[x0, z0, x1, z1)`), whose heights or painting
-    /// changed.
-    fn mark_shores(&mut self, rect: [u32; 4]) {
-        let r = self.round(rect, BY_SHORE_CELLS + CHUNK_CELLS / 2);
-        let near = [r[0] / CHUNK_CELLS, r[1] / CHUNK_CELLS, r[2].div_ceil(CHUNK_CELLS).min(self.chunks.x), r[3].div_ceil(CHUNK_CELLS).min(self.chunks.y)];
+    /// Tells where the ground lies by what the map's sea is drawn as, and by the colours of its painted land and sea
+    /// (`PaintedSea::shore_uniforms`, `None` where they are not known): once the map is loaded, and when they change.
+    pub(crate) fn tell_sea(&mut self, liquid: Liquid, painted: Option<[Vec3; 2]>) {
+        (self.liquid, self.painted) = (liquid, painted);
+        self.mark_places([0, 0, self.field.width, self.field.height]);
+    }
+
+    /// Tells where the ground lies near the vertices of `rect` (`[x0, z0, x1, z1)`), whose heights or painting changed.
+    fn mark_places(&mut self, rect: [u32; 4]) {
+        let near = ground_places::within(&self.field, self.round(rect, ground_places::REACH));
         let (tw, th, tiles) = &self.edit.avg_levels[0];
         let painted = self.painted.map(|[land, sea]| PaintedTiles { land, sea, width: *tw, height: *th, tiles });
-        let told = chunks_by_shores(&self.field, painted.as_ref(), near);
-        for (row, z) in told.chunks((near[2] - near[0]).max(1) as usize).zip(near[1]..) {
-            let at = (z * self.chunks.x + near[0]) as usize;
-            self.by_shore[at..at + row.len()].copy_from_slice(row);
+        let told = ground_places::places(&self.field, self.liquid, painted.as_ref(), near);
+        let across = ground_places::squares(&self.field)[0] as usize;
+        let per_chunk = CHUNK_CELLS / ground_places::SQUARE;
+        let mut changed = std::collections::BTreeSet::new();
+        for (k, place) in told.into_iter().enumerate() {
+            let wide = (near[2] - near[0]) as usize;
+            let (x, z) = (near[0] as usize + k % wide, near[1] as usize + k / wide);
+            let was = &mut self.places[z * across + x];
+            if *was != place {
+                *was = place;
+                changed.insert([x as u32 / per_chunk, z as u32 / per_chunk]);
+            }
         }
+        for &[cx, cz] in &changed {
+            let i = (cz * self.chunks.x + cx) as usize;
+            let row = |z: usize| &self.places[z * across..][..across];
+            let (x, z) = ((cx * per_chunk) as usize, (cz * per_chunk) as usize);
+            let n = per_chunk as usize;
+            self.by_shore[i] = (z..(z + n).min(self.places.len() / across)).any(|z| row(z)[x..(x + n).min(across)].contains(&Place::Shore));
+            self.mesh.anew(i);
+        }
+        if !changed.is_empty() {
+            self.told += 1;
+            self.there = Place::ALL.into_iter().filter(|place| self.places.contains(place)).collect();
+        }
+    }
+
+    /// How often it was told otherwise where the ground lies.
+    pub(crate) fn told(&self) -> u32 {
+        self.told
+    }
+
+    /// Whether all the ground within `reach` of `at` is dry, with no water near.
+    pub(crate) fn dry(&self, at: Vec2, reach: f32) -> bool {
+        let size = (ground_places::SQUARE * 16) as f32;
+        let [w, h] = ground_places::squares(&self.field);
+        let span = |v: f32, most: u32| ((v - reach) / size).floor().max(0.0) as u32..=(((v + reach) / size).floor().max(0.0) as u32).min(most.saturating_sub(1));
+        span(at.y, h).all(|z| span(at.x, w).all(|x| self.places[(z * w + x) as usize] == Place::Dry))
     }
 
     /// Selects the chunks the reflection pass mirrors: those overlapping the ground rectangle
-    /// the mirrored view can see (`min`..`max`) with ground above the sea.
-    pub(crate) fn cull_reflection(&mut self, queue: &wgpu::Queue, min: Vec2, max: Vec2) {
+    /// the mirrored view can see (`min`..`max`), which is `sight`, with ground above the sea.
+    pub(crate) fn cull_reflection(&mut self, sight: &Sight, [min, max]: [Vec2; 2], open: bool) {
         let sea = self.field.sea_level;
-        let list = self.chunks_in(min, max, |i| self.chunk_tops[i] as f32 > sea);
-        if !list.is_empty() {
-            queue.write_buffer(&self.instance_buffer, self.reflection_offset(), bytemuck::cast_slice(&list));
+        let seen = self.mesh.seen(sight, self.chunks_in(min, max, |i| self.chunk_tops[i] as f32 > sea));
+        self.reflected.clear();
+        for part in Part::ALL {
+            if part != Part::Void || !open {
+                self.mesh.add(part, seen.iter(), &mut self.reflected);
+            }
         }
-        self.reflected_chunks = list.len() as u32;
-    }
-
-    /// Where the reflection's chunk list starts in the instance buffer (bytes).
-    fn reflection_offset(&self) -> u64 {
-        (self.chunks.x * self.chunks.y * 8) as u64
     }
 
     /// Heightmap, tile map and atlas bindings (group 1), shared with the water pass.
@@ -1584,50 +1777,39 @@ impl TerrainGpu {
         &self.bind_group
     }
 
-    /// Draws the map's ground, its chunks as [`TerrainGpu::cull`] has them; `plated` as a metal world's.
-    pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a TerrainPipeline, plated: bool) {
-        if self.visible_chunks == 0 {
-            return;
-        }
+    /// Draws the map's ground as [`TerrainGpu::cull`] has it.
+    pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a TerrainPipeline) {
         pass.set_bind_group(1, &self.bind_group, &[]);
         pass.set_bind_group(2, &pipeline.detail, &[]);
-        for (shores, chunks) in [(false, 0..self.plain_chunks), (true, self.plain_chunks..self.visible_chunks)] {
-            if chunks.is_empty() {
-                continue;
-            }
-            let space = self.in_space();
-            pass.set_pipeline(pipeline.of(GroundKind { beyond: false, shores: shores && !space, plated: plated && !space, space }));
-            pass.set_vertex_buffer(0, self.instance_buffer.slice(chunks.start as u64 * 8..));
-            pass.draw(0..CHUNK_VERTICES, 0..chunks.end - chunks.start);
+        for (kind, runs) in self.drawn.iter().filter(|(_, runs)| !runs.is_empty()) {
+            pass.set_pipeline(pipeline.of(*kind));
+            self.mesh.draw(pass, runs);
         }
     }
 
     /// Draws the visible chunks' depth for ray tracing (raytrace.rs).
     pub(crate) fn draw_prepass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a TerrainPipeline) {
         let Some(prepass) = &pipeline.prepass else { return };
-        if self.visible_chunks == 0 {
-            return;
-        }
         pass.set_pipeline(match &pipeline.space_prepass {
             Some(space) if self.in_space() => std::sync::LazyLock::force(space),
             _ => prepass,
         });
         pass.set_bind_group(1, &self.bind_group, &[]);
         pass.set_bind_group(2, &pipeline.detail, &[]);
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        pass.draw(0..CHUNK_VERTICES, 0..self.visible_chunks);
+        for (_, runs) in &self.drawn {
+            self.mesh.draw(pass, runs);
+        }
     }
 
     /// Draws the chunks chosen by [`TerrainGpu::cull_reflection`] into the reflection.
     pub(crate) fn draw_reflection<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a TerrainPipeline) {
-        if self.reflected_chunks == 0 {
+        if self.reflected.is_empty() {
             return;
         }
         pass.set_pipeline(&pipeline.reflection);
         pass.set_bind_group(1, &self.bind_group, &[]);
         pass.set_bind_group(2, &pipeline.detail, &[]);
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(self.reflection_offset()..));
-        pass.draw(0..CHUNK_VERTICES, 0..self.reflected_chunks);
+        self.mesh.draw(pass, &self.reflected);
     }
 }
 
@@ -1685,6 +1867,8 @@ impl TerrainGpu {
             e.visibility[at..at + n].copy_from_slice(&occlusion[row..row + n]);
         }
         self.cover_changed(self.round(changed, crate::ground_cover::REACH));
+        self.push_normals(queue, changed);
+        self.mesh.changed(changed);
         let shores = self.round(changed, crate::water::SHORE_SPREAD);
         self.push_shores(queue, [rect[0].min(shores[0]), rect[1].min(shores[1]), rect[2].max(shores[2]), rect[3].max(shores[3])], true);
         set_drawn(&self.field);
@@ -1710,7 +1894,7 @@ impl TerrainGpu {
                 self.chunk_tops[(cz * self.chunks.x + cx) as usize] = top as u8;
             }
         }
-        self.mark_shores(rect);
+        self.mark_places(rect);
     }
 
     /// Draws the ground as a metal or urban world's (`built`: walls and terraces built square,
@@ -1808,8 +1992,10 @@ impl TerrainGpu {
         }
         e.visibility = crate::occlusion::terrain_visibility(w, h, &self.field.heights);
         self.push_shores(queue, [0, 0, w, h], true);
+        self.push_normals(queue, [0, 0, w, h]);
+        self.mesh.changed([0, 0, w, h]);
         self.chunk_tops = chunk_tops(&self.field, self.chunks);
-        self.mark_shores([0, 0, w, h]);
+        self.mark_places([0, 0, w, h]);
         self.cover_changed([0, 0, w, h]);
         set_drawn(&self.field);
         self.measure_surroundings(queue);
@@ -1898,6 +2084,12 @@ impl TerrainGpu {
         }
     }
 
+    /// Pushes the ground's normals round the vertices of `rect` (`[x0, z0, x1, z1)`), whose drawn heights changed.
+    fn push_normals(&self, queue: &wgpu::Queue, rect: [u32; 4]) {
+        let rect = self.round(rect, 1);
+        write_packed_layer(queue, &self.edit.occlusion, 0, NORMALS, rect, normals(&self.field.display, self.field.width, self.field.height, rect).as_flattened(), 4);
+    }
+
     /// Pushes the drawn heights of the vertices of `rect` (`[x0, z0, x1, z1)`, changed in the
     /// height field) to the heightmap and its levels, the shores round them, what lies on the
     /// ground (stones, by the slopes), the chunk bounds and what stands on it.
@@ -1913,6 +2105,8 @@ impl TerrainGpu {
             write_float_region(queue, &e.heightmap, level as u32, e.height_mips[level].0, &e.height_mips[level].2, 2, r);
         }
         self.push_shores(queue, self.round(rect, crate::water::SHORE_SPREAD), false);
+        self.push_normals(queue, rect);
+        self.mesh.changed(rect);
         self.cover.levelled.push(self.round(rect, crate::ground_cover::ROLL as u32));
         self.bound_chunks(rect);
         update_drawn(&self.field, rect);
@@ -2071,7 +2265,7 @@ impl TerrainGpu {
         self.cover_changed(self.round(shown, 2));
         if self.field.sea_level > 0.0 {
             self.push_shores(queue, self.round(shown, crate::water::SHORE_SPREAD), true);
-            self.mark_shores(shown);
+            self.mark_places(shown);
         }
         self.measure_surroundings(queue);
     }
@@ -2338,81 +2532,6 @@ fn shown_tiles_with(tile_map: &[u16], tw: usize, th: usize, means: &[[f32; 3]], 
     out
 }
 
-/// How far (heightmap cells) from a shore a chunk may lie and still have one near: as far as anything
-/// is drawn by one, 128 units (`shore_at` in terrain_common.wgsl), and no less.
-const BY_SHORE_CELLS: u32 = 9;
-
-/// The map's painting a colour a tile (linear RGB, row-major), and the colours of its painted land and
-/// sea (`PaintedSea::shore_uniforms`: the square roots of linear ones).
-struct PaintedTiles<'a> {
-    land: Vec3,
-    sea: Vec3,
-    width: u32,
-    height: u32,
-    tiles: &'a [[f32; 3]],
-}
-
-impl PaintedTiles<'_> {
-    /// Whether any of the tiles `x0..=x1` × `z0..=z1` has some sea painted on it, by how far its hue
-    /// goes from the land's towards the sea's, as light or as dark as either may be (`sea_hued` in
-    /// terrain.wgsl; there a pool begins at some three times as far).
-    fn sea_in(&self, x0: i32, z0: i32, x1: i32, z1: i32) -> bool {
-        let hue = |c: Vec3| (c + 1e-4).normalize();
-        let (land, sea) = (hue(self.land), hue(self.sea));
-        let axis = sea - land;
-        let (w, h) = (self.width as i32, self.height as i32);
-        (z0.max(0)..=z1.min(h - 1)).any(|z| {
-            (x0.max(0)..=x1.min(w - 1)).any(|x| {
-                let own = Vec3::from(self.tiles[(z * w + x) as usize].map(f32::sqrt));
-                (hue(own) - land).dot(axis) > 0.01 * axis.length_squared()
-            })
-        })
-    }
-}
-
-/// Which of the chunks `[x0, z0, x1, z1)` (row-major) have a shore near, and are drawn by the shader
-/// that has the shores in it where those are drawn: both land and water within [`BY_SHORE_CELLS`] of them;
-/// or land hardly higher than the sea with some of it painted on (`painted`; a marsh's pools, which that
-/// shader draws too: see `pooled` in terrain.wgsl).
-fn chunks_by_shores(field: &HeightField, painted: Option<&PaintedTiles<'_>>, chunks: [u32; 4]) -> Vec<bool> {
-    use rayon::prelude::*;
-    let [x0, z0, x1, z1] = chunks;
-    let sea = field.sea_level;
-    let (w, h) = (field.width as usize, field.height as usize);
-    if sea <= 0.0 || w == 0 || h == 0 {
-        return vec![false; ((x1 - x0) * (z1 - z0)) as usize];
-    }
-    // (The lowest and the highest vertex up to `reach` cells round a chunk, its far edges its own.)
-    let bounds = |cx: u32, cz: u32, reach: u32| {
-        let span = |c: u32, most: usize| ((c * CHUNK_CELLS).saturating_sub(reach) as usize)..(((c + 1) * CHUNK_CELLS + reach + 1) as usize).min(most);
-        let (mut low, mut high) = (f32::MAX, f32::MIN);
-        for z in span(cz, h) {
-            for &v in &field.display[z * w..][span(cx, w)] {
-                low = low.min(v);
-                high = high.max(v);
-            }
-        }
-        (low, high)
-    };
-    let near = |cx: u32, cz: u32| {
-        let (low, high) = bounds(cx, cz, BY_SHORE_CELLS);
-        if low < sea && high >= sea {
-            return true;
-        }
-        painted.is_some_and(|p| {
-            low >= sea && bounds(cx, cz, 0).0 < sea + 5.0 && {
-                // (Its painting lies half its height up the map, see `VsOut::art_px`; and a tile more
-                // round it, the colours between two tiles being a mix of theirs.)
-                let tiles = (CHUNK_CELLS / 2) as i32;
-                let top = ((cz * CHUNK_CELLS * 16) as f32 - (sea + 5.0) * 0.5) / 32.0;
-                let foot = (((cz + 1) * CHUNK_CELLS * 16) as f32 - sea * 0.5) / 32.0;
-                p.sea_in(cx as i32 * tiles - 1, top.floor() as i32 - 1, (cx as i32 + 1) * tiles + 1, foot.ceil() as i32 + 1)
-            }
-        })
-    };
-    (z0..z1).into_par_iter().flat_map_iter(|cz| (x0..x1).map(move |cx| (cx, cz))).map(|(cx, cz)| near(cx, cz)).collect()
-}
-
 /// Highest vertex of every chunk, row-major (a chunk's vertices include its far edges, which
 /// it shares with its neighbours).
 fn chunk_tops(field: &HeightField, chunks: UVec2) -> Vec<u8> {
@@ -2432,81 +2551,43 @@ fn chunk_tops(field: &HeightField, chunks: UVec2) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod shore_chunk_tests {
+mod kind_tests {
     use super::*;
 
-    /// A map of `chunks` each way whose heights are `height`'s, its sea at 20.
-    fn field(chunks: u32, height: impl Fn(u32, u32) -> f32) -> HeightField {
-        let side = chunks * CHUNK_CELLS;
-        let drawn: Vec<f32> = (0..side * side).map(|i| height(i % side, i / side)).collect();
-        HeightField { width: side, height: side, heights: drawn.iter().map(|&h| h as u8).collect(), display: drawn, sea_level: 20.0 }
-    }
-
-    /// The chunks as rows of a map: `#` those with a shore near.
-    fn map(field: &HeightField, painted: Option<&PaintedTiles<'_>>) -> Vec<String> {
-        let n = field.width / CHUNK_CELLS;
-        let told = chunks_by_shores(field, painted, [0, 0, n, n]);
-        told.chunks(n as usize).map(|row| row.iter().map(|&b| if b { '#' } else { '.' }).collect()).collect()
-    }
-
-    /// A pond of a few cells in the middle of a dry map marks its own chunk, and only it: the others
-    /// lie further off than anything is drawn by its shore. One near a chunk's corner marks all four.
+    /// Every kind of ground that a frame may have has a shader of its own, and what is drawn in its place until that is
+    /// there lacks nothing that its ground needs but the plating.
     #[test]
-    fn a_shore_marks_the_chunks_it_reaches() {
-        let pond = |x0: u32, z0: u32| field(5, move |x, z| if (x0..x0 + 4).contains(&x) && (z0..z0 + 4).contains(&z) { 10.0 } else { 60.0 });
-        assert_eq!(map(&pond(78, 78), None), [".....", ".....", "..#..", ".....", "....."]);
-        assert_eq!(map(&pond(62, 62), None), [".....", ".##..", ".##..", ".....", "....."]);
-        // Nearer to a chunk's edge than the shore reaches.
-        assert_eq!(map(&pond(64 + BY_SHORE_CELLS - 1, 78), None), [".....", ".....", ".##..", ".....", "....."]);
-        // An isle out at sea the same; dry land and open sea have none at all.
-        assert_eq!(map(&field(5, |x, z| if (78..82).contains(&x) && (78..82).contains(&z) { 60.0 } else { 0.0 }), None), [".....", ".....", "..#..", ".....", "....."]);
-        for h in [0.0, 60.0] {
-            assert_eq!(map(&field(3, |_, _| h), None), ["...", "...", "..."]);
+    fn every_kind_of_ground_has_its_shader() {
+        let all = GroundKind::all();
+        for (i, kind) in all.iter().enumerate() {
+            assert!(!all[..i].contains(kind), "{kind:?} twice");
+            assert_eq!(all.iter().filter(|k| k.name() == kind.name()).count(), 1, "{}", kind.name());
+            for other in kind.instead().into_iter().filter(|_| !kind.space) {
+                assert!(all.contains(&other), "{other:?} for {kind:?}");
+                assert!(other.beyond == kind.beyond && !other.afar && !other.space && (!other.plated || kind.plated));
+                assert!(other.sea == kind.sea || other.sea == Sea::Any, "{other:?} for {kind:?}");
+            }
+            // (Those that only draw faster may always be done without.)
+            assert!(!kind.leaner() || kind.instead().iter().any(|o| !o.leaner() && o.plated == kind.plated), "{kind:?}");
         }
-        // A map without a sea has no shores, however low it lies.
-        let mut dry = field(3, |x, _| x as f32);
-        dry.sea_level = 0.0;
-        assert_eq!(map(&dry, None), ["...", "...", "..."]);
-    }
-
-    /// Everything a shore reaches lies in a chunk with one near: no vertex of another is nearer to a
-    /// waterline than what the shaders draw by it, 128 units.
-    #[test]
-    fn no_other_chunk_comes_near_a_shore() {
-        let wavy = field(6, |x, z| 20.0 + 14.0 * (x as f32 / 31.0).sin() + 11.0 * (z as f32 / 47.0).cos() + 8.0 * ((x + z) as f32 / 90.0).sin());
-        let told = map(&wavy, None);
-        assert!(told.concat().contains('.') && told.concat().contains('#'), "{told:?}");
-        let side = wavy.width as i32;
-        let wet = |x: i32, z: i32| wavy.display[(z * side + x) as usize] < 20.0;
-        for (cz, row) in told.iter().enumerate() {
-            for (cx, _) in row.chars().enumerate().filter(|&(_, c)| c == '.') {
-                let (x0, z0) = (cx as i32 * 32, cz as i32 * 32);
-                let own = wet(x0, z0);
-                for z in (z0 - 8).max(0)..(z0 + 41).min(side) {
-                    for x in (x0 - 8).max(0)..(x0 + 41).min(side) {
-                        assert_eq!(wet(x, z), own, "chunk {cx},{cz} has a shore at {x},{z}");
-                    }
-                }
+        for bits in 0..128 {
+            let [sea, shores, plated, open, murky, afar, space] = std::array::from_fn(|k| bits >> k & 1 == 1);
+            let shown = GroundShown { sea, shores, plated, open, murky };
+            assert!(all.contains(&GroundKind::whole(&shown, space)));
+            // (Without a sea all of it is dry.)
+            for place in Place::ALL.into_iter().filter(|&place| sea || place == Place::Dry) {
+                let kind = GroundKind::lying(place, afar, &shown, space);
+                assert!(all.contains(&kind), "{kind:?} in {place:?}, {shown:?}");
+                let sea = match place {
+                    _ if space && sea => Sea::Any,
+                    Place::Dry => Sea::None,
+                    Place::Shore if shores => Sea::Drawn,
+                    Place::Deep if murky => Sea::Deep,
+                    _ => Sea::Any,
+                };
+                assert_eq!((kind.sea, kind.space, kind.beyond), (sea, space, false));
             }
         }
-    }
-
-    /// Low land with the sea painted on it, however far from the water, is drawn with the shores: its
-    /// pools are. Not land as low with none, nor pools painted on high ground.
-    #[test]
-    fn painted_pools_on_low_land_are_told() {
-        let (sand, blue) = ([0.5, 0.42, 0.28], [0.05, 0.12, 0.35]);
-        let n = 5 * CHUNK_CELLS / 2;
-        let mut tiles = vec![sand; (n * n) as usize];
-        // (A pool painted over two tiles in the middle of the chunk 2,2.)
-        for x in 39..41 {
-            tiles[(40 * n + x) as usize] = blue;
-        }
-        let root = |c: [f32; 3]| Vec3::from(c.map(f32::sqrt));
-        let painted = PaintedTiles { land: root(sand), sea: root(blue), width: n, height: n, tiles: &tiles };
-        let told = |h: f32| map(&field(5, |_, _| h), Some(&painted));
-        assert_eq!(told(21.0), [".....", ".....", "..#..", ".....", "....."]);
-        assert_eq!(told(26.0), [".....", ".....", ".....", ".....", "....."]);
     }
 }
 

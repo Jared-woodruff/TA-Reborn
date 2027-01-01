@@ -21,8 +21,8 @@ struct TerrainParams {
     detail: f32,            // strength of zoomed-in detail enhancement
     plated: f32,            // 1: the tiles are plating, their alpha its height (terrain_plating.rs)
     painting_from: u32,     // the art's mip that `painting` begins with (2; 3 or 4 on the largest maps)
+    sea: f32,               // the sea's level as drawn (0: none)
     // (Whole sixteens of bytes: what some devices ask of a uniform.)
-    pad0: u32,
     pad1: u32,
     pad2: u32,
 };
@@ -52,7 +52,7 @@ struct Surroundings {
 // see `terrain_visibility` in occlusion.rs), and the shore near it (`water::shores`): its distance
 // from the waterline (g near it, b further away), how that shore lies (a), and in the second layer
 // what it is made of (sRGB) and how open its water is (a). See `Shore`. In the third and the fourth, the
-// ground at large: see `ground_looks`.
+// ground at large: see `ground_looks`. In the fifth its normals: see `ground_normal`.
 @group(1) @binding(11) var terrain_ao: texture_2d_array<f32>;
 // Map overlay colours per heightmap cell (straight alpha; see TerrainGpu::set_overlay).
 @group(1) @binding(12) var map_overlay: texture_2d<f32>;
@@ -63,6 +63,15 @@ fn terrain_occlusion(xz: vec2<f32>, beyond: f32) -> f32 {
     let uv = (xz / 16.0 + 0.5) / vec2<f32>(params.cells);
     let v = textureSampleLevel(terrain_ao, linear_clamp, uv, 0, 0.0).r;
     return mix(v, 1.0, smoothstep(0.0, 64.0, beyond));
+}
+
+// The map's ground's normal at world xz, between those of the heightmap's vertices, each the slope over two cells
+// (`normals` in terrain.rs): x and z on the middle plane of a ball seen from its lowest point.
+fn ground_normal(xz: vec2<f32>) -> vec3<f32> {
+    let k = textureSampleLevel(terrain_ao, linear_clamp, (xz / 16.0 + 0.5) / vec2<f32>(params.cells), 4, 0.0);
+    let p = (k.xz * 256.0 + k.yw) * (255.0 / 32767.5) - 1.0;
+    let out = dot(p, p);
+    return vec3<f32>(2.0 * p.x, 1.0 - out, 2.0 * p.y) / (1.0 + out);
 }
 
 // The ground at large, worked out for every vertex as the map is loaded (ground_cover.rs). How it looks: how
@@ -82,11 +91,18 @@ fn ground_lies(xz: vec2<f32>) -> vec4<f32> {
 // (`FAR_LAND` and `SHORES`, defined before this file: see `terrain::shader_source_for`. `FAR_LAND`:
 // whether the shader draws the ground beyond the map, the skirt's and the water's, or only the map's.
 // Without it the lookups beyond the map below are left out: no point the map's own shader looks at
-// lies there. `SHORES`: whether it draws the shores, see "The shore as drawn" in water_common.wgsl.)
+// lies there. `SHORES`: whether it draws the shores, see "The shore as drawn" in water_common.wgsl.
+// `WATER`: whether there may be any of the map's water, or melt, where it draws, or near. `DEEP`: whether
+// it draws nothing but what lies so deep in water, no shore near, that its murk hides what it is made of.)
 
 // Whether the map's sea is lava (whose shores are never drawn by `SHORES`).
-fn molten() -> bool {
+fn lava_world() -> bool {
     return !SHORES && frame.water_extra.y > 0.5;
+}
+
+// The same, where there may be any of it (none is as deep as water).
+fn molten() -> bool {
+    return WATER && !DEEP && lava_world();
 }
 
 // The shore near a place (`water::shores`).
@@ -377,6 +393,13 @@ fn art_bilinear(px: vec2<f32>, lod: u32, sharp: f32) -> vec3<f32> {
 // The art at `px` at mip `lod` where the painting is put together (`lod` at or past `params.painting_from`).
 fn painting_at(px: vec2<f32>, lod: f32) -> vec3<f32> {
     return textureSampleLevel(painting, linear_clamp, px / vec2<f32>(params.tiles * 32u), lod - f32(params.painting_from)).rgb;
+}
+
+// The art's broad colours at `px`, averaged over four of its pixels or more (`lod` from 2 on; on the very largest maps
+// over no fewer than the painting put together has). One look at it, and nothing of the filter over the tiles behind it:
+// code that is never taken slows a shader down as well.
+fn art_broad(px: vec2<f32>, lod: f32) -> vec3<f32> {
+    return painting_at(px, max(lod, f32(params.painting_from)));
 }
 
 fn art_sample(px: vec2<f32>, lod: f32, sharp: f32) -> vec3<f32> {
@@ -922,24 +945,6 @@ fn ground_gradient(xz: vec2<f32>) -> vec2<f32> {
     return g / (2.0 * e);
 }
 
-// Height of heightmap vertex `c`, the map continued as its mirror image when the ground beyond
-// it is drawn (the slope across the west and north edges is then level, as the reflection
-// makes it; past the east and south edges the clamped last vertex already repeats), else
-// clamped at the edges as TA's ground always was.
-fn height_across(c: vec2<i32>) -> f32 {
-    if (beyond_on()) {
-        return height_at(abs(c));
-    }
-    return height_at(c);
-}
-
-// Normal of heightmap vertex `cell` (central differences; see `height_across`).
-fn vertex_normal(cell: vec2<i32>) -> vec3<f32> {
-    let hx = height_across(cell + vec2<i32>(1, 0)) - height_across(cell - vec2<i32>(1, 0));
-    let hz = height_across(cell + vec2<i32>(0, 1)) - height_across(cell - vec2<i32>(0, 1));
-    return normalize(vec3<f32>(-hx, 32.0, -hz));
-}
-
 // Height and normal of an extended-ground vertex at `xz`. Vertices on the map edge use the
 // terrain's own height and normal, so the seam is watertight and lit identically.
 struct SkirtVertex {
@@ -955,7 +960,7 @@ fn skirt_vertex(xz: vec2<f32>) -> SkirtVertex {
     if (d < 0.5) {
         let cell = vec2<i32>(round(xz / 16.0));
         v.height = height_at(cell);
-        v.normal = vertex_normal(cell);
+        v.normal = ground_normal(xz);
         return v;
     }
     // Central differences over about a sixteenth of the distance (the local vertex spacing
@@ -1074,10 +1079,10 @@ fn shown_art(a: vec2<f32>, xz: vec2<f32>, beyond: f32) -> ShownArt {
     if (art.y < 0.0) {
         s.flip.y = -s.flip.y;
         let k = smoothstep(0.0, STRIP_TONE, -art.y);
-        s.own = max(art_sample(s.px, 4.0, 0.0), vec3<f32>(1e-3));
+        s.own = max(art_broad(s.px, 4.0), vec3<f32>(1e-3));
         var first = vec3<f32>(0.0);
         for (var i = -2; i <= 2; i++) {
-            first += art_sample(vec2<f32>(art.x + f32(i) * 24.0, min(-art.y, STRIP_TONE)), 4.0, 0.0) * 0.2;
+            first += art_broad(vec2<f32>(art.x + f32(i) * 24.0, min(-art.y, STRIP_TONE)), 4.0) * 0.2;
         }
         s.base = mix(s.own, first, k);
         s.keep = mix(1.0, 0.5, k);

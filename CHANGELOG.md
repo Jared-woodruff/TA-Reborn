@@ -46,10 +46,8 @@
 - On metal worlds the lower decks, the lit floors of the shafts and the feet of the walls are there again. With the
   modern camera they were holes full of stars wherever the original let no unit stand.
 - The sun glitters on the sea in points of light. It drew a hard white line round every crest.
-- The ground takes less of the graphics card's time: from a battle's height a frame at 4K is done 4 to 15% sooner, and on
-  metal worlds as soon as before. Close to the ground, leaves and grass and all, it takes no longer than it did, but for
-  14% more beside water in a wood.
-  A battle of 5,000 units runs at some 155 frames a second at 4K, where it ran at 141.
+- The ground takes far less of the graphics card's time, and looks the same. On an RTX 4080 at 4K a battle of 5,000 units
+  runs at 225 to 265 frames a second, where it ran at 127 to 168.
 - Starting places stay put while you set the teams, in a skirmish and in a multiplayer lobby. Every change of a
   team dealt them all out again. Who joins starts beside their allies, or as far from everybody as can be where
   they have none there yet; a match-up at a click (2 V 2, TWO TEAMS) still puts allies side by side. Where teams

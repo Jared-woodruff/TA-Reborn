@@ -644,17 +644,17 @@ fn shore_foam(art_px: vec2<f32>, xz: vec2<f32>, height_dist: f32, rise: f32, t: 
     var fine = height_dist;
     var near = 0.0;
     if (frame.shore_land.a > 0.0) {
-        let c0 = painted_water(art_sample(art_px, 5.0, 0.0));
-        let cx = painted_water(art_sample(art_px + vec2<f32>(16.0, 0.0), 5.0, 0.0));
-        let cz = painted_water(art_sample(art_px + vec2<f32>(0.0, 16.0), 5.0, 0.0));
+        let c0 = painted_water(art_broad(art_px, 5.0));
+        let cx = painted_water(art_broad(art_px + vec2<f32>(16.0, 0.0), 5.0));
+        let cz = painted_water(art_broad(art_px + vec2<f32>(0.0, 16.0), 5.0));
         let soft = clamp(length(vec2<f32>(cx - c0, cz - c0)) * 2.0, 0.25, 1.0);
         coarse = (c0 - 0.5) * 32.0 / soft;
         fine = coarse;
         near = 1.0 - smoothstep(3.0, 6.0, abs(coarse));
         if (near > 0.0) {
-            let m0 = painted_water(art_sample(art_px, 3.0, 0.0));
-            let mx = painted_water(art_sample(art_px + vec2<f32>(4.0, 0.0), 3.0, 0.0));
-            let mz = painted_water(art_sample(art_px + vec2<f32>(0.0, 4.0), 3.0, 0.0));
+            let m0 = painted_water(art_broad(art_px, 3.0));
+            let mx = painted_water(art_broad(art_px + vec2<f32>(4.0, 0.0), 3.0));
+            let mz = painted_water(art_broad(art_px + vec2<f32>(0.0, 4.0), 3.0));
             let soft_fine = clamp(length(vec2<f32>(mx - m0, mz - m0)) * 2.0, 0.2, 1.0);
             fine = (painted_water(art_bspline(art_px, 2u)) - 0.62) * 6.0 / soft_fine;
         }
@@ -707,10 +707,10 @@ fn shore_foam(art_px: vec2<f32>, xz: vec2<f32>, height_dist: f32, rise: f32, t: 
 // leaves the mesh's waterline for the land: it begins a little way out from it, and the ground left dry
 // under the sea's level is strand (so only the water's shader draws water, foam and all).
 //
-// The chunks of the ground and of the water that have a shore near are drawn by shaders of their own,
-// which hold all that and nothing of what goes by TA's painted shoreline (`SHORES`; `chunks_by_shores`
-// in terrain.rs): a fragment shader runs as slowly as its longest path makes it, however rarely taken,
-// and the shores in the one shader slowed the ground down on maps without any water.
+// The ground and the water that have a shore near are drawn by shaders of their own, which hold all that
+// and nothing of what goes by TA's painted shoreline (`SHORES`; ground_places.rs): a fragment shader runs
+// as slowly as its longest path makes it, however rarely taken, and the shores in the one shader slowed
+// the ground down on maps without any water.
 
 // Whether the shores are drawn in the view the frame is (as `Renderer::shores_drawn` has it).
 fn shores_drawn() -> bool {
