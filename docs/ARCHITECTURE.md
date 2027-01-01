@@ -1110,9 +1110,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   them in as they close).
 * **Pass order**: (ray tracing: acceleration structures) →
   (the relief's shadows, when the light moved or heights changed) → (ray tracing: depth prepass, trace and blur) → shadow map → (ray tracing) the 3D features' shadow map → (perspective) cloud shadow map and contact occlusion map
-  around the view → particle simulation (compute) → (perspective, water in view) the
+  around the view → particle simulation (compute) → (perspective, close to the ground) what grows
+  there (compute, `undergrowth.rs`) → (perspective, water in view) the
   reflection pass → units/3D features → 3D trees and rocks (`foliage.rs`) → billboards (trees)
-  → terrain → world text → decals → features painted lying → sky on the remaining background
+  → the undergrowth → terrain → world text → decals → features painted lying → sky on the remaining background
   (what stands on the ground before it: the ground's is the costliest shading of the frame,
   and the depth test skips it wherever something stands in front; nothing standing is blended,
   and what lies on the ground is kept off what stands in front by the depth, so the picture is
@@ -1278,8 +1279,21 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `no_pipeline_turns_alpha_into_coverage` keeps it out.
 * **Terrain**: chunked heightmap mesh; fragment shader resolves the virtual map image
   through a tile-index texture and a deduplicated tile atlas with per-tile box mips
-  (exact for 32 px tiles) plus a per-tile-average texture for far LODs. Dynamic relighting
+  (exact for 32 px tiles). From a quarter of its size down the painting is put together in one
+  texture with mips (`terrain_painting.rs`, `painting`; from an eighth on maps whose quarter would be
+  more than 4096 texels a side), which the card filters by itself: the ground looks at its painting smoothed in a dozen
+  places (the material goes by the paint averaged round a place, the walls by the hill's, the sea by the
+  coast's), sixteen texels each, and over tiles every one of them was looked up by hand, and its tile before
+  it. That was a fifth of the card's time on the ground. Dynamic relighting
   is relative to the painted lighting; sun shadows from a 4096² map fitted to the view.
+  * **The ground at large** (`ground_cover.rs`; the third and fourth layers of `terrain_ao`, a texel a
+    vertex): worked out once as the map loads, on every core (and again round whatever changes of it: the
+    editor's strokes, a building's levelled ground), not at every pixel. How it *looks* (`ground_looks`): where the
+    world's broad look (below) has drier and darker ground and a band by the water, how its value swings, and
+    dry soil along the brinks of cliffs. What it *lies* in (`ground_lies`): how much of it is the
+    map's plain ground, where TA painted a hillside of stone, the floor of its woods, and the rubble at
+    the feet of its cliffs and round its rocks. The trees and rocks are the features the battle starts with
+    (`ta_game::features::standing` → `Renderer::set_standing`); a tree felled leaves its floor.
   The ground is drawn on a smooth surface over TA's heights (`terrain_surface.rs`, in both
   cameras: in TA's oblique projection any height shows the art it covers): smoothed within a
   tolerance (half a unit where units walk, six on the steepest ground, a unit and a half on
@@ -1365,10 +1379,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   24-31, and its lights by night with them). `TA_HD_TEST=0|1` overrides the setting for A/B captures.
   (Relief from model textures was tried and dropped: TA's noise textures turn it into grain.)
   * **Ground materials** (`terrain_detail.rs`; the maps in `terrain_detail/`, TA Reborn's own
-    art drawn by `tools/terrain/detail.py`): sand, soil, grass, rock, gravel, snow, ice,
+    art drawn by `tools/terrain/detail.py`; the turf and the wood's litter modelled blade by blade and leaf
+    by leaf in Blender and photographed from above, `tools/terrain/turf.py`): sand, soil, grass, rock, gravel, snow, ice,
     volcanic rock, worn metal and lunar dust, each a tileable 512² map of height and
     brightness, uploaded as one texture array (brightness, the height's slopes across and down,
-    height; the mips fade to level and plain) with the walls' four faces after them (below) in
+    height; the mips fade to level and plain) with the walls' four faces after them (below) and the
+    litter last (`LOOSE`), in
     the terrain pipeline's group 2 (the water pipeline shares the terrain group and already
     binds the 16 textures a stage may have). At
     each place the shader takes the two materials whose scores (the art averaged over about
@@ -1387,8 +1403,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     out before they are too fine on the screen to draw). Where a material applies, the paint's
     dither gives way to its four-pixel average (light and shade kept), its grain lightens and
     darkens that, the stronger the more speckled the paint is, and its slopes relight it as
-    relief. A hillside TA painted as anything but the map's plain ground, its grass or its snow is
-    rock from ten degrees or so on, whatever its colours. Reborn applies more material-specific roughness,
+    relief. Where two materials meet, whichever stands higher at a place shows there: stones come out of the
+    turf, and turf stands between the stones. In Reborn's look the paint's own light and shade gives way to the
+    material's as soon as a texel of it is many pixels (`blown_up`): a hillside of rock or a road's gravel, seen from
+    close by, was blots of black and grey. A hillside TA painted as anything but the map's plain ground, its grass or its snow is
+    rock from ten degrees or so on, whatever its colours, and gravel where it lies gentler, at its foot and on its
+    shoulders (scree). Two things lie loose over whatever the ground is made of (`ground_lies`), none of them on a slope
+    they would roll down: on the floor of a wood what falls from its trees, brown and in their shade (`LITTER`,
+    `wood_floor`; half as much on worlds with little grass), and under cliffs and round rocks the stones that came
+    off them (gravel). Reborn applies more material-specific roughness,
     relief and cavity shading across a wider useful viewing range; Enhanced Classic keeps
     more painted pattern with gentler detail. The mip chain fades brightness, slopes and
     height toward neutral at distance, with slope filtering to control shimmer. The
@@ -1427,8 +1450,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     patches of drier and darker ground (darker in hollows, from a difference of the
     heightmap's mips; winding flows of cooled basalt on lava worlds), wider regions a little
     lighter or darker, and a band by the water or the melt, each a tint and value multiplying
-    the ground's own colour, in world space (it runs on past the map's edge); then each
-    world's desaturation. `TA_GROUND_MACRO=0` leaves it out.
+    the ground's own colour, in world space; then each
+    world's desaturation. Where each of them lies is worked out for every vertex as the map loads
+    (`ground_cover::broad_look`); the ground past the map's edge works it out at each pixel
+    (`look_beyond`, the same noises to the bit, so the two meet without a seam). `TA_GROUND_MACRO=0`
+    leaves it out.
   * **TA's hatching painted over** (Reborn style, `terrain_strands.rs`): TA drew many hills
     with hair-like strands following the contours, fanning out over the flat ground at their
     foot, which drawn large read as scribbles. When a map of TA's own painting loads (not TA
@@ -1554,8 +1580,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     much it flutters and a phase). Trees are grown by space colonisation (branches towards points
     scattered through the crown, their ends tapering to points; the trunk tapering from a flared
     foot with low buttress roots) or whorl by whorl (conifers, their sprays folded along their
-    middle), their outer shell covered with leaf cards whose normals lean to the crown's own
-    (lit as a whole); far levels retain a nested selection of the same cards and their wind
+    middle). A broadleaf's, a jungle giant's or a bush's crown is a number of boughs (`build.py`'s `Boughs`), each
+    a small ball of foliage bulging out of it, dark creases between them: clumps of leaves are laid over
+    the boughs like shingles, facing out (seen from above, as a battle is, they show their faces; standing on
+    the crown, as they used to, they showed their edges, a heap of sticks), and sprays stand out at its rim. The leaves
+    themselves are modelled one by one and photographed in Blender (`tools/features/leaves.py`: clump, broadleaf,
+    jungle, smallleaf, tropical). The cards' normals lean to the crown's own
+    (lit as a whole), and those nearest the sky are drawn first, so that what they cover is never shaded; far levels retain a nested selection of the same cards and their wind
     phases, enlarged about their original centres within the crown's bounds. Every level
     uses the same seeded branch layout and leaf texture, so reducing detail does not regrow
     the tree. The cut-out layers' mips keep their coverage (alpha scaled per level). A rock's
@@ -1660,7 +1691,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     its flames in its crown (`FeatureView::flames` → `Effects::tree_flames`).
     Reborn emphasizes leaf transmission and physical crystal sheen; Enhanced Classic uses
     more wrapped crown light and restrained transmission/gloss. Both keep the source-derived
-    world palette and the same model library, handover and quality controls.
+    world palette and the same model library, handover and quality controls. In Reborn's look a green leaf
+    comes most of the way from TA's palette, whose woods are a blue-green no leaf has, to a living
+    green of the same lightness (`living_green`); another world's leaves, red or blue, stay as painted.
   * **Shadows**: instances at the two finer levels cast, each with its coarsest level's
     triangles (seen from the sun nothing hides any leaf, so every card is drawn: the coarse
     cards cast nearly the same shadow at a fraction of the cost).
@@ -1686,6 +1719,31 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     beyond 60% (`TA_TEST_DAMAGE=<0..1>` shows every unit so, for captures).
   (The near-ground occlusion now shades once with the metal reflection kept: before, it
   recomputed the colour without it.)
+* **The undergrowth** (`undergrowth.rs`, `shaders/undergrowth_grow.wgsl` and `undergrowth.wgsl`; perspective camera,
+  Reborn's world look): within 900 units of the eye tufts of grass stand on meadows, straw on dry soil and
+  sand, ferns on the floor of a wood, flowers in drifts where a meadow has them, and stones under cliffs and
+  on stony ground. The meshes are made in Rust (a tuft is nine blades, and the first four of them, broader, past
+  260 units).
+  * **Nothing of it is kept anywhere**: the ground says at each place what grows there. The land is cut into patches
+    64 units across with 384 places each, in order of rank, the same in every patch but for its turn, its
+    mirroring and its shift. A frame lists the patches in view (`patches`), and a compute pass asks at every place
+    what the ground is there, by the terrain shader's own functions (`ground_material`, `ground_lies`,
+    `macro_ground`: its source stands before the compute shader's), and writes down what stands on it with the
+    ground's colour and light there (sun, shadow, clouds, occlusion, lamps and blasts). The scene pass draws that, lit at its
+    vertices, its pixels no more than a colour. So it is right on every map, TA's, the mods' and the editor's, at once.
+  * **Near and far**: the further off a patch, the fewer of its first places still have anything
+    (`share_at`, the same on both sides), and what goes shrinks into the ground first: nothing comes or goes at
+    once. Blades are never drawn narrower than a pixel, and a far tuft is one colour, or they would
+    sparkle. Nothing stands within ten units of the eye.
+  * **Kept bare** (`Spot`): the ground of buildings (the terrain's pads), metal deposits and the melt's
+    lodes, and burns, round each blast's mark until that fades (`Renderer::burn_undergrowth`). None grows on a
+    beach, on metal worlds or in space, and none shows under water.
+  * It bends in the wind as the trees do (`wind_bend`), and stands still with reduced motion.
+  * It needs HD surfaces, 3D TREES AND ROCKS and the effects at High or Ultra (`undergrowth_for` in app.rs);
+    `TA_UNDERGROWTH=0|1` for captures. On Direct3D 12 with FXC its pipelines are made while the map
+    loads (`Renderer::make_ground`), elsewhere beside the first frames.
+  * It costs the card nothing: it is drawn before the ground, which it hides and whose shading costs more (at
+    3840 × 2160 a frame close to a meadow takes 0.1 to 0.8 ms less with it than without).
 * **Models**: one vertex/index buffer for every model and its Reborn detail; per-instance
   piece matrices in a storage buffer (animation = one matrix per piece); team colours via
   10-frame textures, other multi-frame textures (flashing lamps, pulsing glows) animate at 8

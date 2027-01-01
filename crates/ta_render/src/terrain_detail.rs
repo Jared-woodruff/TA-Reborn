@@ -9,7 +9,8 @@
 //!
 //! After them come the faces of the worlds' walls (`tools/terrain/walls.py`), which the shader
 //! stands on the steep ground: crag, a canyon's beds, basalt columns or a metal world's hull
-//! ([`world_walls`]).
+//! ([`world_walls`]); and last the litter under trees, which lies where they stand and not by the
+//! ground's colour (`ground_cover.rs`).
 
 use crate::terrain::byte_mips;
 
@@ -18,7 +19,9 @@ pub const MATERIALS: [&str; 10] = ["sand", "soil", "grass", "rock", "gravel", "s
 /// The faces of the worlds' walls, the layers after the materials (`WALLS` in
 /// `tools/terrain/walls.py`): four channels each, as they are laid in the texture.
 pub const WALLS: [&str; 4] = ["crag", "strata", "columns", "hull"];
-const LAYERS: usize = MATERIALS.len() + WALLS.len();
+/// What lies where it falls, whatever the ground, the layers after the walls: fallen leaves (`tools/terrain/turf.py`).
+pub const LOOSE: [&str; 1] = ["litter"];
+const LAYERS: usize = MATERIALS.len() + WALLS.len() + LOOSE.len();
 const SIZE: u32 = 512;
 /// The height's slope per texel is stored times this (it is small; the shader scales it back
 /// with each material's own relief).
@@ -40,12 +43,13 @@ fn pngs() -> [&'static [u8]; LAYERS] {
         include_bytes!("../terrain_detail/strata.png"),
         include_bytes!("../terrain_detail/columns.png"),
         include_bytes!("../terrain_detail/hull.png"),
+        include_bytes!("../terrain_detail/litter.png"),
     ]
 }
 
 /// The name of layer `i` of the texture.
 fn layer_name(i: usize) -> &'static str {
-    MATERIALS.iter().chain(&WALLS).nth(i).copied().unwrap_or("")
+    MATERIALS.iter().chain(&WALLS).chain(&LOOSE).nth(i).copied().unwrap_or("")
 }
 
 /// Layer `i`'s texels: the shipped picture's, or (`TA_GROUND_MATERIALS=<folder>`, to try others
@@ -53,7 +57,7 @@ fn layer_name(i: usize) -> &'static str {
 fn layer(i: usize, shipped: &[u8]) -> anyhow::Result<Vec<u8>> {
     let tried = std::env::var_os("TA_GROUND_MATERIALS").and_then(|dir| std::fs::read(std::path::Path::new(&dir).join(format!("{}.png", layer_name(i)))).ok());
     let png = tried.as_deref().unwrap_or(shipped);
-    if i < MATERIALS.len() { texels(png) } else { wall_texels(png) }
+    if (MATERIALS.len()..MATERIALS.len() + WALLS.len()).contains(&i) { wall_texels(png) } else { texels(png) }
 }
 
 /// What a world's ground is made of: a weight per material (`MATERIALS`' order), and whether
@@ -124,6 +128,8 @@ pub struct WorldLook {
 }
 
 impl WorldLook {
+    /// None: the ground as it is painted.
+    pub const NONE: WorldLook = WorldLook { dry: [1.0; 4], dark: [1.0; 4], shore: [1.0; 4], strength: [0.0; 4], grade: [0.0, 0.0, 170.0, 1000.0] };
     /// A metal world's while its ground is shown as plating (see [`world_plated`]): fields of rust, and
     /// soot of ages.
     pub const PLATING: WorldLook = WorldLook {
@@ -174,6 +180,11 @@ pub fn world_look(planet: &str) -> WorldLook {
         // Slate, crystal, alien and barren worlds, and worlds unknown: value only.
         look(grey(1.08), grey(0.9), grey(1.0), [0.3, 0.3, 0.0, 0.0], [0.045, 0.05, 170.0, 1000.0])
     }
+}
+
+/// A world's broad look, or its plating's while its tiles are shown as that.
+pub(crate) fn ground_look(planet: &str, plated: bool) -> WorldLook {
+    if plated { WorldLook::PLATING } else { world_look(planet) }
 }
 
 /// A world's colour grade over its ground (Reborn). TA painted some worlds in a narrow band of
@@ -418,14 +429,14 @@ impl TerrainDetail {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
@@ -464,7 +475,7 @@ impl TerrainDetail {
             u.weights[i / 4][i % 4] = *v;
         }
         // (`TA_GROUND_MACRO=0` leaves the broad look out, to compare.)
-        let mut look = if plated { WorldLook::PLATING } else { world_look(planet) };
+        let mut look = ground_look(planet, plated);
         if std::env::var("TA_GROUND_MACRO").is_ok_and(|v| v == "0") {
             look.strength = [0.0; 4];
             look.grade[1] = 0.0;
@@ -562,11 +573,11 @@ mod tests {
         }
     }
 
-    /// The number `name` is set to in `source`, a shader's `const NAME: f32 = 1.0;` or a tool's `NAME = 1.0`.
+    /// The number `name` is set to in `source`, a shader's `const NAME: f32 = 1.0;` (or `u32 = 1u;`) or a tool's `NAME = 1.0`.
     fn constant(source: &str, name: &str) -> f32 {
         let line = source.lines().find_map(|l| l.strip_prefix("const ").unwrap_or(l).strip_prefix(name).filter(|rest| rest.starts_with([':', ' '])));
         let value = line.and_then(|l| l.split('=').nth(1)).unwrap_or_else(|| panic!("no {name}"));
-        value.trim().trim_end_matches(';').parse().unwrap_or_else(|e| panic!("{name}: {value}: {e}"))
+        value.trim().trim_end_matches(';').trim_end_matches('u').parse().unwrap_or_else(|e| panic!("{name}: {value}: {e}"))
     }
 
     #[test]
@@ -605,6 +616,7 @@ mod tests {
             let i = WALLS.iter().position(|w| *w == name).unwrap();
             assert_eq!(constant(shader, constant_name), (MATERIALS.len() + i) as f32, "{name}");
         }
+        assert_eq!((constant(shader, "LITTER"), constant(shader, "LITTER_LAYER")), (MATERIALS.len() as f32, (MATERIALS.len() + WALLS.len()) as f32));
         for i in 0..LAYERS {
             assert!(!layer_name(i).is_empty());
         }

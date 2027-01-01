@@ -82,6 +82,25 @@ pub(crate) fn is_rock(def: &FeatureDef) -> bool {
     upright(def) && def.blocking && !def.flamable
 }
 
+/// What stands on the map as a battle begins and marks the ground round it (`ta_render::Standing`): its trees,
+/// a wood having a floor of its own, and its rocks, with stones of theirs lying about. `look` tells a feature
+/// type's kind and how wide it is painted, if it is known. (A tree felled since leaves its floor.)
+fn standing(sim: &Sim, look: impl Fn(usize) -> Option<(Kind, f32)>) -> ta_render::Standing {
+    let mut out = ta_render::Standing::default();
+    let mut known: HashMap<usize, Option<(Kind, f32)>> = HashMap::new();
+    for f in &sim.features {
+        let Some((kind, width)) = *known.entry(f.def).or_insert_with(|| look(f.def)) else { continue };
+        let at = [f.pos.x.to_f32(), f.pos.z.to_f32(), 0.5 * width];
+        match kind {
+            Kind::Broadleaf | Kind::Conifer | Kind::JungleCanopy | Kind::JungleTall | Kind::Tuber | Kind::Tropical => out.trees.push(at),
+            Kind::DeadBroadleaf | Kind::DeadConifer | Kind::DeadJungle | Kind::DeadTall | Kind::DeadTuber | Kind::DeadTropical => out.trees.push(at),
+            Kind::Boulder | Kind::Spire | Kind::Pillar | Kind::Hoodoos | Kind::Shards => out.rocks.push(at),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// A painted feature's frames made ready for the sprite atlas: its own, its burning's and its
 /// shadow, placed in that order.
 struct ReadySprites {
@@ -505,14 +524,14 @@ impl FeatureView {
         // The 3D stand-ins: each kind by its painting, a burnt tree's by the tree that burns into
         // it.
         let mut stand_ins = 0;
-        if let Some(library) = renderer.foliage.as_ref().map(|f| &f.library) {
-            let mut burns_from: HashMap<usize, Kind> = HashMap::new();
-            for (&id, p) in &paintings {
-                let def = &sim.data.features[id];
-                if let (Some(k), Some(burnt)) = (kind_of(def, p, None), sim.data.feature_id(&def.feature_burnt)) {
-                    burns_from.insert(burnt, k);
-                }
+        let mut burns_from: HashMap<usize, Kind> = HashMap::new();
+        for (&id, p) in &paintings {
+            let def = &sim.data.features[id];
+            if let (Some(k), Some(burnt)) = (kind_of(def, p, None), sim.data.feature_id(&def.feature_burnt)) {
+                burns_from.insert(burnt, k);
             }
+        }
+        if let Some(library) = renderer.foliage.as_ref().map(|f| &f.library) {
             for (&id, p) in &paintings {
                 // TA Reborn's own: its own model, as it was made.
                 let def = &sim.data.features[id];
@@ -539,6 +558,10 @@ impl FeatureView {
         }
         log::info!("features: {} instances of {} types ({stand_ins} types with 3D stand-ins) in {:.0} ms", sim.features.len(), visuals.len(), started.elapsed().as_secs_f64() * 1000.0);
         renderer.set_lodes(&grown);
+        renderer.set_standing(&standing(sim, |id| {
+            let p = paintings.get(&id)?;
+            Some((kind_of(&sim.data.features[id], p, burns_from.get(&id).copied())?, p.width))
+        }));
         let crowns = renderer.foliage.as_ref().map_or_else(Vec::new, |f| f.library.models.iter().map(|m| m.crown).collect());
         let foliage_height = visuals.values().filter_map(|v| v.stand_in.as_ref()).flat_map(|s| s.heights.iter()).copied().fold(0.0f32, f32::max) * 1.2;
         let model_height = renderer.models.as_ref().map_or(0.0, |models| models.library.models.iter().map(|m| m.height).fold(0.0f32, f32::max));

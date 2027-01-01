@@ -117,6 +117,11 @@ impl Pads {
         self.list.len()
     }
 
+    /// The pads there are, in the order they were laid.
+    pub(crate) fn list(&self) -> &[GroundPad] {
+        &self.list
+    }
+
     /// The drawn heights without the pads, to change in place (`None` while there are no pads:
     /// the drawn heights are those).
     pub(crate) fn natural_mut(&mut self) -> Option<&mut Vec<f32>> {

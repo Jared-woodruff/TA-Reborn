@@ -171,6 +171,16 @@ fn painted_ground(foot: vec3<f32>) -> vec3<f32> {
     return textureSampleLevel(ground_colors, los_sampler, uv, 1.0).rgb;
 }
 
+// TA painted its woods in a palette of 256 colours: blue-greens of a hue no leaf has. In Reborn's
+// look (`reborn` 1) a leaf's green comes most of the way to a living one's, as light as it was;
+// Enhanced Classic keeps the painting's. (Leaves that are not green, another world's, stay.)
+fn living_green(c: vec3<f32>, reborn: f32) -> vec3<f32> {
+    let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let green = smoothstep(0.02, 0.22, (c.g - max(c.r, c.b)) / max(c.g, 1e-4));
+    let living = vec3<f32>(0.47, 1.0, 0.22) * (dot(c, lum) / dot(vec3<f32>(0.47, 1.0, 0.22), lum));
+    return mix(c, living, green * 0.68 * reborn);
+}
+
 @vertex
 fn vs_main(in: VIn) -> VOut {
     let it = planted(in.i_slot);
@@ -183,7 +193,7 @@ fn vs_main(in: VIn) -> VOut {
     out.layer = in.layer;
     out.ao = in.color.r;
     let leaf = in.layer < FIRST_OPAQUE;
-    var colour = select(it.bark.rgb * BARK_LIGHT, it.leaf.rgb * LEAF_LIGHT, leaf);
+    var colour = select(it.bark.rgb * BARK_LIGHT, living_green(it.leaf.rgb, saturate(frame.ao.w)) * LEAF_LIGHT, leaf);
     // (A crystal's own colour comes as its leaves' would: its bark's is the rock it stands on.
     // A second paint's is the leaves' too, lit as the bark is.)
     if (in.layer == CRYSTAL_LAYER) {

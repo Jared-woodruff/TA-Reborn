@@ -30,6 +30,9 @@ import numpy as np
 
 TAU = 2.0 * np.pi
 HERE = os.path.dirname(os.path.abspath(__file__))
+# (Run by Blender, a script's own folder is not searched for its neighbours.)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
 # Texture layers (textures.py's LAYERS, in order); the first ones are cut out.
 CUTOUT = {"broadleaf", "needles", "jungle", "tropical", "smallleaf", "twigs", "clump"}
@@ -344,6 +347,67 @@ class Crown:
         return lo, hi
 
 
+class Boughs(Crown):
+    """A crown of `lobes` as a tree carries it: boughs, each a small ball of foliage of its own, bulging out of the crown all
+    round it (none whose way out points down past `low`), dark creases between them. (One smooth ball of leaves reads as a
+    toy's.)"""
+
+    def __init__(self, lobes, seed, size=0.44, low=-0.72):
+        rng = np.random.default_rng(seed + 900)
+        self.whole = Crown(lobes)
+        parts = []
+        for j, (c, r) in enumerate(self.whole.lobes):
+            n = max(int(round(2.6 / (size * size))), 7)
+            turn = rng.uniform(0, TAU)
+            for k in range(n):
+                # (Spread evenly over the ball, each then pushed about.)
+                y = 1.0 - 2.0 * (k + 0.5) / n
+                a = turn + k * 2.399963
+                flat = np.sqrt(max(1.0 - y * y, 0.0))
+                d = unit(np.array([np.cos(a) * flat, y, np.sin(a) * flat]) + rng.normal(0, 0.16, 3))
+                if d[1] < low:
+                    continue
+                s = size * rng.uniform(0.80, 1.22)
+                at = c + d * r * (1.0 - s * 0.80)
+                # One deep inside another lobe would never be seen.
+                if any(i != j and np.linalg.norm((at - c2) / r2) < 0.55 for i, (c2, r2) in enumerate(self.whole.lobes)):
+                    continue
+                round_ = r.mean() * s
+                parts.append((at, r * s * 0.55 + np.array([round_, round_ * 0.82, round_]) * 0.45))
+        super().__init__(parts)
+
+    def bounds(self):
+        return self.whole.bounds()
+
+    def shade(self, q):
+        """How far out of the whole crown `q` lies (1 its surface): the creases between boughs lie deeper, and are darker."""
+        return self.whole.depth(q)
+
+    def surface(self, n, rng):
+        """`n` points spread over what shows of the boughs."""
+        areas = np.array([r[0] * r[2] + r[0] * r[1] + r[1] * r[2] for _, r in self.lobes])
+        pts = []
+        while len(pts) < n * 4:
+            pick = rng.choice(len(self.lobes), n * 6, p=areas / areas.sum())
+            d = unit(rng.normal(0, 1, (n * 6, 3)))
+            c = np.array([self.lobes[k][0] for k in pick])
+            r = np.array([self.lobes[k][1] for k in pick])
+            q = c + d * r * 0.93
+            pts.extend(q[self.depth(q) > 0.90])
+        return spread(np.array(pts[:n * 4]), n)
+
+
+def spread(pts, n):
+    """`n` of `pts`, each the farthest from those chosen before it: evenly over all of them."""
+    chosen = [int(np.argmax(pts[:, 1]))]
+    dist = np.linalg.norm(pts - pts[chosen[0]], axis=1)
+    while len(chosen) < min(n, len(pts)):
+        k = int(np.argmax(dist))
+        chosen.append(k)
+        dist = np.minimum(dist, np.linalg.norm(pts - pts[k], axis=1))
+    return pts[chosen]
+
+
 def leaf_normals(crown, corners, card_normal, bend=0.75):
     """Leaf card normals: mostly the crown's outward one, so the crown is lit as a whole."""
     out = crown.outward(corners)
@@ -381,22 +445,28 @@ def card_phase(leaf, hang=False):
     return phase / 0xffffffff
 
 
+def as_laid(cards, hang=False):
+    """The order the cards stand in a model: those nearest the sky first (seen from above, what they cover is never
+    shaded)."""
+    return sorted(cards, key=lambda c: -card_centre(c, hang)[1])
+
+
 def place_cards(model, crown, cards, layer, hang=False, ao_floor=0.3, bend_of=None, flutter=1.0, v=(1.0, 0.0), fold=0.0):
     """Puts the leaf cards (base, up, right, width, height) into `model`. With `fold`, each is
     folded along its middle, its halves drooping (its middle raised by `fold` of its half width
     along the card's normal turned up): a spray with some body, never edge-on as a whole."""
     part = model.part(layer)
     lo, hi = crown.bounds()
-    for leaf in cards:
+    for leaf in as_laid(cards, hang):
         base, up, right, width, height = leaf
         base, up, right = np.asarray(base), unit(up), unit(right)
         corners = card_corners(leaf, hang, fold)
         cn = np.cross(right, up)
         n = len(corners)
         normals = leaf_normals(crown, corners, cn)
-        depth = crown.depth(corners)
         low = np.clip((corners[:, 1] - lo[1]) / max(hi[1] - lo[1], 1e-6), 0, 1)
-        ao = ao_floor + (1.0 - ao_floor) * smoothstep(0.15, 1.05, depth) * (0.7 + 0.3 * low)
+        open_ = smoothstep(0.58, 1.04, crown.shade(corners)) if isinstance(crown, Boughs) else smoothstep(0.15, 1.05, crown.depth(corners))
+        ao = ao_floor + (1.0 - ao_floor) * open_ * (0.7 + 0.3 * low)
         bend = bend_of(corners) if bend_of else np.full(n, 1.0)
         if n == 6:
             tip = np.array([0.35, 0.35, 0.35, 1.0, 1.0, 1.0])
@@ -487,26 +557,52 @@ def sides(lod):
 MIN_RADIUS = (0.35, 0.9, 2.2)
 
 
-def shell_cards(crown, count, size, rng, inner=0.2, depth=0.45, rise=0.5):
-    """Leaf cards over a crown's outer part (and `inner` as many again inside): each centred on
-    its point, facing out and a little up, turned at random about that."""
-    pts = np.concatenate([crown.sample(count, rng, shell=depth), crown.sample(max(int(count * inner), 1), rng)])
-    out = crown.outward(pts)
+def shingles(crown, count, size, rng, tilt=0.34):
+    """Clumps of leaves laid over a crown's boughs, each facing out as the bough does there (tilted a little, turned at random):
+    seen from above, as a battle is, they show their faces. (Standing on the crown, as they did, they showed it their edges:
+    a heap of sticks.)"""
     cards = []
-    for q, o in zip(pts, out):
-        up = unit(o * 0.7 + np.array([0.0, rise, 0.0]) + rng.normal(0, 0.3, 3))
-        s = size * rng.uniform(0.8, 1.2)
-        cards.append((q - up * s * 0.45, up, perpendicular(up, rng), s, s))
+    for q in crown.surface(count, rng):
+        n = unit(crown.outward(q)[0] + rng.normal(0, tilt, 3))
+        up = perpendicular(n, rng)
+        s = size * rng.uniform(0.85, 1.2)
+        cards.append((q - up * s * 0.5, up, np.cross(up, n), s, s))
     return cards
+
+
+def rim_sprays(crown, count, size, rng):
+    """Sprays standing out of the boughs: the crown's ragged edge against what is behind it."""
+    cards = []
+    for q in crown.surface(count, rng):
+        o = crown.outward(q)[0]
+        up = unit(o * 0.8 + np.array([0.0, 0.30, 0.0]) + rng.normal(0, 0.32, 3))
+        s = size * rng.uniform(0.8, 1.15)
+        cards.append((q - up * s * 0.55, up, perpendicular(up, rng), s, s))
+    return cards
+
+
+# The clumps' own levels: fewer farther away, still covering the crown.
+CLUMP_LEVELS = ((1.0, 1.0), (0.40, 1.5), (0.22, 2.0))
+
+
+def leaves(m, crown, count, size, rng, lod, bend_of, sprays=0.34, layer="broadleaf", flutter=1.0, ao_floor=0.3):
+    """The foliage of a crown of boughs: clumps laid over them, sprays at its rim."""
+    share, grow = CLUMP_LEVELS[lod]
+    laid = shingles(crown, count, size, rng)
+    rim = rim_sprays(crown, int(count * sprays), size, rng)
+    laid = thin_cards(laid, max(int(len(laid) * share), 8), grow=grow if lod else 1.0)
+    rim = thin_cards(rim, max(int(len(rim) * share), 6), grow=grow if lod else 1.0)
+    place_cards(m, crown, laid, "clump", bend_of=bend_of, flutter=flutter, ao_floor=ao_floor)
+    place_cards(m, crown, rim, layer, bend_of=bend_of, flutter=flutter, ao_floor=ao_floor)
 
 
 # Leaf cards per level of detail (as a share of the full count) and how much bigger each is.
 LEAF_LEVELS = ((1.0, 1.0), (0.32, 1.55), (0.16, 2.2))
 
 
-def broadleaf(name, seed, lod, lobes, trunk_top, trunk_radius, leaf_size, layer="broadleaf", count=360, lean=0.0):
+def broadleaf(name, seed, lod, lobes, trunk_top, trunk_radius, leaf_size, count=250, lean=0.0):
     """A broadleaf tree: a trunk up into a crown of `lobes`, branches grown to fill it, its outer
-    part covered with sprays of leaves (far away, with clumps of them)."""
+    boughs covered with clumps of leaves (farther away, with fewer and bigger ones)."""
     rng = np.random.default_rng(seed)
     m = Model(name)
     crown = Crown(lobes)
@@ -522,11 +618,7 @@ def broadleaf(name, seed, lod, lobes, trunk_top, trunk_radius, leaf_size, layer=
     branch_tubes(m, skel, r, children, MIN_RADIUS[lod], sides(lod), bark, tex=(40.0, 56.0))
     # (Low buttresses, half in the flare: not stilts.)
     roots(m, trunk_radius, 6, trunk_radius * 2.3, bark, lod, rng, rise=1.1, thick=0.45)
-    share, grow = LEAF_LEVELS[lod]
-    cards = shell_cards(crown, count, leaf_size, np.random.default_rng(seed + 1))
-    cards = thin_cards(cards, max(int(len(cards) * share), 8), grow=grow)
-    bend = lambda c: np.clip(c[:, 1] / height, 0, 1) ** 1.6
-    place_cards(m, crown, cards, layer, bend_of=bend)
+    leaves(m, Boughs(lobes, seed), count, leaf_size, np.random.default_rng(seed + 1), lod, lambda c: np.clip(c[:, 1] / height, 0, 1) ** 1.6)
     c, rad = crown.lobes[0]
     m.meta = {"height": float(height), "width": float(hi[0] - lo[0] + hi[2] - lo[2]) * 0.5, "crown": [float(x) for x in c] + [float(rad.mean())]}
     return m
@@ -601,14 +693,6 @@ def hanging_cards(centre, radii, count, length, rng, low=0.35):
     return cards
 
 
-def top_cards(centre, radii, count, size, rng, layer_floor=0.25):
-    """Leaf cards over the upper part of a lobe."""
-    crown = Crown([(centre, radii)])
-    cards = shell_cards(crown, count, size, rng, inner=0.15, rise=0.9)
-    floor = centre[1] - radii[1] * layer_floor
-    return [c for c in cards if c[0][1] + unit(c[1])[1] * c[4] * 0.5 >= floor]
-
-
 def twig_cards(points, directions, size, rng, count=2):
     """Bare twigs (the burnt trees' crowns) at the ends of branches."""
     cards = []
@@ -624,15 +708,18 @@ def twig_cards(points, directions, size, rng, count=2):
 DEAD_LEVELS = ((1.0, 1.0), (0.55, 1.25), (0.35, 1.45))
 
 
-def finish_tree(m, crown, cards, layer, rng, height, lod, hang_cards=(), hang_layer="jungle", dead=False):
-    """The leaf cards (fewer and bigger at coarser levels; bare twigs when `dead`) and the
-    model's size."""
+def finish_tree(m, crown, cards, layer, rng, height, lod, hang_cards=(), hang_layer="jungle", dead=False, boughs=None):
+    """The leaf cards (fewer and bigger at coarser levels; bare twigs when `dead`; or the foliage of `boughs`, a crown of
+    them with its count of clumps, their size and a seed) and the model's size."""
     bend = lambda c: np.clip(c[:, 1] / height, 0, 1) ** 1.5
     share, grow = LEAF_LEVELS[lod]
     if cards and dead:
         share, grow = DEAD_LEVELS[lod]
         cards = thin_cards(cards, max(int(len(cards) * share), min(len(cards), 4)), grow=grow if lod else 1.0)
         place_cards(m, crown, cards, "twigs", bend_of=bend, flutter=0.3, ao_floor=0.65)
+    elif boughs:
+        of, count, size, seed = boughs
+        leaves(m, of, count, size, np.random.default_rng(seed), lod, bend, ao_floor=0.34)
     elif cards:
         cards = thin_cards(cards, max(int(len(cards) * share), 6), grow=grow if lod else 1.0)
         place_cards(m, crown, cards, layer, bend_of=bend, flutter=1.0)
@@ -645,17 +732,17 @@ def finish_tree(m, crown, cards, layer, rng, height, lod, hang_cards=(), hang_la
     return m
 
 
-def roots(m, trunk_radius, count, reach, bark, lod, rng, layer="bark", rise=2.2, thick=0.55):
+def roots(m, trunk_radius, count, reach, bark, lod, rng, layer="bark", rise=1.5, thick=0.62):
     """Roots flaring out from the foot of a trunk, from `rise` trunk radii up it, `thick` of its
-    radius where they leave it."""
+    radius where they leave it, soon in the ground (long thin ones stood under a tree like a spider's legs)."""
     for k in range(count):
         a = (k + rng.uniform(-0.3, 0.3)) / count * TAU
         out = np.array([np.cos(a), 0.0, np.sin(a)])
-        pts = curve(np.array([0.0, trunk_radius * rise, 0.0]) + out * trunk_radius * 0.4, out * reach * rng.uniform(0.7, 1.1) + np.array([0.0, -SINK * 0.6, 0.0]), 0.0, 6, bow=out * trunk_radius * 0.6 + np.array([0.0, trunk_radius * 0.6, 0.0]))
+        pts = curve(np.array([0.0, trunk_radius * rise, 0.0]) + out * trunk_radius * 0.4, out * reach * rng.uniform(0.75, 1.1) + np.array([0.0, -SINK * 0.6, 0.0]), 0.0, 6, bow=out * trunk_radius * 0.35 - np.array([0.0, trunk_radius * 0.25, 0.0]))
         # Grow the same layout even when roots are omitted, so the rest of the tree's
         # random stream (branches, hanging strands and leaves) stays identical.
         if lod < 2:
-            tube(m.part(layer), pts, np.linspace(trunk_radius * thick, trunk_radius * 0.12, 6), sides(lod)(trunk_radius * 0.5), bark, (36.0, 48.0))
+            tube(m.part(layer), pts, np.linspace(trunk_radius * thick, trunk_radius * 0.22, 6), sides(lod)(trunk_radius * 0.5), bark, (36.0, 48.0))
 
 
 def jungle_canopy(name, seed, lod, lobes, trunk_height, trunk_radius, leaf_size, strand, dead=False):
@@ -668,7 +755,7 @@ def jungle_canopy(name, seed, lod, lobes, trunk_height, trunk_radius, leaf_size,
     bark = bark_colour(height, trunk_height, crown, rng.random())
     trunk = curve((0.0, -SINK, 0.0), (rng.uniform(-3, 3), trunk_height, rng.uniform(-3, 3)), 0.0, 9, bow=(rng.uniform(-6, 6), 0.0, rng.uniform(-6, 6)))
     tube(m.part("bark"), trunk, np.linspace(trunk_radius * 1.15, trunk_radius * 0.75, 9), sides(lod)(trunk_radius), bark, (40.0, 56.0), twist=0.02)
-    roots(m, trunk_radius, 5, trunk_radius * 4.5, bark, lod, rng)
+    roots(m, trunk_radius, 7, trunk_radius * 3.0, bark, lod, rng)
     top = trunk[-1]
     cards, hang, tips, dirs = [], [], [], []
     for c, r in crown.lobes:
@@ -685,11 +772,11 @@ def jungle_canopy(name, seed, lod, lobes, trunk_height, trunk_radius, leaf_size,
                 tube(m.part("bark"), twig, np.linspace(trunk_radius * 0.25, 0.3, 5), sides(lod)(1.0), bark, (40.0, 56.0))
             tips.append(tip)
             dirs.append(tip - end)
-        cards += top_cards(c, r, int(110 * (r[0] / 20.0) ** 2), leaf_size, rng)
         hang += hanging_cards(c, r, int(30 * r[0] / 20.0), strand, rng)
     if dead:
         cards = twig_cards(tips, dirs, leaf_size * 1.6, rng, 3)
-    return finish_tree(m, crown, cards, "broadleaf", rng, height, lod, hang, dead=dead)
+    count = sum(int(82 * (r[0] / 20.0) ** 2) for _, r in lobes)
+    return finish_tree(m, crown, cards, "broadleaf", rng, height, lod, hang, dead=dead, boughs=None if dead else (Boughs(lobes, seed, size=0.42, low=-0.30), count, leaf_size, seed + 1))
 
 
 def jungle_tall(name, seed, lod, height, lobes, trunk_radius, leaf_size, strand, dead=False):
@@ -702,7 +789,7 @@ def jungle_tall(name, seed, lod, height, lobes, trunk_radius, leaf_size, strand,
     sway = rng.uniform(-1, 1, 2) * 9.0
     pts = np.array([[np.sin(t * 2.6) * sway[0] * t, -SINK + t * (height * 0.86 + SINK), np.sin(t * 2.1 + 1.0) * sway[1] * t] for t in np.linspace(0, 1, 14)])
     tube(m.part("bark"), pts, np.linspace(trunk_radius * 1.2, trunk_radius * 0.45, 14), sides(lod)(trunk_radius), bark, (36.0, 48.0), twist=0.03)
-    roots(m, trunk_radius, 6, trunk_radius * 4.0, bark, lod, rng)
+    roots(m, trunk_radius, 7, trunk_radius * 2.9, bark, lod, rng)
     cards, hang, tips, dirs = [], [], [], []
     for c, r in crown.lobes:
         c, r = np.asarray(c, float), np.asarray(r, float)
@@ -713,11 +800,11 @@ def jungle_tall(name, seed, lod, height, lobes, trunk_radius, leaf_size, strand,
         tube(m.part("bark"), limb, np.linspace(trunk_radius * 0.45, trunk_radius * 0.2, 5), sides(lod)(trunk_radius * 0.5), bark, (36.0, 48.0))
         tips.append(limb[-1])
         dirs.append(limb[-1] - limb[0])
-        cards += top_cards(c, r, int(95 * (r[0] / 18.0) ** 2), leaf_size, rng, layer_floor=0.5)
         hang += hanging_cards(c, r, int(26 * r[0] / 18.0), strand, rng, low=0.45)
     if dead:
         cards = twig_cards(tips + [pts[-1]], dirs + [pts[-1] - pts[-3]], leaf_size * 1.5, rng, 3)
-    return finish_tree(m, crown, cards, "broadleaf", rng, height, lod, hang, dead=dead)
+    count = sum(int(78 * (r[0] / 18.0) ** 2) for _, r in lobes)
+    return finish_tree(m, crown, cards, "broadleaf", rng, height, lod, hang, dead=dead, boughs=None if dead else (Boughs(lobes, seed, size=0.44, low=-0.45), count, leaf_size, seed + 1))
 
 
 def tuber(name, seed, lod, bulb, stems, height, pad, dead=False):
@@ -800,7 +887,7 @@ def tropical(name, seed, lod, height, spread, branches, leaf_size, dead=False):
     return finish_tree(m, crown, cards, "tropical", rng, height, lod, dead=dead)
 
 
-def bush(name, seed, lod, width, height, leaf_size, layer="smallleaf", count=46):
+def bush(name, seed, lod, width, height, leaf_size, layer="smallleaf", count=30):
     """A bush: a low dome of small leaves on a few twigs."""
     rng = np.random.default_rng(seed)
     m = Model(name)
@@ -811,10 +898,8 @@ def bush(name, seed, lod, width, height, leaf_size, layer="smallleaf", count=46)
         tip = np.array([np.cos(a) * width * 0.3, height * 0.6, np.sin(a) * width * 0.3])
         if lod == 0:
             tube(m.part("bark"), curve((0.0, -1.0, 0.0), tip, height * 0.1, 4), np.linspace(0.6, 0.2, 4), 4, bark, (20.0, 24.0))
-    share, grow = ((1.0, 1.0), (0.55, 1.3), (0.3, 1.7))[lod]
-    cards = shell_cards(crown, count, leaf_size, rng, inner=0.25, rise=0.9)
-    cards = thin_cards(cards, max(int(len(cards) * share), 5), grow=grow)
-    place_cards(m, crown, cards, layer, bend_of=lambda c: np.clip(c[:, 1] / height, 0, 1) * 0.4, flutter=0.7)
+    lobes = [(c, r) for c, r in crown.lobes]
+    leaves(m, Boughs(lobes, seed, size=0.52, low=-0.05), count, leaf_size, np.random.default_rng(seed + 1), lod, lambda c: np.clip(c[:, 1] / height, 0, 1) * 0.4, sprays=0.8, layer=layer, flutter=0.7, ao_floor=0.4)
     m.meta = {"height": float(height), "width": float(width), "crown": [0.0, float(height * 0.42), 0.0, float(width * 0.5)]}
     return m
 

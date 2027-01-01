@@ -2,9 +2,25 @@
 
 ## Unreleased
 
+### Added
+- Grass: close to the ground with the modern camera, tufts of grass stand on the meadows, straw on dry
+  soil and sand, ferns under the trees, flowers here and there and stones at the feet of cliffs. It bends
+  in the wind, burns where shells land and grows back, and leaves your buildings their room. It is on every map,
+  those of mods and of the map editor too. It comes with 3D TREES AND ROCKS (Settings, GRAPHICS), with HD SURFACES on
+  and EFFECTS at High or Ultra.
+
 ### Changed
 - The nanolathe sprays as it did in 1997: small green squares, opening in a cone from the builder's
   nozzle over what it builds, mends or captures, and flying back into it from what it takes apart.
+- Trees and bushes carry leaves, laid over the boughs of their crowns, in the greens leaves have. They were clouds
+  of sticks, in the blue-green of a palette of 256 colours.
+- The ground up close: turf of blades and clover, leaves lying under the trees, rock and gravel on the hillsides that
+  were blots of black and grey, stones come down off the cliffs, dry soil along their brinks. Where grass meets rock,
+  stones come out of the grass.
+- The sun glitters on the sea in points of light. It drew a hard white line round every crest.
+- The ground takes less of the graphics card's time: from a battle's height a frame at 4K is done 6 to 14% sooner. Close
+  to the ground, among the leaves and the grass, it takes up to 8% longer, and 15% beside water in a wood.
+  A battle of 5,000 units runs at 140 frames a second at 4K, where it ran at 128.
 
 ### Fixed
 - On Linux and macOS, a mod's download that had been broken off could start over instead of going on
