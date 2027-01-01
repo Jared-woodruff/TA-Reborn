@@ -24,6 +24,9 @@ const TILE: i32 = 16;
 
 @group(0) @binding(1) var scene_depth: texture_depth_multisampled_2d;
 
+// How far off the sky is taken to be: farther than anything drawn.
+const SKY: f32 = 1e6;
+
 @fragment
 fn fs_distance(in: VsOut) -> @location(0) vec4<f32> {
     let z = textureLoad(scene_depth, vec2<i32>(in.pos.xy), 0);
@@ -32,7 +35,7 @@ fn fs_distance(in: VsOut) -> @location(0) vec4<f32> {
     }
     let n = dof.clip.x;
     let f = dof.clip.y;
-    return vec4<f32>(n * f / max(f - z * (f - n), 1e-6), 0.0, 0.0, 1.0);
+    return vec4<f32>(select(n * f / max(f - z * (f - n), 1e-6), SKY, z >= 1.0), 0.0, 0.0, 1.0);
 }
 
 // ---- Blur radii -----------------------------------------------------------------------------
@@ -116,7 +119,11 @@ fn fs_dof(in: VsOut) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.pos.xy);
     let centre = textureLoad(scene_color, px, 0);
     let d0 = textureLoad(distances, px, 0).r;
-    let c0 = confusion(d0, in.uv);
+    // (The sky through a lens stays sharp: a star is a point, and the samples below, a pixel or more
+    // apart, would make a rosette of dots of each. What stands before it spreads over it as over
+    // anything.)
+    let sky = dof.params.x < 1.5 && d0 >= SKY;
+    let c0 = select(confusion(d0, in.uv), 0.0, sky);
     // The largest blur in the tiles around.
     let tile_count = vec2<i32>(textureDimensions(tiles));
     let tile = px / TILE;

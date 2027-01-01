@@ -778,7 +778,7 @@ enum Stage {
 
 /// The depth of field shader, reading a depth buffer of `samples` samples.
 pub(crate) fn dof_source(samples: u32) -> String {
-    let source = format!("{}\n{}", include_str!("shaders/fullscreen.wgsl"), include_str!("shaders/dof.wgsl"));
+    let source = format!("{}\n{}", include_str!("shaders/fullscreen.wgsl"), crate::wgsl!("dof.wgsl"));
     if samples > 1 { source } else { source.replace("texture_depth_multisampled_2d", "texture_depth_2d") }
 }
 
@@ -788,6 +788,6 @@ pub(crate) fn shader_source() -> String {
         "{}\n{}\n{}",
         include_str!("shaders/fullscreen.wgsl"),
         include_str!("shaders/noise.wgsl"),
-        include_str!("shaders/post.wgsl")
+        crate::wgsl!("post.wgsl")
     )
 }

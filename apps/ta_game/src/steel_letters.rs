@@ -221,6 +221,11 @@ const HEAD: f32 = 0.35;
 const LARGEST: f32 = 0.56;
 /// Plates of a title's letters are about this large each way (the letters' units: capitals are 200).
 const TILE: f32 = 150.0;
+/// How far the front of a rail stands back behind the letters' on it, of how thick they are (and at least, in px: more
+/// than their edges are bevelled). What reaches under its line, a J, a Q, a comma, a cedilla, passes before the rail: with
+/// both fronts in one plane each showed through the other, and flickered.
+const BEHIND: f32 = 0.16;
+const BEHIND_LEAST: f32 = 0.9;
 
 /// A line and its letters, cut.
 type Cut<'a> = (&'a Line, armour::Line);
@@ -295,7 +300,9 @@ impl Layout {
             crown = crown.max(base + size);
             let scale = size / armour::Line::CAPITALS;
             let thick = (size * 0.045).clamp(0.9, 3.2);
-            self.bars.push(Bar { middle: vec3(middle * unit, base - thick - 0.2, -deep * 0.12), half: vec3(half, thick, deep * 0.62), turn: 0.0, row: first + row });
+            // (From the posts behind it to a little behind the letters' front.)
+            let (back, front) = (-deep * 0.74, deep / 2.0 - (deep * BEHIND).max(BEHIND_LEAST));
+            self.bars.push(Bar { middle: vec3(middle * unit, base - thick - 0.2, (back + front) / 2.0), half: vec3(half, thick, (front - back) / 2.0), turn: 0.0, row: first + row });
             self.lines.push(Set { left: middle * unit - letters.wide * scale / 2.0, letters, base, scale, paint: line.paint, row: first + row });
             self.board(middle * unit, half, base - 0.2, over.unwrap_or(base + size + unit * 0.16), first + row);
             over = Some(base - 2.0 * thick - 0.2);
@@ -488,6 +495,11 @@ struct Pose {
     built: f32,
 }
 
+/// How a line's letters are made solid, `deep` thick, their units `scale` large.
+fn solid(deep: f32, scale: f32) -> Solid {
+    Solid { deep: deep / scale, bevel: (0.5 / scale).clamp(2.6, 9.0), gap: (0.14 / scale).clamp(0.7, 2.0) }
+}
+
 impl Sign {
     /// A card set out in its place, its shapes added to `shapes`.
     fn new(spec: Spec, shapes: &mut Shapes) -> Option<Sign> {
@@ -521,7 +533,7 @@ impl Sign {
             add(middle.extend(-layout.deep / 2.0 - thick / 2.0 - 0.05), Quat::IDENTITY, half, Kind::Board, board.row, BOARD * tone, 0.9);
         }
         for line in &layout.lines {
-            let solid = Solid { deep: layout.deep / line.scale, bevel: (0.5 / line.scale).clamp(2.6, 9.0), gap: (0.14 / line.scale).clamp(0.7, 2.0) };
+            let solid = solid(layout.deep, line.scale);
             for piece in &line.letters.pieces {
                 let loops: Vec<Vec<(Vec2, bool)>> = piece.loops.iter().map(|l| l.iter().map(|c| (vec2(c.at.x, c.at.y), c.seam)).collect()).collect();
                 let (mut low, mut high) = (Vec2::MAX, Vec2::MIN);
@@ -946,6 +958,28 @@ mod tests {
         let (one, two) = (so(vec![], vec![names.clone()]), so(vec![], names.chunks(4).map(<[Line]>::to_vec).collect()));
         let best = set_out(&[one.clone(), two.clone()], vec2(400.0, 160.0), 0.0).unwrap();
         assert!(best.unit > set_out(&[one], vec2(400.0, 160.0), 0.0).unwrap().unit && best.unit == set_out(&[two], vec2(400.0, 160.0), 0.0).unwrap().unit);
+    }
+
+    /// What reaches under its line, in capitals too, passes before the rail the line stands on, its bevelled edge whole, and
+    /// ends over the heads of the line under it: no front of a letter lies in one plane with a rail's.
+    #[test]
+    fn what_reaches_under_its_line_passes_before_the_rail() {
+        for (words, room) in [(["PROJECT LEAD", "JARED QUILL", "ÇIĘŻKA ŞEŢĮ,", "ЦЕЩД"], vec2(420.0, 170.0)), (["J", "Q", ",", "Ç"], vec2(90.0, 60.0)), (["JQ", "JQ", "JQ", "JQ"], vec2(1400.0, 900.0))] {
+            let lines = words.iter().enumerate().map(|(k, w)| line(w, if k == 0 { 0.46 } else { 1.0 })).collect();
+            let l = set_out(&[Arrangement { head: Vec::new(), columns: vec![lines] }], room, 12.0).unwrap();
+            assert_eq!(l.lines.len(), words.len());
+            for (k, s) in l.lines.iter().enumerate() {
+                let tail = (s.letters.foot - armour::Line::CAPITALS) * s.scale;
+                assert!(tail > 0.1 * armour::Line::CAPITALS * s.scale, "{} reaches under its line", words[k]);
+                let bevel = solid(l.deep, s.scale).bevel * s.scale;
+                let rails: Vec<&Bar> = l.bars.iter().filter(|b| b.turn == 0.0 && b.half.x > b.half.y && b.middle.y < s.base && b.middle.y + b.half.y > s.base - tail).collect();
+                assert!(!rails.is_empty());
+                for rail in rails { assert!(rail.middle.z + rail.half.z < l.deep / 2.0 - bevel, "{}: the rail stands back", words[k]); }
+                if let Some(next) = l.lines.get(k + 1) {
+                    assert!(s.base - tail > next.base + armour::Line::CAPITALS * next.scale, "{}: clear of the line under it", words[k]);
+                }
+            }
+        }
     }
 
     /// However a sign comes, it stands there whole when it is said to, every plate in its place; and before that, on
