@@ -89,6 +89,10 @@
   - Orders to capture or reclaim an enemy building go on when it is out of sight.
 - Shots into the sea of four maps made from Supreme Commander's (Haven Reef, The Great Void, The Scar and
   Varga Pass) threw up molten rock. They splash.
+- In the credits' film the letters that reach under their line, a J above all, pass in front of the rail they stand
+  on. The two flickered through each other.
+- Stars are points of light again wherever the picture is taken through a lens: in the credits' film, the title
+  menu's and photo mode's LENS. Each was smeared into a little rosette of dots.
 - The launcher's BENCHMARK page had a scroll bar where all of it was in the window, and the button that
   closes a dialog or goes BACK stood higher than the title beside it.
 - In some languages the last words of a medal on the launcher's PROFILE page were out of sight, and the
