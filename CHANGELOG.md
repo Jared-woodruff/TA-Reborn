@@ -77,18 +77,17 @@
   at the foot.
 
 ### Fixed
-- A weapon no longer fires on its previous "aimed" answer while the script is still turning toward
-  a new target: starting an aim clears the ready state until `AimPrimary`/`AimSecondary`/
-  `AimTertiary` returns. Turrets no longer bypass their traverse speed when a target moves.
-- Fixed guns (`turret=0`) now respect their weapon's `Tolerance` against the unit's hull heading,
-  defaulting to TA's 150 angle units (0.8°). A standing mobile unit turns to bring a fixed gun or
-  upright launcher onto its target; stock naval torpedoes and depth charges keep their all-round
-  tolerance, and static missile silos and anti-missile sites still launch all round. (Multiplayer
-  needs every player on the same version again; games saved before can't be resumed, and replays
-  recorded before may turn out differently.)
-- Turrets track a moving target again within a tick (about 0.35° of drift) instead of at most every
-  half second, so their aim follows in small continuous moves rather than half-second steps. A slow
-  aim that follows a previous "yes" is no longer retried as though it had been refused.
+- Turrets follow a target on the move. A gun was aimed at it again every half second at most and fired on
+  meanwhile, its barrel pointing where the target had been, and a slow turret finished its turn to an old
+  place before it began the next. They follow without a stop now, and hold their fire while the target is out
+  of their weapon's `Tolerance` (5° at the least) of where they were aimed. At targets that pass or run, and from
+  units on the march, one shot in four left its barrel more than 6° off; one in twenty-five does now. Guns fire as
+  often as before, and hit as hard.
+- A gun fixed to its unit (`turret=0`) fires only at what lies within its `Tolerance` of the way the unit faces,
+  and a unit that stands turns to its target for it. It fired to any side. This is for mods: Total Annihilation's
+  own ships and submarines say of their torpedoes that they go all round, and go on so. What is launched upright
+  needs no bearing. (Multiplayer needs every player on the same version again; games saved before can't be resumed,
+  and replays recorded before may turn out differently.)
 - Units drove through glowing lava on two maps, Spire Sports and Capture Hanan Base: their lakes lie, all
   or in part, at the very level of the lava, where the ground counted as dry. Nothing goes, lands or is
   built there now, and those lakes are drawn as lava from shore to shore. They broke off along a

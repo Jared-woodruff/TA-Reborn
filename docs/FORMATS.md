@@ -771,18 +771,20 @@ take up to all 32 bits of a texel.
   * `RestoreAfterDelay` sleeps twice the longest reload (`SetMaxReloadTime` × 2) before
     turning the turret back to rest: a gun firing on is aimed again at least once a reload
     (TA Reborn asks after every shot), else its turret rests between shots.
-  * Starting a new aim clears a weapon's ready answer until the script answers it: a turret does
-    not fire on its old answer while a new aim is still turning.
-  * A moving target is aimed at again a tick after it has moved (about 0.35°), once the last aim
-    has answered; an answer that just came still counts for that tick's shot. A slow aim waiting
-    for a piece to turn takes the newer target solution before the old aim finishes; a script busy
-    unpacking or changing state is left alone.
+  * TA Reborn asks for a new aim as soon as the target has moved (a third of a degree), while the
+    turret still turns to the last one too, and takes the last yes for good while the target stays
+    within the weapon's `Tolerance` (5° at the least) of where it was then. It leaves an aim alone
+    in the tick its turn ends: every `AimPrimary` with a `wait-for-turn` answers only then, and one
+    asked anew every tick never does.
   * Only the Commanders' `AimPrimary` answers "no" (0: while building); the others answer 1
     once on target.
-  * A fixed gun (`turret=0`) fires only within its `Tolerance` of the unit's hull heading (TA's
-    default 150 angle units, 0.8°); a standing mobile unit turns to bring its target within it. A
-    static upright launcher (`vlaunch=1`) launches without hull bearing, as stock silos and
-    anti-missile sites do.
+  * `Tolerance` is how far off a target may be for the weapon to fire, in angle units (65536 to the
+    circle): a fixed gun's (`turret=0`) off the unit's heading. All of TA's fixed guns but the bombs
+    give one: 6000 to 12000 (33° to 66°) for its aircraft's guns, missiles and torpedoes, 32767 (all
+    round) for the torpedoes and depth charges of its ships and submarines, 4000 for what is launched
+    upright, silos and anti-missile sites among them, which launch all round. TA Reborn takes 3000
+    (16°) where a mod's gives none, as the Spring engine does, and asks no bearing of what is launched
+    upright.
   * A fixed gun needs no aim function: 29 of TA's weapons have none, all of them aircraft's guns,
     missiles, bombs and torpedoes, submarines' torpedoes and the Crusader's depth charges, none a turret
     (`turret=1`) or a missile launched upright (`vlaunch=1`). Those fire on the function's answer: where

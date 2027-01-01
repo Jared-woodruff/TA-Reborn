@@ -624,7 +624,7 @@ fn a_turret_aims_afresh_as_its_unit_turns_to_fire() {
         let before = sim.unit(me).unwrap().heading;
         let way = heading_of(sim.unit(target).unwrap().pos - sim.aim_from_point(me, 1));
         sim.step(&[]);
-        let (heading, aim) = sim.unit(me).map(|u| (u.heading, u.weapons[1].aim_heading)).unwrap();
+        let (heading, aim) = sim.unit(me).map(|u| (u.heading, u.weapons[1].aim_heading as i32)).unwrap();
         turned += (heading != before) as u32;
         for e in sim.take_events() {
             if let SimEvent::WeaponFired { unit, weapon, .. } = e
@@ -760,54 +760,60 @@ fn a_unit_let_go_fires_nothing_on_an_aim_from_before_it_packed() {
     assert!(let_go && sim.unit(arty).unwrap().weapons[0].reload == 0, "let go, its reload done");
 }
 
-/// A fresh aim clears the weapon's last "yes": while the script turns toward a target that has
-/// moved, an autonomous gun must not fire on the old answer. Once the new aim answers, it fires.
-#[test]
-fn a_fresh_aim_revokes_the_old_ready_answer() {
+/// Gives units of type `name` a turret as TA's scripts turn theirs: AimPrimary ends the aim before
+/// it (its signal), turns the turret to the heading asked for, `speed` degrees a second, waits for
+/// that turn and says yes.
+fn give_turret(sim: &mut Sim, name: &str, speed: u32) {
     use crate::cob::CobProgram;
     use crate::defs::{ModelDef, PieceDef};
     use ta_formats::cob::{CobFunction, CobScript, op};
+    let kind = sim.types.id(name).unwrap();
+    let ty = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+    ty.model = Arc::new(ModelDef {
+        pieces: vec![PieceDef { name: "turret".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO }],
+        height: Fx::from_int(32),
+        ..Default::default()
+    });
+    ty.model_to_cob = vec![Some(0)];
+    let script = CobScript {
+        pieces: vec!["turret".into()],
+        functions: vec![CobFunction { name: "AimPrimary".into(), offset: 0 }],
+        code: vec![
+            op::CREATE_LOCAL,
+            op::CREATE_LOCAL,
+            op::PUSH_CONSTANT,
+            2,
+            op::SIGNAL,
+            op::PUSH_CONSTANT,
+            2,
+            op::SET_SIGNAL_MASK,
+            op::PUSH_CONSTANT,
+            speed * 65536 / 360,
+            op::PUSH_LOCAL,
+            0,
+            op::TURN,
+            0,
+            1,
+            op::WAIT_TURN,
+            0,
+            1,
+            op::PUSH_CONSTANT,
+            1,
+            op::RETURN,
+        ],
+        ..Default::default()
+    };
+    ty.script = Some(Arc::new(CobProgram::new(script, &["turret".into()])));
+}
+
+/// A target that leaves the place a gun is aimed at takes the script's "yes" with it: while the
+/// turret turns toward where the target is now, the gun must not fire on the old answer. Once the
+/// new aim answers, it fires.
+#[test]
+fn a_fresh_aim_revokes_the_old_ready_answer() {
     let mut sim = game_of(&[("GUNNER", "Weapon1=RIOTLASER;"), ("TARGET", "")]);
     sim.los_enabled = false;
-    let kind = sim.types.id("GUNNER").unwrap();
-    {
-        let ty = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
-        ty.model = Arc::new(ModelDef {
-            pieces: vec![PieceDef { name: "turret".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO }],
-            height: Fx::from_int(32),
-            ..Default::default()
-        });
-        ty.model_to_cob = vec![Some(0)];
-        let script = CobScript {
-            pieces: vec!["turret".into()],
-            functions: vec![CobFunction { name: "AimPrimary".into(), offset: 0 }],
-            code: vec![
-                op::CREATE_LOCAL,
-                op::CREATE_LOCAL,
-                op::PUSH_CONSTANT,
-                2,
-                op::SIGNAL,
-                op::PUSH_CONSTANT,
-                2,
-                op::SET_SIGNAL_MASK,
-                op::PUSH_CONSTANT,
-                910,
-                op::PUSH_LOCAL,
-                0,
-                op::TURN,
-                0,
-                1,
-                op::WAIT_TURN,
-                0,
-                1,
-                op::PUSH_CONSTANT,
-                1,
-                op::RETURN,
-            ],
-            ..Default::default()
-        };
-        ty.script = Some(Arc::new(CobProgram::new(script, &["turret".into()])));
-    }
+    give_turret(&mut sim, "GUNNER", 5);
     let shooter = sim.spawn_unit(sim.types.id("GUNNER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
     let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(300, 60, 500), 0, true).unwrap();
     // Hold its shot while it finds a target and gets its first "yes".
@@ -829,7 +835,7 @@ fn a_fresh_aim_revokes_the_old_ready_answer() {
     sim.step(&[]);
     let mut shots = sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == shooter)).count();
     assert_eq!(shots, 0, "it fires only on the new aim's answer");
-    assert!(!sim.unit(shooter).unwrap().weapons[0].aimed, "the fresh aim cleared the old yes");
+    assert!(!sim.unit(shooter).unwrap().weapons[0].aimed, "the old yes went with the target");
     let asked_at = sim.unit(shooter).unwrap().weapons[0].last_aim_tick;
     for _ in 0..100 {
         sim.step(&[]);
@@ -851,50 +857,9 @@ fn a_fresh_aim_revokes_the_old_ready_answer() {
 /// turn, instead of waiting for the old solution to finish or for the three-second patience retry.
 #[test]
 fn a_slow_turret_takes_a_new_target_solution_while_it_turns() {
-    use crate::cob::CobProgram;
-    use crate::defs::{ModelDef, PieceDef};
-    use ta_formats::cob::{CobFunction, CobScript, op};
     let mut sim = game_of(&[("GUNNER", "Weapon1=RIOTLASER;"), ("TARGET", "")]);
     sim.los_enabled = false;
-    let kind = sim.types.id("GUNNER").unwrap();
-    {
-        let ty = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
-        ty.model = Arc::new(ModelDef {
-            pieces: vec![PieceDef { name: "turret".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO }],
-            height: Fx::from_int(32),
-            ..Default::default()
-        });
-        ty.model_to_cob = vec![Some(0)];
-        let script = CobScript {
-            pieces: vec!["turret".into()],
-            functions: vec![CobFunction { name: "AimPrimary".into(), offset: 0 }],
-            code: vec![
-                op::CREATE_LOCAL,
-                op::CREATE_LOCAL,
-                op::PUSH_CONSTANT,
-                2,
-                op::SIGNAL,
-                op::PUSH_CONSTANT,
-                2,
-                op::SET_SIGNAL_MASK,
-                op::PUSH_CONSTANT,
-                910,
-                op::PUSH_LOCAL,
-                0,
-                op::TURN,
-                0,
-                1,
-                op::WAIT_TURN,
-                0,
-                1,
-                op::PUSH_CONSTANT,
-                1,
-                op::RETURN,
-            ],
-            ..Default::default()
-        };
-        ty.script = Some(Arc::new(CobProgram::new(script, &["turret".into()])));
-    }
+    give_turret(&mut sim, "GUNNER", 5);
     let shooter = sim.spawn_unit(sim.types.id("GUNNER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
     let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(300, 60, 500), 0, true).unwrap();
     sim.unit_mut(shooter).unwrap().weapons[0].reload = 10_000;
@@ -957,8 +922,7 @@ fn a_fast_turret_aims_at_a_moving_target_within_two_ticks() {
     }
     assert!(aimed, "the gun found and aimed at the target");
     let before = sim.unit(shooter).unwrap().weapons[0].aim_heading;
-    // Shift the target 15 px sideways from 300 px away: about 2.9° (521 angle units), inside the
-    // immediate re-aim range but well past the old half-second one.
+    // Shift the target 15 px sideways from 300 px away: about 2.9° (521 angle units).
     sim.unit_mut(target).unwrap().pos = FxVec3::from_ints(315, 60, 600);
     for _ in 0..2 {
         sim.step(&[]);
@@ -967,6 +931,42 @@ fn a_fast_turret_aims_at_a_moving_target_within_two_ticks() {
         }
     }
     panic!("a fast turret did not re-aim within two ticks of the target's move");
+}
+
+/// A gun goes on firing at its pace at a target that passes by, its turret following: aimed again
+/// every tick or two as the target moves, it must come to an answer now and then, and the last yes
+/// serves it until then. (An aim was given up for a newer one in the very tick it would have
+/// answered: guns fired half as often at anything that moved, those of units on the march a tenth
+/// as often.)
+#[test]
+fn a_turret_keeps_its_rate_of_fire_at_a_target_that_passes() {
+    let shots = |across: i64| {
+        let mut sim = game_of(&[("GUNNER", "Weapon1=RIOTLASER;"), ("TARGET", "MaxDamage=10000;")]);
+        sim.los_enabled = false;
+        give_turret(&mut sim, "GUNNER", 90);
+        let shooter = sim.spawn_unit(sim.types.id("GUNNER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+        let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(300, 60, 500), 0, true).unwrap();
+        let (mut shots, mut x, mut step) = (0, 300, across);
+        for tick in 0..330 {
+            // (To and fro, 100 px either side of the gun's front: half a degree a tick at 2 px.)
+            if (x - 300 + step).abs() > 100 {
+                step = -step;
+            }
+            x += step;
+            sim.unit_mut(target).unwrap().pos = FxVec3::from_ints(x, 60, 500);
+            sim.step(&[]);
+            let fired = sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == shooter)).count();
+            // (The first second to find the target and turn to it.)
+            if tick >= 30 {
+                shots += fired;
+            }
+        }
+        shots
+    };
+    let (still, passing, fast) = (shots(0), shots(2), shots(5));
+    assert!(still >= 60, "at a target that stands: {still} shots in ten seconds");
+    assert!(passing * 10 >= still * 9, "at one that passes: {passing} shots, {still} at one that stands");
+    assert!(fast * 10 >= still * 9, "at one that runs by: {fast} shots, {still} at one that stands");
 }
 
 /// A gun on `name` whose script times its reload, as TA: Escalation's missile trucks do (their
