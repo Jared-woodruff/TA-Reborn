@@ -12,6 +12,9 @@
   tolerance, and static missile silos and anti-missile sites still launch all round. (Multiplayer
   needs every player on the same version again; games saved before can't be resumed, and replays
   recorded before may turn out differently.)
+- Turrets track a moving target again within a tick (about 0.35° of drift) instead of at most every
+  half second, so their aim follows in small continuous moves rather than half-second steps. A slow aim that follows a previous "yes" is no longer retried as though it had been
+  refused.
 
 ## 1.2.0 — 2026-12-31
 

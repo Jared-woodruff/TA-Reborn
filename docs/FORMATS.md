@@ -766,6 +766,8 @@ take up to all 32 bits of a texel.
     (TA Reborn asks after every shot), else its turret rests between shots.
   * Starting a new aim clears a weapon's ready answer until the script answers it: a turret does
     not fire on its old answer while a new aim is still turning.
+  * A moving target is aimed at again a tick after it has moved (about 0.35°), once the last aim
+    has answered; an answer that just came still counts for that tick's shot.
   * Only the Commanders' `AimPrimary` answers "no" (0: while building); the others answer 1
     once on target.
   * A fixed gun (`turret=0`) fires only within its `Tolerance` of the unit's hull heading (TA's

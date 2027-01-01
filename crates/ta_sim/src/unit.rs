@@ -24,8 +24,12 @@ pub fn player_bit(player: u8) -> u64 {
 pub struct WeaponState {
     pub reload: u32,
     pub target: Option<Target>,
-    /// The newest aim the script answered (for the current target) said yes.
+    /// The newest aim the script answered (for the current target) said yes: cleared when a
+    /// fresh aim starts, until that aim answers.
     pub aimed: bool,
+    /// The script's last answer was yes. Kept while a fresh aim runs (`aimed` clears), so a
+    /// long-awaited fresh aim from a previous yes is not retried as though it had been refused.
+    pub aim_yes: bool,
     /// The solution the newest aim was asked with, and when.
     pub aim_heading: i32,
     pub aim_pitch: i32,
@@ -69,6 +73,7 @@ static FRESH: WeaponState = WeaponState {
     reload: 0,
     target: None,
     aimed: false,
+    aim_yes: false,
     aim_heading: 0,
     aim_pitch: 0,
     last_aim_tick: 0,
@@ -1110,6 +1115,7 @@ impl Unit {
         let ws = &mut self.weapons[slot];
         ws.target = target;
         ws.aimed = false;
+        ws.aim_yes = false;
         ws.aim_asked = false;
         if let Some(c) = &mut self.cob {
             c.supersede_aims(slot as u16);
@@ -1132,6 +1138,7 @@ impl Unit {
     pub(crate) fn forget_aim(&mut self, slot: usize) {
         if let Some(ws) = self.weapons.touched_mut(slot) {
             ws.aimed = false;
+            ws.aim_yes = false;
             ws.aim_asked = false;
         }
         if let Some(c) = &mut self.cob {

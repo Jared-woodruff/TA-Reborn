@@ -791,7 +791,7 @@ fn a_fresh_aim_revokes_the_old_ready_answer() {
                 2,
                 op::SET_SIGNAL_MASK,
                 op::PUSH_CONSTANT,
-                4000,
+                910,
                 op::PUSH_LOCAL,
                 0,
                 op::TURN,
@@ -830,6 +830,13 @@ fn a_fresh_aim_revokes_the_old_ready_answer() {
     let mut shots = sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == shooter)).count();
     assert_eq!(shots, 0, "it fires only on the new aim's answer");
     assert!(!sim.unit(shooter).unwrap().weapons[0].aimed, "the fresh aim cleared the old yes");
+    let asked_at = sim.unit(shooter).unwrap().weapons[0].last_aim_tick;
+    for _ in 0..100 {
+        sim.step(&[]);
+        shots += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == shooter)).count();
+    }
+    assert_eq!(sim.unit(shooter).unwrap().weapons[0].last_aim_tick, asked_at, "a long aim that follows a yes is not retried as though refused");
+    assert_eq!(shots, 0, "it still waits for the slow turn");
     for _ in 0..400 {
         sim.step(&[]);
         shots += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == shooter)).count();
@@ -838,6 +845,49 @@ fn a_fresh_aim_revokes_the_old_ready_answer() {
         }
     }
     assert!(shots > 0, "and fires once the script has turned and answered");
+}
+
+/// A fast turret follows a moving target as soon as it has moved a little, not in half-second
+/// steps: the aim is updated again within two ticks of the target's move.
+#[test]
+fn a_fast_turret_aims_at_a_moving_target_within_two_ticks() {
+    use crate::cob::CobProgram;
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = game_of(&[("GUNNER", "Weapon1=RIOTLASER;"), ("TARGET", "")]);
+    sim.los_enabled = false;
+    let kind = sim.types.id("GUNNER").unwrap();
+    {
+        let ty = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+        let mut script = CobScript { pieces: vec!["base".into()], ..Default::default() };
+        script.functions.push(CobFunction { name: "AimPrimary".into(), offset: 0 });
+        script.code.extend_from_slice(&[op::PUSH_CONSTANT, 1, op::RETURN]);
+        ty.script = Some(Arc::new(CobProgram::new(script, &["base".into()])));
+    }
+    let shooter = sim.spawn_unit(sim.types.id("GUNNER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(300, 60, 600), 0, true).unwrap();
+    // Hold its shot so only the aim is observed.
+    sim.unit_mut(shooter).unwrap().weapons[0].reload = 10_000;
+    let mut aimed = false;
+    for _ in 0..120 {
+        sim.step(&[]);
+        let u = sim.unit(shooter).unwrap();
+        if u.weapons[0].aimed && u.weapons[0].target == Some(Target::Unit(target)) {
+            aimed = true;
+            break;
+        }
+    }
+    assert!(aimed, "the gun found and aimed at the target");
+    let before = sim.unit(shooter).unwrap().weapons[0].aim_heading;
+    // Shift the target 15 px sideways from 300 px away: about 2.9° (521 angle units), inside the
+    // immediate re-aim range but well past the old half-second one.
+    sim.unit_mut(target).unwrap().pos = FxVec3::from_ints(315, 60, 600);
+    for _ in 0..2 {
+        sim.step(&[]);
+        if sim.unit(shooter).unwrap().weapons[0].aim_heading != before {
+            return;
+        }
+    }
+    panic!("a fast turret did not re-aim within two ticks of the target's move");
 }
 
 /// A gun on `name` whose script times its reload, as TA: Escalation's missile trucks do (their

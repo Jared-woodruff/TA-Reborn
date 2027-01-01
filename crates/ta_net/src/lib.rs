@@ -197,7 +197,8 @@ pub use transport::{Client, Host, HostEvent};
 /// (`Command::SetMadeOrder`).
 /// 183: simulation 171, a fresh aim clears the old ready answer, and fixed guns respect Tolerance
 /// against the hull's heading.
-pub const PROTOCOL: u32 = 183;
+/// 184: simulation 172, turrets track moving targets within a tick.
+pub const PROTOCOL: u32 = 184;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

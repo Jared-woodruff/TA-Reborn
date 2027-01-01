@@ -431,7 +431,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// 171: a new aim clears a fixed weapon's old ready answer until its script answers, and fixed guns
 /// respect their weapon's Tolerance against the hull's heading (a standing mobile unit turns to
 /// bring its target inside it).
-pub const SIMULATION_VERSION: u32 = 171;
+/// 172: turrets track a moving target again a tick after it moves (about 0.35° of drift) instead of
+/// at most every half second; a long aim from a previous yes is not retried as refused.
+pub const SIMULATION_VERSION: u32 = 172;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

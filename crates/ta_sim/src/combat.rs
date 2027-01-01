@@ -69,10 +69,11 @@ const FRIEND_PAD: i64 = 48;
 const FRIEND_TOP: i64 = 120;
 /// Blasts at least this wide (px) mustn't come down within half their width of a friend.
 const FRIEND_BLAST: i64 = 48;
-/// A moving target is aimed at again at most this often (Spring's half second).
-const REAIM_TICKS: u64 = 15;
-/// How far (angle units) the target must have moved from the last aim to be aimed at again.
-const REAIM_DRIFT: i32 = 300;
+/// The shortest gap between aims at a moving target (one tick).
+const REAIM_TICKS: u64 = 1;
+/// How far (angle units) the target must have moved from the last aim to be aimed at again (about
+/// 0.35°, well inside TA's default tolerance).
+const REAIM_DRIFT: i32 = 64;
 /// A target this far (about 22°) from the last aim is aimed at again as soon as it answers.
 const FAR_DRIFT: i32 = 4096;
 /// An aim the script answered "no" (a Commander building) is asked again this often.
@@ -1503,6 +1504,7 @@ impl Sim {
                     state.aim_heading = heading;
                     state.aim_pitch = pitch;
                     state.aimed = true;
+                    state.aim_yes = true;
                     state.aim_asked = true;
                     state.last_aim_tick = tick;
                 }
@@ -1511,7 +1513,11 @@ impl Sim {
             Some(c) => {
                 // The newest aim's answer, when it comes.
                 let answered = c.take_result(tag);
-                if let Some(r) = &answered { u.weapons[slot].aimed = r.value != 0; }
+                let answered_yes = answered.as_ref().is_some_and(|r| r.value != 0);
+                if let Some(r) = &answered {
+                    u.weapons[slot].aimed = r.value != 0;
+                    u.weapons[slot].aim_yes = r.value != 0;
+                }
                 let ws = u.weapons[slot];
                 let mut result = ws.aimed;
                 let drift = wrap_angle(heading - ws.aim_heading).abs().max(wrap_angle(pitch - ws.aim_pitch).abs());
@@ -1524,7 +1530,7 @@ impl Sim {
                 } else if newest || c.is_running(ThreadTag::OldAim(slot as u16)) {
                     // An aim unanswered for long (its target gone, or waiting on something
                     // that never comes): asked again anyway.
-                    since >= AIM_PATIENCE && (!newest || drift > REAIM_DRIFT || !ws.aimed)
+                    since >= AIM_PATIENCE && (!newest || drift > REAIM_DRIFT || !ws.aim_yes)
                 } else {
                     !ws.aim_asked || drift > FAR_DRIFT || drift > REAIM_DRIFT && since >= REAIM_TICKS || !ws.aimed && since >= RETRY_TICKS
                 };
@@ -1535,8 +1541,9 @@ impl Sim {
                     let ws = &mut u.weapons[slot];
                     // A new aim's answer is not known yet: as in TA, the old "yes" does not let
                     // an autonomous weapon fire while the new aim is still turning. (A driven
-                    // unit asks as its sight moves and fires on the script's last answer, and a
-                    // burst's shots go on the one aim its burst began with.)
+                    // unit asks as its sight moves and fires on the script's last answer, a
+                    // burst's shots go on the one aim its burst began with, and an answer that
+                    // came this tick still counts for this tick's shot.)
                     if !direct && ws.burst_left == 0 {
                         ws.aimed = false;
                         result = false;
@@ -1546,7 +1553,7 @@ impl Sim {
                     ws.last_aim_tick = tick;
                     ws.aim_asked = true;
                 }
-                result
+                result || answered_yes
             }
         }
     }
@@ -2386,6 +2393,7 @@ impl Sim {
             // in an eighth of a second, "script timed" to two, fired them every few ticks.
             if ws.burst_left == 0 {
                 ws.aimed = false;
+                ws.aim_yes = false;
                 ws.aim_asked = false;
             }
         }
