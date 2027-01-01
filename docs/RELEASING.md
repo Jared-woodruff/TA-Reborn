@@ -34,7 +34,7 @@ Vulkan drivers are required. macOS uses Metal. The launcher uses OpenGL.
    published, and downloadable, until the new one is whole:
 
    ```bash
-   gh release create v2.2.0 --draft --target <commit> --title "TA Reborn 2.2.0" --notes-file notes.md
+   gh release create v2.2.0 --draft --target <commit> --title "Total Annihilation Reborn 2.2.0" --notes-file notes.md
    git tag v2.2.0 <commit>
    git push origin v2.2.0
    ```
