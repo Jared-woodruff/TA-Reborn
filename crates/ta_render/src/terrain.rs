@@ -421,14 +421,20 @@ pub struct TerrainPipeline {
 /// that code: a fragment shader runs as slowly as its longest path makes it, however rarely taken, and
 /// the map's ground drew some tenth slower for the far land's, again for the shores' and a twentieth for
 /// the plating's.
-pub(crate) fn shader_source_for(GroundKind { beyond, shores, plated, space }: GroundKind) -> String {
+pub(crate) fn shader_source_for(kind: GroundKind) -> String {
+    shader_with(kind, false)
+}
+
+/// The same, or with `rock` the shader of the crags set into its hills (crags.rs).
+pub(crate) fn shader_with(GroundKind { beyond, shores, plated, space }: GroundKind, rock: bool) -> String {
     format!(
-        "const FAR_LAND: bool = {beyond};\nconst SHORES: bool = {shores};\nconst PLATED: bool = {plated};\nconst SPACE: bool = {space};\n{}\n{}\n{}\n{}\n{}",
+        "const FAR_LAND: bool = {beyond};\nconst SHORES: bool = {shores};\nconst PLATED: bool = {plated};\nconst SPACE: bool = {space};\nconst ROCKWORK: bool = {rock};\n{}\n{}\n{}\n{}\n{}\n{}",
         crate::wgsl!("ground_mesh.wgsl"),
         crate::wgsl!("terrain_common.wgsl"),
         crate::wgsl!("noise.wgsl"),
         crate::wgsl!("water_common.wgsl"),
-        crate::wgsl!("terrain.wgsl")
+        crate::wgsl!("terrain.wgsl"),
+        if rock { crate::wgsl!("crags.wgsl") } else { "" }
     )
 }
 
@@ -1444,8 +1450,23 @@ impl TerrainGpu {
         let started = std::time::Instant::now();
         let (stale, mut levelled) = (merged_rects(std::mem::take(&mut c.stale)), merged_rects(std::mem::take(&mut c.levelled)));
         levelled.retain(|l| !stale.iter().any(|s| s[0] <= l[0] && s[1] <= l[1] && s[2] >= l[2] && s[3] >= l[3]));
+        let (e, land) = (&self.edit, self.land());
+        for &rect in &stale {
+            let cover = crate::ground_cover::cover(&land, rect);
+            write_packed_layer(queue, &e.occlusion, 0, 2, rect, cover.looks.as_flattened(), 4);
+            write_packed_layer(queue, &e.occlusion, 0, 3, rect, cover.lies.as_flattened(), 4);
+        }
+        for &rect in &levelled {
+            write_packed_layer(queue, &e.occlusion, 0, 3, rect, crate::ground_cover::lies(&land, rect).as_flattened(), 4);
+        }
+        let vertices: u32 = stale.iter().chain(&levelled).map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
+        log::debug!("the ground at large over {vertices} vertices ({} areas and {} levelled) in {:.2} ms", stale.len(), levelled.len(), started.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    /// The land as the ground at large is worked out from it.
+    fn land(&self) -> crate::ground_cover::Land<'_> {
         let (e, c) = (&self.edit, &self.cover);
-        let land = crate::ground_cover::Land {
+        crate::ground_cover::Land {
             width: self.field.width,
             height: self.field.height,
             heights: &self.field.display,
@@ -1460,17 +1481,12 @@ impl TerrainGpu {
             look: &c.look,
             grass: c.grass,
             snow: c.snow,
-        };
-        for &rect in &stale {
-            let cover = crate::ground_cover::cover(&land, rect);
-            write_packed_layer(queue, &e.occlusion, 0, 2, rect, cover.looks.as_flattened(), 4);
-            write_packed_layer(queue, &e.occlusion, 0, 3, rect, cover.lies.as_flattened(), 4);
         }
-        for &rect in &levelled {
-            write_packed_layer(queue, &e.occlusion, 0, 3, rect, crate::ground_cover::lies(&land, rect).as_flattened(), 4);
-        }
-        let vertices: u32 = stale.iter().chain(&levelled).map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
-        log::debug!("the ground at large over {vertices} vertices ({} areas and {} levelled) in {:.2} ms", stale.len(), levelled.len(), started.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    /// How much of a hillside of stone TA painted at each vertex, row by row (0 to 255), its world known ([`TerrainGpu::set_look`]).
+    pub(crate) fn painted_rock(&self) -> Vec<u8> {
+        crate::ground_cover::painted_rock(&self.land())
     }
 
     /// Uploads a map overlay: one RGBA colour (straight alpha) per heightmap cell, row by row

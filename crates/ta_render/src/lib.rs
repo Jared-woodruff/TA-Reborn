@@ -48,6 +48,7 @@ pub mod shields;
 pub mod camera;
 pub mod clouds;
 pub mod cockpit;
+pub mod crags;
 pub mod compiling;
 #[cfg(test)]
 mod cutout_tests;
@@ -482,6 +483,9 @@ pub struct Lighting {
     /// Whether grass, ferns, flowers and stones stand on the ground near the eye (perspective camera, Reborn's
     /// world look; see undergrowth.rs).
     pub undergrowth: bool,
+    /// Whether crags stand out of the hills as the view comes near (perspective camera, Reborn's world look; see
+    /// crags.rs).
+    pub crags: bool,
     /// How wet the world is (0..1; perspective camera): the ground darkens and gleams, water
     /// stands in its low, flat places, units darken and shine.
     pub wetness: f32,
@@ -567,6 +571,7 @@ impl Default for Lighting {
             foliage_sway: 1.0,
             ground_life: 1.0,
             undergrowth: true,
+            crags: true,
             wetness: 0.0,
             rain: 0.0,
             soft_shadows: 0.035,
@@ -766,6 +771,10 @@ pub struct Renderer {
     terrain_detail: terrain_detail::TerrainDetail,
     /// What grows and lies on the ground near the eye.
     undergrowth: undergrowth::Undergrowth,
+    /// The rock that stands out of its hills, and how far it has come out of them as the view comes near (0 to 1, see
+    /// [`Renderer::near_ground`]).
+    pub crags: Option<crags::Crags>,
+    crags_out: f32,
     pub terrain: Option<TerrainGpu>,
     /// The map overlay shown on the ground (see [`Renderer::set_overlay`]).
     overlay: MapOverlay,
@@ -1132,6 +1141,7 @@ impl Renderer {
             (terrain, water)
         });
         let undergrowth = undergrowth::Undergrowth::new(device, &frame_layout, &terrain_layout, &terrain_detail.layout, util::HDR_FORMAT, samples);
+        let crags = crags::Crags::new(device, &frame_layout, &terrain_layout, &terrain_detail.layout, util::HDR_FORMAT, samples).map_err(|e| log::error!("crags: {e:#}")).ok();
         let sky_pipeline = building.step("the sky's pipelines", || SkyPipeline::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let sprites = building.step("the sprites' pipelines", || SpriteRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let foliage = building.step("the trees' and rocks' pipelines", || foliage::FoliageRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples).map_err(|e| log::error!("foliage: {e:#}")).ok());
@@ -1174,6 +1184,8 @@ impl Renderer {
             terrain_pipeline,
             terrain_detail,
             undergrowth,
+            crags,
+            crags_out: 0.0,
             terrain: None,
             overlay: MapOverlay::None,
             water_pipeline,
@@ -1529,6 +1541,8 @@ impl Renderer {
         }
         self.skirt = None;
         self.terrain = Some(terrain);
+        // (Another map's crags do not stand on it: its own are set into it once it is known, `set_crags`.)
+        self.set_crags(&[]);
         self.tell_shores();
         self.tell_look();
         self.rebuild_frame_groups();
@@ -1690,6 +1704,52 @@ impl Renderer {
         self.lighting.undergrowth && self.lighting.hd_surfaces > 0.0 && self.world_reborn && self.plated_land.is_none() && self.terrain.as_ref().is_some_and(|t| !t.in_space())
     }
 
+    /// Whether this map's crags are drawn, seen by the perspective camera from near enough.
+    fn has_crags(&self) -> bool {
+        self.lighting.crags && self.lighting.hd_surfaces > 0.0 && self.world_reborn && self.crags.as_ref().is_some_and(|c| c.any())
+    }
+
+    /// How near the view has come to the ground, 0 to 1 (`FoliageView::close`): the crags come out of their hills as it
+    /// does.
+    pub fn near_ground(&mut self, close: f32) {
+        self.crags_out = close.clamp(0.0, 1.0);
+    }
+
+    /// Whether they stand out of them, seen from where the view is ([`Renderer::near_ground`]).
+    pub fn crags_show(&self) -> bool {
+        self.crags_out > 0.5 && self.has_crags()
+    }
+
+    /// What rock the hills of the map loaded are of: which of the walls' faces they have (`terrain_detail::WALLS`). None
+    /// where they are built, or lie in space.
+    pub fn rock_face(&self) -> Option<usize> {
+        let built = terrain_detail::world_weights(&self.ground_planet).1;
+        (!built && self.terrain.as_ref().is_some_and(|t| !t.in_space())).then(|| terrain_detail::world_walls(&self.ground_planet).face)
+    }
+
+    /// How much of a hillside of stone TA painted at each vertex of the map loaded (0 to 255), row by row.
+    pub fn painted_rock(&mut self) -> Vec<u8> {
+        let (look, weights) = (terrain_detail::ground_look(&self.ground_planet, self.plated_land.is_some()), terrain_detail::world_weights(&self.ground_planet).0);
+        self.terrain.as_mut().map_or_else(Vec::new, |t| {
+            t.set_look(&look, &weights);
+            t.painted_rock()
+        })
+    }
+
+    /// The crags set into the hills of the map loaded (none: it has none).
+    pub fn set_crags(&mut self, crags: &[crags::Crag]) {
+        if let Some(c) = &mut self.crags {
+            c.set(crags);
+        }
+    }
+
+    /// Whether the `crag`th of them stands there (one gives way to what is built on it).
+    pub fn crag_stands(&mut self, crag: usize, there: bool) {
+        if let Some(c) = &mut self.crags {
+            c.stands(crag, there);
+        }
+    }
+
     /// What draws this map's ground, as it is shown with the perspective camera, and is not there yet: its
     /// own kinds of ground, and the water by the shores.
     fn ground_to_make(&self) -> (Vec<terrain::GroundKind>, bool) {
@@ -1726,7 +1786,8 @@ impl Renderer {
     fn ground_maker(&self) -> Option<impl FnOnce() + Send + 'static> {
         let (kinds, water) = self.ground_to_make();
         let undergrowth = (self.grows() && !self.undergrowth.made()).then(|| self.undergrowth.maker());
-        if kinds.is_empty() && !water && undergrowth.is_none() {
+        let crags = self.crags.as_ref().filter(|c| self.has_crags() && !c.made()).map(|c| c.maker());
+        if kinds.is_empty() && !water && undergrowth.is_none() && crags.is_none() {
             return None;
         }
         let mut ground: Vec<_> = kinds.iter().map(|&kind| self.terrain_pipeline.later(kind)).collect();
@@ -1739,7 +1800,14 @@ impl Renderer {
             let ground: Vec<_> = ground.iter().map(|later| &**later).collect();
             util::with_laters(water.as_deref().as_slice(), || util::with_laters(&ground, || ()));
             let grown = undergrowth.map(|make| make());
-            let names: Vec<String> = kinds.iter().map(|kind| kind.name()).chain(water.is_some().then(|| "water_shores".to_owned())).chain(grown.map(|()| "undergrowth".to_owned())).collect();
+            let rock = crags.map(|make| make());
+            let names: Vec<String> = kinds
+                .iter()
+                .map(|kind| kind.name())
+                .chain(water.is_some().then(|| "water_shores".to_owned()))
+                .chain(grown.map(|()| "undergrowth".to_owned()))
+                .chain(rock.map(|()| "crags".to_owned()))
+                .collect();
             log::info!("{}: pipelines built in {:.1} s", names.join(", "), started.elapsed().as_secs_f64());
         })
     }
@@ -3079,6 +3147,11 @@ impl Renderer {
             let view = undergrowth::GrowthView { eye: camera.eye(), view_proj: camera.view_proj(), pixel: 2.0 * (0.5 * camera.fov_y).tan() / camera.viewport.y.max(1.0) };
             self.undergrowth.prepare(&self.gpu.queue, &view, &t.field, t.pads())
         });
+        let craggy = camera.mode == CameraMode::Perspective && self.has_crags() && {
+            let out = self.crags_out * self.crags_out * (3.0 - 2.0 * self.crags_out);
+            let view = crags::CragView { eye: camera.eye(), view_proj: camera.view_proj(), pixel: 2.0 * (0.5 * camera.fov_y).tan() / camera.viewport.y.max(1.0), out };
+            self.crags.as_mut().is_some_and(|c| c.prepare(&self.gpu.queue, &view))
+        };
         let mut fx = self.prepare_effects(camera);
         fx.shores = shores;
         fx.reflections = self.prepare_reflections(camera, min, max);
@@ -3109,6 +3182,7 @@ impl Renderer {
         self.sprites.lay(&self.gpu.device, &self.gpu.queue, camera.mode == CameraMode::Perspective, (min, max));
         let particles_on = self.particles.prepare(&self.gpu.device, &self.gpu.queue, liquid, view_depth.to_array(), reflected_depth);
         let cockpit_on = camera.mode == CameraMode::Perspective && self.cockpit.is_some() && self.cockpit_frame.is_some() && self.prepare_cockpit();
+        let crags = self.crags.as_ref().filter(|_| craggy);
         let mut timestamps = |label| self.timer.as_mut().filter(|_| timed).and_then(|t| t.pass(label));
         // Passes are timed in the order the GPU runs them (the timer's `full` span runs from the
         // first to the last). The cloud and contact occlusion passes are not timed on their own:
@@ -3155,6 +3229,9 @@ impl Renderer {
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 if let Some(t) = &self.terrain {
                     t.draw_prepass(&mut pass, &self.terrain_pipeline);
+                    if let Some(c) = crags {
+                        c.draw_prepass(&mut pass, [t.bind_group(), &self.terrain_pipeline.detail]);
+                    }
                 }
                 if let Some(m) = &self.models {
                     m.draw_prepass(&mut pass);
@@ -3211,6 +3288,9 @@ impl Renderer {
             if let Some(l) = &self.letters {
                 l.draw_shadow(&mut pass);
             }
+            if let (Some(t), Some(c)) = (&self.terrain, crags) {
+                c.draw_shadow(&mut pass, [t.bind_group(), &self.terrain_pipeline.detail]);
+            }
         }
         // Ray traced: the 3D features' shadows again, alone, for the traced surfaces.
         if let (Some(map), Some(f), true) = (&self.feature_shadow_map, &self.foliage, fx.ray_traced) {
@@ -3230,6 +3310,9 @@ impl Renderer {
             f.draw_shadow(&mut pass);
             if let Some(l) = &self.letters {
                 l.draw_shadow(&mut pass);
+            }
+            if let (Some(t), Some(c)) = (&self.terrain, crags) {
+                c.draw_shadow(&mut pass, [t.bind_group(), &self.terrain_pipeline.detail]);
             }
         }
         if fx.clouds {
@@ -3311,6 +3394,9 @@ impl Renderer {
             let ground_first = camera.mode == CameraMode::Classic;
             let plated = self.plated_land.is_some();
             let beyond = terrain::GroundKind { beyond: true, shores: fx.shores, plated, space: false };
+            if let (Some(t), Some(c)) = (&self.terrain, crags) {
+                c.draw_depth(&mut pass, [t.bind_group(), &self.terrain_pipeline.detail]);
+            }
             if !ground_first {
                 self.draw_standing(&mut pass);
                 if grows {
@@ -3319,6 +3405,9 @@ impl Renderer {
             }
             if let Some(t) = &self.terrain {
                 t.draw(&mut pass, &self.terrain_pipeline, plated);
+                if let Some(c) = crags {
+                    c.draw(&mut pass, [t.bind_group(), &self.terrain_pipeline.detail], fx.shores);
+                }
                 // The ground beyond the map, after the terrain so it is mostly depth-rejected (a
                 // battle's shelf is drawn over the clouds it sinks into: below).
                 if let (Some(skirt), true) = (&self.skirt, sky_on && !self.shelf()) {
@@ -3645,7 +3734,8 @@ mod tests {
     fn ground_and_water() -> Vec<(String, String)> {
         let ground = terrain::GroundKind::ALL.map(|kind| (kind.name(), terrain::shader_source_for(kind)));
         let water = terrain::GroundKind::ALL.into_iter().filter(|kind| !kind.plated && !kind.space).map(|kind| (kind.name().replace("terrain", "water"), water::shader_source_for(kind.beyond, kind.shores)));
-        ground.into_iter().chain(water).collect()
+        let crags = [false, true].map(|shores| terrain::GroundKind { beyond: false, shores, plated: false, space: false }).map(|kind| (kind.name().replace("terrain", "crags"), crags::source(kind)));
+        ground.into_iter().chain(water).chain(crags).collect()
     }
 
     /// The ground's shader with all that any kind of it has.
@@ -4025,6 +4115,10 @@ mod tests {
         for name in ["vs_main", "vs_skirt", "fs_main", "fs_reflection"] {
             assert!(has(&terrain, name), "terrain: {name}");
         }
+        let crags = validated("crags", &crags::source(terrain::GroundKind { beyond: false, shores: true, plated: false, space: false }));
+        for name in ["vs_crag", "vs_crag_depth", "fs_crag_depth", "vs_crag_shadow", "fs_main"] {
+            assert!(has(&crags, name), "crags: {name}");
+        }
         // The reflection pass's own fragment entry points (reflection.rs).
         let unit = validated("unit", &model::unit_source());
         assert!(has(&unit, "fs_main") && has(&unit, "fs_reflection"));
@@ -4090,6 +4184,9 @@ mod tests {
         assert_eq!(type_size(&sprites, "Sight"), std::mem::size_of::<sprites::Sight>());
         assert_eq!(type_size(&validated("foliage", crate::wgsl!("foliage.wgsl")), "Planted"), std::mem::size_of::<foliage::Planted>());
         assert_eq!(type_size(&terrain, "DetailWorld"), std::mem::size_of::<terrain_detail::WorldUniform>());
+        let crags = validated("crags", &crags::source(terrain::GroundKind { beyond: false, shores: false, plated: false, space: false }));
+        assert_eq!(type_size(&crags, "Crag"), std::mem::size_of::<crags::Set>());
+        assert_eq!(type_size(&crags, "Crags"), std::mem::size_of::<crags::Uniform>());
     }
 
     /// The sky and the cloud shadows draw the same clouds: one shared definition, used by both.

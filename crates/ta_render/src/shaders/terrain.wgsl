@@ -194,6 +194,45 @@ fn wall_surface(n: vec3<f32>, base: vec3<f32>, face: Face, ground: vec3<f32>, co
     return Rock(mix(base, ground, ledge) * mix(1.0, face.light, mix(0.7, 1.0, reborn)), normal);
 }
 
+// How much of the ledges of a crag at `p` the ground lies on: snow and sand all over them, turf in patches.
+fn crag_cover(p: vec3<f32>) -> f32 {
+    let turf = smoothstep(-0.05, 0.3, noise(p.xz / 15.0 + vec2<f32>(2.7, 9.1)) + 0.5 * noise(p.xz / 5.3));
+    return mix(1.0, turf, min(detail_weight(2u), 1.0));
+}
+
+// The stone of a crag set into a hill (crags.rs) at `p`, where it faces `m` (`dx`, `dy`: how `p` changes across a pixel):
+// the world's own face, much finer than on the walls, upright on its sides along the way the crag lies (`yaw`); the
+// material's grain on its ledges. `open`, how open it lies to the sky.
+fn crag_face(p: vec3<f32>, m: vec3<f32>, open: f32, yaw: f32, dx: vec3<f32>, dy: vec3<f32>) -> Face {
+    let out = vec2<f32>(sin(yaw), cos(yaw));
+    let side = vec2<f32>(out.y, -out.x);
+    // (No two stones quite alike.)
+    let tone = 1.0 + 0.26 * noise(vec2<f32>(p.x + 0.6 * p.y, p.z - 0.5 * p.y) / 19.0);
+    let lies = mix(0.58, 1.3, open) * tone;
+    if (m.y > 0.72) {
+        let turf = detail_weight(2u) >= 1.0 && crag_cover(p) > 0.5;
+        let d = material_detail(select(wall_material(), 2u, turf), p.xz, dx.xz, dy.xz);
+        return Face((1.0 + 0.6 * d.x) * lies, vec3<f32>(d.y, 0.0, d.z) * 0.8, 0.5 - d.w);
+    }
+    let along = select(side, out, abs(dot(m.xz, side)) > abs(dot(m.xz, out)));
+    let at = vec2<f32>(dot(p.xz, along), -1.1 * p.y);
+    let ax = vec2<f32>(dot(dx.xz, along), -1.1 * dx.y);
+    let ay = vec2<f32>(dot(dy.xz, along), -1.1 * dy.y);
+    let layer = i32(select(detail_world.walls.x, FACE_CRAG, detail_world.walls.x == FACE_COLUMNS));
+    var light = 1.0;
+    var slope = vec2<f32>(0.0);
+    var height = 0.0;
+    for (var i = 0u; i < 2u; i++) {
+        let size = select(66.0, 23.0, i == 1u);
+        let k = select(0.62, 0.5, i == 1u);
+        let t = textureSampleGrad(detail_maps, detail_sampler, at / size + select(vec2<f32>(0.0), vec2<f32>(0.37, 0.11), i == 1u), layer, ax / size, ay / size);
+        light *= 1.0 + (t.r * 255.0 / 128.0 - 1.0) * k;
+        slope += (t.gb * 255.0 - 128.0) / 127.0 * FACE_SLOPE * k * 0.6;
+        height += t.a * 0.5;
+    }
+    return Face(light * lies, vec3<f32>(along.x, 0.0, along.y) * slope.x + vec3<f32>(0.0, -1.0, 0.0) * slope.y, height);
+}
+
 // The world's wall material: plating on metal worlds, volcanic rock on lava worlds, lunar rock
 // on the moon's, else rock.
 fn wall_material() -> u32 {
@@ -1660,10 +1699,16 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     let rubbly = holds * lies.w;
     var wall = max(max(stretched, steep), rocky);
     // (How much of it the painting is no guide to, neither for its colour nor for its light.)
-    let turned = max(stretched, steep) / max(wall, 1e-3);
+    // (A crag's colour is the painting's where that is of stone, else the hill's own rock's.)
+    let turned = select(max(stretched, steep) / max(wall, 1e-3), mix(1.0, max(stretched, steep), stony), ROCKWORK);
     var wall_share = max(max(stretched * mix(0.8, 1.0, reborn), steep * mix(0.35, 1.0, reborn)), rocky);
     var face = Face(1.0, vec3<f32>(0.0), 0.5);
-    if (wall > 0.0) {
+    let crag_n = normalize(in.life_b.xyz);
+    if (ROCKWORK) {
+        wall = 1.0;
+        wall_share = 1.0;
+        face = crag_face(in.life_a.xyz, crag_n, in.life_a.w, in.life_b.w, dpdx(in.life_a.xyz), dpdy(in.life_a.xyz));
+    } else if (wall > 0.0) {
         face = wall_face(in.world, n, art.dwx, art.dwy, finish * detail_k, built);
         // Where a wall begins and ends, its own stones say: the furthest out stand in the grass
         // before the rest of the rock does, and the ground lies in between them (as long as the
@@ -1756,7 +1801,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
             // (Less of the painting's under turf, which has its blades, and on our own maps.)
             let covered = mix(0.33, 0.86, max(blotted, 0.4 * max(mat_turf, 1.0 - detail_world.painted.x)));
             mat_smooth = mix(mix(1.0, 0.25, reborn) * mat_smooth, max(mat_smooth, covered), select(near, 0.0, PLATED));
-            if (frame.rain.z > 0.0 && mat_k > 0.02) {
+            if (!ROCKWORK && frame.rain.z > 0.0 && mat_k > 0.02) {
                 let wind = clamp(length(frame.wind.xy) / 0.8, 0.35, 1.3);
                 let fields = LifeFields(in.life_a, in.life_b);
                 let h = wind_heading(fields.a.w);
@@ -1796,7 +1841,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     var speckled = 0.0;
     // (The painting's shapes without its pixels' own grain; below 0 where the HD surfaces do not reach.)
     var drawn_shapes = vec3<f32>(-1.0);
-    if (hd > 0.0) {
+    if (!ROCKWORK && hd > 0.0) {
         let large = smoothstep(0.95, 0.5, art.rho);
         // (Nearer in the painting is looked at through the ground's own relief, a pixel of it this way or that: its
         // shapes, smooth blots by then, have the edges of stones, sand and bark.)
@@ -1992,16 +2037,24 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let hue = mix(vec3<f32>(1.0), average / max(luminance(average), 1e-4), saturate((keep - 0.4) / 0.6) * frame.ground_bounce.a);
         base = mix(MATERIAL_TINT[m] * hue * want, base, smoothstep(0.35, 0.8, luminance(base) / max(want, 1e-3)));
         let own = smoothstep(0.55, 0.8, painted);
-        if (own > 0.0) {
+        if (!ROCKWORK && own > 0.0) {
             let detail = clamp(luminance(art_sample(shown.px, lod, 0.0)) / max(luminance(art_soft(shown.px, 3u)), 1e-3), 0.6, 1.5);
             base *= mix(1.0, detail, mix(0.7, 0.35, reborn) * own * (1.0 - 0.8 * blown_up));
         }
         // (Where TA's painting is good for the slope, its colours a little calmed.)
         if (turned < 1.0) {
-            let paint = mix(shown_color(art_sample(shown.px, mix(2.5, 4.0, blown_up), 0.0), shown), shore.strand, sea_there);
+            var paint = mix(shown_color(art_sample(shown.px, mix(2.5, 4.0, blown_up), 0.0), shown), shore.strand, sea_there);
+            if (ROCKWORK) {
+                // (Its hue, not its light and shade: those were the smooth slope's.)
+                paint *= clamp(want / max(luminance(paint), 1e-3), 0.7, 2.2);
+            }
             base = mix(mix(vec3<f32>(luminance(paint)), paint, 0.85), base, turned);
         }
-        let rock = wall_surface(n, base, face, ground, select(detail_world.walls.w, 0.0, built), reborn);
+        var crag_ledge = 1.0;
+        if (ROCKWORK) {
+            crag_ledge = crag_cover(in.life_a.xyz);
+        }
+        let rock = wall_surface(select(n, crag_n, ROCKWORK), base, face, ground, select(detail_world.walls.w, 0.0, built) * crag_ledge, reborn);
         wall_k = wall_share * (1.0 - murk);
         // (The lamps in a hull's sides stay where they are painted.)
         wall_k *= 1.0 - lamp;
@@ -2112,19 +2165,22 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // very ground (raytrace.rs).
     let rt = rt_visibility(in.clip);
     var shadow = 1.0;
+    // (Where the light falls on it: a crag stands out of the hill whose colours it has.)
+    let stands = select(in.world, in.life_a.xyz, ROCKWORK);
+    let faces = select(n, crag_n, ROCKWORK);
     if (rt.traced) {
-        shadow = min(mix(1.0, rt.sun, frame.screen.w), terrain_sunlight(in.world));
+        shadow = min(mix(1.0, rt.sun, frame.screen.w), terrain_sunlight(stands));
         // (The 3D trees and rocks are not traced: their shadows have a map of their own.)
         if (in_beyond < 96.0) {
-            shadow = min(shadow, rt_feature_shadow(in.world, n));
+            shadow = min(shadow, rt_feature_shadow(stands, faces));
         }
     } else if (in_beyond < 96.0) {
-        shadow = shadow_factor(in.world, n);
+        shadow = shadow_factor(stands, faces);
     } else {
         shadow = terrain_sunlight(in.world);
     }
     if (frame.clouds.x > 0.0) {
-        shadow *= cloud_light(in.world);
+        shadow *= cloud_light(stands);
     }
     // (The deeper the bed, the more the water scatters the light into its shadows.)
     shadow = mix(shadow, 1.0, 0.6 * murk);
@@ -2149,7 +2205,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let ground = frame.ground_bounce.rgb / max(frame.sun_color.rgb * frame.sun_dir.w * max(l.y, 0.0) + frame.ambient.rgb, vec3<f32>(1e-3));
         let deep = sky_in_shadow(ndl, shadow);
         let wall_light = (vec3<f32>(1.0) - fill) * min(ndl / flat_ndl, 1.7) * shadow + fill * sky_view * deep + ground * (0.5 - 0.5 * relief_n.y) * frame.ground_bounce.w;
-        sun = mix(sun, wall_light, wall_k * turned);
+        sun = mix(sun, wall_light, select(wall_k * turned, 1.0, ROCKWORK));
     }
     sun *= frame.sun_dir.w;
     // Caustics redistribute sunlight (brighter filaments, dimmer cells; same average): light,
@@ -2161,8 +2217,8 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // (Up close they catch the relief of the ground; with ray tracing what stands in the way
     // of the brightest shadows it.)
     // (Bare steel catches their glint as well.)
-    let eye = view_dir(in.world);
-    let lights = point_lights_eval(in.world, relief_n, eye, select(0.0, 22.0, steel > 0.0));
+    let eye = view_dir(stands);
+    let lights = point_lights_eval(stands, relief_n, eye, select(0.0, 22.0, steel > 0.0));
     let point = lights.diffuse * rt.point;
     let sunlit = sun * frame.daylight.rgb;
     var lit = albedo_sun * sunlit + albedo * (frame.night.rgb + point);
@@ -2342,5 +2398,5 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let edge = shelf(in.world.xz, in_beyond);
         return vec4<f32>(mix(fog_of_war(faded, in.world), fog_color_at(in.world), f) * edge.y, edge.x);
     }
-    return vec4<f32>(apply_fog(faded, in.world), 1.0);
+    return vec4<f32>(apply_fog(faded, stands), 1.0);
 }

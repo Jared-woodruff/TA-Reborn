@@ -75,14 +75,14 @@ impl Pose {
         // (A ship gone ashore stands with its keel a little in it.)
         let keel = if t.goes_ashore { ta_sim::defs::KEEL_ASHORE.to_f32() } else { 0.0 };
         let Some(below) = ground.under(p + Vec3::Y * keel) else { return self };
-        self.pos.y += ground.drawn(p.x, p.z) - below;
+        self.pos.y += ground.climbed(p.x, p.z) - below;
         if !t.level() && (matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover) || t.goes_ashore) {
             let (half_l, half_w) = (t.footprint.1.clamp(1, 8) as f32 * 8.0, t.footprint.0.clamp(1, 8) as f32 * 8.0);
             let (s, c) = self.heading.sin_cos();
             let (fwd, left) = (Vec2::new(s, c) * half_l, Vec2::new(c, -s) * half_w);
             let sea = ground.world.sea_level.to_f32();
             let h = |d: Vec2| {
-                let g = ground.drawn(p.x + d.x, p.z + d.y);
+                let g = ground.climbed(p.x + d.x, p.z + d.y);
                 if matches!(t.locomotion, Locomotion::Hover | Locomotion::Naval) { g.max(sea) } else { g }
             };
             self.pitch = -(h(fwd) - h(-fwd)).atan2(half_l * 2.0);
@@ -142,11 +142,18 @@ pub fn ground_offset(world: &ta_sim::world::World, p: Vec3) -> f32 {
 pub(crate) struct Ground<'a> {
     world: &'a ta_sim::world::World,
     drawn: Option<std::sync::Arc<ta_render::terrain::HeightField>>,
+    /// The rock that stands out of its hills, while it shows (see crags.rs).
+    rock: Option<std::sync::Arc<crate::crags::Relief>>,
 }
 
 impl<'a> Ground<'a> {
     pub(crate) fn of(world: &'a ta_sim::world::World) -> Ground<'a> {
-        Ground { world, drawn: ta_render::terrain::drawn_field(world.width, world.height) }
+        Ground { world, drawn: ta_render::terrain::drawn_field(world.width, world.height), rock: crate::crags::relief() }
+    }
+
+    /// As [`Ground::drawn`], for what walks or lies there: over the rock of a cliff.
+    pub(crate) fn climbed(&self, x: f32, z: f32) -> f32 {
+        self.drawn(x, z) + self.rock.as_ref().map_or(0.0, |rock| rock.over(x, z))
     }
 
     /// As [`drawn_ground`].
@@ -159,7 +166,8 @@ impl<'a> Ground<'a> {
 
     /// Conservative broad phase for a fragment's bounding sphere. Every cell under the
     /// sphere is covered, including its boundary vertices; triangles cannot exceed those
-    /// vertices. Large mod fragments skip this shortcut rather than scanning a huge area.
+    /// vertices, nor the rock on them the most of it about them. Large mod fragments skip
+    /// this shortcut rather than scanning a huge area.
     pub(crate) fn clear_above(&self, pos: Vec3, radius: f32, sea_floor: f32) -> bool {
         let bottom = pos.y - radius;
         if radius > 64.0 || bottom <= sea_floor {
@@ -175,7 +183,7 @@ impl<'a> Ground<'a> {
                     Some(field) => field.vertex(x, z),
                     None => self.world.vertex_height(x, z).to_f32(),
                 };
-                if bottom <= height {
+                if bottom <= height + self.rock.as_ref().map_or(0.0, |rock| rock.most_about(x, z)) {
                     return false;
                 }
             }
@@ -1639,7 +1647,7 @@ fn plant_feet(legs: Option<&[footing::Leg]>, u: &Unit, pose: &Pose, ground: &Gro
         return;
     }
     let forward = Vec3::new(pose.heading.sin(), 0.0, pose.heading.cos());
-    footing::plant(legs, out, pose.pos.y, forward, &|x, z| ground.drawn(x, z));
+    footing::plant(legs, out, pose.pos.y, forward, &|x, z| ground.climbed(x, z));
 }
 
 /// Brings a unit's record of its script's piece states up to `tick`: the states at the tick
@@ -1872,14 +1880,14 @@ mod tests {
     fn debris_ground_broad_phase_covers_cell_edges_and_drawn_pads() {
         let map = ta_formats::tnt::TntMap { width: 8, height: 8, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![10; 64], features: vec![ta_formats::tnt::FEATURE_NONE; 64], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
         let world = ta_sim::world::World::new(&map);
-        let ground = Ground { world: &world, drawn: None };
+        let ground = Ground { world: &world, drawn: None, rock: None };
         let pos = Vec3::new(31.0, 30.0, 31.0);
         assert!(ground.clear_above(pos, 2.0, -30.0));
         assert!(!ground.clear_above(pos, 2.0, 29.0), "water floor is still a contact plane");
         assert!(!ground.clear_above(pos, 65.0, -30.0), "large mod geometry skips the bounded shortcut");
         let mut field = ta_render::terrain::HeightField { width: 8, height: 8, heights: vec![10; 64], sea_level: 0.0, display: vec![10.0; 64] };
         field.display[3 * 8 + 3] = 100.0; // The far vertex of a cell touched by the sphere.
-        let ground = Ground { world: &world, drawn: Some(std::sync::Arc::new(field)) };
+        let ground = Ground { world: &world, drawn: Some(std::sync::Arc::new(field)), rock: None };
         assert!(!ground.clear_above(pos, 2.0, -30.0), "a raised pad at the edge must reach the exact contact test");
         assert!(ground.clear_above(Vec3::new(31.0, 103.0, 31.0), 2.0, -30.0));
     }

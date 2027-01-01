@@ -78,7 +78,7 @@ fn glb() -> Cow<'static, [u8]> {
 
 /// The file `name` of `features/`: the one built in, or (`TA_FEATURES=<folder>`, to try others
 /// without a rebuild) that folder's, where it has one.
-fn feature_file(name: &str, built_in: &'static [u8]) -> Cow<'static, [u8]> {
+pub(crate) fn feature_file(name: &str, built_in: &'static [u8]) -> Cow<'static, [u8]> {
     let tried = std::env::var_os("TA_FEATURES").and_then(|dir| std::fs::read(std::path::Path::new(&dir).join(name)).ok());
     tried.map_or(Cow::Borrowed(built_in), Cow::Owned)
 }
@@ -285,6 +285,11 @@ pub struct Own {
 }
 
 impl FoliageModel {
+    /// The opaque triangles of its level of detail `lod`: the first vertex they count from, and their indices.
+    pub(crate) fn opaque(&self, lod: usize) -> (i32, Range<u32>) {
+        (self.lods[lod].base_vertex, self.lods[lod].opaque.clone())
+    }
+
     /// How far above its foot TA's oblique view would draw its top (world units, at scale 1 across
     /// and `up` up): TA lifts a point by half its height, and shows ground nearer the viewer
     /// (south, +z) lower on the screen. The painting of a feature this stands in for is that

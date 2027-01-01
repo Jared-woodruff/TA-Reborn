@@ -4,6 +4,7 @@
 
 use super::tests::{battle, test_assets};
 use super::*;
+use crate::crags::Relief;
 use ta_sim::world::{CELL, Occupant};
 
 /// How often the picture is looked at (ticks).
@@ -31,8 +32,8 @@ impl Eye {
         Eye::new(v.eye, v.yaw, v.pitch, Vec2::new(up * 16.0 / 9.0, up), (v.distance * 2.5).max(1500.0))
     }
 
-    /// Whether what is at `p` is in its picture, with neither the land nor anything standing on it in between.
-    fn sees(&self, sim: &Sim, p: Vec3) -> bool {
+    /// Whether what is at `p` is in its picture, with neither the land, nor its `rock`, nor anything standing on it in between.
+    fn sees(&self, sim: &Sim, rock: &Relief, p: Vec3) -> bool {
         let d = p - self.at;
         let ahead = d.dot(self.forward);
         if ahead < 1.0 || d.length() > self.far {
@@ -44,7 +45,7 @@ impl Eye {
         }
         let steps = (d.length() / 12.0) as u32;
         !(1..steps.saturating_sub(2)).map(|k| self.at + d * (k as f32 / steps as f32)).any(|q| {
-            sim.world.height_at(Fx::from_f32(q.x), Fx::from_f32(q.z)).to_f32() > q.y + 2.0 || within(sim, q).is_some()
+            sim.world.height_at(Fx::from_f32(q.x), Fx::from_f32(q.z)).to_f32() + rock.over(q.x, q.z) > q.y + 2.0 || within(sim, q).is_some()
         })
     }
 }
@@ -55,6 +56,14 @@ fn within(sim: &Sim, p: Vec3) -> Option<&str> {
     let f = &sim.features[i as usize];
     let def = &sim.data.features[f.def];
     (f.alive && p.y < f.pos.y.to_f32() + def.height as f32).then_some(def.name.as_str())
+}
+
+/// The rock that stands out of the hills of the map a scene is on (crags.rs), and a little more: as if TA had painted all of its
+/// slopes as stone.
+fn rock(assets: &Assets, stage: &Stage, sim: &Sim) -> Relief {
+    let map = stage.setup(None, assets).unwrap().map;
+    let info = ta_data::MapInfo::from_ota(&ta_formats::tdf::parse_bytes(&assets.vfs.read(&format!("maps/{map}.ota")).unwrap()));
+    Relief::about(&sim.world, &info.planet)
 }
 
 /// What a scene showed between two seconds of its clock.
@@ -79,6 +88,7 @@ struct Shown {
 /// Plays a scene and looks at what its camera sees from `from` to `until` seconds of it.
 fn shown(assets: &Assets, stage: &Stage, from: f32, until: f32) -> Shown {
     let mut sim = battle(assets, stage);
+    let rock = rock(assets, stage, &sim);
     let mut run = StageRun::start(stage, &mut sim);
     let mut out = Shown { moved: moved(stage, &run, &sim), ..Default::default() };
     // (Vehicles' cockpits: 64 degrees up and down, their window's slit narrower than the picture.)
@@ -131,19 +141,20 @@ fn shown(assets: &Assets, stage: &Stage, from: f32, until: f32) -> Shown {
         } else if let Some((_, shot)) = run.shot_at(t).filter(|(_, s)| !s.keys.is_empty()) {
             Eye::of(&shot.view(t, 16.0 / 9.0, &ground).unwrap())
         } else if let Some(v) = run.free_view_with(&sim, &ground, &place, t) {
-            if let Some(what) = within(&sim, v.eye) {
+            let crag = rock.over(v.eye.x, v.eye.z);
+            if let Some(what) = within(&sim, v.eye).or_else(|| (crag > 0.0 && v.eye.y < ground(v.eye.x, v.eye.z) + crag + 2.0).then_some("the rock")) {
                 out.within.push((t, what.to_string()));
             }
             Eye::of(&v)
         } else {
             continue;
         };
-        if sim.units().filter(|u| !u.dead && ridden.is_none_or(|(id, _)| id != u.id)).any(|u| eye.sees(&sim, Vec3::from_array(u.pos.to_f32()) + Vec3::Y * 14.0)) {
+        if sim.units().filter(|u| !u.dead && ridden.is_none_or(|(id, _)| id != u.id)).any(|u| eye.sees(&sim, &rock, Vec3::from_array(u.pos.to_f32()) + Vec3::Y * 14.0)) {
             anyone = t;
         } else if t - anyone > out.empty.1 {
             out.empty = (anyone, t - anyone);
         }
-        if fights.iter().any(|&p| eye.sees(&sim, p + Vec3::Y * 8.0)) {
+        if fights.iter().any(|&p| eye.sees(&sim, &rock, p + Vec3::Y * 8.0)) {
             out.begun.get_or_insert(t);
             fight = Some(t);
         } else if let Some(last) = fight.filter(|last| t - last > out.quiet.1) {

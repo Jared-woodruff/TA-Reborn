@@ -7920,7 +7920,9 @@ impl State {
         // The ground levelled under the buildings put down since the last frame, or seen first in
         // it (before anything is set on it).
         let viewer = self.game.viewer();
-        let levelled = self.renderer.add_ground_pads(&self.game.scene.take_pads(&self.game.sim, viewer));
+        let pads = self.game.scene.take_pads(&self.game.sim, viewer);
+        let levelled = self.renderer.add_ground_pads(&pads);
+        crate::crags::give_way(&self.game.sim.world, &pads, &mut self.renderer);
         // What stands on it, as it is now (before anything asks for its lamps or its fireworks).
         self.game.features.modern = self.camera.mode == ta_render::CameraMode::Perspective;
         self.game.features.reborn = art_styles(&self.settings.graphics).1;
@@ -8045,6 +8047,8 @@ impl State {
             self.game.effects.fireworks(&racks, lamps, time, effect_dt);
         }
         let foliage = self.foliage_view();
+        self.renderer.near_ground(foliage.close);
+        crate::crags::show(self.renderer.crags_show());
         // Reflections and long shadows need objects beyond the visible ground. Keep this
         // expansion out of the HUD/effect bounds above, which describe the picture itself.
         let top = self.game.features.source_height();

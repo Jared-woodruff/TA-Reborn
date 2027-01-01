@@ -2087,6 +2087,7 @@ impl Game {
         // (The ground levelled under buildings put down since is not.)
         self.scene.forget_pads_after(&self.sim);
         renderer.forget_ground_pads_after(self.sim.tick);
+        crate::crags::come_back(&self.sim.world, self.sim.tick, renderer);
         self.features.forget();
         self.selection.clear();
         self.alerts.clear();

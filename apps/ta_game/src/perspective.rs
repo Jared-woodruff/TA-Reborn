@@ -1381,7 +1381,7 @@ impl Perspective {
             // back. The line to it is held to the land alone: one under the sea, a submarine or a
             // Commander on the sea bed, is seen through the water, not lifted over by its surface.)
             let world = &game.sim.world;
-            let land = |x: f32, z: f32| crate::scene::drawn_ground(world, x, z);
+            let land = |x: f32, z: f32| crate::scene::drawn_ground(world, x, z) + crate::crags::over(x, z);
             at.y = at.y.max(land(at.x, at.z).max(world.sea_level.to_f32()) + 6.0);
             let over_ridge = chase_clearance(centre, at, |x, z| land(x, z) + 4.0);
             self.chase_lift = if over_ridge >= self.chase_lift { over_ridge } else { self.chase_lift + (over_ridge - self.chase_lift) * (1.0 - (-dt * 2.0).exp()) };
