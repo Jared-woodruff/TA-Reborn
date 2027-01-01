@@ -256,6 +256,22 @@ pub struct PaintedSea {
     pub fluid: Fluid,
 }
 
+/// How far over its level lava is drawn (world units). Two of TA's maps have lakes of it lying at the very level, in part (Spire
+/// Sports) or nearly whole (Capture Hanan Base), painted as one with what is deeper. At the level the ground is dry: such a
+/// lake ended along a chunk's edge, in flat red paint. (Nothing passes there either: `ta_sim`'s `World::in_lava`.)
+const LAVA_STANDS: f32 = 0.5;
+
+/// The level `map`'s sea is drawn at, and what it is painted as (see [`LAVA_STANDS`]).
+pub(crate) fn drawn_sea(map: &TntMap, palette: &Palette) -> (f32, Option<PaintedSea>) {
+    let level = map.sea_level as f32;
+    if level <= 0.0 {
+        return (level, None);
+    }
+    let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: level, display: Vec::new() };
+    let painted = PaintedSea::measure(map, palette, &field);
+    (level + if painted.is_some_and(|p| p.fluid == Fluid::Lava) { LAVA_STANDS } else { 0.0 }, painted)
+}
+
 /// Minimum distance between the sea and beach colours in sqrt-linear space for the painted
 /// shoreline to be trusted (the darkest stock worlds, lush and acid, measure 0.16 to 0.3).
 const MIN_SHORE_CONTRAST: f32 = 0.12;
@@ -470,8 +486,8 @@ pub struct WaterSurface {
 }
 
 impl WaterSurface {
-    /// Returns `None` when the map has no water (sea level ≤ 0 or no ground below it).
-    pub fn new(device: &wgpu::Device, field: &HeightField, map: &TntMap, palette: &Palette) -> Option<Self> {
+    /// Returns `None` when the map has no water (sea level ≤ 0 or no ground below it). `painted`: as its sea is painted.
+    pub fn new(device: &wgpu::Device, field: &HeightField, painted: Option<PaintedSea>) -> Option<Self> {
         let wet = wet_chunks(field)?;
         let chunks = UVec2::new(field.width.div_ceil(CHUNK_CELLS), field.height.div_ceil(CHUNK_CELLS));
         let count = wet.iter().filter(|&&w| w).count();
@@ -481,7 +497,6 @@ impl WaterSurface {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let painted = PaintedSea::measure(map, palette, field);
         log::info!("water: sea level {}, {count} of {} chunks under water, painted {:?}", field.sea_level, wet.len(), painted);
         Some(WaterSurface { sea_level: field.sea_level, painted, chunks, wet, instance_buffer, visible: 0, plain: 0 })
     }
@@ -1239,6 +1254,28 @@ mod tests {
         assert!(painted.shore.is_some(), "the slate rock beside the mist is measured too");
     }
 
+    /// A lake of lava in one sheet, half of it lying at the sea's very level, is lava all over (a chunk with nothing under the
+    /// level was drawn dry); water at its level is the wet edge of the land, as it was.
+    #[test]
+    fn lava_lying_at_its_level_is_drawn_as_lava() {
+        for (rgb, fluid, whole) in [([255, 60, 10], Fluid::Lava, true), ([20, 70, 120], Fluid::Water, false)] {
+            let (mut map, palette, _) = beach_map([90, 80, 70], rgb);
+            // (The southern half of the sea bed: two chunks, which share their vertices of row 32 with the northern two.)
+            for (i, h) in map.heights.iter_mut().enumerate().filter(|(_, h)| **h < 50) {
+                if i / 64 >= CHUNK_CELLS as usize { *h = 50 }
+            }
+            let (sea_level, painted) = drawn_sea(&map, &palette);
+            assert_eq!(painted.expect("the sea is painted").fluid, fluid);
+            assert!((50.0..51.0).contains(&sea_level), "nothing else goes under: {sea_level}");
+            let field = HeightField { width: 64, height: 64, heights: map.heights.clone(), sea_level, display: Vec::new() };
+            let wet = wet_chunks(&field).expect("some of it is under the level");
+            assert_eq!(wet, [true, true, whole, whole], "{fluid:?}, the deep half and the one at its level");
+        }
+        let (mut dry, palette, _) = beach_map([90, 80, 70], [255, 60, 10]);
+        dry.sea_level = 0;
+        assert_eq!(drawn_sea(&dry, &palette).0, 0.0, "a map without a sea has none");
+    }
+
     #[test]
     fn electric_seas_are_graded_and_natural_ones_kept() {
         let lut = srgb_to_linear_lut();
@@ -1275,6 +1312,152 @@ mod tests {
         ];
         for (rgb, fluid) in cases {
             assert_eq!(Fluid::classify(lin(rgb)), fluid, "{rgb:?}");
+        }
+    }
+
+    /// What lies exactly at the level of the sea on every installed map (`TA_TEST_LAVA=1`: on lava worlds alone): how many cells,
+    /// how many of them painted as the sea, as the shore, and as the shore well away from it (`cargo test --release -p ta_render --lib
+    /// what_lies_at_the_seas_level -- --ignored --nocapture`).
+    #[test]
+    #[ignore = "surveys every map of the install"]
+    fn what_lies_at_the_seas_level() {
+        let Ok(install) = ta_vfs::install::discover(None) else { return };
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_game_dir(&install.root, "original").unwrap();
+        vfs.mount_builtin();
+        let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
+        let lut = srgb_to_linear_lut();
+        let root: Vec<Vec3> = (0..=255u8).map(|i| sqrt3(Vec3::from(palette.rgb(i).map(|c| lut[c as usize])))).collect();
+        let lava_only = std::env::var("TA_TEST_LAVA").is_ok();
+        let mut maps = vfs.list("maps", Some("tnt"), true);
+        maps.sort();
+        println!("{:<44} {:<14} {:>5} {:>4} {:>6} {:>7} {:>7} {:>7} {:>7}", "map", "planet", "lava", "sea", "sea is", "at it", "as sea", "as land", "far");
+        for path in maps {
+            let Some(map) = vfs.read_opt(&path).and_then(|b| TntMap::parse(&b).ok()) else { continue };
+            let ota = vfs.read_opt(&path.replace(".tnt", ".ota")).map(|b| String::from_utf8_lossy(&b).to_ascii_lowercase()).unwrap_or_default();
+            let word = |key: &str| ota.split(key).nth(1).and_then(|rest| rest.trim_start().strip_prefix('=')).and_then(|v| v.split(';').next()).unwrap_or("-").trim().to_owned();
+            let lava = word("lavaworld") == "1";
+            if lava_only && !lava || map.sea_level == 0 { continue }
+            let (w, h) = (map.width as usize, map.height as usize);
+            let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: map.sea_level as f32, display: Vec::new() };
+            let Some(painted) = PaintedSea::measure(&map, &palette, &field) else { continue };
+            let Some(shore) = painted.shore else { continue };
+            let (sea, shore) = (sqrt3(Vec3::from(painted.sea)), sqrt3(Vec3::from(shore)));
+            let under: Vec<bool> = map.heights.iter().map(|&v| (v as i32) < map.sea_level).collect();
+            let away = shore_distance(&under, w, h, 6);
+            let (mut at, mut as_sea, mut far) = (0, 0, 0);
+            let mut example = None;
+            for k in (0..w * h).filter(|&k| map.heights[k] as i32 == map.sea_level && map.features[k] != ta_formats::tnt::FEATURE_VOID) {
+                let (x, z) = (k % w * 16 + 8, (k / w * 16 + 8) as i32 - map.sea_level / 2);
+                if z < 8 { continue }
+                let of = |x: usize, z: usize| {
+                    let tile = map.tile_map.get(z / TILE_SIZE * (w / 2) + x / TILE_SIZE).and_then(|&t| map.tiles.get(t as usize))?;
+                    Some(root[tile[z % TILE_SIZE * TILE_SIZE + x % TILE_SIZE] as usize])
+                };
+                let mean = (0..64).filter_map(|i| of(x - 7 + i % 8 * 2, z as usize - 7 + i / 8 * 2)).sum::<Vec3>() / 64.0;
+                at += 1;
+                if (mean - shore).dot(sea - shore) > 0.5 * (sea - shore).length_squared() {
+                    as_sea += 1;
+                } else if away[k] >= 3 {
+                    far += 1;
+                    example.get_or_insert((k % w * 16, k / w * 16));
+                }
+            }
+            if at > 0 {
+                println!("{:<44} {:<14} {:>5} {:>4} {:>6} {at:>7} {as_sea:>7} {:>7} {far:>7} {}", path.trim_start_matches("maps/"), word("planet"), lava as u8, map.sea_level, format!("{:?}", painted.fluid), at - as_sea, example.map_or(String::new(), |e| format!("{e:?}")));
+            }
+        }
+    }
+
+    /// Every installed map whose sea is painted as lava, or whose file says its sea is (`lavaworld`), and those with glowing ground
+    /// above the level of their sea: what its file says, how many cells lie under it, and how many painted red-hot do not
+    /// (`cargo test --release -p ta_render --lib the_lava_of_every_installed_map -- --ignored --nocapture`; `TA_TEST_MOD=<absolute mod
+    /// folder>` a mod's maps alone).
+    #[test]
+    #[ignore = "surveys every map of the install"]
+    fn the_lava_of_every_installed_map() {
+        let mut vfs = ta_vfs::Vfs::new();
+        if let Ok(folder) = std::env::var("TA_TEST_MOD") {
+            vfs.mount_mod_dir(std::path::Path::new(&folder), "mod").unwrap();
+        } else {
+            let Ok(install) = ta_vfs::install::discover(None) else { return };
+            vfs.mount_game_dir(&install.root, "original").unwrap();
+            vfs.mount_builtin();
+        }
+        let original = {
+            let mut game = ta_vfs::Vfs::new();
+            let Ok(install) = ta_vfs::install::discover(None) else { return };
+            game.mount_game_dir(&install.root, "original").unwrap();
+            game
+        };
+        let palette = Palette::parse(&original.read("palettes/palette.pal").unwrap()).unwrap();
+        // (A glow of lava: red, or orange to yellow, bright and strong.)
+        let hot: Vec<bool> = (0..=255u8)
+            .map(|i| {
+                let [r, g, b] = palette.rgb(i).map(i32::from);
+                r > 130 && r > b * 3 && r - g > 50 && b < 90
+            })
+            .collect();
+        let mut maps = vfs.list("maps", Some("tnt"), true);
+        maps.sort();
+        println!("{:<44} {:<14} {:>5} {:>4} {:>6} {:>8} {:>8} {:>8}", "map", "planet", "lava", "sea", "sea is", "wet", "hot wet", "hot dry");
+        for path in maps {
+            let Some(map) = vfs.read_opt(&path).and_then(|b| TntMap::parse(&b).ok()) else { continue };
+            let ota = vfs.read_opt(&path.replace(".tnt", ".ota")).map(|b| String::from_utf8_lossy(&b).to_ascii_lowercase()).unwrap_or_default();
+            let word = |key: &str| ota.split(key).nth(1).and_then(|rest| rest.trim_start().strip_prefix('=')).and_then(|v| v.split(';').next()).unwrap_or("-").trim().to_owned();
+            let (w, h) = (map.width as usize, map.height as usize);
+            let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: map.sea_level as f32, display: Vec::new() };
+            let painted = PaintedSea::measure(&map, &palette, &field);
+            let (mut wet, mut hot_wet, mut hot_dry) = (0, 0, 0);
+            let mut glowing = vec![false; w * h];
+            for (k, &height) in map.heights.iter().enumerate() {
+                let (x, z) = (k % w * 16 + 8, (k / w * 16 + 8) as i32 - height as i32 / 2);
+                let under = (height as i32) < map.sea_level;
+                wet += under as usize;
+                if z < 0 || map.features[k] == ta_formats::tnt::FEATURE_VOID {
+                    continue;
+                }
+                let of = |x: usize, z: usize| {
+                    let tile = map.tile_map.get(z / TILE_SIZE * (w / 2) + x / TILE_SIZE).and_then(|&t| map.tiles.get(t as usize))?;
+                    Some(tile[z % TILE_SIZE * TILE_SIZE + x % TILE_SIZE])
+                };
+                let glow = (0..16).filter(|i| of(x - 6 + i % 4 * 4, (z - 6).max(0) as usize + i / 4 * 4).is_some_and(|c| hot[c as usize])).count();
+                glowing[k] = glow >= 9;
+                if glow >= 9 {
+                    if under { hot_wet += 1 } else { hot_dry += 1 }
+                }
+            }
+            // (Glowing ground well away from the lava that bars the way: its biggest patch, and where.)
+            let far = {
+                let bars = |k: usize| (map.heights[k] as i32) < map.sea_level || map.features[k] == ta_formats::tnt::FEATURE_VOID;
+                let wet: Vec<bool> = (0..w * h).map(bars).collect();
+                let away = shore_distance(&wet, w, h, 6);
+                let mut seen = vec![false; w * h];
+                let mut best = (0usize, 0usize);
+                let mut all = 0;
+                let lit = |k: usize| glowing[k] && !wet[k] && away[k] >= 2;
+                for from in (0..w * h).filter(|&k| lit(k)) {
+                    all += 1;
+                    if std::mem::replace(&mut seen[from], true) { continue }
+                    let (mut list, mut at) = (vec![from], 0);
+                    while let Some(&k) = list.get(at) {
+                        at += 1;
+                        for (dx, dz) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                            let (x, z) = ((k % w) as i64 + dx, (k / w) as i64 + dz);
+                            if x < 0 || z < 0 || x >= w as i64 || z >= h as i64 { continue }
+                            let n = z as usize * w + x as usize;
+                            if lit(n) && !std::mem::replace(&mut seen[n], true) { list.push(n) }
+                        }
+                    }
+                    if list.len() > best.0 { best = (list.len(), list[list.len() / 2]) }
+                }
+                format!("{all:>6} {:>5} at {},{}", best.0, best.1 % w * 16, best.1 / w * 16)
+            };
+            let lava = word("lavaworld");
+            if lava == "1" || painted.is_some_and(|p| p.fluid == Fluid::Lava) || (hot_wet + hot_dry) * 500 > w * h {
+                let fluid = painted.map_or("-".into(), |p| format!("{:?}", p.fluid));
+                println!("{:<44} {:<14} {lava:>5} {:>4} {fluid:>6} {wet:>8} {hot_wet:>8} {hot_dry:>8} {far}", path.trim_start_matches("maps/"), word("planet"), map.sea_level);
+            }
         }
     }
 

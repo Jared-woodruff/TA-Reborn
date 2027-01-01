@@ -239,6 +239,12 @@ recognises; TA's own files never begin with one.
   the ground beyond its edges are drawn as; its `planet` still groups it and decides its sea with
   `lavaworld` and `waterdoesdamage`). Values are read case aside; one that reads as none is as
   though not given. Presentation only: the simulation never reads them.
+* **`lavaworld=1`** (TA's lava worlds, and its slate worlds of mist): nothing stands, drives, hovers, sails, lands or is
+  built in the map's sea, however shallow. That begins at the sea's level, not under it (`World::in_lava`): Spire Sports and
+  Capture Hanan Base have lakes of lava whose ground lies at exactly `SeaLevel`, 2,214 and 1,321 cells of them, painted as one
+  with what is deeper. On every other map of TA's the cells at the level are the strip along the shore. With a `SeaLevel` of 0
+  there is no sea (Fox Holes, Pincushion). Where the painting of the sea is lava it is drawn half a unit over its level, so
+  that such lakes are covered (`water::drawn_sea`).
 * **Where a map comes from** (`ta_data::map::Origin`, shown in the menus): the layer and file its
   TNT is read from. Of the install's (layer `base`): `cc*.ccx` Core Contingency's, `bt*.ccx` and
   `tactics*.hpi` Battle Tactics', `totala*.hpi`, `worlds.hpi`, the 3.1 patch's `rev31.gp3` and

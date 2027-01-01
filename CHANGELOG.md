@@ -74,6 +74,12 @@
   at the foot.
 
 ### Fixed
+- Units drove through glowing lava on two maps, Spire Sports and Capture Hanan Base: their lakes lie, all
+  or in part, at the very level of the lava, where the ground counted as dry. Nothing goes, lands or is
+  built there now, and those lakes are drawn as lava from shore to shore. They broke off along a
+  straight line into flat red paint.
+- Shots into the sea of four maps made from Supreme Commander's (Haven Reef, The Great Void, The Scar and
+  Varga Pass) threw up molten rock. They splash.
 - The launcher's BENCHMARK page had a scroll bar where all of it was in the window, and the button that
   closes a dialog or goes BACK stood higher than the title beside it.
 - In some languages the last words of a medal on the launcher's PROFILE page were out of sight, and the

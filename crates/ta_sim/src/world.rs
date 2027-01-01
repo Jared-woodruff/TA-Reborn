@@ -189,8 +189,9 @@ pub struct World {
     heights: Arc<Vec<u8>>,
     pub sea_level: Fx,
     /// A lava world (its OTA's `lavaworld`): its sea is lava, which nothing crosses or stands
-    /// in, however shallow, as in TA: no unit walks, hovers or sails on it, and nothing is built
-    /// in it. Set before the movement types are prepared (`World::prepare_all`).
+    /// in, however shallow, as in TA: no unit walks, hovers or sails on it, no aircraft lands on
+    /// it, and nothing is built in it ([`World::in_lava`]). Set before the movement types are
+    /// prepared (`World::prepare_all`).
     pub lava: bool,
     /// Factories' open yards (TA's `YardMap` `c`, open while they build) are their products' way
     /// out and nobody else's (`World::reserved`): under the rule "modern movement"
@@ -419,6 +420,7 @@ impl World {
         // What it rests on at a corner: the ground, or a seaplane's water.
         let surface = |x: i32, z: i32| {
             let h = self.vertex_height(x, z).to_int();
+            if self.in_lava((sea - h) as i32) { return None; }
             if h >= sea { Some(h) } else { l.water.filter(|&deep| sea - h <= deep).map(|_| sea) }
         };
         let (mut top, mut low) = (i64::MIN, i64::MAX);
@@ -499,6 +501,12 @@ impl World {
         self.sea_level - self.height_at(x, z)
     }
 
+    /// Whether a place lies in the sea: under its level, or in lava at it already ([`World::in_lava`]).
+    pub fn in_sea(&self, x: Fx, z: Fx) -> bool {
+        let depth = self.depth_at(x, z);
+        depth > Fx::ZERO || depth == Fx::ZERO && self.in_lava(0)
+    }
+
     pub fn cell_depth(&self, cx: i32, cz: i32) -> i32 {
         (self.sea_level.to_int() - self.vertex_height(cx, cz).to_int()) as i32
     }
@@ -511,12 +519,19 @@ impl World {
         !self.in_bounds(cx, cz) || self.void[self.idx(cx, cz)]
     }
 
+    /// Whether ground `depth` under the level of its sea is in a lava world's lava: at the level itself it is already. TA's
+    /// maps have lakes of it lying there in whole or in part, painted as one with what is deeper (Spire Sports', Capture Hanan
+    /// Base's), and units drove across those as over dry ground.
+    fn in_lava(&self, depth: i32) -> bool {
+        self.lava && depth >= 0 && self.sea_level > Fx::ZERO
+    }
+
     fn cell_terrain_ok(&self, spec: &MoveSpec, cx: i32, cz: i32) -> bool {
         if self.is_void(cx, cz) {
             return false;
         }
         let depth = self.cell_depth(cx, cz);
-        if depth < spec.min_depth || depth > spec.max_depth || self.lava && depth > 0 {
+        if depth < spec.min_depth || depth > spec.max_depth || self.in_lava(depth) {
             return false;
         }
         // Hovercraft ignore slope on water; everything else is limited on land and seabed.
@@ -1108,7 +1123,7 @@ impl World {
             Occupant::Feature(_) => return Some(PlacementError::Feature),
         }
         let depth = self.cell_depth(x, z);
-        if depth > max_depth || self.lava && depth > 0 {
+        if depth > max_depth || self.in_lava(depth) {
             return Some(PlacementError::TooDeep);
         }
         if depth < d.min_water_depth as i32 {
@@ -1671,27 +1686,39 @@ pub(crate) mod tests {
     }
 
     /// A lava world's sea, a shallow strip across dry ground (4 px deep, the shallowest a kbot
-    /// wades): no kbot, hovercraft or ship crosses it, and nothing is built in it. The same strip
-    /// of water on another world is crossed as before. (Building in it: `building_tests`.)
+    /// wades, or lying at its very level, as some of TA's lakes of lava do): no kbot, hovercraft or
+    /// ship crosses it, no aircraft lands on it, and nothing is built in it. The same strip of water
+    /// on another world is crossed as before, and so is the lowest ground of a lava world with no sea
+    /// (its level 0). (Building in it: `building_tests`.)
     #[test]
     fn nothing_crosses_or_is_built_in_a_lava_worlds_sea() {
         let (w, h) = (24u32, 12u32);
-        let heights = (0..h).flat_map(|_| (0..w).map(|x| if (11..=13).contains(&x) { 36 } else { 60 })).collect();
-        let map = TntMap { width: w, height: h, sea_level: 40, tiles: Vec::new(), tile_map: Vec::new(), heights,
-            features: vec![ta_formats::tnt::FEATURE_NONE; (w * h) as usize], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
         let kbot = MoveSpec { footprint: (2, 2), max_slope: 255, max_depth: 12, min_depth: -10_000, hover: false };
         let hover = MoveSpec { footprint: (2, 2), max_slope: 255, max_depth: 10_000, min_depth: -10_000, hover: true };
         let ship = MoveSpec { footprint: (2, 2), max_slope: 255, max_depth: 10_000, min_depth: 1, hover: false };
-        for lava in [false, true] {
-            let mut world = World::new(&map);
-            world.lava = lava;
-            world.prepare_all(&[kbot, hover, ship]);
-            assert!(world.cell_depth(12, 5) > 0 && world.cell_depth(12, 5) <= 12);
-            for spec in [kbot, hover] {
-                let crossed = world.component(&spec, (4, 5)) == world.component(&spec, (20, 5));
-                assert_eq!(crossed, !lava, "{spec:?} on lava {lava}");
+        for (sea_level, strip) in [(40, 36u8), (40, 40), (0, 0)] {
+            let heights = (0..h).flat_map(|_| (0..w).map(move |x| if (11..=13).contains(&x) { strip } else { strip + 24 })).collect();
+            let map = TntMap { width: w, height: h, sea_level, tiles: Vec::new(), tile_map: Vec::new(), heights,
+                features: vec![ta_formats::tnt::FEATURE_NONE; (w * h) as usize], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+            for lava in [false, true] {
+                let mut world = World::new(&map);
+                world.lava = lava;
+                world.prepare_all(&[kbot, hover, ship]);
+                let depth = world.cell_depth(12, 5);
+                assert_eq!(depth, sea_level - strip as i32);
+                let open = !lava || sea_level == 0;
+                for spec in [kbot, hover] {
+                    let crossed = world.component(&spec, (4, 5)) == world.component(&spec, (20, 5));
+                    assert_eq!(crossed, open, "{spec:?} on lava {lava}, {depth} deep");
+                }
+                assert_eq!(world.passable(&ship, (12, 5), None), !lava && depth > 0, "a ship in it, on lava {lava}, {depth} deep");
+                let hit = |x: i64| world.in_sea(Fx::from_int(x * CELL), Fx::from_int(5 * CELL));
+                assert_eq!((hit(12), hit(4)), (depth > 0 || !open, false), "a shot into it, and one beside it, on lava {lava}, {depth} deep");
+                // (A seaplane small enough to lie in the strip.)
+                let plane = Landing { footprint: (1, 1), reach: 0, max_slope: 255, water: Some(20) };
+                let at = FxVec3::from_ints(12 * CELL + 8, 0, 5 * CELL + 8);
+                assert_eq!(world.air_landing_height(at, &plane).is_some(), open, "an aircraft on it, on lava {lava}, {depth} deep");
             }
-            assert_eq!(world.passable(&ship, (12, 5), None), !lava, "a ship in it, on lava {lava}");
         }
     }
 

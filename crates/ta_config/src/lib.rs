@@ -428,7 +428,8 @@ pub const RECORD_VERSION: u32 = 51;
 /// `sim/auto_switch.rs`).
 /// 170: factories give the units they make their standing orders (`Command::SetMadeOrder`,
 /// `sim/made_orders.rs`).
-pub const SIMULATION_VERSION: u32 = 170;
+/// 171: the lava of a lava world begins at its level, not below it (`World::in_lava`), and no aircraft lands on it.
+pub const SIMULATION_VERSION: u32 = 171;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

@@ -30,9 +30,8 @@ use ta_formats::image::Palette;
 use ta_formats::tnt::{CELL_SIZE, TILE_SIZE, TntMap, minimap_window};
 
 use crate::compiling::Pipelines as _;
-use crate::terrain::HeightField;
 use crate::util::{DEPTH_FORMAT, Target, linear_to_srgb, srgb_to_linear_lut};
-use crate::water::{Fluid, PaintedSea};
+use crate::water::Fluid;
 
 mod stance;
 
@@ -155,11 +154,9 @@ impl Ground {
         let (low, high) = heights.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &h| (lo.min(h), hi.max(h)));
 
         // The sea: where enough of the ground lies under its level, as its art shows it.
-        let level = map.sea_level as f32;
+        let (level, painted) = crate::water::drawn_sea(map, palette);
         let wet = heights.iter().filter(|&&h| h < level).count() as f32 / heights.len() as f32;
         let sea = (wet > SEA_SHARE).then(|| {
-            let field = HeightField { width: map.width, height: map.height, heights: map.heights.clone(), sea_level: level, display: Vec::new() };
-            let painted = PaintedSea::measure(map, palette, &field);
             let kind = fluid(painted.map_or(Fluid::Water, |p| p.fluid));
             (level, kind, body(kind, painted.map(|p| p.sea)))
         });

@@ -1081,6 +1081,7 @@ impl Game {
         effects.measure_hulls(&sim, &scene);
         effects.measure_feet(&sim, &scene);
         effects.set_world(&info.planet, setup.seed ^ (map_name.len() as u64 * 2654435761));
+        effects.set_sea(renderer.fluid());
         // The world it is drawn as, and its own weather, where its OTA names them
         // (`rebornworld`, `rebornweather`).
         if let Some(world) = info.atmosphere.world {

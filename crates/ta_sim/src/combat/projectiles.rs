@@ -155,7 +155,7 @@ impl Sim {
             (None, Some(_)) => FxVec3::new(at.x, sea, at.z),
             _ => at,
         };
-        Some(Impact { when, pos, direct, water: pos.y <= sea && self.world.depth_at(pos.x, pos.z) > Fx::ZERO, shield: None, spent: hit.is_none() && end.is_none() })
+        Some(Impact { when, pos, direct, water: pos.y <= sea && self.world.in_sea(pos.x, pos.z), shield: None, spent: hit.is_none() && end.is_none() })
     }
 
     /// Plan every flight from the same snapshot, then resolve swept interceptions before
