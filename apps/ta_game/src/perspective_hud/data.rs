@@ -187,7 +187,7 @@ impl Lob {
     /// Of the first cannon that the triggers fire, of a unit the player drives.
     fn read(p: &Perspective, game: &Game) -> Option<Lob> {
         let u = game.sim.unit(p.unit)?;
-        let input = u.direct_control?.input;
+        let input = u.direct_control()?.input;
         let (slot, w) = u.weapon_slots(game.sim.unit_type(u)).iter().enumerate().find_map(|(slot, w)| {
             let w = game.sim.weapon_types.get((*w)?);
             (w.trajectory == ta_sim::Trajectory::Ballistic && !w.def.stockpile && !w.def.interceptor).then_some((slot, w))
@@ -275,8 +275,8 @@ impl Readouts {
         let energy = game.sim.players.get(u.owner as usize).map_or(0.0, |pl| pl.economy.energy.to_f32());
         // (Each weapon's own cost: a mod's unit may carry two fired on command.)
         let slots = u.weapon_slots(ty);
-        let charges = u.direct_control.is_some() && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
-        let charge = u.direct_control.filter(|control| control.charge > 0).map(|control| control.charge as f32 / ta_sim::CHARGE_TICKS as f32);
+        let charges = u.direct_control().is_some() && game.sim.alt_fire(u.id) == Some(ta_sim::AltFire::Charge);
+        let charge = u.direct_control().filter(|control| control.charge > 0).map(|control| control.charge as f32 / ta_sim::CHARGE_TICKS as f32);
         let weapons = p
             .weapons(game)
             .into_iter()

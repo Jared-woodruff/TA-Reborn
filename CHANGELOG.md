@@ -44,6 +44,9 @@
   metal worlds as soon as before. Close to the ground, leaves and grass and all, it takes no longer than it did, but for
   14% more beside water in a wood.
   A battle of 5,000 units runs at some 155 frames a second at 4K, where it ran at 141.
+- Battles of thousands run smoother, and play out exactly as before. With 20,000 units in close fight a frame takes
+  15.5 ms on average where it took 20.2, and the slowest take 22 where they took 32 (on a Ryzen 9 5950X with an
+  RTX 4080). Smaller battles gain in their slowest frames.
 - The launcher's LOAD ORDER is a rack with a drawer for each mod that is on: its picture, its name
   and its number, stamped into the handle it is dragged by. Two mods stand as high as the library's
   rows, a dozen as close as before. A drawer says which other mods change the same files and who

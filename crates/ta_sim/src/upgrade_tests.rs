@@ -67,7 +67,7 @@ fn an_upgrade_costs_its_types_price_over_its_build_time() {
     let (pos, heading) = (sim.unit(gen1).unwrap().pos, sim.unit(gen1).unwrap().heading);
     let (metal, energy) = (sim.players[0].economy.metal, sim.players[0].economy.energy);
     upgrade(&mut sim, gen1, "GEN2", false);
-    assert!(sim.unit(gen1).unwrap().self_work.is_some(), "under way from its first tick");
+    assert!(sim.unit(gen1).unwrap().self_work().is_some(), "under way from its first tick");
     // GEN2's 300 of build time at GEN1's 30 a second: ten seconds, 300 ticks (the first above).
     let (gen2, ticks) = until_upgraded(&mut sim, gen1, 400).expect("upgraded");
     assert_eq!(ticks + 1, 300, "its build time at its build power");
@@ -78,7 +78,7 @@ fn an_upgrade_costs_its_types_price_over_its_build_time() {
     assert_eq!(sim.types.get(u.type_id).name, "GEN2");
     assert_eq!((u.pos, u.heading, u.owner), (pos, heading, 0), "in its place, facing as it faced");
     assert_eq!(u.health, Fx::from_int(1000), "half its health, as the old one had");
-    assert!(u.is_complete() && u.finished && u.self_work.is_none());
+    assert!(u.is_complete() && u.finished && u.self_work().is_none());
     for _ in 0..2 {
         sim.step(&[]);
     }
@@ -99,14 +99,14 @@ fn an_upgrade_stalls_with_the_economy() {
     for _ in 0..60 {
         sim.step(&[]);
     }
-    assert_eq!(sim.unit(gen1).unwrap().self_work.unwrap().work, 0, "nothing paid, nothing done");
+    assert_eq!(sim.unit(gen1).unwrap().self_work().unwrap().work, 0, "nothing paid, nothing done");
     // Half the metal it asks for a tick: about half the pace.
     let per_tick = Fx::from_int(300) / 300;
     let mut done = Vec::new();
     for _ in 0..60 {
         sim.players[0].economy.metal += per_tick / 2;
         sim.step(&[]);
-        done.push(sim.unit(gen1).unwrap().self_work.unwrap().work);
+        done.push(sim.unit(gen1).unwrap().self_work().unwrap().work);
     }
     let full = 60 * sim.types.by_name("GEN1").unwrap().work_rate;
     let got = *done.last().unwrap();
@@ -129,7 +129,7 @@ fn stop_calls_an_upgrade_off_and_gives_its_metal_back() {
     assert_eq!(metal - sim.players[0].economy.metal, Fx::from_int(150));
     sim.step(&[Command::Order { player: 0, units: vec![gen1], order: Order::Stop, queue: false }]);
     let u = sim.unit(gen1).unwrap();
-    assert!(u.self_work.is_none() && sim.types.get(u.type_id).name == "GEN1", "called off, as it was");
+    assert!(u.self_work().is_none() && sim.types.get(u.type_id).name == "GEN1", "called off, as it was");
     assert_eq!(sim.players[0].economy.metal, metal, "its metal back");
     assert_eq!(energy - sim.players[0].economy.energy, Fx::from_int(1500), "its energy spent");
     // Taken back off its orders (a Shift-click), it is called off as well.
@@ -141,7 +141,7 @@ fn stop_calls_an_upgrade_off_and_gives_its_metal_back() {
     assert!(sim.players[0].economy.metal < before);
     let to = sim.types.id("GEN2").unwrap();
     sim.step(&[Command::DropOrder { player: 0, unit: gen1, index: 0, order: Order::Upgrade(to) }]);
-    assert!(sim.unit(gen1).unwrap().self_work.is_none());
+    assert!(sim.unit(gen1).unwrap().self_work().is_none());
     assert_eq!(sim.players[0].economy.metal, before, "taken back, its metal back");
 }
 
@@ -163,7 +163,7 @@ fn upgrades_queued_go_up_the_ladder() {
     // Not an upgrade of its type's.
     let tower = put(&mut sim, "TOWER", 600, 600);
     upgrade(&mut sim, tower, "GEN2", false);
-    assert!(sim.unit(tower).unwrap().orders.is_empty() && sim.unit(tower).unwrap().self_work.is_none());
+    assert!(sim.unit(tower).unwrap().orders.is_empty() && sim.unit(tower).unwrap().self_work().is_none());
     let gen1b = put(&mut sim, "GEN1", 600, 300);
     upgrade(&mut sim, gen1b, "LAB2", false);
     assert!(sim.unit(gen1b).unwrap().orders.is_empty(), "not its upgrade");
@@ -184,7 +184,7 @@ fn a_generator_works_on_while_it_upgrades() {
     for _ in 0..60 {
         sim.step(&[]);
     }
-    assert!(sim.unit(power).unwrap().self_work.is_some());
+    assert!(sim.unit(power).unwrap().self_work().is_some());
     assert!((sim.players[0].economy.energy_income - Fx::from_int(10)).abs() < Fx::from_ratio(1, 100), "its 10 energy a second on");
 }
 
@@ -271,13 +271,13 @@ fn guards_help_a_factorys_upgrade_not_the_unit_on_its_pad() {
     sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Guard(lab), queue: false }]);
     upgrade(&mut sim, lab, "LAB2", false);
     let held = sim.unit(frame).unwrap().build_work;
-    let start = sim.unit(lab).unwrap().self_work.unwrap().work;
+    let start = sim.unit(lab).unwrap().self_work().unwrap().work;
     let ticks = 120;
     for _ in 0..ticks {
         sim.step(&[]);
     }
     assert_eq!(sim.unit(frame).unwrap().build_work, held, "the unit on the pad waits, guards and all");
-    let done = sim.unit(lab).unwrap().self_work.expect("still upgrading").work - start;
+    let done = sim.unit(lab).unwrap().self_work().expect("still upgrading").work - start;
     let alone = ticks * sim.types.by_name("LAB1").unwrap().work_rate;
     assert!(done > alone * 3 / 2, "the guard's power in the upgrade: {done} against {alone} alone");
 }
@@ -331,6 +331,6 @@ fn an_upgrade_plays_the_same_on_every_computer() {
     let mut sim = base();
     let gen1 = put(&mut sim, "GEN1", 300, 300);
     let before = sim.checksum();
-    sim.unit_mut(gen1).unwrap().self_work = Some(crate::unit::SelfWork { job: crate::unit::SelfJob::Upgrade(1), work: 5, metal_saved: Fx::ZERO });
+    sim.unit_mut(gen1).unwrap().unusual_mut().self_work = Some(crate::unit::SelfWork { job: crate::unit::SelfJob::Upgrade(1), work: 5, metal_saved: Fx::ZERO });
     assert_ne!(sim.checksum(), before);
 }

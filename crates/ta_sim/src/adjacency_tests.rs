@@ -316,7 +316,7 @@ fn an_upgrade_needs_room_for_what_it_becomes() {
     sim.step(&[Command::Order { player: 0, units: vec![grow], order: Order::Upgrade(to), queue: false }]);
     sim.step(&[]);
     let failed = sim.take_events().iter().any(|e| matches!(e, SimEvent::OrderFailed { unit, reason } if *unit == grow && reason.contains("no room")));
-    assert!(failed && sim.unit(grow).unwrap().orders.is_empty() && sim.unit(grow).unwrap().self_work.is_none(), "refused");
+    assert!(failed && sim.unit(grow).unwrap().orders.is_empty() && sim.unit(grow).unwrap().self_work().is_none(), "refused");
     sim.remove_unit(block);
     sim.step(&[]);
     assert!(sim.room_to_become(grow, to));

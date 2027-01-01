@@ -57,6 +57,43 @@ fn the_wreckage_shutting_a_pass_is_found_not_the_dead_end_nearer_the_goal() {
     assert!(sim.way_blockers(&spec, from, to).is_empty(), "a gap opened: {:?}", sim.way_blockers(&spec, from, to));
 }
 
+/// An army whose way is shut: each of its kbots, cut off from the field they share, looks for the nearest point it can get
+/// to by itself. Looked for side by side those ways are the ones found in turn, in a tick with room for all of them and in
+/// one without.
+#[test]
+fn an_army_cut_off_goes_the_same_ways_on_one_core_and_on_all() {
+    for army in [20, 70] {
+        let play = |parallel: bool| {
+            let mut sim = pass();
+            sim.parallel = parallel;
+            for z in [5, 7, 9] {
+                sim.place_feature("WRECK", FxVec3::from_ints(31 * 16, 0, z * 16), 0).unwrap();
+            }
+            let kbot = sim.types.id("KBOT").unwrap();
+            let orders: Vec<Command> = (0..army)
+                .map(|i| {
+                    let id = sim.spawn_unit(kbot, 0, cell(47 + i % 5 * 3, 14 + i / 5 * 3), 0, true).unwrap();
+                    Command::Order { player: 0, units: vec![id], order: Order::Move(cell(3 + i % 5 * 3, 14 + i / 5 * 3)), queue: false }
+                })
+                .collect();
+            (sim, orders)
+        };
+        let ((mut one, orders), (mut all, _)) = (play(false), play(true));
+        let mut most = 0;
+        for tick in 0..120 {
+            let before = one.stats.path_searches;
+            let orders = if tick == 0 { &orders[..] } else { &[] };
+            one.step(orders);
+            all.step(orders);
+            assert_eq!(one.checksum(), all.checksum(), "{army} kbots, tick {tick}");
+            assert_eq!(one.stats.path_searches, all.stats.path_searches, "{army} kbots, tick {tick}");
+            most = most.max(one.stats.path_searches - before);
+        }
+        assert!(most >= 12, "{army} kbots: at most {most} searches in a tick");
+        assert!(army == 20 || most < army as u64, "{most} searches in a tick: it had room for them all");
+    }
+}
+
 /// Held to an allowance (a computer player made as a mod asking), the search gives the same answer
 /// and says what it took, or stops as soon as it would take more.
 #[test]

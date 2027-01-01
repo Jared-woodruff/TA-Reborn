@@ -46,7 +46,7 @@ fn possession_limits_motion_and_gives_up_orders_once_driven_off() {
     assert_ne!(sim.unit(unit).unwrap().pos, before);
     sim.step(&[crate::Command::DirectControl { player: 0, unit, input: None }]);
     let u = sim.unit(unit).unwrap();
-    assert!(u.direct_control.is_none());
+    assert!(u.direct_control().is_none());
     assert!(u.orders.is_empty() && u.path_goal.is_none(), "it stays where it was driven");
 }
 
@@ -56,14 +56,14 @@ fn possession_rejects_foreign_and_invalid_input_and_expires_safely() {
     let unit = spawn(&mut sim, "DRIVER", 0, 300, 300);
     let input = crate::DirectInput { throttle: -100, turn: 0, course: None, heading: 0, pitch: 0, fire: false, alt: crate::AltTrigger::Off, eye: None };
     sim.step(&[crate::Command::DirectControl { player: 1, unit, input: Some(input) }]);
-    assert!(sim.unit(unit).unwrap().direct_control.is_none());
+    assert!(sim.unit(unit).unwrap().direct_control().is_none());
     sim.step(&[crate::Command::DirectControl { player: 0, unit, input: Some(crate::DirectInput { throttle: 101, ..input }) }]);
-    assert!(sim.unit(unit).unwrap().direct_control.is_none());
+    assert!(sim.unit(unit).unwrap().direct_control().is_none());
     let z = sim.unit(unit).unwrap().pos.z;
     sim.step(&[crate::Command::DirectControl { player: 0, unit, input: Some(input) }]);
     assert!(sim.unit(unit).unwrap().pos.z < z);
     for _ in 0..91 { sim.step(&[]); }
-    assert!(sim.unit(unit).unwrap().direct_control.is_none());
+    assert!(sim.unit(unit).unwrap().direct_control().is_none());
     assert!(sim.unit(unit).unwrap().weapons.iter().all(|weapon| weapon.target.is_none()));
 }
 

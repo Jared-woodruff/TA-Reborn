@@ -1250,7 +1250,7 @@ impl Perspective {
         let named = |names: &[&str]| names.iter().find_map(|n| t.model.pieces.iter().position(|p| p.name.eq_ignore_ascii_case(n))).filter(|&i| i < self.pieces.len() && self.pieces[i] != Mat4::ZERO);
         // The piece the main gun aims from, and the piece under the body that carries it (a
         // barrel's turret).
-        let aim_piece = u.direct_control.and_then(|control| control.aim_piece).or_else(|| (0..ta_data::unit::MAX_WEAPONS).filter(|&s| u.weapon_slots(t)[s].is_some()).find_map(|s| game.sim.aim_from_piece(u, s))).filter(|&i| i < self.pieces.len());
+        let aim_piece = u.direct_control().and_then(|control| control.aim_piece).or_else(|| (0..ta_data::unit::MAX_WEAPONS).filter(|&s| u.weapon_slots(t)[s].is_some()).find_map(|s| game.sim.aim_from_piece(u, s))).filter(|&i| i < self.pieces.len());
         let gun_mount = aim_piece.map(|mut i| {
             while let Some(parent) = t.model.pieces.get(i).and_then(|p| p.parent) {
                 if t.model.pieces.get(parent).is_none_or(|p| p.parent.is_none()) {

@@ -110,7 +110,7 @@ impl Sim {
                 continue;
             }
             let ot = self.types.get(o.type_id);
-            let building = !o.is_complete() || o.self_work.is_some();
+            let building = !o.is_complete() || o.self_work().is_some();
             let rank = if building && o.owner == owner {
                 0
             } else if o.is_complete() && o.health < o.max_health(ot) {
@@ -335,7 +335,7 @@ mod tests {
             }
         }
         assert_eq!(upgraded, [near], "helped, it is done; the other, alone, is not");
-        assert!(sim.unit(far).unwrap().self_work.is_some());
+        assert!(sim.unit(far).unwrap().self_work().is_some());
         // (What works round it by itself is never idle for want of an order.)
         let type_of = |name: &str| sim.types.get(sim.types.id(name).unwrap());
         assert!(Sim::works_by_itself(type_of("STATION")) && Sim::works_by_itself(type_of("TOWER")) && !Sim::works_by_itself(type_of("IDLER")));

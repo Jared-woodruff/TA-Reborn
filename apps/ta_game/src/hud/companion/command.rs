@@ -135,7 +135,7 @@ impl Census {
                 }
                 let ty = sim.unit_type(u);
                 if sim.types.makes_units(ty) {
-                    let doing = if u.self_work.is_some() || matches!(u.orders.front(), Some(Order::Upgrade(_))) {
+                    let doing = if u.self_work().is_some() || matches!(u.orders.front(), Some(Order::Upgrade(_))) {
                         Doing::Upgrading
                     } else if let Some(&kind) = u.factory_queue.front() {
                         Doing::Making(kind)
@@ -210,7 +210,7 @@ fn may_spend(sim: &ta_sim::Sim, u: &ta_sim::Unit, ty: &ta_sim::UnitType) -> bool
         || ty.abilities.shield.is_some_and(|s| s.energy > Fx::ZERO)
         || !ty.carries_passengers() && !u.cargo.is_empty()
         || u.cloak_on
-        || u.remote_view.is_some()
+        || u.remote_view().is_some()
         || ty.weapons.iter().flatten().any(|&w| sim.weapon_types.get(w).def.stockpile)
 }
 

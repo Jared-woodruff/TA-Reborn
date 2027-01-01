@@ -77,12 +77,12 @@ fn a_unit_let_go_or_captured_astern_stops() {
         if capture {
             sim.transfer_unit(id, 1);
             let u = sim.unit(id).unwrap();
-            assert!(u.direct_control.is_none(), "captured, it is driven no more");
+            assert!(u.direct_control().is_none(), "captured, it is driven no more");
             assert!(u.speed >= Fx::ZERO);
         } else {
             let_go(&mut sim, id);
             let u = sim.unit(id).unwrap();
-            assert!(u.direct_control.is_none());
+            assert!(u.direct_control().is_none());
             assert!(u.speed >= Fx::ZERO, "let go, it stops: {:?}", u.speed);
             assert!(u.path_goal.is_none() && u.orders.is_empty(), "driven off, its order given up");
         }
@@ -298,7 +298,7 @@ fn a_unit_being_taken_apart_is_let_go() {
     let total = sim.unit_type(sim.unit(id).unwrap()).build_work;
     sim.unit_mut(id).unwrap().set_build_work(total / 2, total);
     let_go(&mut sim, id);
-    assert!(sim.unit(id).unwrap().direct_control.is_none());
+    assert!(sim.unit(id).unwrap().direct_control().is_none());
 }
 
 /// Let go, each weapon that had something under the sight lets it go as a lost target does: its
@@ -343,7 +343,7 @@ fn in_the_crowd_a_driven_unit_moves_with_its_way_and_fights_only_what_it_aims_at
     sim.unit_mut(b).unwrap().pos.x = Fx::from_int(500) + body * 2 - Fx::from_int(2);
     {
         let u = sim.unit_mut(a).unwrap();
-        u.direct_control = Some(driven(DirectInput { throttle: 100, ..STILL }));
+        u.unusual_mut().direct_control = Some(driven(DirectInput { throttle: 100, ..STILL }));
         u.speed = Fx::ONE;
     }
     let (a0, b0) = (sim.unit(a).unwrap().pos.x, sim.unit(b).unwrap().pos.x);
@@ -358,7 +358,7 @@ fn in_the_crowd_a_driven_unit_moves_with_its_way_and_fights_only_what_it_aims_at
             let u = sim.unit_mut(a).unwrap();
             u.pos.x = Fx::from_int(500);
             u.speed = Fx::ZERO;
-            u.direct_control = Some(driven(STILL));
+            u.unusual_mut().direct_control = Some(driven(STILL));
             u.weapons[0].target = Some(aim);
         }
         {
@@ -408,7 +408,7 @@ fn a_unit_steered_by_a_course_comes_round_to_it_at_its_turn_rate_and_no_further(
     let round = crate::fixed::wrap_angle(course - 32768 + rate * 3);
     drive(&mut sim, id, DirectInput { course: Some(round), ..STILL }, 1);
     assert_eq!(sim.unit(id).unwrap().heading, crate::fixed::wrap_angle(course - rate), "the shorter way round");
-    let held = |sim: &Sim| sim.unit(id).unwrap().direct_control.map(|control| control.input.course);
+    let held = |sim: &Sim| sim.unit(id).unwrap().direct_control().map(|control| control.input.course);
     let mut off = DirectInput { course: Some(40_000), ..STILL };
     drive(&mut sim, id, off, 1);
     assert_eq!(held(&sim), Some(Some(round)), "a course off the circle is refused (the last input holds)");
@@ -511,7 +511,7 @@ fn a_click_waits_for_the_gun_to_come_round_and_fires_once() {
     drive(&mut sim, id, back, 40);
     assert!(shots(&mut sim, id).is_empty(), "lapsed before it came round");
     assert_eq!(sim.unit(id).unwrap().heading, -16_384);
-    assert!(sim.unit(id).unwrap().direct_control.unwrap().pull.is_none(), "and forgotten");
+    assert!(sim.unit(id).unwrap().direct_control().unwrap().pull.is_none(), "and forgotten");
 }
 
 /// Driven square on into a post (a tree, a corner), a unit slips round it rather than stop dead,
@@ -550,7 +550,7 @@ fn a_click_waits_for_the_shots_price() {
     sim.players[0].economy.energy = Fx::ZERO;
     drive(&mut sim, id, STILL, 1);
     assert!(shots(&mut sim, id).is_empty(), "short of its price");
-    assert!(sim.unit(id).unwrap().direct_control.unwrap().pull.is_some(), "the click still held");
+    assert!(sim.unit(id).unwrap().direct_control().unwrap().pull.is_some(), "the click still held");
     sim.players[0].economy.energy = Fx::from_int(1_000);
     drive(&mut sim, id, STILL, 3);
     assert_eq!(shots(&mut sim, id).len(), 1, "fired once the energy came, once");
@@ -696,7 +696,7 @@ fn a_charged_d_gun_without_its_energy_does_not_fire_later() {
             sim.players[0].economy.energy = Fx::from_int(energy);
             drive(&mut sim, id, held, 1);
         }
-        assert_eq!(sim.unit(id).unwrap().direct_control.unwrap().charge > 0, energy > 0, "{energy}");
+        assert_eq!(sim.unit(id).unwrap().direct_control().unwrap().charge > 0, energy > 0, "{energy}");
     }
 }
 
@@ -719,7 +719,7 @@ fn a_d_gun_does_not_charge_under_water() {
     let id = put(&mut sim, "COM", 0, 300, 300);
     let whole = crate::CHARGE_TICKS as usize;
     let (held, released) = (DirectInput { alt: AltTrigger::Held, ..STILL }, DirectInput { alt: AltTrigger::Released, ..STILL });
-    let charge = |sim: &Sim| sim.unit(id).unwrap().direct_control.unwrap().charge as usize;
+    let charge = |sim: &Sim| sim.unit(id).unwrap().direct_control().unwrap().charge as usize;
     let full = |sim: &mut Sim| sim.players[0].economy.energy = Fx::from_int(1_000);
     full(&mut sim);
     assert!(sim.alt_fires_here(id), "ashore");
@@ -784,7 +784,7 @@ fn a_d_gun_cools_down_after_its_shot() {
     let left = reload(&sim);
     assert!(left > cooled - 15 && left <= cooled, "{left}: three seconds, not the D-gun's own one");
     drive(&mut sim, id, on(AltTrigger::Held), left - 1);
-    assert_eq!(sim.unit(id).unwrap().direct_control.unwrap().charge, 0, "cooling");
+    assert_eq!(sim.unit(id).unwrap().direct_control().unwrap().charge, 0, "cooling");
     drive(&mut sim, id, on(AltTrigger::Held), whole + 2);
     assert_eq!(count([fired(&mut sim, id, on(AltTrigger::Released), 1), fired(&mut sim, id, still, 10)].concat(), "DGUN"), 1);
     let lasers = fired(&mut sim, id, DirectInput { fire: true, ..still }, 90);

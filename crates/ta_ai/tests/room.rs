@@ -397,7 +397,7 @@ fn room_for_the_units() {
             // (At its place in a formation still forming up, it waits for the others.)
             let forming = u.path_goal.is_none() && !u.formations.is_empty() && matches!(u.orders.front(), Some(Order::Move(_) | Order::Fight(_)));
             // (At work, fighting, dug in: it stands because it means to.)
-            if u.build.is_some() || fighting || forming || u.immobile || u.paralyzed_until > now || u.direct_control.is_some() || u.self_work.is_some() {
+            if u.build.is_some() || fighting || forming || u.immobile || u.paralyzed_until > now || u.direct_control().is_some() || u.self_work().is_some() {
                 m = Mark { at: u.pos, since: now, told: 0, goal: None };
             } else if let Some((g, near)) = goal_of(sim, u).filter(|&(g, near)| dist(g, u.pos) > near + 96.max(t.radius.to_int() * 3)) {
                 m.told += 1;

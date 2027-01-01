@@ -20,7 +20,7 @@ impl Sim {
     pub(super) fn set_direct_control(&mut self, player: u8, id: UnitId, input: Option<DirectInput>) {
         let Some(unit) = self.unit(id).filter(|unit| unit.owner == player) else { return };
         let Some(input) = input else {
-            if unit.direct_control.is_some() {
+            if unit.direct_control().is_some() {
                 self.let_go(id);
             }
             return;
@@ -35,15 +35,15 @@ impl Sim {
         if !(-full..=full).contains(&input.throttle) || !(-1..=1).contains(&input.turn) || !input.course.is_none_or(on_circle) || !on_circle(input.heading) || !(-16384..=16384).contains(&input.pitch) || input.eye.is_some_and(|eye| eye.abs() > DirectInput::EYE_MOST) {
             return;
         }
-        let entering = unit.direct_control.is_none();
+        let entering = unit.direct_control().is_none();
         // (The piece its sight is drawn from, found on its first tick driven: kept.)
-        let aim_piece = unit.direct_control.and_then(|control| control.aim_piece);
+        let aim_piece = unit.direct_control().and_then(|control| control.aim_piece);
         // (The trigger pulled: held until a weapon fires, or a moment.)
-        let pulled = input.fire && unit.direct_control.is_none_or(|control| !control.input.fire);
-        let pull = if pulled { Some(self.tick + PULL_TICKS) } else { unit.direct_control.and_then(|control| control.pull) };
+        let pulled = input.fire && unit.direct_control().is_none_or(|control| !control.input.fire);
+        let pull = if pulled { Some(self.tick + PULL_TICKS) } else { unit.direct_control().and_then(|control| control.pull) };
         // The second trigger: pressed, it is pulled likewise; one that charges its weapon is pulled as
         // it is let go, charged (`direct_weapons` counts the charge), and not let go it is given up.
-        let (last, charge, alt_pull) = unit.direct_control.map_or((AltTrigger::Off, 0, None), |control| (control.input.alt, control.charge, control.alt_pull));
+        let (last, charge, alt_pull) = unit.direct_control().map_or((AltTrigger::Off, 0, None), |control| (control.input.alt, control.charge, control.alt_pull));
         let pulls = match (self.alt_fire(id), input.alt) {
             (Some(AltFire::Trigger), AltTrigger::Held) => !last.down(),
             (Some(AltFire::Charge), AltTrigger::Released) => last == AltTrigger::Held && charge >= CHARGE_TICKS,
@@ -56,7 +56,7 @@ impl Sim {
         }
         let expires = self.tick + DIRECT_CONTROL_TICKS;
         if let Some(unit) = self.unit_mut(id) {
-            unit.direct_control = Some(DirectControl { player, input, expires, aim_piece, pull, alt_pull, charge });
+            unit.unusual_mut().direct_control = Some(DirectControl { player, input, expires, aim_piece, pull, alt_pull, charge });
         }
     }
 
@@ -141,7 +141,9 @@ impl Sim {
         let rest = self.unit(id).is_some_and(|unit| !unit.dead && self.types.get(unit.type_id).callins.target_cleared);
         let mut held = [false; MAX_WEAPONS];
         if let Some(unit) = self.unit_mut(id) {
-            unit.direct_control = None;
+            if let Some(unusual) = &mut unit.unusual {
+                unusual.direct_control = None;
+            }
             unit.speed = unit.speed.max(Fx::ZERO);
             for (slot, held) in held.iter_mut().enumerate() {
                 *held = unit.weapons[slot].target.is_some();

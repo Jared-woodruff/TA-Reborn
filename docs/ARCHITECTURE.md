@@ -215,19 +215,28 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * **Copies** (`copied.rs`): the game steps each tick ahead on a copy of the battle (see Client),
   so a copy is made every tick. `Sim::clone_from` makes it in the memory of the copy before:
   `copied_in_place!` gives a struct a `Clone` that goes field by field over the one that is there,
-  written from the struct's own definition, so that no field can be left out. The units are copied
-  on all cores from 2,048 slots on; what seldom changes is shared (the ground's metal, the movement
-  classes, the terrain as sight sees it, the paths kept); and of the cells' occupants only those
-  written since the two worlds were one are copied (`World::copy_of`, from the log of occupancy
-  changes). On the reference computer a copy of 1,200 units takes 0.2 ms, of 20,000 five.
+  written from the struct's own definition, so that no field can be left out (plain data as it lies
+  there, the rest by its own `clone_from`: the compiler tells which). The units are copied on all
+  cores from 2,048 slots on, beside everything else; what seldom changes is shared (the ground's
+  metal, the movement classes, the terrain as sight sees it, the paths kept, the searches' scratch);
+  and of the cells' occupants only those written since the two worlds were one are copied
+  (`World::copy_of`, from the log of occupancy changes). On the reference computer a copy of 1,200
+  units takes 0.2 ms, of 20,000 five: 31 MB of units and some 24 MB that they own are read and
+  written again, so that it is memory it waits for, and a unit's size that counts.
   `TA_STRESS_COPY=1` has the stress test play every tick on a copy and time them;
   `ta_ai_host`'s `tests/copies.rs` plays a skirmish so, and compares every checksum.
 * **Lean units**: a battle's units are gone through many times a tick and copied once, and those of
   a large one do not fit the processor's caches. So a unit has no room for what it seldom has: the
-  states of its weapons past the first are there once something touches them (`WeaponStates`), and
-  its script keeps the motions under way (`CobInstance::moving`) in place of six for every piece. The
-  passes over all units on one core (orders, weapons) have the units they come to next on their way
-  from memory while they work on this one (`fetch.rs`).
+  states of its weapons past the first are there once something touches them (`WeaponStates`), what it
+  knows of where its targets went is in a box of its own (`Trail`), what few units are at any one time
+  in another (`Unusual`: driven by hand, at work on itself, viewing a place from afar, teleporting,
+  being captured), and its script keeps the motions under way (`CobInstance::moving`) in place of six
+  for every piece. Its fields lie in memory by who reads them (`#[repr(C)]`; the test
+  `a_units_busiest_fields_lie_together` holds them to it): what every pass over all units looks at in
+  its first three lines of 64 bytes, what it is at work with in the ten after them, what is seldom
+  touched last. The passes over all units have those they come to next on their way from memory while
+  they work on this one (`fetch.rs`): one that reads little of each goes through `Slots::each`, which
+  asks for the first lines of the twelfth one ahead.
 * **COB VM** (`cob.rs`): cooperative threads, signals, sleeps, wait-for-turn/move, query
   functions via parameters. `host.rs` answers `get`/`set` (PIECE_XZ, BUILD_PERCENT_LEFT,
   INBUILDSTANCE, YARD_OPEN ...). A highest id (`MAX_ID`) that a script keeps in a variable for good
@@ -235,7 +244,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * **World** (`world.rs`): 16 px cells, slope = corner height range, per-movement-spec
   passability bitsets, **connected regions** (`u32` labels: unreachable goals resolve
   instantly to the nearest reachable cell), building occupancy, metal map.
-* **Pathfinding** (`path.rs`): A* on anchor cells, stamped scratch buffers, deepest-first
+* **Pathfinding** (`path.rs`): A* on anchor cells, its scratch eight bytes a cell, marked with the
+  search it belongs to, the cells yet to look at in a ring of 32 small heaps by what they promise (no
+  step promises less than the cell it is taken from, nor 32 more), deepest-first
   tie breaking, line-of-sight smoothing (a shortcut needs every cell the straight segment
   passes over: units steer along it from wherever they stand). Goals inside buildings are
   retargeted; a goal in a pocket walled in by trees, rocks or buildings (fewer than 256 open
@@ -258,7 +269,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   its own goal joins (`FlowField::route_to`). The routes are read on all cores. A field that
   misses a good part of its group is made again over a wider window; a unit it doesn't reach
   is cut off where it stands, and searches a little way for the nearest point it can get to
-  (and plans alone while sent there, `Sim::alone`). A goal the field doesn't reach (a
+  (and plans alone while sent there, `Sim::alone`). Those searches, some twenty a tick in a battle of
+  20,000 units, are made side by side ahead of their turns (`Sim::search_ahead`), as many as the
+  tick's allowance is sure to have room for; each is used if it is the one that is asked for when its
+  turn comes, so the battle is the same as with one made after the other. A goal the field doesn't reach (a
   clearing walled in) is aimed at from the nearest cell it does. Smaller groups plan each
   unit alone: the field to its goal if one is kept, a path cached for its 4×4 block of
   starts (serving another cell of it only if its first waypoint is in a clear line from
@@ -429,14 +443,14 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   keeps one within its reach), as orders to capture or reclaim one do (`Sim::target_or_building`). What
   can move is lost (`Sim::lose_contact`): a unit that can move goes on by attack-move to where its side
   last saw it, never to where it is by now. The place, and the way it was going, is noted each tick for
-  the target attacked (`Unit::quarry`), every eighth for those further down the queue (`Unit::sightings`:
+  the target attacked (`Unit::quarry`), every eighth for those further down the queue (`Trail::sightings`:
   an area attack's, or those given with Shift, whose turn comes when whoever found them may be gone; the
   lines on the battlefield and the minimap go there, `Game::target_place`). Found on the way, in sight or
   on radar, it is attacked again. Not found, the orders queued behind are next; with none, it is looked
   for further (`Sim::look_further`): by aircraft a sight and a half to either side of the first place
   (`AIR_LOOKS`, three in all), by anything else, unless it holds its position, ten seconds of the
   target's way on. Then an aircraft flies back to where it stood when it was given the order
-  (`Unit::post`), and anything else stays. A plane makes for where its target would be by the time it is
+  (`Trail::post`), and anything else stays. A plane makes for where its target would be by the time it is
   there, going on as it was, and its bombs are let go on that run (`Sim::seek_quarry`): a bomber sees
   nothing that it could still bomb on it. A unit that cannot move ends the order, and so does one told to
   attack what is hidden already: it has no last place to give away. (Planes halted over the enemy's base
@@ -4418,8 +4432,8 @@ TOOLTIPS), its words made for the picture pointed at alone.
   `Sim` and the `SkirmishAi`s are `Clone` (a copy plays on bit for bit: `ta_ai` test
   `snapshot`), and `World` shares its static terrain tables through `Arc`, so a copy is 2-3 MB
   and takes about a millisecond (a battle of 20,000 units: about 95 MB and 20 ms, its units
-  copied on all cores; the pathfinder's scratch and the AI's remembered answers start afresh
-  in a copy). Each copy is worth the losses 4 to 30 s after it; beyond a memory budget (160
+  copied on all cores; the searches' scratch is shared with a copy, and the AI's remembered
+  answers start afresh in it). Each copy is worth the losses 4 to 30 s after it; beyond a memory budget (160
   MB, 6 to 30 copies, but no more than 384 MB for the 6 and 2 at least) the least worth goes.
   `Tally::moments` picks the costliest fights (losses within 520 units and 15 s of the
   costliest, greedily, at most 7, none under 350 metal; the losses looked at by box of that

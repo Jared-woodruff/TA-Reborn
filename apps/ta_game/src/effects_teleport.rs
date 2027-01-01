@@ -27,7 +27,7 @@ impl Effects {
             .those(super::About::CHARGING)
             .filter(|u| !u.dead && u.carried_by.is_none())
             .filter_map(|u| {
-                let charge = u.teleport?;
+                let charge = u.teleport()?;
                 let t = sim.unit_type(u);
                 Some((Vec3::from_array(u.pos.to_f32()), t.radius.to_f32().max(8.0), t.model.height.to_f32().max(8.0), charge.progress().to_f32()))
             })

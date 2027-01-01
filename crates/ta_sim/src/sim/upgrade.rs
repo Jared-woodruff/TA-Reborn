@@ -38,7 +38,7 @@ impl Sim {
 
     /// What a unit builds on itself, and how far along (0 to 1).
     pub fn self_work_progress(&self, u: &Unit) -> Option<(SelfJob, Fx)> {
-        let w = u.self_work?;
+        let w = u.self_work()?;
         let (_, _, total) = self.self_job_price(u.type_id, w.job);
         Some((w.job, Fx::fraction(w.work.min(total), total.max(1))))
     }
@@ -82,12 +82,12 @@ impl Sim {
             }
             return;
         }
-        if u.self_work.is_none_or(|w| w.job != SelfJob::Upgrade(to)) {
+        if u.self_work().is_none_or(|w| w.job != SelfJob::Upgrade(to)) {
             // (Another job's metal back first: none is under way but this order's.)
             self.cancel_self_work(id, true);
             self.stop(id);
             if let Some(u) = self.unit_mut(id) {
-                u.self_work = Some(SelfWork { job: SelfJob::Upgrade(to), work: 0, metal_saved: Fx::ZERO });
+                u.unusual_mut().self_work = Some(SelfWork { job: SelfJob::Upgrade(to), work: 0, metal_saved: Fx::ZERO });
             }
         }
         let rate = self.build_power(id, work_rate);
@@ -101,7 +101,7 @@ impl Sim {
     /// cuts what building costs it: adjacency); done, it takes effect.
     pub(crate) fn work_on_self(&mut self, id: UnitId, rate: u64, payer: u8, by: UnitId) {
         let Some(u) = self.unit(id).filter(|u| !u.dead) else { return };
-        let Some(w) = u.self_work else { return };
+        let Some(w) = u.self_work() else { return };
         let owner = payer as usize;
         if owner >= self.players.len() {
             return;
@@ -125,7 +125,7 @@ impl Sim {
         let worth = |price: Fx| price.share(done + work, total) - price.share(done, total);
         let saved = if metal_factor.is_some() { worth(metal) - worth(metal_price) } else { Fx::ZERO };
         if let Some(u) = self.unit_mut(id) {
-            u.self_work = Some(SelfWork { work: done + work, metal_saved: w.metal_saved + saved, ..w });
+            u.unusual_mut().self_work = Some(SelfWork { work: done + work, metal_saved: w.metal_saved + saved, ..w });
         }
         if done + work >= total {
             match w.job {
@@ -158,7 +158,7 @@ impl Sim {
     /// Calls off what a unit builds on itself: with `refund`, the metal paid for it so far comes
     /// back (its energy is spent), as a frame given up gives its metal back.
     pub(crate) fn cancel_self_work(&mut self, id: UnitId, refund: bool) {
-        let Some((w, of)) = self.unit_mut(id).and_then(|u| u.self_work.take().map(|w| (w, u.type_id))) else { return };
+        let Some((w, of)) = self.unit_mut(id).and_then(|u| u.unusual.as_mut()?.self_work.take().map(|w| (w, u.type_id))) else { return };
         if !refund {
             return;
         }
@@ -199,10 +199,12 @@ impl Sim {
         let auto_switch = old.auto_switch;
         // (What adjacency spared those who worked on the upgrade: the new one, taken apart by its
         // side, gives back what was paid for it, not its price.)
-        let saved = old.self_work.map_or(Fx::ZERO, |w| w.metal_saved);
+        let saved = old.self_work().map_or(Fx::ZERO, |w| w.metal_saved);
         // Taken off the map as given up: no Killed script, wreck, blast or loss. Its ground is the
         // new one's from now (its slot goes at the end of the tick).
-        old.self_work = None;
+        if let Some(unusual) = &mut old.unusual {
+            unusual.self_work = None;
+        }
         old.dead = true;
         old.death_processed = true;
         old.removed = true;

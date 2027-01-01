@@ -221,7 +221,7 @@ impl Sim {
                 ends = Ends::THERE;
                 aim = self.aim(t, spec, from, factory, at, 0);
             }
-            self.plan_way(id, t, spec, at, ends, factory, aim, false);
+            self.plan_way(id, t, spec, at, ends, factory, aim, false, None);
             // (A way that ends out of reach is as near as it gets: it is not sent again.)
             if let Some(u) = self.unit_mut(id) {
                 let short = u.move_request.is_some() && !u.path_partial && u.path_goal.is_some_and(|g| !g.within_xz(at, farther));

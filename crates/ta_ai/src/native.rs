@@ -558,7 +558,7 @@ fn economy(e: &ta_sim::unit::Economy) -> Economy {
 
 fn new_unit(u: &ta_sim::Unit) -> Unit {
     Unit {
-        direct_control: u.direct_control.as_ref().map(|d| d.player),
+        direct_control: u.direct_control().map(|d| d.player),
         id: u.id,
         type_id: u.type_id,
         owner: u.owner,
@@ -580,7 +580,7 @@ fn new_unit(u: &ta_sim::Unit) -> Unit {
         carried_by: u.carried_by,
         cargo: u.cargo.clone(),
         build: u.build,
-        self_work: u.self_work,
+        self_work: u.self_work(),
         enhancements: u.enhancements.clone(),
         boost: u.boost.as_deref().map(|b| Box::new(boost(b))),
         adjacency: u.adjacency.as_deref().map(|a| Box::new(Adjacency { change: a.change, from: a.from.clone() })),
@@ -639,7 +639,7 @@ fn fill_unit(m: &mut Unit, u: &ta_sim::Unit) {
         kills,
         xp,
     } = m;
-    *direct_control = u.direct_control.as_ref().map(|d| d.player);
+    *direct_control = u.direct_control().map(|d| d.player);
     *id = u.id;
     *type_id = u.type_id;
     *owner = u.owner;
@@ -661,7 +661,7 @@ fn fill_unit(m: &mut Unit, u: &ta_sim::Unit) {
     *carried_by = u.carried_by;
     cargo.clone_from(&u.cargo);
     *build = u.build;
-    *self_work = u.self_work;
+    *self_work = u.self_work();
     enhancements.clone_from(&u.enhancements);
     match (boosted.as_deref_mut(), u.boost.as_deref()) {
         (Some(m), Some(b)) => fill_boost(m, b),
