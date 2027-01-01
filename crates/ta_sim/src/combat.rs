@@ -761,7 +761,7 @@ impl Sim {
 
     /// Weapon update for one unit: acquire targets, aim via script, fire.
     pub(crate) fn update_weapons(&mut self, id: UnitId, types: &crate::defs::UnitTypes, weapons: &crate::defs::WeaponTypes) {
-        if self.unit(id).is_some_and(|unit| unit.direct_control.is_some()) {
+        if self.unit(id).is_some_and(|unit| unit.direct_control().is_some()) {
             self.direct_weapons(id, types, weapons);
             return;
         }
@@ -1157,7 +1157,7 @@ impl Sim {
             && u.path_goal.is_none()
             && u.speed.is_zero()
             && !u.immobile
-            && u.direct_control.is_none()
+            && u.direct_control().is_none()
             && u.carried_by.is_none()
             && self.tick >= u.paralyzed_until
     }
@@ -1187,7 +1187,7 @@ impl Sim {
     /// it is held, aiming, and fires as it is let go, charged (`DirectControl::charge`).
     fn direct_weapons(&mut self, id: UnitId, types: &crate::defs::UnitTypes, weapons: &crate::defs::WeaponTypes) {
         let Some(unit) = self.unit(id) else { return };
-        let Some(control) = unit.direct_control else { return };
+        let Some(control) = unit.direct_control() else { return };
         let ty = types.get(unit.type_id);
         let slots = *unit.weapon_slots(ty);
         let owner = unit.owner;
@@ -1220,7 +1220,7 @@ impl Sim {
             let paid = (0..MAX_WEAPONS).filter(|&slot| alt_slots[slot]).filter_map(|slot| slots[slot]).any(|w| energy >= self.shot_energy(id, weapons.get(w)));
             let cool = (0..MAX_WEAPONS).all(|slot| !alt_slots[slot] || unit.weapons[slot].reload == 0);
             let fires = self.alt_fires_here(id);
-            if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) {
+            if let Some(control) = self.unit_mut(id).and_then(|unit| unit.unusual.as_mut()?.direct_control.as_mut()) {
                 control.charge = if paid && cool && fires { (control.charge + 1).min(CHARGE_TICKS) } else { 0 };
             }
         }
@@ -1276,7 +1276,7 @@ impl Sim {
                 let piece = self.call_script(id, query, &[0]).and_then(|values| values.first().copied()).and_then(|piece| {
                     self.unit(id)?.cob.as_ref()?.program.piece_map.get(usize::try_from(piece).ok()?).copied().flatten()
                 }).or_else(|| self.unit(id).and_then(|unit| self.aim_from_piece(unit, slot)));
-                if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) { control.aim_piece = piece; }
+                if let Some(control) = self.unit_mut(id).and_then(|unit| unit.unusual.as_mut()?.direct_control.as_mut()) { control.aim_piece = piece; }
             }
             if let Some(unit) = self.unit_mut(id) { unit.weapons[slot].target = Some(target); }
             if pending && !wanted[slot] && self.unit(id).is_some_and(|unit| unit.weapons[slot].burst_left == 0) { continue; }
@@ -1311,7 +1311,7 @@ impl Sim {
                 fired |= shot && main && (triggered || !alt_triggered);
             }
         }
-        if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) {
+        if let Some(control) = self.unit_mut(id).and_then(|unit| unit.unusual.as_mut()?.direct_control.as_mut()) {
             if fired || !pulled {
                 control.pull = None;
             }
@@ -1458,7 +1458,7 @@ impl Sim {
         let aim = weapon_function(self.types.get(u.type_id), WeaponFunction::Aim, slot);
         let has_aim = u.cob.as_ref().is_some_and(|c| c.has_function(aim));
         let tick = self.tick;
-        let direct = u.direct_control.is_some();
+        let direct = u.direct_control().is_some();
         let Some(u) = self.unit_mut(id) else { return false };
         match u.cob.as_mut().filter(|_| has_aim) {
             // No script to ask: always aimed.
@@ -2223,14 +2223,14 @@ impl Sim {
         // fired under the water sets off for its target's depth (`projectiles::torpedo_aim`).
         // (Driven, it goes as it was aimed: at the place on the sight, or at what the sight is on
         // past its range.)
-        let over = u.direct_control.filter(|_| !w.torpedo && matches!(target, Target::Ground(_))).and_then(|control| {
+        let over = u.direct_control().filter(|_| !w.torpedo && matches!(target, Target::Ground(_))).and_then(|control| {
             let input = control.input;
             let direction = rotate_y(rotate_x(FxVec3::new(Fx::ZERO, Fx::ZERO, Fx::ONE), -input.pitch), input.heading);
             self.sight_point(id, eye_line(u, &input, muzzle), direction, input.heading, w, self.driven_reach(t, w)).1
         });
         let pitch = if let Some(way) = launch {
             atan2(way.y, way.length_xz())
-        } else if w.torpedo && u.direct_control.is_some_and(|control| control.input.pitch == pitch) && matches!(target, Target::Ground(_)) {
+        } else if w.torpedo && u.direct_control().is_some_and(|control| control.input.pitch == pitch) && matches!(target, Target::Ground(_)) {
             // (Straight on where the sight points, at no place on it.)
             pitch
         } else if w.torpedo && muzzle.y < self.world.sea_level {
@@ -2282,7 +2282,7 @@ impl Sim {
             // runs along, it is as long on its way as that takes.)
             let across = vel.length_xz().max(Fx::from_ratio(1, 16));
             w.flight_ticks.min((w.range / across + Fx::from_ratio(1, 2)).to_int().max(1) as u32)
-        } else { match self.unit(id).filter(|u| u.direct_control.is_some()).and_then(|u| self.driven_reach(self.types.get(u.type_id), w)) {
+        } else { match self.unit(id).filter(|u| u.direct_control().is_some()).and_then(|u| self.driven_reach(self.types.get(u.type_id), w)) {
             Some(reach) => w.flight_ticks.min((reach / w.velocity.max(Fx::EPSILON)).to_int().max(0) as u32 + 1),
             None => w.flight_ticks,
         } };
@@ -2303,7 +2303,7 @@ impl Sim {
             hits: Vec::new(),
             dead: false,
             own_way: launch.is_some(),
-            by_hand: self.unit(id).is_some_and(|u| u.direct_control.is_some()),
+            by_hand: self.unit(id).is_some_and(|u| u.direct_control().is_some()),
         });
         // (Whether it is its burst's first shot: for the sound a burst plays once. Read, never
         // changed: display only.)
@@ -2573,23 +2573,17 @@ impl Sim {
         let mut rounds = 0;
         let (mut dying, mut jobs) = (Vec::new(), Vec::new());
         loop {
-            // One look at every unit a round: who is dying, and who is building or mending what
-            // (the builders of the dying stop). Nothing a death sets off starts or ends a job but
-            // the stopping itself, so the jobs stand as they are found here.
+            // A look at every unit a round: who is dying; and where somebody is, who is building or
+            // mending what (the builders of the dying stop). Nothing a death sets off starts or ends
+            // a job but the stopping itself, so the jobs stand as they are found here.
             dying.clear();
-            jobs.clear();
-            for u in self.units.iter().flatten() {
-                if u.dead && !u.death_processed {
-                    dying.push(u.id);
-                }
-                if let Some(b) = u.build {
-                    jobs.push((b.target, u.id));
-                }
-            }
+            dying.extend(self.units.each().filter(|u| u.dead && !u.death_processed).map(|u| u.id));
             if dying.is_empty() || rounds > 8 {
                 break;
             }
             rounds += 1;
+            jobs.clear();
+            jobs.extend(self.units.iter().flatten().filter_map(|u| u.build.map(|b| (b.target, u.id))));
             // By target; each target's builders still in slot order.
             jobs.sort_by_key(|&(target, _)| target);
             for &id in &dying {
@@ -3061,10 +3055,10 @@ impl Sim {
             if kept.iter().any(|s: &Sighting| s.unit == *unit) {
                 continue;
             }
-            kept.extend(self.sighting(*target, owner).or_else(|| u.sightings.iter().find(|s| s.unit == *unit).copied()));
+            kept.extend(self.sighting(*target, owner).or_else(|| u.sightings().iter().find(|s| s.unit == *unit).copied()));
         }
         if let Some(u) = self.unit_mut(id) {
-            u.sightings = kept;
+            u.trail.get_or_insert_default().sightings = kept;
         }
     }
 
@@ -3077,8 +3071,9 @@ impl Sim {
         }
         let Some(sighting) = self.sighting(target, u.owner) else { return };
         if let Some(u) = self.unit_mut(id) {
-            u.sightings.retain(|s| s.unit != sighting.unit);
-            u.sightings.push(sighting);
+            let sightings = &mut u.trail.get_or_insert_default().sightings;
+            sightings.retain(|s| s.unit != sighting.unit);
+            sightings.push(sighting);
         }
     }
 
@@ -3097,14 +3092,14 @@ impl Sim {
         let last = u
             .quarry
             .filter(|q| target == Target::Unit(q.unit))
-            .map(|q| (q.unit, q.at, q.going))
-            .or_else(|| u.sightings.iter().find(|s| target == Target::Unit(s.unit)).map(|s| (s.unit, s.at, s.going)))
+            .map(|q| (q.unit, q.at, u.trail.as_ref().map_or(FxVec3::ZERO, |t| t.going)))
+            .or_else(|| u.sightings().iter().find(|s| target == Target::Unit(s.unit)).map(|s| (s.unit, s.at, s.going)))
             .filter(|&(unit, ..)| t.locomotion != Locomotion::Static && self.unit(unit).is_some_and(|tu| !tu.dead))
             .map(|(unit, seen, going)| {
                 // (A plane is there soon enough to make for where it would be by then, going on as it
                 // was: the bombs of a strike on a column fell behind it.)
                 let at = if t.is_plane() { self.going_on(seen, going, u.pos.distance_xz(seen) / t.max_speed.max(Fx::ONE)) } else { seen };
-                Quarry { unit, at, first: at, going, lost: true, run_in: false, manual, looks: 0, on_the_way: false }
+                (Quarry { unit, at, lost: true, run_in: false, manual, looks: 0, on_the_way: false }, going)
             });
         // (A plane past it flies its run out, and comes round from there.)
         if !(last.is_some() && t.is_plane()) {
@@ -3116,14 +3111,15 @@ impl Sim {
                 u.retarget(slot, None);
             }
         }
-        u.quarry = last;
         match last {
-            Some(q) => {
+            Some((q, going)) => {
+                u.go_after(Some(q), q.at, going);
                 if let Some(front) = u.orders.front_mut() {
                     *front = Order::Fight(q.at);
                 }
             }
             None => {
+                u.quarry = None;
                 u.orders.pop_front();
             }
         }
@@ -3195,7 +3191,7 @@ impl Sim {
     /// has not found it. With more to do it takes up its next order. With nothing else to do it looks
     /// further: an aircraft on either side of the place as well ([`AIR_LOOKS`] in all), anything else, unless
     /// it is to hold its position, ten seconds of its way on along the way it was going. Then it is given up:
-    /// an aircraft flies back to where it was sent from ([`crate::Unit::post`]), where it stopped in the air
+    /// an aircraft flies back to where it was sent from ([`crate::Trail::post`]), where it stopped in the air
     /// over the place and landed there, as often as not in the middle of the enemy's base; anything else
     /// stays.
     fn look_further(&mut self, id: UnitId, t: &crate::defs::UnitType, q: Quarry) {
@@ -3203,15 +3199,16 @@ impl Sim {
         let flies = t.locomotion == Locomotion::Air;
         // (A drone goes back to the unit that keeps it, `sim/drones.rs`.)
         let more = u.orders.len() > 1 || u.drone_of.is_some();
+        let (first, going) = u.trail.as_ref().map_or((q.at, FxVec3::ZERO), |t| (t.first, t.going));
         let next = if more {
             None
         } else if flies && q.looks + 1 < AIR_LOOKS {
             // (Across the way it came in over the first place; then as far the other way from that.)
             let ahead = heading_vector(u.heading);
-            let side = if q.looks == 0 { FxVec3::new(-ahead.z, Fx::ZERO, ahead.x).scale(t.sight * 3 / 2) } else { q.first - q.at };
-            Some(self.on_the_ground(q.first + side))
-        } else if !flies && u.move_state != 0 && q.looks == 0 && q.going != FxVec3::ZERO {
-            Some(self.going_on(q.at, q.going, Fx::from_int(10 * TICKS_PER_SECOND as i64)))
+            let side = if q.looks == 0 { FxVec3::new(-ahead.z, Fx::ZERO, ahead.x).scale(t.sight * 3 / 2) } else { first - q.at };
+            Some(self.on_the_ground(first + side))
+        } else if !flies && u.move_state != 0 && q.looks == 0 && going != FxVec3::ZERO {
+            Some(self.going_on(q.at, going, Fx::from_int(10 * TICKS_PER_SECOND as i64)))
         } else {
             None
         };
@@ -3228,7 +3225,7 @@ impl Sim {
         if let Some(u) = self.unit_mut(id) {
             u.orders.pop_front();
             u.air_pass = false;
-            if flies && !more && let Some(post) = u.post {
+            if flies && !more && let Some(post) = u.trail.as_ref().and_then(|t| t.post) {
                 u.orders.push_back(Order::Move(post));
             }
         }
@@ -3242,9 +3239,9 @@ impl Sim {
         let Some(owner) = self.unit(id).map(|u| u.owner) else { return };
         let Some(tu) = self.unit(unit).filter(|_| self.target_known(target, owner)) else { return };
         let bad = self.bad_target(t.id, slot, tu) && !self.players.get(owner as usize).is_some_and(|p| p.shoot_all);
-        let quarry = (!bad).then(|| Quarry { unit, at: self.on_the_ground(tu.pos), first: FxVec3::ZERO, going: FxVec3::ZERO, lost: false, run_in: false, manual: false, looks: 0, on_the_way: true });
+        let quarry = (!bad).then(|| Quarry { unit, at: self.on_the_ground(tu.pos), lost: false, run_in: false, manual: false, looks: 0, on_the_way: true });
         if let Some(u) = self.unit_mut(id) {
-            u.quarry = quarry;
+            u.go_after(quarry, FxVec3::ZERO, FxVec3::ZERO);
         }
     }
 
@@ -3282,9 +3279,10 @@ impl Sim {
             return;
         };
         // (One that can move: where its side has it now, for when it loses it.)
-        let quarry = self.sighting(target, owner).map(|s| Quarry { unit: s.unit, at: s.at, first: FxVec3::ZERO, going: s.going, lost: false, run_in: false, manual: false, looks: 0, on_the_way: false });
+        let seen = self.sighting(target, owner);
         if let Some(u) = self.unit_mut(id) {
-            u.quarry = quarry;
+            let quarry = seen.map(|s| Quarry { unit: s.unit, at: s.at, lost: false, run_in: false, manual: false, looks: 0, on_the_way: false });
+            u.go_after(quarry, FxVec3::ZERO, seen.map_or(FxVec3::ZERO, |s| s.going));
         }
         let u = self.unit(id).unwrap();
         let t = types.get(u.type_id);

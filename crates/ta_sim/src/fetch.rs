@@ -10,8 +10,20 @@ const LINE: usize = 64;
 /// Has all of `what` brought near without waiting for it (nothing where the processor's kind is not known here).
 #[inline(always)]
 pub(crate) fn fetch<T>(what: &T) {
-    let start = std::ptr::from_ref(what).cast::<i8>();
-    for at in (0..size_of::<T>()).step_by(LINE) {
+    fetch_bytes(what, size_of::<T>());
+}
+
+/// The same of a list's first things, as far as `most` bytes.
+#[inline(always)]
+pub(crate) fn fetch_list<T>(list: &[T], most: usize) {
+    fetch_bytes(list.as_ptr(), size_of_val(list).min(most));
+}
+
+/// The same of the first `bytes` at `start`, whatever is there (nothing, past a list's end: that does no harm).
+#[inline(always)]
+pub(crate) fn fetch_bytes<T>(start: *const T, bytes: usize) {
+    let start = start.cast::<i8>();
+    for at in (0..bytes).step_by(LINE) {
         let line = start.wrapping_add(at);
         // SAFETY: a hint alone. It reads nothing the program sees, and faults at no address.
         #[cfg(target_arch = "x86_64")]

@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use crate::cob::CobInstance;
 use crate::defs::UnitType;
+use crate::fetch::fetch_list;
 use crate::fixed::{Fx, FxVec3, rotate_x, rotate_y, rotate_z, wrap_angle};
 use crate::rng::Rng;
 
@@ -477,10 +478,6 @@ pub struct Quarry {
     pub unit: UnitId,
     /// Where it was last seen; once it is lost, where the unit looks for it now.
     pub at: FxVec3,
-    /// Once it is lost, the first place it was looked for at: an aircraft looks on either side of it.
-    pub first: FxVec3,
-    /// The way it was going when it was last seen, in pixels a tick (none: it stood).
-    pub going: FxVec3,
     /// Lost: an attack-move to `at` stands in the order's place, until it is found again or the unit
     /// has looked for it (`Sim::seek_quarry`).
     pub lost: bool,
@@ -518,126 +515,43 @@ pub struct Sighting {
 }
 
 copied_in_place! {
-pub struct Unit {
-    /// Driven by its owner from the first-person view: their input, its orders waiting meanwhile
-    /// (given up once it is driven off).
-    pub direct_control: Option<DirectControl>,
-    pub id: UnitId,
-    pub type_id: usize,
-    pub owner: u8,
-    pub pos: FxVec3,
-    /// Yaw in TA angle units (0 = facing +z/south).
-    pub heading: i32,
-    /// Terrain tilt (visual and piece positions).
-    pub pitch: i32,
-    pub roll: i32,
-    /// Forward speed in pixels per tick.
-    pub speed: Fx,
-    pub health: Fx,
-    /// 0..=1; ONE when finished (see [`Unit::set_build_work`]).
-    pub build_progress: Fx,
-    /// Work done building it, of its type's [`UnitType::build_work`]: `build_progress` is
-    /// derived from it (exact, where adding fractions of a tick's work would round to nothing
-    /// on huge build times).
-    pub build_work: u64,
-    /// Work accumulated through a repair cycle, retaining healing below Fx precision.
-    pub repair_work: u64,
-    /// It has been finished (built whole, or put down whole), and is never finished again:
-    /// taken apart by its own side it falls back below whole (`build_progress`), and built back
-    /// up it is simply whole once more, without a second completion (`Sim::apply_build_power`).
-    pub finished: bool,
-    /// The last tick one of its own side's builders took work off it, reclaiming it: for a
-    /// second after that it is being taken apart (`Sim::being_taken_apart`).
-    pub taken_apart_at: Option<u64>,
-    /// The metal its side's reclaiming has taken off it so far, paid when it is gone: TA pays
-    /// reclaiming at the end, not as the work goes. Lost with it if it dies first.
-    pub reclaim_owed: Fx,
-    /// The metal adjacency spared its builders (`sim/adjacency.rs`; for one upgraded in place, those
-    /// who worked on the upgrade): given up unfinished, or taken apart by its side, it gives back
-    /// what was paid for it, not its price.
-    pub metal_saved: Fx,
-    /// The last tick a builder worked on it unfinished (or set it down to build): construction
-    /// left with nobody at it un-builds after a while, its metal coming back
-    /// (`Sim::decay_abandoned_frames`). None for one nobody has worked on (a scene's or a
-    /// mission's, placed unfinished).
-    pub worked_at: Option<u64>,
-    /// The site a mobile unit built in the field (not in a factory) was laid on: the builders
-    /// ordered to build at that site work on it, wherever it has been pushed since; a frame laid
-    /// for another site, however near, is not theirs (`Sim::field_frame`).
-    pub field_site: Option<FxVec3>,
-    pub activated: bool,
-    /// The last economy tick charged its upkeep (or it has none): its conditional output (an
-    /// extractor's, a metal maker's) came too. Without the energy, neither (`Sim::economy_end`).
-    pub upkeep_paid: bool,
-    /// Ready to build (`INBUILDSTANCE`): the work goes on only while it is. A builder with a
-    /// `StartBuilding` script has it as its script sets it, as in TA, also between jobs
-    /// ([`Unit::stance_is_scripted`]); the game raises and drops a builder's without one.
-    pub in_build_stance: bool,
-    pub yard_open: bool,
-    pub armored: bool,
-    pub busy: bool,
-    /// Its script holds it still (`IMMOBILE`: a weapon of Supreme Commander's unpacked that keeps
-    /// its unit where it stands, `WeaponUnpackLocksMotion`): it neither moves nor turns, its way
-    /// waiting; with somewhere to go, its script is told `StartMoving` so that it packs up and
-    /// lets it go (`Sim::ground_step`), firing nothing meanwhile ([`Unit::packing_to_go`]).
-    pub immobile: bool,
-    pub fire_state: u8,
-    /// Fires at will on what its side has on radar or sonar as well as on what it sees: guns a
-    /// spotter directs, a scenario's (`radar_guided`: Iron Rain's battery, which a radar post
-    /// spots for). Every other unit's fire at will takes on only what its side sees, but where
-    /// its player has a targeting facility at work ([`Player::radar_targeting`]).
-    pub radar_guided: bool,
-    pub move_state: u8,
-    pub orders: VecDeque<Order>,
-    /// What its attack order is after, as last seen (one that can move; none without such an order).
-    pub quarry: Option<Quarry>,
+/// What a unit knows of where the targets of its attack orders went, and an aircraft of where it was sent
+/// from: a box of its own ([`Unit::trail`]), for the few that have any of it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Trail {
     /// Where the targets of its attack orders were last seen, those that can move (an order queued
     /// behind others too: `Sim::keep_sightings`).
     pub sightings: Vec<Sighting>,
     /// An aircraft: where it last stood when it was given an order, and flies back to when it has
     /// looked for its target in vain (`Sim::look_further`).
     pub post: Option<FxVec3>,
-    /// Remaining waypoints (anchor cells) of the current path.
-    pub path: Vec<(i32, i32)>,
-    pub path_goal: Option<FxVec3>,
-    /// Destination as requested by the current order (the path goal may be a reachable
-    /// substitute for it).
-    pub move_request: Option<FxVec3>,
-    /// The current path stops short of the goal (search budget); re-plan on arrival.
-    pub path_partial: bool,
-    /// Recent work targets found to be out of reach (see `Sim::work_key`), so automatic
-    /// behaviours (patrol, guard) don't retry them forever.
-    pub unreachable: Vec<u64>,
-    /// Aircraft: sitting on the ground (idle aircraft land, as in TA).
-    pub landed: bool,
-    /// Reserved repair deck and model piece (None for an unscripted platform).
-    pub air_pad: Option<(UnitId, Option<usize>)>,
-    /// Aircraft: broken off its patrol, attack-move or attack, worn down, for the deck it has
-    /// reserved (`air_pad`): its orders wait until it is mended there, or the deck is lost or
-    /// switched off (`Sim::start_repair_trip`).
-    pub repair_trip: bool,
-    /// A repair pad or carrier at work: the aircraft on its deck it is mending (the first, where
-    /// it mends more than one), that its nano spray goes to (`Sim::update_air_base`).
-    pub mending: Option<UnitId>,
-    /// Aircraft: flying an attack pass (no braking at the pass goal).
-    pub air_pass: bool,
-    /// Aircraft: ticks without anything to do (landing starts after a short delay).
-    pub idle_ticks: u32,
-    /// Aircraft: ticks spent on the current attack pass.
-    pub pass_ticks: u32,
-    /// Aircraft: past the target, flying the straight run-out before turning back.
-    pub pass_runout: bool,
-    /// A plane's place in a group sent at one target together: 0 for the first (or one sent
-    /// alone), then 1, -1, 2, -2... to either side, where it comes in on its attack runs (the
-    /// group fanned out across a front, not in single file: see `Sim::air_attack_pass`).
-    pub fan: i8,
-    /// Where an idle plane that cannot set down here (over the sea) circles round, as TA's do:
-    /// where it came to rest in the air.
-    pub orbit: Option<FxVec3>,
-    /// A construction aircraft at work: its sway round what it builds (`Sim::drift_round`).
-    pub drift: Option<Drift>,
-    /// A gunship firing on what it holds over: its strafe round it (`sim/strafe.rs`).
-    pub strafe: Option<Strafe>,
+    /// Once its [`Quarry`] is lost, the first place that was looked for at: an aircraft looks on either
+    /// side of it.
+    pub first: FxVec3,
+    /// The way its quarry was going when it was last seen, in pixels a tick (none: it stood).
+    pub going: FxVec3,
+}
+}
+
+copied_in_place! {
+/// What few units have at any one time, in a box of its own ([`Unit::unusual`]): every unit's orders look for most of it
+/// each tick, and every unit is copied each tick (`copied.rs`).
+#[derive(Debug, Default)]
+pub struct Unusual {
+    /// Driven by its owner from the first-person view: their input, its orders waiting meanwhile
+    /// (given up once it is driven off).
+    pub direct_control: Option<DirectControl>,
+    /// What it builds on itself now (an upgrade into another type, an enhancement), and how far
+    /// along.
+    pub self_work: Option<SelfWork>,
+    /// The place it views from afar this tick (`Order::RemoteView`, paid for: `sim/remote_view.rs`).
+    pub remote_view: Option<FxVec3>,
+    /// Its teleport's charge under way (`Order::Teleport`: `sim/teleport.rs`).
+    pub teleport: Option<crate::sim::teleport::Charge>,
+    /// The closing point of a patrol queued behind orders that don't say where they end, as
+    /// guessed when it was given: made where the unit is as it sets out on the patrol
+    /// (`Sim::update_patrol_order`).
+    pub patrol_guess: Option<FxVec3>,
     /// Capture progress 0..=1 accumulated by enemy capturers, and the ticks of work behind it
     /// (`Sim::update_capture_order`), out of those capturing it takes: worked out as the last
     /// capture of it began (`sim::work_times::capture_ticks`), 0 before any, and once it has
@@ -645,22 +559,231 @@ pub struct Unit {
     pub capture_progress: Fx,
     pub capture_work: u64,
     pub capture_total: u64,
-    /// Cloaking: wanted by the player, active this tick (paid for, not just fired),
-    /// shimmering visible after firing until this tick, and the players whose units are
-    /// close enough to see through the cloak (a [`player_bit`] each).
+}
+}
+
+copied_in_place! {
+/// A unit. Its fields lie in memory in the order they stand in here, those that a pass over all the units reads beside each
+/// other: a battle's thousands do not fit the processor's caches, and what is read of each comes from memory line by line
+/// (`fetch.rs` asks for it ahead of time). A new field goes among the last, by its alignment: those of eight bytes come
+/// before those of four, and single bytes at the end (the test `a_units_busiest_fields_lie_together` holds it to that).
+#[repr(C, align(64))]
+pub struct Unit {
+    // What every pass over all the units reads, in the first three lines of memory (64 bytes each: [`Unit::FIRST`]).
+    pub id: UnitId,
+    pub type_id: usize,
+    pub pos: FxVec3,
+    pub health: Fx,
+    /// 0..=1; ONE when finished (see [`Unit::set_build_work`]).
+    pub build_progress: Fx,
+    /// Forward speed in pixels per tick.
+    pub speed: Fx,
+    /// Stunned by a paralyzer (EMP) weapon until this tick.
+    pub paralyzed_until: u64,
+    /// Its figures with the enhancements it has installed (none without).
+    pub boost: Option<Box<Boost>>,
+    /// What the buildings of its player beside it give it (none: nothing, as every unit of TA's).
+    pub adjacency: Option<Box<Adjacency>>,
+    /// Yaw in TA angle units (0 = facing +z/south).
+    pub heading: i32,
+    pub owner: u8,
+    pub dead: bool,
+    /// Taken off the map by the game's set-up (`Sim::remove_unit`), not lost in battle.
+    pub removed: bool,
+    /// It has been finished (built whole, or put down whole), and is never finished again:
+    /// taken apart by its own side it falls back below whole (`build_progress`), and built back
+    /// up it is simply whole once more, without a second completion (`Sim::apply_build_power`).
+    pub finished: bool,
+    /// Death effects (Killed script, wreck, explosion) have been applied.
+    pub death_processed: bool,
+    pub activated: bool,
+    /// The last economy tick charged its upkeep (or it has none): its conditional output (an
+    /// extractor's, a metal maker's) came too. Without the energy, neither (`Sim::economy_end`).
+    pub upkeep_paid: bool,
+    pub busy: bool,
+    /// Its script holds it still (`IMMOBILE`: a weapon of Supreme Commander's unpacked that keeps
+    /// its unit where it stands, `WeaponUnpackLocksMotion`): it neither moves nor turns, its way
+    /// waiting; with somewhere to go, its script is told `StartMoving` so that it packs up and
+    /// lets it go (`Sim::ground_step`), firing nothing meanwhile ([`Unit::packing_to_go`]).
+    pub immobile: bool,
+    /// Aircraft: sitting on the ground (idle aircraft land, as in TA).
+    pub landed: bool,
+    /// Whether `StartMoving` has been signalled to the script.
+    pub moving: bool,
+    /// Ready to build (`INBUILDSTANCE`): the work goes on only while it is. A builder with a
+    /// `StartBuilding` script has it as its script sets it, as in TA, also between jobs
+    /// ([`Unit::stance_is_scripted`]); the game raises and drops a builder's without one.
+    pub in_build_stance: bool,
+    pub yard_open: bool,
+    pub armored: bool,
+    /// Fires at will on what its side has on radar or sonar as well as on what it sees: guns a
+    /// spotter directs, a scenario's (`radar_guided`: Iron Rain's battery, which a radar post
+    /// spots for). Every other unit's fire at will takes on only what its side sees, but where
+    /// its player has a targeting facility at work ([`Player::radar_targeting`]).
+    pub radar_guided: bool,
+    /// The current path stops short of the goal (search budget); re-plan on arrival.
+    pub path_partial: bool,
+    /// Aircraft: broken off its patrol, attack-move or attack, worn down, for the deck it has
+    /// reserved (`air_pad`): its orders wait until it is mended there, or the deck is lost or
+    /// switched off (`Sim::start_repair_trip`).
+    pub repair_trip: bool,
+    /// Aircraft: flying an attack pass (no braking at the pass goal).
+    pub air_pass: bool,
+    /// Aircraft: past the target, flying the straight run-out before turning back.
+    pub pass_runout: bool,
+    /// Cloaking: wanted by the player.
     pub cloak_on: bool,
+    /// Cloaked this tick (paid for, not just fired).
     pub cloaked: bool,
-    pub decloak_until: u64,
+    /// Its only order is work it found itself (a building that works round it: `RepairPatrol`,
+    /// `AssistPatrol`): the player's next order, queued or not, takes its place.
+    pub auto_work: bool,
+    /// The countdown was started by the player (the unit blows up as `SelfDestructAs`).
+    pub self_destruct_manual: bool,
+    /// Factories: finished units go back on the end of the queue.
+    pub factory_repeat: bool,
+    /// Set by its owner to move free of formations (`Command::SetFormation`): sent with a group
+    /// under the rule "modern movement", it still goes to its own place in the group's shape, but
+    /// at its own speed, not held to the group's pace nor waited for.
+    pub free_moving: bool,
+    /// A metal maker that switches itself off while the metal store is full
+    /// (`Command::SetAutoSwitch`, `sim/auto_switch.rs`), and that it is off for that now.
+    pub auto_switch: bool,
+    pub auto_off: bool,
+    /// Its weapon toggle is on (`[TOGGLE]`, `Command::SetToggle`): its slots are the toggle's
+    /// (`sim/toggle.rs`).
+    pub toggled: bool,
+    pub fire_state: u8,
+    pub move_state: u8,
+    /// A plane's place in a group sent at one target together: 0 for the first (or one sent
+    /// alone), then 1, -1, 2, -2... to either side, where it comes in on its attack runs (the
+    /// group fanned out across a front, not in single file: see `Sim::air_attack_pass`).
+    pub fan: i8,
+    /// Aircraft: the `MoveRate` last signalled (0..3; 255 none yet).
+    pub move_rate: u8,
+    /// What the script was last told the unit moves over (`SetSFXoccupy`; 255 not yet).
+    pub sfx_occupy: u8,
+    /// A factory that builds standing, with something to build (on it or queued): why it waits
+    /// (none: it builds). Its work's sound and spray stop while it waits.
+    pub build_hold: Option<BuildHold>,
+    /// Aboard a transport with slots: the slot it holds (`sim/transport.rs`; its `carry_piece` the
+    /// slot's piece, which it hangs under).
+    pub carry_slot: Option<u8>,
+    /// Tick at which the unit self-destructs (defeated players' bases blow up).
+    pub self_destruct_at: Option<u64>,
+    /// Tick the unit last took damage.
+    pub last_hit_tick: u64,
+    /// The players whose units are close enough to see through its cloak (a [`player_bit`] each).
     pub revealed_to: u64,
-    /// Stockpiled missiles ready to fire (nukes, anti-nukes) and progress on the next one:
-    /// 0..1, from the ticks of build power behind it (each a fraction of a tick by the stall
-    /// factor, raw 16.16) out of the missile's reload ticks.
-    pub stockpile: u32,
-    pub stockpile_progress: Fx,
-    pub stockpile_work: u64,
-    /// Transport this unit rides in, and the model piece it hangs from (`None` = stowed
-    /// inside, not drawn).
+    /// A cloaked one shimmers, for all to see, until this tick after firing.
+    pub decloak_until: u64,
+    /// The transport this unit rides in.
     pub carried_by: Option<UnitId>,
+    /// Factory that is building / releasing this unit.
+    pub factory: Option<UnitId>,
+    // What its orders, its way, its weapons and its script are at work on, in the next ten ([`Unit::AT_WORK`]).
+    pub orders: VecDeque<Order>,
+    /// Remaining waypoints (anchor cells) of the current path.
+    pub path: Vec<(i32, i32)>,
+    /// Until this tick it slips past its own side's units coming the other way (two held up
+    /// head on in a gap one unit wide).
+    pub squeeze_until: u64,
+    pub path_goal: Option<FxVec3>,
+    /// Destination as requested by the current order (the path goal may be a reachable
+    /// substitute for it).
+    pub move_request: Option<FxVec3>,
+    pub weapons: WeaponStates,
+    /// The nearest it has come to where it is heading now (its goal on the last leg of its route,
+    /// else its next waypoint: see `Sim::ground_step`).
+    pub approach_best: Fx,
+    /// The last tick the crowd pushed it, and the last its own side's units coming the other
+    /// way did (`Sim::resolve_collisions`).
+    pub jostled_tick: u64,
+    pub head_on_tick: u64,
+    /// The way to turn to once it stands (its formation's, on arriving; for units that turn
+    /// standing).
+    pub face: Option<i32>,
+    pub cob: Option<CobInstance>,
+    /// The random numbers its script draws (its own, from the game's seed and its id: a
+    /// script's draws don't depend on any other unit's, so the scripts can run all at once).
+    pub rng: Rng,
+    /// What few units have: driven by hand, work on themselves, a view from afar, a teleport, a capture under way.
+    pub unusual: Option<Box<Unusual>>,
+    /// What it knows of where its targets went, and where an aircraft was sent from (most: nothing).
+    pub trail: Option<Box<Trail>>,
+    /// The formations it is in (the rule "modern movement", `formation.rs`): each one's id
+    /// and the place in it its order goes to, one for each group order in its queue.
+    pub formations: Vec<(u32, FxVec3)>,
+    /// What its attack order is after, as last seen (one that can move; none without such an order).
+    pub quarry: Option<Quarry>,
+    pub build: Option<BuildJob>,
+    /// A repair pad or carrier at work: the aircraft on its deck it is mending (the first, where
+    /// it mends more than one), that its nano spray goes to (`Sim::update_air_base`).
+    pub mending: Option<UnitId>,
+    /// Where an idle unit stood before it went after an attacker (it returns there).
+    pub idle_anchor: Option<FxVec3>,
+    pub stuck_ticks: u32,
+    /// The ticks the crowd has pushed it back since it last came nearer (`approach_best`): a crowd at
+    /// the goal, or others on its next waypoint, keep it off.
+    pub approach_idle: u32,
+    /// Of those, the ticks its own side's units coming the other way pushed it.
+    pub head_on_idle: u32,
+    /// Terrain tilt (visual and piece positions).
+    pub pitch: i32,
+    pub roll: i32,
+    pub last_attacker: Option<UnitId>,
+    // What few units have, or few passes read.
+    pub kills: u64,
+    /// Experience: kills weighted by the victim's value relative to this unit's.
+    pub xp: Fx,
+    /// Size of the most recent hit (determines death severity).
+    pub last_damage: Fx,
+    /// Its shield as it stands (`sim/shield.rs`): none for a unit without one (every unit of TA's),
+    /// or before it is first powered.
+    pub shield: Option<crate::sim::shield::ShieldState>,
+    /// Work done building it, of its type's [`UnitType::build_work`]: `build_progress` is
+    /// derived from it (exact, where adding fractions of a tick's work would round to nothing
+    /// on huge build times).
+    pub build_work: u64,
+    /// The last tick one of its own side's builders took work off it, reclaiming it: for a
+    /// second after that it is being taken apart (`Sim::being_taken_apart`).
+    pub taken_apart_at: Option<u64>,
+    /// The last tick a builder worked on it unfinished (or set it down to build): construction
+    /// left with nobody at it un-builds after a while, its metal coming back
+    /// (`Sim::decay_abandoned_frames`). None for one nobody has worked on (a scene's or a
+    /// mission's, placed unfinished).
+    pub worked_at: Option<u64>,
+    /// Progress on the next missile for its stockpile, 0..1 (from `stockpile_work`).
+    pub stockpile_progress: Fx,
+    /// The ticks of build power behind the next missile for its stockpile (each a fraction of a tick by
+    /// the stall factor, raw 16.16), out of the missile's reload ticks.
+    pub stockpile_work: u64,
+    /// Work accumulated through a repair cycle, retaining healing below Fx precision.
+    pub repair_work: u64,
+    /// The metal its side's reclaiming has taken off it so far, paid when it is gone: TA pays
+    /// reclaiming at the end, not as the work goes. Lost with it if it dies first.
+    pub reclaim_owed: Fx,
+    /// The metal adjacency spared its builders (`sim/adjacency.rs`; for one upgraded in place, those
+    /// who worked on the upgrade): given up unfinished, or taken apart by its side, it gives back
+    /// what was paid for it, not its price.
+    pub metal_saved: Fx,
+    /// The site a mobile unit built in the field (not in a factory) was laid on: the builders
+    /// ordered to build at that site work on it, wherever it has been pushed since; a frame laid
+    /// for another site, however near, is not theirs (`Sim::field_frame`).
+    pub field_site: Option<FxVec3>,
+    /// Recent work targets found to be out of reach (see `Sim::work_key`), so automatic
+    /// behaviours (patrol, guard) don't retry them forever.
+    pub unreachable: Vec<u64>,
+    /// Reserved repair deck and model piece (None for an unscripted platform).
+    pub air_pad: Option<(UnitId, Option<usize>)>,
+    /// Where an idle plane that cannot set down here (over the sea) circles round, as TA's do:
+    /// where it came to rest in the air.
+    pub orbit: Option<FxVec3>,
+    /// A construction aircraft at work: its sway round what it builds (`Sim::drift_round`).
+    pub drift: Option<Drift>,
+    /// A gunship firing on what it holds over: its strafe round it (`sim/strafe.rs`).
+    pub strafe: Option<Strafe>,
+    /// The piece of its transport's model it hangs from (`None` = stowed inside, not drawn).
     pub carry_piece: Option<usize>,
     /// Transports: units aboard, in loading order.
     pub cargo: Vec<UnitId>,
@@ -672,137 +795,46 @@ pub struct Unit {
     /// Aircraft: a cruising height of its own over the ground, in place of its type's
     /// `CruiseAlt` (set up for a staged scene; see [`crate::Sim::set_cruise_alt`]).
     pub cruise_alt: Option<Fx>,
-    pub stuck_ticks: u32,
-    /// The nearest it has come to where it is heading now (its goal on the last leg of its
-    /// route, else its next waypoint), the ticks the crowd has pushed it back since it last
-    /// came nearer, and of those the ticks its own side's units coming the other way pushed it
-    /// (a crowd at the goal, or others on its next waypoint, keep it off: see
-    /// `Sim::ground_step`).
-    pub approach_best: Fx,
-    pub approach_idle: u32,
-    pub head_on_idle: u32,
-    /// The last tick the crowd pushed it, and the last its own side's units coming the other
-    /// way did (`Sim::resolve_collisions`).
-    pub jostled_tick: u64,
-    pub head_on_tick: u64,
-    /// Until this tick it slips past its own side's units coming the other way (two held up
-    /// head on in a gap one unit wide).
-    pub squeeze_until: u64,
-    /// Whether `StartMoving` has been signalled to the script.
-    pub moving: bool,
-    pub build: Option<BuildJob>,
-    /// A factory that builds standing, with something to build (on it or queued): why it waits
-    /// (none: it builds). Its work's sound and spray stop while it waits.
-    pub build_hold: Option<BuildHold>,
-    /// What it builds on itself now (an upgrade into another type, an enhancement), and how far
-    /// along.
-    pub self_work: Option<SelfWork>,
-    /// Its type's enhancements it has installed (indices, one a slot, in order), and its figures
-    /// with them (none without).
+    /// Its type's enhancements it has installed (indices, one a slot, in order).
     pub enhancements: Vec<u16>,
-    pub boost: Option<Box<Boost>>,
-    /// What the buildings of its player beside it give it (none: nothing, as every unit of TA's).
-    pub adjacency: Option<Box<Adjacency>>,
-    /// Where it stood for adjacency when last looked at (`Sim::update_adjacency`): its player and
-    /// its footprint (the top-left cell, its size), while it stands finished; none otherwise.
-    pub adjacency_key: Option<(u8, (i32, i32), (u32, u32))>,
-    /// Its only order is work it found itself (a building that works round it: `RepairPatrol`,
-    /// `AssistPatrol`): the player's next order, queued or not, takes its place.
-    pub auto_work: bool,
     /// Factory production queue (unit type ids), and the orders every unit it releases
     /// is given (its rally route: move, patrol, fight and guard orders).
     pub factory_queue: VecDeque<usize>,
     pub rally: Vec<Order>,
-    /// Factory that is building / releasing this unit.
-    pub factory: Option<UnitId>,
     /// Made by a factory with ways out (`UnitType::exits`): the one it is built facing and leaves
     /// by, and once it is let go the floor under it on its way out (`Sim::settle`). Gone once it is
-    /// out of the factory's footprint.
-    pub roll_off: Option<RollOff>,
+    /// out of the factory's footprint. (In a box: few units ever have one.)
+    pub roll_off: Option<Box<RollOff>>,
     /// Factories: the units they built that may still be leaving their yard (those whose
     /// `factory` is this one; the others are dropped as they are found).
     pub yard: Vec<UnitId>,
-    /// Footprint origin cell for buildings that occupy the grid.
-    pub occupied_origin: Option<(i32, i32)>,
-    pub cob: Option<CobInstance>,
-    pub weapons: WeaponStates,
-    pub last_attacker: Option<UnitId>,
-    /// Size of the most recent hit (determines death severity).
-    pub last_damage: Fx,
     /// The weapon type of the most recent hit, if a weapon made it (its computer player is told:
     /// `ta_ai_api::Hit`).
     pub last_weapon: Option<usize>,
-    pub killer: Option<UnitId>,
-    pub kills: u64,
-    /// Experience: kills weighted by the victim's value relative to this unit's.
-    pub xp: Fx,
-    pub dead: bool,
-    /// Death effects (Killed script, wreck, explosion) have been applied.
-    pub death_processed: bool,
-    /// Taken off the map by the game's set-up (`Sim::remove_unit`), not lost in battle.
-    pub removed: bool,
-    /// Tick at which the unit self-destructs (defeated players' bases blow up).
-    pub self_destruct_at: Option<u64>,
-    /// The countdown was started by the player (the unit blows up as `SelfDestructAs`).
-    pub self_destruct_manual: bool,
-    /// Factories: finished units go back on the end of the queue.
-    pub factory_repeat: bool,
-    /// Tick the unit last took damage.
-    pub last_hit_tick: u64,
-    /// Stunned by a paralyzer (EMP) weapon until this tick.
-    pub paralyzed_until: u64,
-    /// Where an idle unit stood before it went after an attacker (it returns there).
-    pub idle_anchor: Option<FxVec3>,
-    /// Aircraft: the `MoveRate` last signalled (0..3; 255 none yet).
-    pub move_rate: u8,
-    /// What the script was last told the unit moves over (`SetSFXoccupy`; 255 not yet).
-    pub sfx_occupy: u8,
-    /// Builders, and repair pads at work (`mending`): the COB piece the nano spray leaves from,
-    /// as the script last answered.
-    pub nano_piece: Option<u32>,
-    /// The random numbers its script draws (its own, from the game's seed and its id: a
-    /// script's draws don't depend on any other unit's, so the scripts can run all at once).
-    pub rng: Rng,
-    /// The formations it is in (the rule "modern movement", `formation.rs`): each one's id
-    /// and the place in it its order goes to, one for each group order in its queue.
-    pub formations: Vec<(u32, FxVec3)>,
-    /// Set by its owner to move free of formations (`Command::SetFormation`): sent with a group
-    /// under the rule "modern movement", it still goes to its own place in the group's shape, but
-    /// at its own speed, not held to the group's pace nor waited for.
-    pub free_moving: bool,
-    /// A metal maker that switches itself off while the metal store is full
-    /// (`Command::SetAutoSwitch`, `sim/auto_switch.rs`), and that it is off for that now.
-    pub auto_switch: bool,
-    pub auto_off: bool,
-    /// The standing orders a factory gives the units it makes (`Command::SetMadeOrder`,
-    /// `sim/made_orders.rs`).
-    pub made: crate::sim::made_orders::MadeOrders,
-    /// The closing point of a patrol queued behind orders that don't say where they end, as
-    /// guessed when it was given: made where the unit is as it sets out on the patrol
-    /// (`Sim::update_patrol_order`).
-    pub patrol_guess: Option<FxVec3>,
-    /// The way to turn to once it stands (its formation's, on arriving; for units that turn
-    /// standing).
-    pub face: Option<i32>,
-    /// Its weapon toggle is on (`[TOGGLE]`, `Command::SetToggle`): its slots are the toggle's
-    /// (`sim/toggle.rs`).
-    pub toggled: bool,
-    /// The place it views from afar this tick (`Order::RemoteView`, paid for: `sim/remote_view.rs`).
-    pub remote_view: Option<FxVec3>,
-    /// Its shield as it stands (`sim/shield.rs`): none for a unit without one (every unit of TA's),
-    /// or before it is first powered.
-    pub shield: Option<crate::sim::shield::ShieldState>,
-    /// Aboard a transport with slots: the slot it holds (`sim/transport.rs`; its `carry_piece` the
-    /// slot's piece, which it hangs under).
-    pub carry_slot: Option<u8>,
-    /// Its teleport's charge under way (`Order::Teleport`: `sim/teleport.rs`).
-    pub teleport: Option<crate::sim::teleport::Charge>,
-    /// A drone: the unit it is kept by (`sim/drones.rs`).
-    pub drone_of: Option<UnitId>,
     /// A unit with drones: those it has made (alive or not: `Sim::drones_of`), and the one it is
     /// making again (its type, and the work paid for so far).
     pub drones: Vec<UnitId>,
     pub drone_work: Option<(usize, u64)>,
+    /// Aircraft: ticks spent on the current attack pass.
+    pub pass_ticks: u32,
+    /// Builders, and repair pads at work (`mending`): the COB piece the nano spray leaves from,
+    /// as the script last answered.
+    pub nano_piece: Option<u32>,
+    /// Aircraft: ticks without anything to do (landing starts after a short delay).
+    pub idle_ticks: u32,
+    /// Stockpiled missiles ready to fire (nukes, anti-nukes).
+    pub stockpile: u32,
+    /// Where it stood for adjacency when last looked at (`Sim::update_adjacency`): its player and
+    /// its footprint (the top-left cell, its size), while it stands finished; none otherwise.
+    pub adjacency_key: Option<(u8, (i32, i32), (u32, u32))>,
+    /// Footprint origin cell for buildings that occupy the grid.
+    pub occupied_origin: Option<(i32, i32)>,
+    pub killer: Option<UnitId>,
+    /// A drone: the unit it is kept by (`sim/drones.rs`).
+    pub drone_of: Option<UnitId>,
+    /// The standing orders a factory gives the units it makes (`Command::SetMadeOrder`,
+    /// `sim/made_orders.rs`).
+    pub made: crate::sim::made_orders::MadeOrders,
 }
 }
 
@@ -812,6 +844,72 @@ pub fn unit_rng(seed: u64, id: UnitId) -> Rng {
 }
 
 impl Unit {
+    /// How many of a unit's bytes, from its first, every pass over all the units reads; and how many its orders, its
+    /// weapons and its script work on.
+    pub(crate) const FIRST: usize = 3 * 64;
+    pub(crate) const AT_WORK: usize = 13 * 64;
+
+    /// Has what most units own besides themselves brought near ([`crate::fetch`]): their orders, their way, their script's
+    /// state.
+    #[inline(always)]
+    pub(crate) fn fetch_owned(&self) {
+        fetch_list(self.orders.as_slices().0, 256);
+        fetch_list(&self.path, 256);
+        if let Some(cob) = &self.cob {
+            cob.fetch_owned();
+        }
+    }
+
+    /// Where the targets of its attack orders were last seen, those that can move ([`Trail`]).
+    pub fn sightings(&self) -> &[Sighting] {
+        self.trail.as_ref().map_or(&[], |t| &t.sightings)
+    }
+
+    /// Goes after `quarry` from now on (none: after nothing), last seen going `going` and, once it is lost,
+    /// looked for at `first` first.
+    pub(crate) fn go_after(&mut self, quarry: Option<Quarry>, first: FxVec3, going: FxVec3) {
+        self.quarry = quarry;
+        if self.trail.is_some() || first != FxVec3::ZERO || going != FxVec3::ZERO {
+            let trail = self.trail.get_or_insert_default();
+            (trail.first, trail.going) = (first, going);
+        }
+    }
+
+    /// Its owner's input where they drive it from the first-person view ([`Unusual::direct_control`]).
+    #[inline]
+    pub fn direct_control(&self) -> Option<DirectControl> {
+        self.unusual.as_ref()?.direct_control
+    }
+
+    /// What it builds on itself now ([`Unusual::self_work`]).
+    #[inline]
+    pub fn self_work(&self) -> Option<SelfWork> {
+        self.unusual.as_ref()?.self_work
+    }
+
+    /// The place it views from afar this tick ([`Unusual::remote_view`]).
+    #[inline]
+    pub fn remote_view(&self) -> Option<FxVec3> {
+        self.unusual.as_ref()?.remote_view
+    }
+
+    /// Its teleport's charge under way ([`Unusual::teleport`]).
+    #[inline]
+    pub fn teleport(&self) -> Option<crate::sim::teleport::Charge> {
+        self.unusual.as_ref()?.teleport
+    }
+
+    /// How far its capture by an enemy has come, 0..=1 ([`Unusual::capture_progress`]).
+    #[inline]
+    pub fn capture_progress(&self) -> Fx {
+        self.unusual.as_ref().map_or(Fx::ZERO, |u| u.capture_progress)
+    }
+
+    /// What few units have, to put something into it.
+    pub(crate) fn unusual_mut(&mut self) -> &mut Unusual {
+        self.unusual.get_or_insert_default()
+    }
+
     /// Veterancy 0..1 from experience, with diminishing returns: one even kill gives 0.25,
     /// three give 0.5, six about 0.67.
     pub fn veterancy(&self) -> Fx {
@@ -833,7 +931,6 @@ impl Unit {
     /// A unit with default state; used by the simulation and for previews.
     pub fn new(id: UnitId, type_id: usize, owner: u8, pos: FxVec3) -> Unit {
         Unit {
-            direct_control: None,
             id,
             type_id,
             owner,
@@ -864,8 +961,8 @@ impl Unit {
             move_state: 1,
             orders: VecDeque::new(),
             quarry: None,
-            sightings: Vec::new(),
-            post: None,
+            trail: None,
+            unusual: None,
             path: Vec::new(),
             path_goal: None,
             move_request: None,
@@ -883,9 +980,6 @@ impl Unit {
             orbit: None,
             drift: None,
             strafe: None,
-            capture_progress: Fx::ZERO,
-            capture_work: 0,
-            capture_total: 0,
             cloak_on: false,
             cloaked: false,
             decloak_until: 0,
@@ -909,7 +1003,6 @@ impl Unit {
             moving: false,
             build: None,
             build_hold: None,
-            self_work: None,
             enhancements: Vec::new(),
             boost: None,
             adjacency: None,
@@ -947,13 +1040,10 @@ impl Unit {
             auto_switch: false,
             auto_off: false,
             made: Default::default(),
-            patrol_guess: None,
             face: None,
             toggled: false,
-            remote_view: None,
             shield: None,
             carry_slot: None,
-            teleport: None,
             drone_of: None,
             drones: Vec::new(),
             drone_work: None,
@@ -1527,6 +1617,28 @@ impl Default for GameRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What every pass over the units reads lies in their first lines of memory, what they are at work with in the next,
+    /// and nothing of them is room between fields. (`--nocapture` shows where each came to lie, by lines of 64 bytes.)
+    #[test]
+    fn a_units_busiest_fields_lie_together() {
+        let fields = Unit::layout();
+        for (name, at, size) in &fields {
+            println!("line {:2} +{:2}  {size:3}  {name}", at / 64, at % 64);
+        }
+        let at = |name: &str| fields.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no field {name}")).1;
+        assert_eq!((at("id"), at("orders"), at("last_attacker") + size_of::<Option<UnitId>>()), (0, Unit::FIRST, Unit::AT_WORK));
+        for name in ["type_id", "pos", "health", "build_progress", "paralyzed_until", "owner", "dead", "finished", "activated", "carried_by"] {
+            assert!(at(name) < Unit::FIRST, "{name}");
+        }
+        for name in ["path", "path_goal", "move_request", "weapons", "cob", "quarry", "build", "formations", "unusual", "trail"] {
+            assert!(at(name) < Unit::AT_WORK, "{name}");
+        }
+        let (end, used) = (fields.iter().map(|f| f.1 + f.2).max().unwrap(), fields.iter().map(|f| f.2).sum::<usize>());
+        assert_eq!(end, used, "room lost between a unit's fields: a new one stands among those of its alignment");
+        assert_eq!(size_of::<Option<Unit>>(), size_of::<Unit>());
+        assert!(size_of::<Unit>() <= 24 * 64, "a unit takes {} bytes: every one is copied every tick", size_of::<Unit>());
+    }
 
     /// A unit's weapons by slot: those nothing has touched read as they start and take no room, and one
     /// touched stands in its own place, in a copy too.

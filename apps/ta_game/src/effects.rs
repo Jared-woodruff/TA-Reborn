@@ -2254,7 +2254,7 @@ impl<'a> About<'a> {
         let is = |what: bool, bit: u8| if what { bit } else { 0 };
         is(u.adjacency.is_some(), Self::HELPED)
             | is(damage::hurt(u, sim.unit_type(u)), Self::HURT)
-            | is(u.teleport.is_some(), Self::CHARGING)
+            | is(u.teleport().is_some(), Self::CHARGING)
             | is(Effects::sprays(u), Self::SPRAYING)
     }
 

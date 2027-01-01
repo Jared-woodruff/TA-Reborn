@@ -102,7 +102,7 @@ fn an_enhancement_costs_its_price_over_its_build_time() {
     let station = sim.types.id("STATION").unwrap();
     assert!(!sim.build_options(a).contains(&station), "not on its menu before");
     order(&mut sim, a, "SUITE", false, false);
-    assert!(sim.unit(a).unwrap().self_work.is_some(), "under way from its first tick");
+    assert!(sim.unit(a).unwrap().self_work().is_some(), "under way from its first tick");
     // SUITE's 100 of build time at the ACU's 10 a second: ten seconds, 300 ticks (the first above).
     let ticks = until_installed(&mut sim, a, "SUITE", 400).expect("installed");
     assert_eq!(ticks + 1, 300, "its build time at its build power");
@@ -112,7 +112,7 @@ fn an_enhancement_costs_its_price_over_its_build_time() {
     let t = sim.types.by_name("ACU").unwrap().clone();
     let u = sim.unit(a).unwrap();
     assert_eq!(u.enhancements, [index(&sim, "SUITE")]);
-    assert!(u.self_work.is_none() && u.orders.is_empty(), "done with it");
+    assert!(u.self_work().is_none() && u.orders.is_empty(), "done with it");
     assert_eq!(u.max_health(&t), Fx::from_int(2000), "its health and the suite's");
     assert!(u.health >= Fx::from_int(1500) && u.health < Fx::from_int(1502), "risen by the suite's 1,000: {}", u.health);
     assert_eq!(u.work_rate(&t), Fx::from_int(30).0 as u64, "its build power and the suite's");
@@ -148,7 +148,7 @@ fn an_enhancement_stalls_with_the_economy() {
     for _ in 0..60 {
         sim.step(&[]);
     }
-    assert_eq!(sim.unit(a).unwrap().self_work.unwrap().work, 0, "nothing paid, nothing done");
+    assert_eq!(sim.unit(a).unwrap().self_work().unwrap().work, 0, "nothing paid, nothing done");
     assert!(sim.unit(a).unwrap().enhancements.is_empty());
 }
 
@@ -163,7 +163,7 @@ fn an_enhancement_needs_its_prerequisite_and_takes_its_slot() {
     order(&mut sim, a, "SUITE3", false, false);
     let events = sim.take_events();
     assert!(events.iter().any(|e| matches!(e, SimEvent::OrderFailed { unit, .. } if *unit == a)), "refused without the suite");
-    assert!(sim.unit(a).unwrap().orders.is_empty() && sim.unit(a).unwrap().self_work.is_none());
+    assert!(sim.unit(a).unwrap().orders.is_empty() && sim.unit(a).unwrap().self_work().is_none());
     assert_eq!(sim.players[0].economy.metal, metal, "nothing paid");
     assert_eq!(sim.enhancement_fit(sim.unit(a).unwrap(), index(&sim, "SUITE3")), crate::EnhancementFit::Needs(index(&sim, "SUITE")));
     // The suite, then the better one queued after it.
@@ -250,7 +250,7 @@ fn stop_calls_an_install_off_and_gives_its_metal_back() {
     assert_eq!(metal - sim.players[0].economy.metal, Fx::from_int(150), "half of it paid");
     sim.step(&[Command::Order { player: 0, units: vec![a], order: Order::Stop, queue: false }]);
     let u = sim.unit(a).unwrap();
-    assert!(u.self_work.is_none() && u.enhancements.is_empty(), "called off");
+    assert!(u.self_work().is_none() && u.enhancements.is_empty(), "called off");
     assert_eq!(sim.players[0].economy.metal, metal, "its metal back");
     assert_eq!(energy - sim.players[0].economy.energy, Fx::from_int(1500), "its energy spent");
     // Another order in its place calls it off too (a move).
@@ -259,7 +259,7 @@ fn stop_calls_an_install_off_and_gives_its_metal_back() {
         sim.step(&[]);
     }
     sim.step(&[Command::Order { player: 0, units: vec![a], order: Order::Move(FxVec3::from_ints(600, 60, 600)), queue: false }]);
-    assert!(sim.unit(a).unwrap().self_work.is_none(), "a new order calls it off");
+    assert!(sim.unit(a).unwrap().self_work().is_none(), "a new order calls it off");
 }
 
 /// Its sensors and a cloak: farther sight and radar, stealth, and a cloak it may switch on.
@@ -348,7 +348,7 @@ fn a_factory_installs_its_enhancements_and_makes_nothing_meanwhile() {
     let frame = sim.unit(lab).unwrap().build.map(|b| b.target).expect("a tank on the pad");
     sim.step(&[Command::Order { player: 0, units: vec![lab], order: Order::Enhance { index: 0, remove: false }, queue: false }]);
     let held = sim.unit(frame).unwrap().build_work;
-    assert!(sim.unit(lab).unwrap().self_work.is_some(), "the order went through: under way");
+    assert!(sim.unit(lab).unwrap().self_work().is_some(), "the order went through: under way");
     // FAST's 30 of build time at the lab's 30 a second: a second.
     let mut installed = false;
     for _ in 0..60 {

@@ -44,7 +44,7 @@ impl Sim {
         if u.enhancements.contains(&index) {
             return Fit::Installed;
         }
-        if u.self_work.is_some_and(|w| w.job == SelfJob::Enhance(index)) {
+        if u.self_work().is_some_and(|w| w.job == SelfJob::Enhance(index)) {
             return Fit::Installing;
         }
         if let Some(p) = e.prerequisite
@@ -98,11 +98,11 @@ impl Sim {
             pop(self);
             return;
         }
-        if u.self_work.is_none_or(|w| w.job != SelfJob::Enhance(index)) {
+        if u.self_work().is_none_or(|w| w.job != SelfJob::Enhance(index)) {
             self.cancel_self_work(id, true);
             self.stop(id);
             if let Some(u) = self.unit_mut(id) {
-                u.self_work = Some(SelfWork { job: SelfJob::Enhance(index), work: 0, metal_saved: Fx::ZERO });
+                u.unusual_mut().self_work = Some(SelfWork { job: SelfJob::Enhance(index), work: 0, metal_saved: Fx::ZERO });
                 u.speed = Fx::ZERO;
             }
         }
@@ -127,7 +127,9 @@ impl Sim {
     /// The install done: in its slot in place of what was there; its order off the front.
     pub(super) fn finish_enhancement(&mut self, id: UnitId, index: u16) {
         if let Some(u) = self.unit_mut(id) {
-            u.self_work = None;
+            if let Some(unusual) = &mut u.unusual {
+                unusual.self_work = None;
+            }
             if matches!(u.orders.front(), Some(Order::Enhance { index: i, remove: false }) if *i == index) {
                 u.orders.pop_front();
             }

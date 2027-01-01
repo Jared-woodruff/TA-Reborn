@@ -546,8 +546,8 @@ impl GameAudio {
     /// The D-gun of the Commander the player drives charging (`DirectControl::charge`): heard from
     /// the charge's start, louder and higher as it fills, for as long as it is held.
     fn follow_charge(&mut self, sim: &Sim, local: u8) {
-        let charging = sim.units().find(|u| !u.dead && u.direct_control.is_some_and(|control| control.player == local && control.charge > 0));
-        let share = charging.and_then(|u| u.direct_control).map_or(0.0, |control| control.charge as f32 / ta_sim::CHARGE_TICKS as f32).min(1.0);
+        let charging = sim.units().find(|u| !u.dead && u.direct_control().is_some_and(|control| control.player == local && control.charge > 0));
+        let share = charging.and_then(|u| u.direct_control()).map_or(0.0, |control| control.charge as f32 / ta_sim::CHARGE_TICKS as f32).min(1.0);
         let [volume, pitch] = [CHARGE_VOLUME, CHARGE_PITCH].map(|[from, to]| from + (to - from) * share);
         if let Some((unit, handle)) = self.units.charging {
             if let Some(u) = charging.filter(|u| u.id == unit) {

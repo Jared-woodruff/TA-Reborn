@@ -84,7 +84,7 @@ fn a_teleport_charges_then_lands_where_it_can_stand() {
     assert!(sim.unit(plain).unwrap().orders.is_empty(), "a unit that cannot teleport is not given the order");
     let start = sim.unit(porter).unwrap().pos;
     let events = run(&mut sim, 40);
-    let charge = sim.unit(porter).unwrap().teleport.expect("charging");
+    let charge = sim.unit(porter).unwrap().teleport().expect("charging");
     assert_eq!(sim.unit(porter).unwrap().pos, start, "it stands while it charges");
     assert!(charge.progress() > Fx::from_ratio(1, 2) && charge.progress() < Fx::ONE, "two seconds' charge, two thirds along: {:?}", charge.progress());
     assert!(!events.iter().any(|e| matches!(e, SimEvent::Teleported { .. })));
@@ -98,7 +98,7 @@ fn a_teleport_charges_then_lands_where_it_can_stand() {
     let u = sim.unit(porter).unwrap();
     assert!(u.pos.within_xz(to, Fx::from_int(24)) && u.pos == at, "landed where it was sent: {:?}", u.pos);
     assert_eq!(u.pos.y, Fx::from_int(60), "on the ground");
-    assert!(u.teleport.is_none() && u.orders.is_empty(), "its order done");
+    assert!(u.teleport().is_none() && u.orders.is_empty(), "its order done");
     // Its charge: 300 and 0.1 a pixel of the way (some 1,400 px), paid as construction pays.
     let spent = before - sim.players[0].economy.energy;
     let distance = start.distance_xz(to).to_f64();
@@ -113,11 +113,11 @@ fn stop_calls_a_charge_off() {
     let start = sim.unit(porter).unwrap().pos;
     order(&mut sim, porter, Order::Teleport(FxVec3::from_ints(1800, 0, 1700)));
     run(&mut sim, 20);
-    assert!(sim.unit(porter).unwrap().teleport.is_some());
+    assert!(sim.unit(porter).unwrap().teleport().is_some());
     let energy = sim.players[0].economy.energy;
     order(&mut sim, porter, Order::Stop);
     let events = run(&mut sim, 90);
-    assert!(sim.unit(porter).unwrap().teleport.is_none(), "the charge called off");
+    assert!(sim.unit(porter).unwrap().teleport().is_none(), "the charge called off");
     assert!(!events.iter().any(|e| matches!(e, SimEvent::Teleported { .. })), "it never went");
     assert_eq!(sim.unit(porter).unwrap().pos, start);
     assert!(sim.players[0].economy.energy >= energy, "nothing more paid");
@@ -130,7 +130,7 @@ fn short_of_energy_a_charge_waits() {
     sim.players[0].economy.energy = Fx::ZERO;
     order(&mut sim, porter, Order::Teleport(FxVec3::from_ints(1800, 0, 1700)));
     run(&mut sim, 90);
-    assert_eq!(sim.unit(porter).unwrap().teleport.map(|c| c.work), Some(0), "nothing paid, nothing charged");
+    assert_eq!(sim.unit(porter).unwrap().teleport().map(|c| c.work), Some(0), "nothing paid, nothing charged");
     sim.players[0].economy.energy = Fx::from_int(1000);
     let events = run(&mut sim, 90);
     assert!(events.iter().any(|e| matches!(e, SimEvent::Teleported { id, .. } if *id == porter)), "with its energy, it goes");
@@ -154,7 +154,7 @@ fn a_charge_goes_on_through_a_shortage_of_metal() {
     assert!(sim.players[0].economy.build_factor.is_zero(), "the building short of metal");
     order(&mut sim, porter, Order::Teleport(FxVec3::from_ints(1800, 0, 1700)));
     let events = run(&mut sim, 70);
-    assert!(events.iter().any(|e| matches!(e, SimEvent::Teleported { id, .. } if *id == porter)), "charged in its two seconds: {:?}", sim.unit(porter).unwrap().teleport.map(|c| c.progress()));
+    assert!(events.iter().any(|e| matches!(e, SimEvent::Teleported { id, .. } if *id == porter)), "charged in its two seconds: {:?}", sim.unit(porter).unwrap().teleport().map(|c| c.progress()));
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn nowhere_to_land_fails_the_order() {
     order(&mut sim, porter, Order::Teleport(FxVec3::from_ints(300, 0, 1000)));
     let events = run(&mut sim, 5);
     assert!(events.iter().any(|e| matches!(e, SimEvent::OrderFailed { unit, reason: "nowhere to land there" } if *unit == porter)));
-    assert!(sim.unit(porter).unwrap().orders.is_empty() && sim.unit(porter).unwrap().teleport.is_none());
+    assert!(sim.unit(porter).unwrap().orders.is_empty() && sim.unit(porter).unwrap().teleport().is_none());
     // Near the shore it lands on the nearest dry ground.
     order(&mut sim, porter, Order::Teleport(FxVec3::from_ints(1000, 0, 1000)));
     run(&mut sim, 90);

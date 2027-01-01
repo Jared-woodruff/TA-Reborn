@@ -10,10 +10,10 @@ use crate::cob::{CobHost, CobInstance, ThreadTag, TICKS_PER_SECOND};
 use crate::combat::{Projectile, UnitGrid};
 use crate::defs::{Locomotion, UnitType, UnitTypes, WeaponTypes};
 use crate::events::SimEvent;
-use crate::fetch::fetch;
+use crate::fetch::{fetch, fetch_bytes};
 use crate::fixed::{FULL_TURN, Fx, FxVec3, QUARTER_TURN, atan2, cos, heading_of, heading_vector, rotate_y, sin, wrap_angle};
 use crate::host::{HostRequest, OtherUnit, Passenger, UnitHost, script_angle};
-use crate::path::{Ends, FlowField, PathQuery, Pathfinder};
+use crate::path::{Ends, FlowField, Found, PathQuery, Pathfinders};
 use crate::rng::Rng;
 use crate::unit::{BuildJob, Drift, Economy, MAX_PLAYERS, Order, Player, PlayerSetup, RollOff, Unit, UnitId, Way, piece_world_heading, piece_world_position, player_bit};
 use crate::vision::{self, Seen, Sensor, Vision};
@@ -440,6 +440,16 @@ type RouteKey = (MoveSpec, GridCell, GridCell, Ends);
 /// Cells a route's users start from: min x, min z, max x, max z.
 type CellBounds = (i32, i32, i32, i32);
 
+fn route_key(spec: MoveSpec, start: GridCell, goal: GridCell, ends: Ends) -> RouteKey {
+    (spec, (start.0 >> 2, start.1 >> 2), goal, ends)
+}
+
+/// A unit's search made ahead of its turn (`Sim::search_ahead`): how far it was let look, and what it found.
+struct Searched {
+    max_expansions: usize,
+    found: Found,
+}
+
 /// Where a unit's way runs (`Sim::aim`): its anchor cell, the goal cell (and the point there it
 /// makes for), its region, and how far a search for it may look.
 #[derive(Clone, Copy)]
@@ -484,16 +494,54 @@ pub(crate) struct Slots(Vec<Option<Unit>>);
 impl Clone for Slots {
     fn clone(&self) -> Slots {
         use rayon::prelude::*;
-        if self.0.len() >= PARALLEL_COPY { Slots(self.0.par_iter().cloned().collect()) } else { Slots(self.0.clone()) }
+        if self.on_all_cores() { Slots(self.0.par_iter().cloned().collect()) } else { Slots(self.0.clone()) }
     }
 
     fn clone_from(&mut self, from: &Slots) {
         use rayon::prelude::*;
-        if from.0.len() < PARALLEL_COPY {
+        if !from.on_all_cores() {
             return self.0.clone_from(&from.0);
         }
         self.0.resize_with(from.0.len(), || None);
-        self.0.par_iter_mut().zip(from.0.par_iter()).with_min_len(PARALLEL_COPY / 8).for_each(|(over, unit)| over.clone_from(unit));
+        self.0.par_chunks_mut(PARALLEL_COPY / 8).zip(from.0.par_chunks(PARALLEL_COPY / 8)).for_each(|(over, units)| {
+            for slot in 0..units.len() {
+                // (The units lie one after the other, which the processor sees for itself; what each of them owns lies
+                // anywhere: asked for a few units ahead.)
+                for near in [over.get(slot + 3), units.get(slot + 3)] {
+                    if let Some(Some(unit)) = near {
+                        unit.fetch_owned();
+                    }
+                }
+                over[slot].clone_from(&units[slot]);
+            }
+        });
+    }
+}
+
+/// How far ahead a pass over all the units asks for the next ones' memory.
+pub(crate) const SOON: usize = 12;
+
+impl Slots {
+    /// Whether they are so many that all cores copy them.
+    fn on_all_cores(&self) -> bool {
+        self.0.len() >= PARALLEL_COPY
+    }
+
+    /// Each unit in turn, for a pass that reads little of each: the first fields of those soon to come ([`Unit::FIRST`])
+    /// are on their way from memory meanwhile.
+    pub(crate) fn each(&self) -> impl Iterator<Item = &Unit> {
+        self.0.iter().filter_map(|unit| {
+            fetch_bytes(std::ptr::from_ref(unit).wrapping_add(SOON), Unit::FIRST);
+            unit.as_ref()
+        })
+    }
+
+    /// The same, to change them.
+    pub(crate) fn each_mut(&mut self) -> impl Iterator<Item = &mut Unit> {
+        self.0.iter_mut().filter_map(|unit| {
+            fetch_bytes(std::ptr::from_ref(unit).wrapping_add(SOON), Unit::FIRST);
+            unit.as_mut()
+        })
     }
 }
 
@@ -547,12 +595,13 @@ copied_in_place! {
 /// copies; `ta_ai`'s `snapshot` test checks it), so its state stays plain data. A copy over an older
 /// one (`clone_from`) goes into its memory (`copied.rs`).
 pub struct Sim {
+    beside
+    pub(crate) units: Slots,
     pub tick: u64,
     pub types: Arc<UnitTypes>,
     pub weapon_types: Arc<WeaponTypes>,
     pub data: Arc<GameData>,
     pub world: World,
-    pub(crate) units: Slots,
     generations: Vec<u32>,
     free_slots: Vec<u32>,
     pub players: Vec<Player>,
@@ -600,7 +649,7 @@ pub struct Sim {
     /// The units gone in the last [`LOST_KEPT_TICKS`] that were hit in that while, oldest first:
     /// their last hits, for the computer players (nothing in the simulation reads them).
     pub lost: Vec<Lost>,
-    pathfinder: Pathfinder,
+    pathfinders: Pathfinders,
     pub(crate) move_specs: Vec<MoveSpec>,
     pub stats: SimStats,
     /// TA's default rule: losing your commander loses the game.
@@ -800,7 +849,7 @@ impl Sim {
                 radar_targeting: false,
             })
             .collect();
-        let pathfinder = Pathfinder::new(world.width, world.height);
+        let pathfinders = Pathfinders::new(world.width, world.height);
         let grid = UnitGrid::new(&world);
         let feature_grid = crate::features::FeatureGrid::new(&world, &features);
         let spires = crate::spires::Spires::new(&features, &data.features);
@@ -863,7 +912,7 @@ impl Sim {
             events: Vec::new(),
             signals: Vec::new(),
             lost: Vec::new(),
-            pathfinder,
+            pathfinders,
             move_specs,
             wind: Fx::ZERO,
             wind_heading: 0,
@@ -1173,7 +1222,7 @@ impl Sim {
             return;
         }
         let (types, tick) = (self.types.clone(), self.tick);
-        for u in self.units.iter_mut().flatten() {
+        for u in self.units.each_mut() {
             let t = types.get(u.type_id);
             // (Its own, with its enhancements': they mend faster, and to more.)
             let (ticks, most) = (u.heal_ticks(t), u.max_health(t));
@@ -1204,7 +1253,7 @@ impl Sim {
     fn rebuild_vision(&mut self) {
         let mut sensors = Vec::with_capacity(self.units.len() * 2);
         let slots: Vec<u8> = (0..self.players.len() as u8).map(|p| self.vision_slot(p)).collect();
-        for u in self.units.iter().flatten().filter(|u| !u.dead) {
+        for u in self.units.each().filter(|u| !u.dead) {
             let t = self.types.get(u.type_id);
             let player = slots.get(u.owner as usize).copied().unwrap_or(u.owner);
             let pos = u.pos;
@@ -1231,7 +1280,7 @@ impl Sim {
                 }
             }
             // A view from afar: sight round the place, from high over it.
-            if u.remote_view.is_some()
+            if u.remote_view().is_some()
                 && let Some((at, radius)) = self.viewing(u)
             {
                 let ground = self.world.height_at(at.x, at.z).max(self.world.sea_level).to_int();
@@ -1421,12 +1470,13 @@ impl Sim {
         let (now, tick) = (self.now_ms(), self.tick);
         // Where everyone is (and whose, and how far built), for scripts asking about another
         // unit, and who is aboard whom (by script id, in order).
-        let mut aboard: Vec<(i32, Passenger)> = Vec::new();
-        let mut others: Vec<Option<OtherUnit>> = Vec::with_capacity(self.units.len());
-        for u in &self.units {
-            others.push(u.as_ref().map(|u| OtherUnit::of(u, types)));
-            aboard.extend(u.as_ref().and_then(|u| Some((u.id.script_id(), Passenger::of(u)?))));
-        }
+        let aboard: Vec<(i32, Passenger)> = self.units.each().filter_map(|u| Some((u.id.script_id(), Passenger::of(u)?))).collect();
+        let big = self.parallel && self.units.len() >= PARALLEL_SCRIPTS;
+        let other = |u: &Option<Unit>| {
+            fetch_bytes(std::ptr::from_ref(u).wrapping_add(SOON), Unit::FIRST);
+            u.as_ref().map(|u| OtherUnit::of(u, types))
+        };
+        let others: Vec<Option<OtherUnit>> = if big { self.units.par_iter().with_min_len(1024).map(other).collect() } else { self.units.iter().map(other).collect() };
         let passenger = |sid: i32| aboard.binary_search_by_key(&sid, |p| p.0).ok().map(|i| aboard[i].1);
         let (ally_masks, max_id) = (self.ally_masks(), self.highest_id());
         let (world, specs) = (&self.world, &self.move_specs);
@@ -1468,8 +1518,21 @@ impl Sim {
             u.cob = Some(cob);
             (!events.is_empty() || !requests.is_empty()).then_some((events, requests))
         };
-        let asked: Vec<(Vec<SimEvent>, Vec<HostRequest>)> = if self.parallel && self.units.len() >= PARALLEL_SCRIPTS {
-            self.units.par_iter_mut().enumerate().with_min_len(64).filter_map(run).collect()
+        let asked: Vec<(Vec<SimEvent>, Vec<HostRequest>)> = if big {
+            self.units
+                .par_chunks_mut(64)
+                .enumerate()
+                .flat_map_iter(|(k, units)| {
+                    let mut asked = Vec::new();
+                    for i in 0..units.len() {
+                        if let Some(Some(unit)) = units.get(i + 3) {
+                            unit.fetch_owned();
+                        }
+                        asked.extend(run((k * 64 + i, &mut units[i])));
+                    }
+                    asked
+                })
+                .collect()
         } else {
             self.units.iter_mut().enumerate().filter_map(run).collect()
         };
@@ -1599,8 +1662,9 @@ impl Sim {
             u.transport_job = None;
             u.hover_alt = None;
             u.speed = Fx::ZERO;
-            u.teleport = None;
-            u.remote_view = None;
+            if let Some(unusual) = &mut u.unusual {
+                (unusual.teleport, unusual.remote_view) = (None, None);
+            }
             for w in u.weapons.iter_mut() {
                 w.target = None;
             }
@@ -2065,7 +2129,7 @@ impl Sim {
 
     pub(crate) fn order_unit(&mut self, player: u8, id: UnitId, order: &Order, queue: bool) {
         // (A unit its owner drives takes no orders: its own wait until it is let go.)
-        if self.unit(id).is_some_and(|unit| unit.direct_control.is_some()) {
+        if self.unit(id).is_some_and(|unit| unit.direct_control().is_some()) {
             return;
         }
         if !valid_order_position(order) {
@@ -2185,8 +2249,8 @@ impl Sim {
         u.idle_anchor = None;
         // (Where an aircraft stands it is sent out from, and comes back to if it has to: up already, it
         // is from where it last stood.)
-        if types.get(type_id).locomotion == Locomotion::Air && (u.landed || u.post.is_none()) {
-            u.post = Some(u.pos);
+        if types.get(type_id).locomotion == Locomotion::Air && (u.landed || u.trail.as_ref().is_none_or(|t| t.post.is_none())) {
+            u.trail.get_or_insert_default().post = Some(u.pos);
         }
         // A new first order starts afresh: the last one's way is no guide to it (given again to
         // the same place, its "as near as it gets" made a build or reclaim order fail at once).
@@ -2195,7 +2259,7 @@ impl Sim {
         }
         if !queue {
             u.orders.clear();
-            u.sightings.clear();
+            if let Some(trail) = &mut u.trail { trail.sightings.clear(); }
             // (What a plane was coming round for on its own way goes with that way.)
             u.quarry = u.quarry.filter(|q| !q.on_the_way);
             u.path.clear();
@@ -2221,13 +2285,13 @@ impl Sim {
         // left it (`Sim::update_patrol_order`).
         let guess = matches!(order, Order::Patrol(_)).then(|| self.after_orders(id)).flatten();
         let Some(u) = self.unit_mut(id) else { return };
-        if u.orders.is_empty() {
-            u.patrol_guess = None;
+        if u.orders.is_empty() && let Some(unusual) = &mut u.unusual {
+            unusual.patrol_guess = None;
         }
         let pos = guess.unwrap_or(u.pos);
         queue_order(&mut u.orders, order, queue, pos);
         if guess.is_some() {
-            u.patrol_guess = guess;
+            u.unusual_mut().patrol_guess = guess;
         }
         if let Order::Attack(target) | Order::ManualFire(target) = order {
             self.note_sighting(id, *target);
@@ -2645,7 +2709,7 @@ impl Sim {
             self.change_wind();
         }
         self.economy_begin();
-        self.grid.rebuild(self.units.iter().flatten().filter(|u| u.carried_by.is_none()), &self.types);
+        self.grid.rebuild(self.units.each().filter(|u| u.carried_by.is_none()), &self.types);
         let tv = std::time::Instant::now();
         if (self.tick - 1).is_multiple_of(vision::VISION_INTERVAL) {
             self.rebuild_vision();
@@ -2713,7 +2777,7 @@ impl Sim {
     /// each with the order it is carrying out.
     fn fetch_next(&self, slot: usize) {
         if let Some(unit) = self.units.get(slot + 4) {
-            fetch(unit);
+            fetch_bytes(unit, Unit::AT_WORK);
         }
         if let Some(order) = self.units.get(slot + 2).and_then(|u| u.as_ref()?.orders.front()) {
             fetch(order);
@@ -2728,7 +2792,7 @@ impl Sim {
         let n = self.players.len();
         let (mut any, mut commander) = (vec![false; n], vec![false; n]);
         let mut due: Vec<UnitId> = Vec::new();
-        for u in self.units.iter().flatten().filter(|u| !u.dead) {
+        for u in self.units.each().filter(|u| !u.dead) {
             if let Some(a) = any.get_mut(u.owner as usize) {
                 *a = true;
                 commander[u.owner as usize] |= self.types.get(u.type_id).def.is_commander;
@@ -2796,7 +2860,7 @@ impl Sim {
     fn unit_orders(&mut self, id: UnitId, types: &UnitTypes) {
         // A driven unit let go: no input for a while (its player gone), or no longer theirs to
         // drive (given away, taken aboard, destroyed). It stops and takes up its orders.
-        if self.unit(id).and_then(|u| u.direct_control).is_some_and(|control| control.expires <= self.tick || self.unit(id).is_none_or(|u| u.owner != control.player || u.carried_by.is_some() || u.dead)) {
+        if self.unit(id).and_then(|u| u.direct_control()).is_some_and(|control| control.expires <= self.tick || self.unit(id).is_none_or(|u| u.owner != control.player || u.carried_by.is_some() || u.dead)) {
             self.let_go(id);
         }
         let Some(u) = self.unit(id) else { return };
@@ -2816,7 +2880,7 @@ impl Sim {
             // Phase timings (diagnostics) on one tick in PHASE_SAMPLE, scaled up: reading the
             // clock for every unit on every tick costs about as much as a phase.
             let ta = self.sampled().then(std::time::Instant::now);
-            if !held && u.direct_control.is_none() {
+            if !held && u.direct_control().is_none() {
                 self.update_orders(id, t);
             }
             // (Not one upgraded just now: it is gone, the new one in its place.)
@@ -2918,7 +2982,7 @@ impl Sim {
             if let Some(&Some(pace)) = paces.get(u.id.slot as usize) {
                 steer.speed_cap = Some(steer.speed_cap.map_or(pace, |c| c.min(pace)));
             }
-            if let Some(control) = u.direct_control {
+            if let Some(control) = u.direct_control() {
                 Self::direct_step(u, t, specs[t.id], world, control.input);
                 None
             } else {
@@ -2927,7 +2991,8 @@ impl Sim {
         };
         let replan: Vec<(UnitId, FxVec3)> = if self.parallel && self.units.len() >= PARALLEL_MOVERS {
             use rayon::prelude::*;
-            self.units.par_iter_mut().with_min_len(256).filter_map(|u| u.as_mut().and_then(step)).collect()
+            let next = |u: &Option<Unit>| fetch_bytes(std::ptr::from_ref(u).wrapping_add(4), Unit::AT_WORK);
+            self.units.par_iter_mut().with_min_len(256).inspect(|u| next(u)).filter_map(|u| u.as_mut().and_then(step)).collect()
         } else {
             self.units.iter_mut().filter_map(|u| u.as_mut().and_then(step)).collect()
         };
@@ -3098,12 +3163,14 @@ impl Sim {
     fn update_orders(&mut self, id: UnitId, t: &UnitType) {
         // A view from afar whose order is gone (Stop, another order) is given up, as is a
         // teleport's charge.
-        self.end_remote_view(id);
-        self.end_teleport(id);
+        if self.unit(id).is_some_and(|u| u.unusual.is_some()) {
+            self.end_remote_view(id);
+            self.end_teleport(id);
+        }
         // Work on itself whose order is gone (Stop, an order not queued after it) is called off,
         // its metal back.
         if let Some(u) = self.unit(id)
-            && let Some(w) = u.self_work
+            && let Some(w) = u.self_work()
             && !matches!((u.orders.front(), w.job), (Some(Order::Upgrade(to)), crate::unit::SelfJob::Upgrade(job)) if *to == job)
             && !matches!((u.orders.front(), w.job), (Some(Order::Enhance { index, remove: false }), crate::unit::SelfJob::Enhance(job)) if *index == job)
         {
@@ -3116,7 +3183,7 @@ impl Sim {
         {
             u.quarry = None;
         }
-        if self.unit(id).is_some_and(|u| !u.sightings.is_empty()) && (self.tick + id.slot as u64).is_multiple_of(SIGHTINGS_TICKS) {
+        if (self.tick + id.slot as u64).is_multiple_of(SIGHTINGS_TICKS) && self.unit(id).is_some_and(|u| !u.sightings().is_empty()) {
             self.keep_sightings(id);
         }
         let Some(order) = self.unit(id).and_then(|u| u.orders.front().cloned()) else {
@@ -3296,7 +3363,7 @@ impl Sim {
             }
             self.start_script(id, "StartBuilding", &[script_angle(heading), script_angle(pitch)]);
             if let Some(tu) = self.unit_mut(target) {
-                tu.capture_total = time(tu);
+                tu.unusual_mut().capture_total = time(tu);
             }
             self.events.push(SimEvent::NanoSpray { builder: id, target });
             return;
@@ -3307,8 +3374,10 @@ impl Sim {
         let finished = {
             let Some(tu) = self.unit_mut(target) else { return };
             // (Worked out as the capture began; anew once another side has captured it meanwhile.)
+            let takes = time(tu);
+            let tu = tu.unusual_mut();
             if tu.capture_total == 0 {
-                tu.capture_total = time(tu);
+                tu.capture_total = takes;
             }
             let total = tu.capture_total;
             tu.capture_work = tu.capture_work.saturating_add(1).min(total);
@@ -3372,14 +3441,18 @@ impl Sim {
             }
             u.owner = to;
             // (Let go going astern, it stops: `Sim::let_go`.)
-            if u.direct_control.take().is_some() {
+            if u.direct_control().is_some() {
                 u.speed = u.speed.max(Fx::ZERO);
+            }
+            // (Nor is it at anything else few units are at: what it was building on itself is lost with its old side's
+            // orders, and capturing it begins anew.)
+            if let Some(unusual) = &mut u.unusual {
+                **unusual = crate::unit::Unusual { patrol_guess: unusual.patrol_guess, ..Default::default() };
             }
             u.orders.clear();
             // (What its old side had seen of its targets, and where that sent an aircraft from, are none of its new one's.)
             u.quarry = None;
-            u.sightings.clear();
-            u.post = None;
+            u.trail = None;
             u.repair_trip = false;
             u.path.clear();
             u.path_goal = None;
@@ -3387,11 +3460,6 @@ impl Sim {
             u.idle_anchor = None;
             u.formations.clear();
             u.face = None;
-            u.teleport = None;
-            u.remote_view = None;
-            u.capture_progress = Fx::ZERO;
-            u.capture_work = 0;
-            u.capture_total = 0;
             u.leave_off_loading(types.get(u.type_id));
             u.hover_alt = None;
             u.factory_queue.clear();
@@ -3404,8 +3472,6 @@ impl Sim {
             u.self_destruct_manual = false;
             u.last_attacker = None;
             u.last_weapon = None;
-            // (What it was building on itself is lost with its old side's orders.)
-            u.self_work = None;
             let detached_parent = u.drone_of;
             for w in u.weapons.iter_mut() {
                 w.target = None;
@@ -3519,7 +3585,7 @@ impl Sim {
         // (Setting out on a patrol queued behind other work: it goes round to where that left it,
         // unless its closing point has been changed since.)
         if let Some(u) = self.unit_mut(id)
-            && let Some(guess) = u.patrol_guess.take()
+            && let Some(guess) = u.unusual.as_mut().and_then(|u| u.patrol_guess.take())
             && u.orders.len() > 1
             && let Some(Order::Patrol(end)) = u.orders.back_mut()
             && *end == guess
@@ -3653,7 +3719,7 @@ impl Sim {
         if t.is_builder && self.allied(owner, tu.owner) && (self.tick + id.slot as u64).is_multiple_of(8) {
             // (One working on itself, an upgrade or an enhancement, is helped with that: what it
             // was building waits, as it does.)
-            let on_itself = tu.self_work.is_some() && tu.is_complete();
+            let on_itself = tu.self_work().is_some() && tu.is_complete();
             let assist = target_job.map(|j| j.target).filter(|&b| !on_itself && b != id && self.unit(b).is_some_and(|b| !b.dead && !b.is_complete() && b.carried_by.is_none() && self.allied(owner, b.owner)));
             let work = assist.or(needs_work.then_some(target));
             if let Some(w) = work {
@@ -3733,7 +3799,7 @@ impl Sim {
             return;
         }
         let aim = self.aim(t, spec, unit_pos, unit_factory, dest, radius);
-        self.plan_way(id, t, spec, dest, Ends::Square(radius), unit_factory, aim, true);
+        self.plan_way(id, t, spec, dest, Ends::Square(radius), unit_factory, aim, true, None);
     }
 
     /// Where a unit's way to `dest` runs: from its anchor cell to the goal's, or to the nearest
@@ -3898,12 +3964,9 @@ impl Sim {
     /// the one to its goal, or one to a place near it a group shares), a path planned from the
     /// same block, or a search.
     #[allow(clippy::too_many_arguments)]
-    fn plan_way(&mut self, id: UnitId, t: &UnitType, spec: MoveSpec, dest: FxVec3, ends: Ends, unit_factory: Option<UnitId>, aim: Aim, use_flow: bool) {
+    fn plan_way(&mut self, id: UnitId, t: &UnitType, spec: MoveSpec, dest: FxVec3, ends: Ends, unit_factory: Option<UnitId>, aim: Aim, use_flow: bool, searched: Option<Searched>) {
         let Aim { start, goal, mut goal_pos, region, max_expansions } = aim;
         let mut partial = false;
-        let key = (spec, (start.0 >> 2, start.1 >> 2), goal, ends);
-        // Cells opening up never invalidate a route; only new obstacles do.
-        let version = self.world.blocking_version;
         // Big groups share one distance field to the destination.
         let mut flow_route = None;
         if use_flow && ends == Ends::THERE && unit_factory.is_none() {
@@ -3948,13 +4011,7 @@ impl Sim {
                 self.stats.flow_routes += 1;
             }
         }
-        // (A path planned from another cell of the block serves only if its first waypoint is
-        // in a clear line from this one: a tree off to the side can be in the way.)
-        let cached = self
-            .path_cache
-            .get(&key)
-            .filter(|c| c.occupancy_version == if c.short { self.world.occupancy_version } else { version } && self.tick < c.tick + PATH_CACHE_TICKS && unit_factory.is_none())
-            .filter(|c| c.path.first().map_or(start == goal, |&w| crate::path::line_clear(&self.world, &spec, start, w, None)));
+        let cached = self.cached_path(spec, start, goal, ends).filter(|_| unit_factory.is_none());
         let path = if let Some(route) = flow_route {
             route
         } else if let Some(c) = cached {
@@ -3969,7 +4026,11 @@ impl Sim {
             let max_expansions = max_expansions.min(self.path_budget as usize);
             let q = PathQuery { spec, start, goal, ends, ignore: unit_factory.map(|f| f.slot), max_expansions };
             let tp = std::time::Instant::now();
-            let (mut path, mut reached, expanded) = self.pathfinder.find(&self.world, &q);
+            let (mut path, mut reached, expanded) = match searched {
+                // (Made already, beside others of this tick's.)
+                Some(s) if s.max_expansions == max_expansions => s.found,
+                _ => self.pathfinders.find(&self.world, &q),
+            };
             self.path_budget = self.path_budget.saturating_sub(expanded as u32);
             self.stats.path_searches += 1;
             self.stats.path_us += tp.elapsed().as_micros() as u64;
@@ -4033,8 +4094,8 @@ impl Sim {
                 self.path_cache_limit = (self.path_cache.len() * 2).max(PATH_CACHE_PURGE);
             }
             let short = !reached;
-            let occupancy_version = if short { self.world.occupancy_version } else { version };
-            self.path_cache.insert(key, CachedPath { path: path.as_slice().into(), goal_pos, tick: self.tick, occupancy_version, short });
+            let occupancy_version = if short { self.world.occupancy_version } else { self.world.blocking_version };
+            self.path_cache.insert(route_key(spec, start, goal, ends), CachedPath { path: path.as_slice().into(), goal_pos, tick: self.tick, occupancy_version, short });
             path
         };
         if ends != Ends::THERE && let Some(&c) = path.last() {
@@ -4049,6 +4110,51 @@ impl Sim {
         }
     }
 
+    /// The route kept for whoever sets out near `start` for `goal` ([`RouteKey`]), where it still holds and serves from there.
+    fn cached_path(&self, spec: MoveSpec, start: GridCell, goal: GridCell, ends: Ends) -> Option<&CachedPath> {
+        // (Cells opening up never invalidate a route; only new obstacles do. One planned from another
+        // cell of the block serves only if its first waypoint is in a clear line from this one: a tree
+        // off to the side can be in the way.)
+        self.path_cache
+            .get(&route_key(spec, start, goal, ends))
+            .filter(|c| c.occupancy_version == if c.short { self.world.occupancy_version } else { self.world.blocking_version } && self.tick < c.tick + PATH_CACHE_TICKS)
+            .filter(|c| c.path.first().map_or(start == goal, |&w| crate::path::line_clear(&self.world, &spec, start, w, None)))
+    }
+
+    /// The searches of units that go by themselves (`alone`: how far each of them may look, by request), from the request
+    /// `from` on, as many as this tick's budget has room for: made all at once, on all cores, each into its request's place
+    /// in `searched`. Returns the request it got to. They are the ones that would be made in turn: a search changes nothing
+    /// that another looks at, but the route it leaves for those setting out beside it (they are left out here), and the
+    /// budget, from which no more goes than is set aside for them here.
+    fn search_ahead(&mut self, from: usize, aims: &[Aim], specs: impl Fn(usize) -> MoveSpec, alone: &[Option<usize>], searched: &mut [Option<Searched>]) -> usize {
+        let mut budget = self.path_budget as usize;
+        let mut upto = alone.len();
+        let (mut which, mut queries, mut routes) = (Vec::new(), Vec::new(), rustc_hash::FxHashSet::default());
+        for i in from..alone.len() {
+            let Some(max_expansions) = alone[i] else { continue };
+            if budget < max_expansions.max(PATH_MIN_SEARCH as usize) {
+                upto = i.max(from + 1);
+                break;
+            }
+            let (spec, Aim { start, goal, .. }) = (specs(i), aims[i]);
+            if self.cached_path(spec, start, goal, Ends::THERE).is_some() || !routes.insert(route_key(spec, start, goal, Ends::THERE)) {
+                continue;
+            }
+            budget -= max_expansions;
+            which.push(i);
+            queries.push(PathQuery { spec, start, goal, ends: Ends::THERE, ignore: None, max_expansions });
+        }
+        if queries.len() > 1 {
+            let started = std::time::Instant::now();
+            let found = self.pathfinders.find_all(&self.world, &queries);
+            for ((i, q), found) in which.into_iter().zip(queries).zip(found) {
+                searched[i] = Some(Searched { max_expansions: q.max_expansions, found });
+            }
+            self.stats.path_us += started.elapsed().as_micros() as u64;
+        }
+        upto
+    }
+
     /// Plans the ways put off while the units had their orders (see `move_to`). Those of one
     /// movement class heading to places close together (each within [`GROUP_REACH`] cells of
     /// the first's) are a group: a selection sent off with each unit to its own place round the
@@ -4056,7 +4162,8 @@ impl Sim {
     /// to the place nearest the middle of theirs, which each leaves for its own
     /// (`FlowField::route_to`). The fields are built, and the routes read off them, on all
     /// cores ([`GROUP_BUILDS`] fields a tick: the groups beyond wait a tick); the others' ways
-    /// are planned one by one, in the order asked for.
+    /// are planned one by one, in the order asked for, the searches of those going by themselves
+    /// made ahead of their turns, side by side (`search_ahead`).
     fn plan_ways(&mut self) {
         use rayon::prelude::*;
         let requests = std::mem::take(&mut self.way_requests);
@@ -4232,9 +4339,15 @@ impl Sim {
             }
         }
         let types = self.types.clone();
-        for ((((r, aim), way), later), solo) in requests.into_iter().zip(aims).zip(ways).zip(later).zip(solo) {
+        // Those no field takes there: cut off from it, or going by themselves. A short search, for
+        // the nearest point they can get to.
+        let alone: Vec<Option<usize>> = (0..requests.len()).map(|i| (!later[i] && (matches!(ways[i], Some(None)) || ways[i].is_none() && solo[i])).then(|| aims[i].max_expansions.min(CUT_OFF_SEARCH))).collect();
+        let mut searched: Vec<Option<Searched>> = std::iter::repeat_with(|| None).take(requests.len()).collect();
+        let mut ahead = 0;
+        for (i, r) in requests.iter().enumerate() {
+            let (aim, way) = (aims[i], ways[i].take());
             let Some(type_id) = self.unit(r.id).map(|u| u.type_id) else { continue };
-            if later {
+            if later[i] {
                 // (Its group's field comes next tick: it asks again then.)
                 continue;
             }
@@ -4260,11 +4373,13 @@ impl Sim {
                         u.new_route();
                     }
                 }
-                // (No way off the group's field: cut off from it. A short search, for the nearest
-                // point it can get to.)
-                Some(None) => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, Aim { max_expansions: aim.max_expansions.min(CUT_OFF_SEARCH), ..aim }, false),
-                None if solo => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, Aim { max_expansions: aim.max_expansions.min(CUT_OFF_SEARCH), ..aim }, false),
-                None => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, aim, true),
+                _ if let Some(max_expansions) = alone[i] => {
+                    if i >= ahead && self.parallel {
+                        ahead = self.search_ahead(i, &aims, |i| requests[i].spec, &alone, &mut searched);
+                    }
+                    self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, Aim { max_expansions, ..aim }, false, searched[i].take());
+                }
+                _ => self.plan_way(r.id, types.get(type_id), r.spec, r.dest, Ends::THERE, None, aim, true, None),
             }
         }
     }
@@ -4502,7 +4617,7 @@ impl Sim {
         // still in the way, the work is out of its reach.
         if t.build_line_of_sight {
             let aim = self.aim(t, spec, from, factory, pos, 0);
-            self.plan_way(id, t, spec, pos, Ends::THERE, factory, aim, false);
+            self.plan_way(id, t, spec, pos, Ends::THERE, factory, aim, false, None);
             return;
         }
         let mut aim = self.aim(t, spec, from, factory, pos, 1);
@@ -4516,7 +4631,7 @@ impl Sim {
                 Self::distance_to_footprint(centre + FxVec3::from_ints(x, 0, z), pos, footprint) <= reach
             })
         }).unwrap_or(0);
-        self.plan_way(id, t, spec, pos, Ends::Square(radius), factory, aim, false);
+        self.plan_way(id, t, spec, pos, Ends::Square(radius), factory, aim, false, None);
     }
 
     fn update_build_order(&mut self, id: UnitId, t: &UnitType, type_id: usize, pos: FxVec3) {
@@ -5090,8 +5205,7 @@ impl Sim {
         let tick = self.tick;
         let left: Vec<UnitId> = self
             .units
-            .iter()
-            .flatten()
+            .each()
             .filter(|u| !u.dead && u.finished && !u.is_complete() && u.factory.is_none() && u.taken_apart_at.is_some_and(|at| tick >= at + TICKS_PER_SECOND as u64))
             .map(|u| u.id)
             .collect();
@@ -5153,7 +5267,7 @@ impl Sim {
     fn decay_abandoned_frames(&mut self) {
         let tick = self.tick;
         let mut decaying = Vec::new();
-        for u in self.units.iter().flatten() {
+        for u in self.units.each() {
             if u.dead || u.finished || u.is_complete() || u.carried_by.is_some() || u.worked_at.is_none_or(|at| tick < at + FRAME_GRACE) {
                 continue;
             }
@@ -5204,7 +5318,7 @@ impl Sim {
     /// being taken apart only up to what is left of it).
     fn needs_work(&self, u: &Unit, t: &UnitType) -> bool {
         // (Upgrading in place: its builders lend it their power.)
-        if u.self_work.is_some() && u.is_complete() {
+        if u.self_work().is_some() && u.is_complete() {
             return true;
         }
         if self.being_taken_apart(u) {
@@ -5434,7 +5548,7 @@ impl Sim {
             Some(Order::Guard(g)) => Some(*g),
             _ => None,
         });
-        if guarded.is_some_and(|g| g != target && self.unit(g).is_some_and(|gu| gu.self_work.is_some() && gu.is_complete())) {
+        if guarded.is_some_and(|g| g != target && self.unit(g).is_some_and(|gu| gu.self_work().is_some() && gu.is_complete())) {
             self.finish_build_job(id);
             if let Some(u) = self.unit_mut(id) {
                 u.orders.pop_front();
@@ -5624,7 +5738,7 @@ impl Sim {
         // One upgrading in place: the builder's power goes into its upgrade, paid by the builder's
         // side.
         let own = self.unit(builder).map_or(t.work_rate, |b| b.work_rate(t));
-        if tu.self_work.is_some() && tu.is_complete() {
+        if tu.self_work().is_some() && tu.is_complete() {
             let rate = self.build_power(builder, own);
             self.work_on_self(target, rate, owner, builder);
             return;
@@ -5770,7 +5884,7 @@ impl Sim {
                 if let Some((k, w)) = way
                     && let Some(nu) = self.unit_mut(unit_id)
                 {
-                    nu.roll_off = Some(RollOff { exit: k as u8, way: Some(w) });
+                    nu.roll_off = Some(Box::new(RollOff { exit: k as u8, way: Some(w) }));
                 }
                 if tt.locomotion != Locomotion::Static && let Some(nu) = self.unit_mut(unit_id) && nu.orders.is_empty() {
                     nu.orders.push_back(Order::Move(out));
@@ -5852,7 +5966,7 @@ impl Sim {
         if let Some(new) = self.spawn_unit(type_id, owner, pad_pos, heading, false) {
             if let Some(nu) = self.unit_mut(new) {
                 nu.factory = Some(id);
-                nu.roll_off = exit.map(|k| RollOff { exit: k as u8, way: None });
+                nu.roll_off = exit.map(|k| Box::new(RollOff { exit: k as u8, way: None }));
             }
             self.give_made_orders(new, id);
             // (On its pad from the first: `spawn_unit` stood it on the ground under the pad.)
@@ -5930,7 +6044,7 @@ impl Sim {
                 return false;
             }
             // (Its way out: the factory's front, or the end of the way it was sent out by.)
-            let way_out = u.roll_off.and_then(|r| r.way).map_or(exit, |w| w.to);
+            let way_out = u.roll_off.as_ref().and_then(|r| r.way).map_or(exit, |w| w.to);
             leaving |= u.path_goal.is_some() || u.orders.front() == Some(&Order::Move(way_out));
             true
         });
@@ -6000,7 +6114,7 @@ impl Sim {
             // (Turned to face the way out it will leave by, where the factory has ways out, or the
             // way it names to face as it is built.)
             let turn = self.unit(id).and_then(|u| {
-                let e = t.exits.get(u.roll_off?.exit as usize)?;
+                let e = t.exits.get(u.roll_off.as_ref()?.exit as usize)?;
                 Some(types.get(u.type_id).build_heading.unwrap_or(e.heading))
             });
             let heading = turn.map_or(heading, |turn| wrap_angle(heading + turn));
@@ -6438,7 +6552,7 @@ impl Sim {
         u.pos.y = t.height_over(ground, world.sea_level);
         // On its way out of a factory with ways out, on the factory's floor where that stands
         // higher (the pad's height, down the ramp to the ground: `Way::floor`).
-        let way = u.roll_off.and_then(|r| r.way).filter(|_| u.factory.is_some());
+        let way = u.roll_off.as_ref().and_then(|r| r.way).filter(|_| u.factory.is_some());
         if let Some(floor) = way.and_then(|w| w.floor(u.pos, u.pos.y)) {
             u.pos.y = u.pos.y.max(floor);
         }
@@ -6548,17 +6662,15 @@ impl Sim {
         // A transport's cargo makes and pays nothing; a module on the building that took it on (a
         // unit that carries none: TA: Escalation's fusion reactor shield upgrade, +250 energy)
         // works as it would standing. (The cargo's slots, in order: none, mostly.)
-        let cargo: Vec<usize> = self
+        let cargo: Vec<u32> = self
             .units
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| u.as_ref().and_then(|u| u.carried_by).is_some_and(|c| self.unit(c).is_none_or(|c| types.get(c.type_id).carries_passengers())))
-            .map(|(slot, _)| slot)
+            .each()
+            .filter(|u| u.carried_by.is_some_and(|c| self.unit(c).is_none_or(|c| types.get(c.type_id).carries_passengers())))
+            .map(|u| u.id.slot)
             .collect();
         // Pass 1: storage capacities and unconditional energy income so upkeep units in lower
         // slots are never starved before generators in higher slots credit the tick's energy.
-        for (slot, u) in self.units.iter_mut().enumerate() {
-            let Some(u) = u else { continue };
+        for u in self.units.each_mut() {
             if !u.is_complete() || u.dead {
                 continue;
             }
@@ -6566,7 +6678,7 @@ impl Sim {
             let o = u.owner as usize;
             metal_cap[o] += t.metal_storage;
             energy_cap[o] += t.energy_storage;
-            if cargo.binary_search(&slot).is_ok() || self.tick < u.paralyzed_until {
+            if cargo.binary_search(&u.id.slot).is_ok() || self.tick < u.paralyzed_until {
                 u.upkeep_paid = false;
                 continue;
             }
@@ -6602,9 +6714,8 @@ impl Sim {
         let mut targeting = 0u64;
         // (The metal makers that mind the store, found on the way: `sim/auto_switch.rs`.)
         let mut minding = Vec::new();
-        for (slot, u) in self.units.iter_mut().enumerate() {
-            let Some(u) = u else { continue };
-            if !u.is_complete() || u.dead || cargo.binary_search(&slot).is_ok() || self.tick < u.paralyzed_until {
+        for u in self.units.each_mut() {
+            if !u.is_complete() || u.dead || cargo.binary_search(&u.id.slot).is_ok() || self.tick < u.paralyzed_until {
                 continue;
             }
             let t = types.get(u.type_id);
@@ -6753,11 +6864,8 @@ impl Sim {
         let tick = self.tick;
         // (Those gone too long ago for a computer player's turn still to come to tell.)
         self.lost.retain(|l| l.gone + LOST_KEPT_TICKS > tick);
-        for slot in 0..self.units.len() {
-            let dead = self.units[slot].as_ref().is_some_and(|u| u.dead && u.death_processed);
-            if !dead {
-                continue;
-            }
+        let gone: Vec<usize> = self.units.each().filter(|u| u.dead && u.death_processed).map(|u| u.id.slot as usize).collect();
+        for slot in gone {
             let u = self.units[slot].take().unwrap();
             // Its last hit, if lately: its computer player's next turn tells it (the shot that
             // ended it, or its own end), and its slot holds it no longer.
@@ -7086,7 +7194,7 @@ impl Sim {
             mix(u.auto_switch as i64 | (u.auto_off as i64) << 1);
             for order in [u.made.fire, u.made.movement] { mix(order.map_or(-1, |v| v as i64)); }
             mix(u.made.free as i64);
-            target(&mut mix, u.patrol_guess.map(Target::Ground));
+            target(&mut mix, u.unusual.as_ref().and_then(|u| u.patrol_guess).map(Target::Ground));
             for &(id, pos) in &u.formations { mix(id as i64); target(&mut mix, Some(Target::Ground(pos))); }
             mix(u.speed.0);
             mix(u.moving as i64);
@@ -7124,7 +7232,7 @@ impl Sim {
             target(&mut mix, u.last_attacker.map(Target::Unit));
             mix(u.last_damage.0);
             mix(u.heading as i64);
-            if let Some(control) = u.direct_control {
+            if let Some(control) = u.direct_control() {
                 mix(1);
                 mix(control.player as i64);
                 mix(control.aim_piece.map_or(-1, |piece| piece as i64));
@@ -7149,8 +7257,9 @@ impl Sim {
             mix(u.reclaim_owed.0);
             mix(u.worked_at.map_or(-1, |t| t as i64));
             target(&mut mix, u.field_site.map(Target::Ground));
-            mix(u.capture_work as i64);
-            mix(u.capture_total as i64);
+            let (capture_work, capture_total) = u.unusual.as_ref().map_or((0, 0), |u| (u.capture_work, u.capture_total));
+            mix(capture_work as i64);
+            mix(capture_total as i64);
             mix(u.in_build_stance as i64);
             mix(u.yard_open as i64);
             mix(u.activated as i64);
@@ -7160,7 +7269,7 @@ impl Sim {
             target(&mut mix, u.build.map(|b| Target::Unit(b.target)));
             mix(u.build.is_some_and(|b| b.started) as i64);
             // (Work on itself only where there is some: a game without any, TA's, sums as before.)
-            if let Some(w) = u.self_work {
+            if let Some(w) = u.self_work() {
                 match w.job {
                     crate::unit::SelfJob::Upgrade(t) => { mix(-21); mix(t as i64); }
                     crate::unit::SelfJob::Enhance(i) => { mix(-22); mix(i as i64); }
@@ -7185,7 +7294,7 @@ impl Sim {
             if u.auto_work { mix(-27); }
             target(&mut mix, u.factory.map(Target::Unit));
             // (A way out only where there is one: a game without, TA's, sums as before.)
-            if let Some(r) = u.roll_off {
+            if let Some(r) = &u.roll_off {
                 mix(-25);
                 mix(r.exit as i64);
                 if let Some(w) = r.way {
@@ -7203,7 +7312,7 @@ impl Sim {
             if u.toggled {
                 mix(-28);
             }
-            if let Some(p) = u.remote_view {
+            if let Some(p) = u.remote_view() {
                 mix(-29);
                 target(&mut mix, Some(Target::Ground(p)));
             }
@@ -7221,7 +7330,7 @@ impl Sim {
                 mix(-31);
                 mix(slot as i64);
             }
-            if let Some(c) = u.teleport {
+            if let Some(c) = u.teleport() {
                 mix(-32);
                 target(&mut mix, Some(Target::Ground(c.to)));
                 mix(c.work as i64);
@@ -7253,21 +7362,22 @@ impl Sim {
                 mix(-37);
                 target(&mut mix, Some(Target::Unit(q.unit)));
                 target(&mut mix, Some(Target::Ground(q.at)));
-                target(&mut mix, Some(Target::Ground(q.first)));
-                target(&mut mix, Some(Target::Ground(q.going)));
+                let (first, going) = u.trail.as_ref().map_or((FxVec3::ZERO, FxVec3::ZERO), |t| (t.first, t.going));
+                target(&mut mix, Some(Target::Ground(first)));
+                target(&mut mix, Some(Target::Ground(going)));
                 mix(q.lost as i64 | (q.manual as i64) << 1 | (q.run_in as i64) << 2 | (q.on_the_way as i64) << 3 | (q.looks as i64) << 4);
             }
             // (Where the targets of its attack orders were last seen, and where an aircraft was sent from.)
-            if !u.sightings.is_empty() {
+            if !u.sightings().is_empty() {
                 mix(-38);
-                mix(u.sightings.len() as i64);
-                for s in &u.sightings {
+                mix(u.sightings().len() as i64);
+                for s in u.sightings() {
                     target(&mut mix, Some(Target::Unit(s.unit)));
                     target(&mut mix, Some(Target::Ground(s.at)));
                     target(&mut mix, Some(Target::Ground(s.going)));
                 }
             }
-            if let Some(post) = u.post {
+            if let Some(post) = u.trail.as_ref().and_then(|t| t.post) {
                 mix(-39);
                 target(&mut mix, Some(Target::Ground(post)));
             }

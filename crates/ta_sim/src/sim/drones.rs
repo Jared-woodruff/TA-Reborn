@@ -249,7 +249,7 @@ impl Sim {
                 .map(|j| j.target)
                 .filter(|&w| w != id && self.unit(w).is_some_and(|w| !w.dead && w.is_complete() && w.carried_by.is_none() && w.pos.within_xz(pos, leash + reach) && self.allied(owner, w.owner) && self.needs_work(w, types.get(w.type_id))));
             let Some(d) = self.unit_mut(id) else { continue };
-            if !look || d.carried_by.is_some() || d.direct_control.is_some() {
+            if !look || d.carried_by.is_some() || d.direct_control().is_some() {
                 continue;
             }
             let guarding = matches!(d.orders.front(), Some(Order::Guard(g)) if *g == parent);

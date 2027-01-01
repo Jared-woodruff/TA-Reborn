@@ -23,6 +23,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 use ta_formats::cob::{CobScript, op, operand_count};
 
+use crate::fetch::fetch_list;
 use crate::fixed::wrap_angle;
 
 /// Instructions a single thread may execute per tick before being forcibly yielded. (TA's own scripts
@@ -460,6 +461,15 @@ impl CobInstance {
 
     pub fn has_function(&self, name: &str) -> bool {
         self.program.function(name).is_some()
+    }
+
+    /// Has what it holds brought near ([`crate::fetch`]).
+    #[inline(always)]
+    pub(crate) fn fetch_owned(&self) {
+        fetch_list(&self.statics, 256);
+        fetch_list(&self.pieces, 512);
+        fetch_list(&self.moving, 256);
+        fetch_list(&self.threads, 384);
     }
 
     /// A copy of its statics and pieces, without its threads, to try a function on with

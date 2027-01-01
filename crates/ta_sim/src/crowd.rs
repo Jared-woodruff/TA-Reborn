@@ -10,8 +10,10 @@
 //! other: see `Sim::ground_step`. All maths is integer (fixed point in `i64`).
 
 use crate::defs::Locomotion;
+use crate::fetch::fetch_bytes;
 use crate::fixed::{Fx, FxVec3, heading_vector};
 use crate::sim::Sim;
+use crate::unit::Unit;
 use crate::world::World;
 
 const CELL_PX: i64 = 64;
@@ -38,7 +40,8 @@ struct Body {
 /// units coming the other way, or standing in its way, was among the pushers.
 type Push = (u32, i64, i64, bool);
 
-copied_in_place! {
+/// (Made anew every tick, by [`Sim::resolve_collisions`], and read by nothing after it: a copy of the battle
+/// has none of it, and one made over an older copy keeps what room that has.)
 #[derive(Default)]
 pub struct CrowdGrid {
     width: i64,
@@ -49,6 +52,13 @@ pub struct CrowdGrid {
     pushes: Vec<Push>,
     max_radius: i64,
 }
+
+impl Clone for CrowdGrid {
+    fn clone(&self) -> CrowdGrid {
+        CrowdGrid::default()
+    }
+
+    fn clone_from(&mut self, _: &CrowdGrid) {}
 }
 
 fn isqrt_u64(n: u64) -> u64 {
@@ -102,7 +112,8 @@ impl Sim {
         let tick = self.tick;
         // (Aircraft once they have landed: planes sent to one place used to set down all on the
         // same spot.)
-        let body = |u: &Option<crate::unit::Unit>| -> Option<Body> {
+        let body = |u: &Option<Unit>| -> Option<Body> {
+            fetch_bytes(std::ptr::from_ref(u).wrapping_add(crate::sim::SOON), Unit::FIRST);
             let u = u.as_ref()?;
             let t = types.get(u.type_id);
             let surface = matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval) || t.locomotion == Locomotion::Air && u.landed && u.air_pad.is_none();
@@ -117,7 +128,7 @@ impl Sim {
                 r: (t.radius * 4 / 5).0,
                 // (A driven unit has no way of its own: it moves while it has way on, ahead or
                 // astern.)
-                moving: u.path_goal.is_some() || u.direct_control.is_some() && !u.speed.is_zero(),
+                moving: u.path_goal.is_some() || u.direct_control().is_some() && !u.speed.is_zero(),
                 hx: h.x.0,
                 hz: h.z.0,
                 owner: u.owner,
@@ -191,15 +202,15 @@ const PARALLEL_BODIES: usize = 1_500;
 
 /// Whether a unit holds a fight: a weapon of its on a target. (A driven unit's sight is always
 /// on something, the ground where nothing else is under it: only a unit under it is a fight.)
-fn fighting(u: &crate::unit::Unit) -> bool {
-    u.weapons.iter().any(|w| w.target.is_some_and(|t| u.direct_control.is_none() || !matches!(t, crate::unit::Target::Ground(_))))
+fn fighting(u: &Unit) -> bool {
+    u.weapons.iter().any(|w| w.target.is_some_and(|t| u.direct_control().is_none() || !matches!(t, crate::unit::Target::Ground(_))))
 }
 
 /// The push on body `i` of the snapshot from every body overlapping it (quarters of the
 /// overlap by who is moving), clamped to [`MAX_STEP`], and whether its own side's units coming
 /// the other way, or standing idle in its way, pushed it; `None` when there is none. Two of a
 /// side meeting so, one of them slipping past (`Body::squeeze`), go through each other.
-fn body_push(grid: &CrowdGrid, units: &[Option<crate::unit::Unit>], i: usize) -> Option<Push> {
+fn body_push(grid: &CrowdGrid, units: &[Option<Unit>], i: usize) -> Option<Push> {
     let a = grid.sorted[i];
     // Units leaving a factory pass through the yard freely; one its script holds still
     // (`IMMOBILE`: dug in to fire) is not pushed about.
