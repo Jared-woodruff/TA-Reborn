@@ -566,6 +566,11 @@ impl FeatureView {
         let foliage_height = visuals.values().filter_map(|v| v.stand_in.as_ref()).flat_map(|s| s.heights.iter()).copied().fold(0.0f32, f32::max) * 1.2;
         let model_height = renderer.models.as_ref().map_or(0.0, |models| models.library.models.iter().map(|m| m.height).fold(0.0f32, f32::max));
         let source_height = 260.0 + foliage_height.max(model_height);
+        // (The rock that stands out of the map's hills: see crags.rs.)
+        let face = renderer.rock_face();
+        let painted = if face.is_some() { renderer.painted_rock() } else { Vec::new() };
+        let crags = crate::crags::crags(sim, renderer.crags.as_ref().map_or(&[], |kit| &kit.models), face, &painted);
+        renderer.set_crags(&crags);
         FeatureView::of(visuals, crowns, source_height)
     }
 
@@ -953,7 +958,7 @@ impl FeatureView {
             // (A wreck in its death's pose lies where the clip left it, from where its unit stood:
             // the gap under its model's rest pose is none of its.)
             let sink = if pose.is_some() { 0.0 } else { visual.ground_sink };
-            p.y = grounded_model_y(p.y, below, ground.drawn(p.x, p.z), sink);
+            p.y = grounded_model_y(p.y, below, ground.climbed(p.x, p.z), sink);
             let root = model_root(p, f.heading);
             match pose {
                 // (The pose is from where the wreck stands, facing its heading: `root` turns it so.)

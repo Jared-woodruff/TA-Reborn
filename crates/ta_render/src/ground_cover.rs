@@ -113,6 +113,11 @@ pub(crate) fn lies(land: &Land, rect: [u32; 4]) -> Vec<[u8; 4]> {
     over(rect, |x, z| land.lies_at(x, z, &land.cliffs(x, z)))
 }
 
+/// How much of a hillside of stone TA painted at each vertex of the map (as [`Cover::lies`] has it), row by row.
+pub(crate) fn painted_rock(land: &Land) -> Vec<u8> {
+    over([0, 0, land.width, land.height], |x, z| byte(land.rock_at(x, z)))
+}
+
 /// What `at` has for each vertex of `[x0, z0, x1, z1)`, row by row: of a small area on this thread alone, which is done
 /// before the others are awake.
 fn over<T: Send>([x0, z0, x1, z1]: [u32; 4], at: impl Fn(u32, u32) -> T + Sync) -> Vec<T> {
@@ -139,16 +144,17 @@ impl Land<'_> {
         [byte(dry), byte(look[1]), byte(shore), byte(look[2] / VALUE_SPAN + 0.5)]
     }
 
-    /// What lies on the ground at the vertex (`x`, `z`), with these cliffs round it.
-    fn lies_at(&self, x: u32, z: u32, round: &Cliffs) -> [u8; 4] {
-        let i = (z * self.width + x) as usize;
-        let h = self.heights[i];
-        let (wx, wz) = (x as f32 * CELL, z as f32 * CELL);
+    /// Where on the map's picture the ground at the vertex (`x`, `z`) is painted.
+    fn picture_at(&self, x: u32, z: u32) -> (f32, f32) {
         // (The art of ground `h` high shows h / 2 further up the map; what would lie north of the picture is
         // its mirror image, as the shaders have it.)
-        let (px, py) = (wx, (wz - 0.5 * h).abs());
+        (x as f32 * CELL, (z as f32 * CELL - 0.5 * self.heights[(z * self.width + x) as usize]).abs())
+    }
+
+    /// How much of a hillside of stone TA painted at the vertex (`x`, `z`): neither the map's plain ground nor grass nor snow.
+    fn rock_at(&self, x: u32, z: u32) -> f32 {
+        let (px, py) = self.picture_at(x, z);
         let tiles = [self.width / 2, self.height / 2];
-        let mean = bilinear(px / 32.0, py / 32.0, tiles, |x, y| self.means[(y * tiles[0] + x) as usize]);
         let linear = &*LINEAR;
         let texel = |l: u32, x: u32, y: u32| {
             let side = TILE_SIZE as u32 >> l;
@@ -163,7 +169,18 @@ impl Land<'_> {
         let paint = root(std::array::from_fn(|k| 0.5 * (eighth[k] + sixteenth[k])));
         let green = smoothstep(0.01, 0.05, paint[1] - paint[0].max(paint[2])) * self.grass.min(1.0);
         let white = smoothstep(0.6, 0.78, 0.2126 * paint[0] + 0.7152 * paint[1] + 0.0722 * paint[2]) * self.snow.min(1.0);
-        let rock = (1.0 - self.plain.share(root(sixteenth))) * (1.0 - green.max(white));
+        (1.0 - self.plain.share(root(sixteenth))) * (1.0 - green.max(white))
+    }
+
+    /// What lies on the ground at the vertex (`x`, `z`), with these cliffs round it.
+    fn lies_at(&self, x: u32, z: u32, round: &Cliffs) -> [u8; 4] {
+        let i = (z * self.width + x) as usize;
+        let h = self.heights[i];
+        let (wx, wz) = (x as f32 * CELL, z as f32 * CELL);
+        let (px, py) = self.picture_at(x, z);
+        let tiles = [self.width / 2, self.height / 2];
+        let mean = bilinear(px / 32.0, py / 32.0, tiles, |x, y| self.means[(y * tiles[0] + x) as usize]);
+        let rock = self.rock_at(x, z);
         let dry_land = smoothstep(0.0, 2.0, h - self.sea);
         // (Neither the leaves nor the stones lie evenly.)
         let woods = self.woods.get(i).copied().unwrap_or(0.0) * (1.0 + 0.7 * noise(wx / 58.0 + 2.6, wz / 58.0 - 7.1));

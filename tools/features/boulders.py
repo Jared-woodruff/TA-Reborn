@@ -16,9 +16,9 @@ def unit(v):
     return build.unit(v)
 
 
-def turn(rng, tilt):
-    """A random rotation: any heading, leaning up to `tilt` radians."""
-    a = rng.uniform(0, build.TAU)
+def turn(rng, tilt, heading=None):
+    """A random rotation: any heading (or one within `heading` radians of its own), leaning up to `tilt` radians."""
+    a = rng.uniform(0, build.TAU) if heading is None else rng.uniform(-heading, heading)
     c, s = np.cos(a), np.sin(a)
     yaw = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
     axis = unit(np.array([rng.normal(), 0.0, rng.normal()]))
@@ -31,12 +31,13 @@ def turn(rng, tilt):
 class Block:
     """A block of stone `half` units from its `centre` along its own axes: the space within its
     planes. `cuts` planes cross its joints anywhere, `chips` take its edges and corners off, `worn`
-    (units) rounds what is left, `beds` (units thick, how far they stand out) step its sides."""
+    (units) rounds what is left, `beds` (units thick, how far they stand out) step its sides. It lies any
+    way round, or within `heading` radians of straight; its top slopes about as much as its sides lean, or `slant`."""
 
-    def __init__(self, rng, centre, half, tilt=0.25, cuts=5, chips=12, worn=0.25, rough=0.5, grain=7.0, beds=None, skew=0.16):
+    def __init__(self, rng, centre, half, tilt=0.25, cuts=5, chips=12, worn=0.25, rough=0.5, grain=7.0, beds=None, skew=0.16, heading=None, slant=None):
         self.centre = np.asarray(centre, float)
         self.half = np.asarray(half, float)
-        axes = turn(rng, tilt)
+        axes = turn(rng, tilt, heading)
         self.axes = axes
         normals, offsets = [], []
 
@@ -49,6 +50,8 @@ class Block:
         for k in range(3):
             for side in (-1.0, 1.0):
                 d = rng.normal(0, skew, 3)
+                if slant is not None and k == 1 and side > 0:
+                    d = d * (slant / skew)
                 d[k] = side
                 plane(d, rng.uniform(0.66, 0.84))
         for _ in range(cuts):
@@ -238,6 +241,11 @@ def creased(shape, points, tris, cell, crease=0.8):
     area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
     into = t + (t.mean(axis=1, keepdims=True) - t) * 0.4
     own = gradient(shape, into.reshape(-1, 3), 0.16 * cell).reshape(-1, 3, 3)
+    return parted(points, tris, own, area, crease)
+
+
+def parted(points, tris, own, area, crease):
+    """`own`, the normal of each corner of each triangle, evened out round each point as above, by their triangles' `area`."""
     round_ = [[] for _ in range(len(points))]
     for f, tri in enumerate(tris):
         for k, v in enumerate(tri):

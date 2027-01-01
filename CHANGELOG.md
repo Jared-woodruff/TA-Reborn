@@ -22,6 +22,12 @@
   in the wind, burns where shells land and grows back, and leaves your buildings their room. It is on every map,
   those of mods and of the map editor too. It comes with 3D TREES AND ROCKS (Settings, GRAPHICS), with HD SURFACES on
   and EFFECTS at High or Ultra.
+- Cliffs are made of rock. With the modern camera blocks, ledges and columns of stone stand out of the steep slopes of
+  every world but the metal ones, on the maps of mods and your own too: grey crags over the green worlds, level beds in the
+  deserts, columns in the lava. They were smooth slopes with rock painted on them. The rock takes the colour and the light of
+  its world, lies where the original painted stone, and leaves the ground your units use as it was: battles play the same.
+  It comes with 3D TREES AND ROCKS (Settings, GRAPHICS), with HD SURFACES on, and most views are drawn a little sooner with
+  it than without.
 
 ### Changed
 - The nanolathe sprays as it did in 1997: small green squares, opening in a cone from the builder's

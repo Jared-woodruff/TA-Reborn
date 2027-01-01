@@ -29,6 +29,7 @@ mod clips;
 mod conquest;
 mod conquest_ui;
 mod controls;
+mod crags;
 mod credits;
 mod credits_show;
 mod credits_song;

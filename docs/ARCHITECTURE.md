@@ -1773,6 +1773,33 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     beyond 60% (`TA_TEST_DAMAGE=<0..1>` shows every unit so, for captures).
   (The near-ground occlusion now shades once with the metal reflection kept: before, it
   recomputed the colour without it.)
+* **The rock of the hills** (`crags.rs`, `shaders/crags.wgsl`, `features/crags.glb`; the game's `crags.rs`; perspective
+  camera, Reborn's world look, with HD surfaces and 3D TREES AND ROCKS). TA has one height every sixteen units: a cliff of its is a smooth
+  slope with rock painted on it. Pieces of rock (original models, `tools/features/crags.py`: walls and ledges of blocks, of
+  level beds and of columns, one kind for each face a world's cliffs have, `terrain_detail::world_walls`) are set into those
+  slopes as a battle loads. They are the picture's alone: the simulation knows nothing of them, no map is changed, and every
+  map has them, the mods' and a player's own too, but the built worlds (metal, urban) and those in space.
+  * **Where** (`ta_game::crags::set_into`): on cells steeper than a tank climbs (over 15), where the ground is drawn as bare
+    stone, as TA painted it. A look at each such cell finds the hill it is on: which way it falls, its foot and its brink.
+    A cliff has walls one beside another, and one over another where it is high; other slopes have a ledge here and there.
+    Each takes the piece whose shape is stretched least, lies with its slope (level on worlds of strata), and faces along
+    joints that run one way all over a map. None stands higher than a stone (3.5 units) over ground a tank drives on, or
+    where a feature stands. It is the same for the same map, and takes 5 to 60 ms.
+  * **Drawn by the ground's own shader** (`ROCKWORK` in terrain.wgsl): each place of a piece takes its colour from the hill
+    behind it, and its light, its grain and the moss on its ledges from its own shape, so that it is right in every world, at
+    every hour, in rain and under the fog of war. The plain ground lies behind it all the same. As the camera rises the pieces
+    go back into their hills (`COMES`, and `near_ground` with the trees'), and the cliffs are the painted ones again.
+  * **What it costs** is the shading at the edges of small triangles. So the pieces are made of few of them
+    (`tools/features/thin.py` draws edges together where nobody sees it), come in three meshes, and are drawn depth first:
+    their depth, then the ground, which is not shaded behind them, then they. At 4K that makes most frames sooner done than
+    without them, by up to 1.7 ms of 7.
+  * **What touches it**: a building laid where a piece stands has it taken out of its hill (`give_way`; TA's missile towers
+    and dragon's teeth stand on such slopes). What climbs there, spiders and the Commanders, walks over the rock, and wrecks,
+    debris and hits lie on it (`Relief`: how far it stands out over the ground, every eight units; `Rock`: as far as it is out
+    of its hill in this view, `CragsSeen`). Units are lifted onto it as they are drawn (`Visual::stands`), not in their ticks'
+    poses: the view may come near with the battle stopped.
+  * **Its shadows** fall into the picture from out of it as well: `see` lists those pieces apart, for the shadow pass alone.
+  * `TA_CRAGS=0` leaves it out, to compare; `TA_FEATURES=<folder>` reads the models from there.
 * **The undergrowth** (`undergrowth.rs`, `shaders/undergrowth_grow.wgsl` and `undergrowth.wgsl`; perspective camera,
   Reborn's world look): within 900 units of the eye tufts of grass stand on meadows, straw on dry soil and
   sand, ferns on the floor of a wood, flowers in drifts where a meadow has them, and stones under cliffs and

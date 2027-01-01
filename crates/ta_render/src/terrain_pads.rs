@@ -42,6 +42,13 @@ pub struct GroundPad {
 }
 
 impl GroundPad {
+    /// Where the ground may be drawn otherwise for it: from where to where along x and z (`[x0, z0, x1, z1]`, world units).
+    pub fn reach(&self) -> [f32; 4] {
+        let [x0, z0, x1, z1] = self.cells;
+        let bank = REACH_CELLS + 1;
+        [x0 - bank, z0 - bank, x1 + bank, z1 + bank].map(|cell| cell as f32 * 16.0)
+    }
+
     /// Whether vertex (`x`, `z`) is one of its footprint's.
     #[inline]
     fn covers(&self, x: i32, z: i32) -> bool {

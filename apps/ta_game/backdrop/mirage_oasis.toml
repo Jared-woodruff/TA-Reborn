@@ -95,12 +95,12 @@ do = "fire"
 at = [10830, 10080]
 size = 110
 
-# Low on the south-east shore, looking north-west across the water at the outpost and the moon
-# low over it.
+# Low on the south-east shore, just over its rocks, looking north-west across the water at the
+# outpost and the moon low over it.
 [[camera.key]]
 t = 0
 eye = [11180, 10180]
-height = 8
+height = 16
 look = [10600, 9920]
 look_height = 34
 fov = 30
@@ -108,7 +108,7 @@ fov = 30
 [[camera.key]]
 t = 26
 eye = [11150, 10200]
-height = 7
+height = 16
 look = [10580, 9930]
 look_height = 30
 fov = 28

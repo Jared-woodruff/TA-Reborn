@@ -1497,7 +1497,7 @@ impl Effects {
                 // to the bed.)
                 let sea_floor = if d.under.is_some() { f32::MIN } else { sea_floor };
                 let (clearance, contact) = if d.vel.y < 0.0 && !ground.clear_above(d.pos, d.surface.radius, sea_floor) {
-                    debris_contact(&d.surface.points, d.transform(), |x, z| ground.drawn(x, z).max(sea_floor))
+                    debris_contact(&d.surface.points, d.transform(), |x, z| ground.climbed(x, z).max(sea_floor))
                 } else {
                     (f32::INFINITY, Vec3::ZERO)
                 };
@@ -1640,7 +1640,7 @@ impl Effects {
         }
         match e {
             SimEvent::Explosion { weapon, pos, water, .. } => {
-                let p = Vec3::from_array(pos.to_f32());
+                let (p, ground) = on_the_rock(sim, Vec3::from_array(pos.to_f32()));
                 let w = &sim.weapon_types.types[*weapon];
                 // (In the sea of a lava world, the weapon's lava splash.)
                 let lava = *water && self.lava_world;
@@ -1648,7 +1648,6 @@ impl Effects {
                 let anim = if lava { set[2].or(set[0]) } else if *water { set[1].or(set[0]) } else { set[0] };
                 let radius = w.aoe_radius.to_f32();
                 let big = radius > 40.0;
-                let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
                 // (The perspective camera's splashes are spray and molten droplets, see
                 // `blast_bursts`.)
                 if let Some(a) = anim.filter(|_| !(self.modern && *water)) {
@@ -1729,8 +1728,7 @@ impl Effects {
                 }
             }
             SimEvent::UnitExploded { pos, big, .. } => {
-                let p = Vec3::from_array(pos.to_f32());
-                let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
+                let (p, ground) = on_the_rock(sim, Vec3::from_array(pos.to_f32()));
                 let sea = sim.world.sea_level.to_f32();
                 self.blast_particles(p, if *big { 90.0 } else { 40.0 }, ground, ground < sea - 2.0 && p.y < sea + 6.0, Blast::Death, Strike::default());
                 // A fire goes on burning, and the ground is scorched, where the unit stood on it: a
@@ -2595,6 +2593,17 @@ impl BoltLook {
 /// Where a lightning bolt is drawn from: the gun it left (its head now less its way since).
 fn bolt_start(p: &ta_sim::Projectile) -> Vec3 {
     Vec3::from_array(p.pos.to_f32()) - Vec3::from_array(p.vel.to_f32()) * p.age as f32
+}
+
+/// Where a hit at `p` is seen, and the ground under it as it is drawn: one in a cliff's slope is on the rock that stands out
+/// of it there, not inside it (crags.rs).
+fn on_the_rock(sim: &Sim, mut p: Vec3) -> (Vec3, f32) {
+    let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
+    let rock = crate::crags::over(Vec3::new(p.x, ground, p.z));
+    if rock > 0.0 && p.y > ground - 8.0 {
+        p.y = p.y.max(ground + rock);
+    }
+    (p, ground + rock)
 }
 
 /// Whether a unit that blows up at height `y`, over ground at `ground`, does so on it (setting it
