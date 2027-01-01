@@ -720,7 +720,7 @@ mod tests {
     /// A key says its own letter in every language, a mouse action is said in it.
     #[test]
     fn a_key_is_never_translated() {
-        crate::hud::languages::each("controls::tests::a_key_is_never_translated", &["de", "pt-BR", "tr", "uk", "ko", "zh-Hans"], |code| {
+        crate::hud::languages::each("controls::tests::a_key_is_never_translated", &["de", "pt-BR", "tr", "uk", "el", "hu", "ko", "zh-Hans"], |code| {
             for key in ["E", "M", "N", "S", "W"] {
                 assert_eq!(super::cap_words(key), key, "{code}");
             }

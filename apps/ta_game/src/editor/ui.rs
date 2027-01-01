@@ -8,7 +8,7 @@ use glam::Vec3;
 use ta_formats::image::Palette;
 use ta_formats::tnt::{TILE_SIZE, TntMap};
 use ta_render::Camera;
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::steel::Lamp;
@@ -210,7 +210,7 @@ impl Editor {
                             w::tag(ui, &format!("{} × {}", self.doc.width_px() as u32, self.doc.height_px() as u32), STEEL);
                         }
                         if left > 250.0 && !self.doc.props.planet.is_empty() {
-                            w::tag(ui, &self.doc.props.planet.to_uppercase(), STEEL);
+                            w::tag(ui, &upper(td(&self.doc.props.planet)), STEEL);
                         }
                         if unsaved {
                             w::tag(ui, "UNSAVED", WARN);
@@ -1050,7 +1050,7 @@ impl Editor {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         for m in maps.iter().filter(|m| filter.is_empty() || m.title.to_ascii_lowercase().contains(&filter) || m.planet.to_ascii_lowercase().contains(&filter)) {
                             let chosen = self.open_choice.as_deref() == Some(m.name.as_str());
-                            let row = panel::list_row(ui, chosen, true, RichText::new(&m.title), Some(RichText::new(m.planet.to_uppercase()).font(strong(11.0))));
+                            let row = panel::list_row(ui, chosen, true, RichText::new(&m.title), Some(RichText::new(upper(td(&m.planet))).font(strong(11.0))));
                             if row.double_clicked() {
                                 open = Some(m.name.clone());
                             } else if row.clicked() {
@@ -1070,7 +1070,7 @@ impl Editor {
                     }
                     ui.add_space(8.0);
                     w::fitted_title(ui, &m.title, 24.0, TEXT_BRIGHT);
-                    let line = if m.players >= 2 { tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.players)]) } else { format!("{} · {}", m.planet.to_uppercase(), m.size) };
+                    let line = if m.players >= 2 { tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &upper(td(&m.planet))), ("size", &m.size), ("n", &m.players)]) } else { format!("{} · {}", m.planet.to_uppercase(), m.size) };
                     ui.label(RichText::new(line).font(strong(11.5)).color(CREAM));
                     if !m.description.is_empty() {
                         ui.add_space(4.0);

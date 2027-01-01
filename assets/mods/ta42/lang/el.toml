@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Ελληνικά"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Ένας παίκτης υπολογιστή που έρχεται με το TA Reborn: η Reborn AI ένα βήμα παραπέρα. Χωρίζει τον χάρτη σε ζώνες, κρατά κατάλογο των απειλών σε καθεμία, χτίζει ό,τι απαιτούν οι μάχες, στέλνει τις δυνάμεις του στα πλουσιότερα εδάφη του εχθρού, τις ανακαλεί όταν κινδυνεύει η βάση και αποσύρει τις μονάδες με ζημιές για επισκευή. Μπορεί να τηρεί τα όρια μονάδων του προφίλ AI του χάρτη, όπως έκανε ο παίκτης υπολογιστή του ίδιου του TA."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Χωρίζει τον χάρτη σε ζώνες και κρατά κατάλογο των απειλών σε καθεμία· χτίζει ό,τι απαιτούν οι μάχες, ανακαλεί τις δυνάμεις του για να υπερασπιστούν τη βάση και αποσύρει τις μονάδες με ζημιές για επισκευή."
+"Difficulty" = "Δυσκολία"
+"Easy" = "Εύκολο"
+"Normal" = "Κανονικό"
+"Hard" = "Δύσκολο"
+"Style" = "Ύφος"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Οι προτεραιότητές του με τις ίδιες ζώνες και τον ίδιο κατάλογο: ισορροπημένο παιχνίδι, πρώιμη έφοδος, φρούριο, κούρσα στα τεχνολογικά επίπεδα ή πόλεμος στον αέρα, στην ξηρά ή στη θάλασσα."
+"General" = "Ισορροπημένος"
+"Rush" = "Έφοδος"
+"Turtle" = "Χελώνα"
+"Tech" = "Τεχνολογία"
+"Air" = "Αέρας"
+"Land" = "Ξηρά"
+"Naval" = "Ναυτικό"
+"Random" = "Τυχαίο"
+"Map's unit limits" = "Όρια μονάδων του χάρτη"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Κάθε χάρτης του TA ορίζει ένα προφίλ AI: πόσες μονάδες κάθε είδους μπορεί να χτίσει ο παίκτης υπολογιστή του, ανάλογα με τη δυσκολία (σε θαλάσσιο χάρτη, λίγες μονάδες ξηράς). Αν τηρεί τα όρια, η TA42 AI παίζει σύμφωνα με το θέμα του χάρτη, όπως έκανε και ο παίκτης του ίδιου του TA· χωρίς αυτά παίζει πιο δυνατά."
+"Ignore them" = "Παράβλεψη"
+"Keep to them" = "Τήρηση"
+"Pushing into enemy ground with {count} units." = "Προέλαση σε εχθρικό έδαφος με {count} μονάδες."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 σε λειτουργία. {zones} ζώνες χαρτογραφήθηκαν, με {deposits} κοιτάσματα μετάλλου."
+"Base under threat: {count} units called home to defend it." = "Η βάση απειλείται: {count} μονάδες ανακλήθηκαν για την άμυνά της."

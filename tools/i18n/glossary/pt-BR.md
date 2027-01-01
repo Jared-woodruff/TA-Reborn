@@ -85,8 +85,9 @@ Counts: "Nome: {n}" where the number could be 1.
 | click / right-click / drag | clique / clique direito / arrastar, Arrastar (direito), Arrastar (meio) |
 | compass N E S W | N L S O |
 
-Unit, map and product names from the game data stay in English (Kbot Lab, Peewee,
-Metal Extractor, Solar Collector, Painted Desert, The Core Contingency...).
+Map and product names and units' names that are names stay in English (Peewee, Zeus, Krogoth,
+Painted Desert, The Core Contingency...). Units named by what they are are translated (see
+"Unit names and the data's words" below): Laboratório de Kbots, Extrator de Metal, Coletor Solar.
 | Recycle Bin (Windows' own name) | Lixeira |
 | crash report | relatório de falha |
 | changelog / WHAT'S NEW | lista de mudanças / NOVIDADES |
@@ -926,3 +927,37 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | the commanders of this device / change commander | comandantes deste dispositivo / trocar de comandante |
 | the wall (behind the title menu, with both sides' signs) | a parede |
 | win rate / duration (a battle's) | taxa de vitórias / duração |
+
+## Unit names and the data's words (`crates/ta_data/src/game_words.rs`)
+
+Names that say what a unit is are translated, in capitals as a title (Torre de Radar); descriptions
+in sentence case. Peewee, Zeus, Krogoth and other names that are names stay.
+
+| English | pt-BR |
+|---|---|
+| Kbot Lab / Vehicle, Aircraft Plant / Shipyard | Laboratório de Kbots / Fábrica de Veículos, de Aeronaves / Estaleiro |
+| Advanced, Adv. | Avançado; Av. where room is short |
+| Construction Kbot, Vehicle, Aircraft, Ship | Kbot, Veículo Construtor, Aeronave Construtora, Navio Construtor |
+| Metal Extractor / Metal Maker / Storage | Extrator de Metal / Conversor de Metal / Depósito |
+| Solar Collector / Wind, Tidal Generator / Fusion Reactor | Coletor Solar / Gerador Eólico, de Maré / Reator de Fusão |
+| Light, Heavy Laser Tower / Radar, Missile Tower | Torre Laser Leve, Pesada / Torre de Radar, de Mísseis |
+| Launcher (torpedo, missile, rocket) | Lançador, lança-mísseis, lança-foguetes (never inicializador) |
+| Pop-up / Krogoth Gantry / Dragon's Teeth | Retrátil / Pórtico Krogoth / Dentes de Dragão |
+| Gunship / Bomber / Fighter / Scout | Aeronave de ataque / Bombardeiro / Caça / Batedor |
+| Destroyer (ship) / Cruiser / Battleship | Contratorpedeiro / Cruzador / Encouraçado |
+| Doomsday Machine | Máquina do Juízo Final |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+The reader is "você", as in the game and in NSIS, but "para", not NSIS's "pra". A button named in a sentence:
+"clique em Procurar".
+
+| English | Português (Brasil) |
+|---|---|
+| Setup | este programa, o instalador, or left out ("O jogo foi encontrado aqui") |
+| to close Setup | para fechar o instalador |
+| original game / your own copy of Total Annihilation | jogo original / sua própria cópia do Total Annihilation |
+| shortcut / logs / administrator rights | atalho / logs / direitos de administrador |
+| Browse / Finish / Retry / No | Procurar / Concluir / Repetir / Não |
+| Get it on Steam / Detect again | Obter na Steam / Detectar novamente (not "Procurar de novo": Browse is "Procurar") |
+| the launcher's Play page | a página Jogar do inicializador |

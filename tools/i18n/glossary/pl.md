@@ -8,7 +8,10 @@ Compatibility playback = odtwarzanie zgodności.
 Player addressed as "ty" (2nd person singular, lowercase "twój/twoje"); avoid gendered past
 tense for the player (wygrałeś/wygrałaś): use impersonal forms ("przetrwano"), nouns or present.
 Counts: "Jednostki: {n}", "{n} × {unit}", or a noun form that suits any number.
-Unit names (English, from the game data) are not declined: "jednostka {unit}", "Zbuduj: {unit}".
+Unit names that are names (Peewee, Zeus, Krogoth) are not declined, and neither is what fills
+{unit}: "jednostka {unit}", "Zbuduj: {unit}". Units named by what they are are translated (see
+"Unit names and the data's words" below) and declined in sentences, in lower case
+("Zbuduj laboratorium kbotów").
 Quotes: „…”. Keep · × – … → % /.
 
 | English | Polski |
@@ -993,3 +996,35 @@ and navy blue as well). A mod's state agrees with mod (m.): „Zaktualizowany”
 | the commanders of this device / change commander | dowódcy na tym urządzeniu / zmienić dowódcę |
 | the wall (behind the title menu, with both sides' signs) | ściana |
 | win rate / duration (a battle's) | odsetek wygranych / czas trwania |
+
+## Unit names and the data's words (`crates/ta_data/src/game_words.rs`)
+
+Names that say what a unit is are translated, sentence case. Peewee, Zeus, Krogoth and other names
+that are names stay.
+
+| English | Polski |
+|---|---|
+| Kbot Lab / Vehicle, Aircraft Plant / Shipyard | laboratorium kbotów / fabryka pojazdów, samolotów / stocznia |
+| Advanced, Adv. | zaawansowany; zaaw. where room is short |
+| Construction Kbot, Vehicle, Aircraft, Ship | kbot (acc. kbota), pojazd, samolot, okręt budowlany |
+| Metal Extractor / Metal Maker / Storage | ekstraktor metalu / konwerter metalu / magazyn |
+| Solar Collector / Wind, Tidal Generator / Fusion Reactor | kolektor słoneczny / generator wiatrowy, pływowy / reaktor fuzyjny |
+| Light, Heavy Laser Tower / Radar, Missile Tower | lekka, ciężka wieża laserowa / wieża radarowa, rakietowa |
+| Launcher (torpedo, missile, rocket) | wyrzutnia |
+| Pop-up / Krogoth Gantry / Dragon's Teeth | wysuwane / suwnica Krogoth / smocze zęby |
+| Gunship / Bomber / Fighter / Scout | kanonierka / bombowiec / myśliwiec / zwiadowca |
+| Destroyer (ship) / Cruiser / Battleship | niszczyciel / krążownik / pancernik |
+| Doomsday Machine | machina zagłady |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+Here, as NSIS does and unlike the game, "Ty" with capitals („Twoja kopia”, „pomoże Ci”). A button named in a
+sentence: „kliknij „Przeglądaj””, without „przycisk”.
+
+| English | Polski |
+|---|---|
+| Setup (on its welcome page) / to close Setup | ten kreator / zakończyć działanie instalatora |
+| your copy of Total Annihilation | Twoja kopia Total Annihilation („Znaleziono…”, impersonal) |
+| shortcut / logs / administrator rights | skrót / dzienniki / uprawnienia administratora |
+| Browse / Finish / Retry / No | Przeglądaj / Zakończ / Ponów próbę / Nie |
+| Get it on Steam / Detect again | Kup na Steam / Wykryj ponownie |

@@ -4,7 +4,7 @@
 //! the veterans, the journal of battles).
 
 use egui::{Color32, Rect, RichText, Sense, Shape, Stroke, pos2, vec2};
-use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -25,10 +25,10 @@ impl ConquestPage {
         };
         let subtitle = match self.selected {
             Some(i) if !charted[i] => if i == c.capital { t("THE ENEMY CAPITAL · UNCHARTED") } else { t("BEYOND YOUR SENSORS") }.to_string(),
-            Some(i) if c.defendable(i) => tf("{world} · UNDER ATTACK", &[("world", &c.systems[i].planet.to_uppercase())]),
-            Some(i) if i == c.capital && c.systems[i].owner == Owner::Enemy => tf("{world} · THE ENEMY CAPITAL", &[("world", &c.systems[i].planet.to_uppercase())]),
-            Some(i) if i == c.home => tf("{world} · YOUR HOME", &[("world", &c.systems[i].planet.to_uppercase())]),
-            Some(i) => c.systems[i].planet.to_uppercase(),
+            Some(i) if c.defendable(i) => tf("{world} · UNDER ATTACK", &[("world", &upper(td(&c.systems[i].planet)))]),
+            Some(i) if i == c.capital && c.systems[i].owner == Owner::Enemy => tf("{world} · THE ENEMY CAPITAL", &[("world", &upper(td(&c.systems[i].planet)))]),
+            Some(i) if i == c.home => tf("{world} · YOUR HOME", &[("world", &upper(td(&c.systems[i].planet)))]),
+            Some(i) => upper(td(&c.systems[i].planet)),
             None => tf("{side} · COMMANDER RANK {rank}", &[("side", &c.side), ("rank", &rank_name(Veteran { unit: String::new(), xp: c.commander_xp }.rank()))]),
         };
         let mut panel = Panel::new(&title).width(width);

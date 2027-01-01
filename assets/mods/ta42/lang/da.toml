@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Dansk"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "En computerspiller, der følger med TA Reborn: Reborn AI, videreudviklet. Den inddeler kortet i zoner, holder regnskab med truslerne i hver zone, bygger det, kampene kræver, sender sine styrker mod fjendens rigeste område, kalder dem hjem, når basen er i fare, og trækker beskadigede enheder tilbage til reparation. Den kan holde sig til enhedsgrænserne i kortets AI-profil, som TA's egen computerspiller gjorde."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Inddeler kortet i zoner og holder regnskab med truslerne i hver zone; bygger det, kampene kræver, kalder sine styrker hjem for at forsvare basen og trækker beskadigede enheder tilbage til reparation."
+"Difficulty" = "Sværhedsgrad"
+"Easy" = "Let"
+"Normal" = "Normal"
+"Hard" = "Svær"
+"Style" = "Stil"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Dens prioriteter for de samme zoner og trusler: et alsidigt spil, et tidligt rush, en fæstning, et kapløb mod højere teknologiniveauer eller en krig i luften, til lands eller til vands."
+"General" = "Afbalanceret"
+"Rush" = "Rush"
+"Turtle" = "Skildpadde"
+"Tech" = "Teknik"
+"Air" = "Luft"
+"Land" = "Land"
+"Naval" = "Flåde"
+"Random" = "Tilfældig"
+"Map's unit limits" = "Kortets enhedsgrænser"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Hvert af TA's kort angiver en AI-profil: hvor mange af hver enhed computerspilleren må bygge, efter sværhedsgrad (få landenheder på et havkort). Holder TA42 AI sig til grænserne, spiller den efter kortets tema, som TA's egen computerspiller gjorde; uden dem spiller den stærkere."
+"Ignore them" = "Ignorer"
+"Keep to them" = "Overhold"
+"Pushing into enemy ground with {count} units." = "Rykker ind på fjendens område med {count} enheder."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 online. {zones} zoner kortlagt, med {deposits} metalforekomster."
+"Base under threat: {count} units called home to defend it." = "Basen er truet: {count} enheder kaldt hjem for at forsvare den."

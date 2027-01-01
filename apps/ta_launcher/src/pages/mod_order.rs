@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, CornerRadius, Id, Layout, PointerButton, Pos2, Rangef, Rect, Response, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::rows::{self, Rows, Under};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::steel::{self, Lamp, Works};
@@ -813,10 +813,11 @@ impl LauncherApp {
         // (Larger in a drawer higher than most are.)
         let great = ((tall - 114.0) / 40.0).clamp(0.0, 1.0);
         let size = if high { by(k, 15.0, 17.0) + 4.0 * great } else { by(k, 14.5, 16.0) };
-        let name = name.to_uppercase();
+        let name = upper_name(name);
         let title = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), size, (words.width() - taken).max(60.0), 0.8);
         let mut x = words.left() + title.size().x + 14.0;
-        lettered(ui, level_with(&title, words.left(), first), title, TEXT_BRIGHT);
+        let named = level_with(&title, words.left(), first);
+        lettered(ui, named, title.clone(), TEXT_BRIGHT);
         let mut report = None;
         for (said, colour, check) in marks {
             let rect = Rect::from_min_size(pos2(x - 4.0, first - 10.0), vec2(said.size().x + MARK + 8.0, 20.0));
@@ -854,7 +855,9 @@ impl LauncherApp {
             let mut job = egui::text::LayoutJob::simple(sentence, body(by(k, 12.6, 14.2) + 0.8 * great), Color32::PLACEHOLDER, (words.width() - 8.0).max(1.0));
             job.wrap.max_rows = if high && shares < 0.5 { 2 } else { 1 };
             let sentence = ui.painter().layout_job(job);
-            ui.painter().galley_with_override_text_color(standing_on(&sentence, words.left(), says), sentence, library::said(0.0, false).gamma_multiply(says_shown));
+            let at = standing_on(&sentence, words.left(), says);
+            let at = pos2(at.x, at.y.max(named.y + screen::clear_of(&title, &sentence))).round_ui();
+            ui.painter().galley_with_override_text_color(at, sentence, library::said(0.0, false).gamma_multiply(says_shown));
         }
         if shares > 0.0 { self.shared_files(ui, row, pos2(words.left(), files), words.width() - 8.0, shares); }
         report

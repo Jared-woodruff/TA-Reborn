@@ -7,8 +7,8 @@ Compatibility playback = Kompatibilitätswiedergabe.
 Voice: du; terse. Imperative du-form for instructions ("Klicke", "Wähle"); infinitive for
 tooltips that say what a click does ("Klicken, um ..."). Capitals stay capitals (ß -> SS).
 Key names stay English (Ctrl, Shift, Alt, Esc, Escape, Space, Backspace, Tab, F1-F12).
-Unit and map names from the game data stay English (Kbot Lab, Peewee, Metal Extractor,
-Solar Collector, Lugers, Zeus, Krogoth Gantry, Painted Desert, Lava Run...).
+Map names stay English, and unit names that are names (Peewee, Zeus, Lugers, Krogoth). Units named
+by what they are are translated (the table at the end), inflected as the sentence needs.
 Avoid articles before {unit}: "Zerstöre {unit}", "Baue {unit}".
 Counts: "Einheiten: {n}" where n may be 1.
 Campaign "Fail if {goal}" = "Niederlage, wenn {goal}" (goals are verb-final clauses);
@@ -1061,3 +1061,87 @@ surprise skins are named for their colours, not word for word (Paddock is racing
 | the commanders of this device / change commander | Kommandanten auf diesem Gerät / Kommandant wechseln |
 | the wall (behind the title menu, with both sides' signs) | die Wand |
 | win rate / duration (a battle's) | Siegquote / Dauer |
+
+## Units named by what they are (`crates/ta_data/src/game_words.rs`)
+
+Names on buttons and cards; many follow the original game of 1997. Advanced / Adv. = Verbessert / Verb.; Construction = Konstruktions-; Launcher = -werfer; Tech Level = Techstufe.
+
+| English | Deutsch |
+|---|---|
+| Commander | Kommandant |
+| Decoy Commander | Köder-Kommandant |
+| Kbot Lab | Kbot-Labor |
+| Adv. Kbot Lab | Verb. Kbot-Labor |
+| Vehicle Plant | Fahrzeugfabrik |
+| Adv. Vehicle Plant | Verb. Fahrzeugfabrik |
+| Aircraft Plant | Flugzeugfabrik |
+| Adv. Aircraft Plant | Verb. Flugzeugfabrik |
+| Shipyard | Werft |
+| Adv. Shipyard | Verb. Werft |
+| Hovercraft Platform | Hovercraft-Plattform |
+| Seaplane Platform | Wasserflugzeug-Plattform |
+| Krogoth Gantry | Krogoth-Werft |
+| Construction Kbot | Konstruktions-Kbot |
+| Adv. Construction Kbot | Verb. Konstruktions-Kbot |
+| Construction Vehicle | Konstruktionsfahrzeug |
+| Adv. Construction Vehicle | Verb. Konstruktionsfahrzeug |
+| Construction Aircraft | Konstruktionsflugzeug |
+| Adv. Construction Aircraft | Verb. Konstruktionsflugzeug |
+| Construction Ship | Konstruktionsschiff |
+| Advanced Construction Sub | Verb. Konstruktions-U-Boot |
+| Construction Hovercraft | Konstruktions-Hovercraft |
+| Construction Seaplane | Konstruktions-Wasserflugzeug |
+| Resurrection Kbot | Wiederbelebungs-Kbot |
+| Metal Extractor | Metallextraktor |
+| Moho Mine | Moho-Mine |
+| Underwater Metal Extractor | Unterwasser-Metallextraktor |
+| Metal Maker | Metallgenerator |
+| Moho Metal Maker | Moho-Metallgenerator |
+| Floating Metal Maker | Schwimmender Metallgenerator |
+| Metal Storage | Metallspeicher |
+| Underwater Metal Storage | Unterwasser-Metallspeicher |
+| Energy Storage | Energiespeicher |
+| Underwater Energy Storage | Unterwasser-Energiespeicher |
+| Solar Collector | Solarkollektor |
+| Wind Generator | Windgenerator |
+| Tidal Generator | Gezeitenkraftwerk |
+| Geothermal Powerplant | Geothermiekraftwerk |
+| Fusion Reactor | Fusionsreaktor |
+| Cloakable Fusion Reactor | Tarnbarer Fusionsreaktor |
+| Underwater Fusion Plant | Unterwasser-Fusionskraftwerk |
+| Fusion Power Plant | Fusionskraftwerk |
+| Hydration Plant | Bewässerungsanlage |
+| Radar Tower | Radarturm |
+| Advanced Radar Tower | Verb. Radarturm |
+| Sonar Station | Sonarstation |
+| Advanced Sonar Station | Verb. Sonarstation |
+| Targeting Facility | Peilstation |
+| Light Laser Tower | Leichter Laserturm |
+| Torpedo Launcher | Torpedowerfer |
+| Advanced Torpedo Launcher | Verb. Torpedowerfer |
+| Dragon's Teeth | Panzersperre |
+| Floating Dragon's Teeth | Schwimmende Panzersperre |
+| Fortification Wall | Befestigungsmauer |
+| Air Repair Pad | Luft-Reparaturplattform |
+| Galactic Gate | Galaktisches Tor |
+| Implosion Device | Implosionssprengsatz |
+| Alien Beacon | Alien-Leuchtfeuer |
+| Mobile Artillery | Mobile Artillerie |
+| Missile Frigate | Raketenfregatte |
+| Doomsday Machine | Weltuntergangsmaschine |
+| Truck | Lastwagen |
+| Area Mine | Arealmine |
+| Focused Mine | Fokusmine |
+| HE Area Mine | Schwere Arealmine |
+| Precision Mine | Präzisionsmine |
+| Nuclear Mine | Atommine |
+
+## TA Reborn's own maps (`ta_data::game_words`, 2027-01)
+
+| English | Deutsch |
+|---|---|
+| canyon / mesa / butte / spire | Canyon / Tafelberg / Felsturm / Felsnadel |
+| river of fire / sea of fire / molten lake | Feuerstrom / Feuermeer / Lavasee |
+| deck / plating / coolant canal / gantry | Deck / Panzer(deck) / Kühlkanal / Steg |
+| channel (for ships) / reef / cove / bank | Fahrrinne / Riff / Bucht / Bank |
+| void / balance point | Leere / Gleichgewichtspunkt |

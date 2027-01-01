@@ -3298,7 +3298,7 @@ fn hover_card(bounds: Rect, painter: &egui::Painter, mouse: Pos2, lines: Vec<(St
 #[cfg(test)]
 pub(crate) mod languages {
     /// Every language the interface comes in, English first.
-    pub(crate) const ALL: [&str; 14] = ["en", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "uk", "zh-Hans", "zh-Hant"];
+    pub(crate) const ALL: [&str; ta_data::lang::WITH_ENGLISH.len()] = ta_data::lang::WITH_ENGLISH;
 
     /// Runs `check` with the interface in each of `languages`, in a process of its own: the language
     /// is the whole program's, and the other tests want theirs. `test` is the test's full name, which

@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Magyar"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "A TA Rebornnal érkező gépi játékos: a Reborn AI továbbfejlesztve. Zónákra osztja a térképet, nyilvántartja az egyes zónák fenyegetéseit, azt építi, amit a harc megkíván, az ellenség leggazdagabb területeire küldi erőit, hazahívja őket, ha a bázis veszélyben van, sérült egységeit pedig visszavonja javításra. Be tudja tartani a térkép MI-profiljának egységlimitjeit, ahogy a TA saját gépi játékosa tette."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Zónákra osztja a térképet, és nyilvántartja az egyes zónák fenyegetéseit; azt építi, amit a harc megkíván, hazahívja erőit a bázis védelmére, sérült egységeit pedig visszavonja javításra."
+"Difficulty" = "Nehézség"
+"Easy" = "Könnyű"
+"Normal" = "Normál"
+"Hard" = "Nehéz"
+"Style" = "Stílus"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "A prioritásai ugyanazokkal a zónákkal és ugyanazzal a nyilvántartással: kiegyensúlyozott játék, korai roham, erőd, verseny felfelé a technológiai szinteken, vagy háború a levegőben, szárazföldön vagy tengeren."
+"General" = "Egyensúlyos"
+"Rush" = "Roham"
+"Turtle" = "Teknős"
+"Tech" = "Technológia"
+"Air" = "Légi"
+"Land" = "Szárazföldi"
+"Naval" = "Tengeri"
+"Random" = "Véletlen"
+"Map's unit limits" = "A térkép egységlimitjei"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "A TA minden térképe megnevez egy MI-profilt: melyik egységből hányat építhet a gépi játékosa, nehézség szerint (tengeri térképen kevés szárazföldi egységet). Ha betartja a limiteket, a TA42 AI a térkép jellege szerint játszik, ahogy a TA sajátja tette; nélkülük erősebben játszik."
+"Ignore them" = "Mellőzés"
+"Keep to them" = "Betartás"
+"Pushing into enemy ground with {count} units." = "Előrenyomulás ellenséges területre {count} egységgel."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 üzemkész. {zones} zóna feltérképezve, bennük {deposits} fémlelőhely."
+"Base under threat: {count} units called home to defend it." = "Veszélyben a bázis: {count} egység hazahívva a védelmére."

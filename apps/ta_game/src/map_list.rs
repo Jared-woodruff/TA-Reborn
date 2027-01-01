@@ -5,7 +5,7 @@
 
 use egui::{Color32, Response, RichText, Ui};
 use ta_data::map::Origin;
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::panel;
 use ta_ui::theme::{CREAM, CREAM_BRIGHT, STEEL, strong};
 use ta_ui::widgets::{self as w, ListLook};
@@ -92,7 +92,7 @@ impl Choice {
             return false;
         }
         let words = self.words.trim().to_lowercase();
-        words.is_empty() || [m.title.as_str(), m.planet.as_str(), t(m.origin.name()), m.origin.name(), t(m.origin.tag())].iter().any(|text| text.to_lowercase().contains(&words))
+        words.is_empty() || [m.title.as_str(), m.planet.as_str(), td(&m.planet), t(m.origin.name()), m.origin.name(), t(m.origin.tag())].iter().any(|text| text.to_lowercase().contains(&words))
     }
 
     /// The maps of `maps` shown, in the order chosen (their places in `maps`, by name there), the

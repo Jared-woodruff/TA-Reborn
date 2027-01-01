@@ -6,7 +6,8 @@ Lore (timeline) in literary plain form; scenario briefings as plain military ord
 (〜せよ); chatter by temper: Arm officer formal (貴官), Core AI clinical (貴様, noun
 endings), mercenary casual (お前, 俺).
 Punctuation: 、。：？！「」（） in Japanese text; keep · × / … – → % and key names.
-Unit, map and planet names stay in English (they appear in English in game).
+Map and planet names stay in English, as do units' names that are names; units named by what they
+are are translated (see Unit names).
 
 | English | Japanese |
 |---|---|
@@ -884,3 +885,79 @@ The launcher's filters, finder, load order, benchmark, downloads and surprise sk
 | the commanders of this device / change commander | このデバイスのコマンダー / 切り替える |
 | the wall (behind the title menu, with both sides' signs) | 壁 |
 | win rate / duration (a battle's) | 勝率 / 所要時間 |
+
+## Unit names
+
+Units named by what they are, and their descriptions, weapons, features and worlds, are translated
+(`crates/ta_data/src/game_words.rs`); names that are names (Peewee, Zeus, Krogoth, Moho in compounds)
+stay English. Adv./Advanced 上級; Construction 建設; Mobile 移動 (artillery: 自走); Launcher (a weapon)
+ランチャー, (missile silos) 発射機.
+
+| English | Japanese |
+|---|---|
+| Commander | コマンダー |
+| Kbot Lab | Kボット研究所 |
+| Adv. Kbot Lab | 上級Kボット研究所 |
+| Vehicle Plant | 車両工場 |
+| Adv. Vehicle Plant | 上級車両工場 |
+| Aircraft Plant | 航空機工場 |
+| Shipyard | 造船所 |
+| Hovercraft Platform | ホバー工場 |
+| Seaplane Platform | 水上機工場 |
+| Krogoth Gantry | Krogothガントリー |
+| Construction Kbot | 建設Kボット |
+| Adv. Construction Kbot | 上級建設Kボット |
+| Construction Vehicle | 建設車両 |
+| Construction Aircraft | 建設航空機 |
+| Construction Ship | 建設艦 |
+| Metal Extractor | 金属抽出機 |
+| Moho Mine | Moho鉱山 |
+| Metal Maker | 金属生成機 |
+| Metal Storage | 金属貯蔵庫 |
+| Energy Storage | エネルギー貯蔵庫 |
+| Solar Collector | ソーラーコレクター |
+| Wind Generator | 風力発電機 |
+| Tidal Generator | 潮力発電機 |
+| Geothermal Powerplant | 地熱発電所 |
+| Fusion Reactor | 核融合炉 |
+| Radar Tower | レーダー塔 |
+| Sonar Station | ソナー施設 |
+| Targeting Facility | 照準施設 |
+| Light Laser Tower | 軽レーザー塔 |
+| Torpedo Launcher | 魚雷ランチャー |
+| Dragon's Teeth | 竜の歯 |
+| Galactic Gate | 銀河ゲート |
+| Doomsday Machine | 終末マシン |
+| Heavy Laser Tower | 重レーザー塔 |
+| Missile Tower | ミサイル塔 |
+| Plasma Tower | プラズマ塔 |
+| Missile Launcher | ミサイルランチャー |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+Here, as NSIS does and unlike the launcher, katakana words drop their last long vowel (フォルダ, コンピュータ,
+インストーラ, ブラウザ, プロセッサ; ランチャー, a name, keeps it), and a half-width space stands round Latin names and
+numbers, though not beside full-width punctuation. A button named in a sentence: 「参照」をクリック, without its key's letter.
+
+| English | 日本語 |
+|---|---|
+| Setup | セットアップ, or left out (ゲームは次の場所で見つかりました) |
+| original game / your own copy of Total Annihilation | オリジナルゲーム / お手持ちの Total Annihilation |
+| shortcut / logs / administrator rights / package | ショートカット / ログ / 管理者権限 / パッケージ |
+| Browse / Finish / Retry / No | 参照 / 完了 / 再試行 / いいえ |
+| Get it on Steam / Detect again | Steam で入手 / 再検出 |
+| personal mods (those the player added) | 自分で追加した MOD |
+| the launcher's Play page | ランチャーの「プレイ」ページ |
+
+## TA Reborn's own maps (`ta_data::game_words`, 2027-01)
+
+Short sentences and noun phrases in the plain form, no colon.
+
+| English | 日本語 |
+|---|---|
+| canyon / mesa / butte / spire / plateau | 峡谷 / メサ (台地 is the plateau here) / ビュート / 尖塔岩 / 台地 |
+| river of fire / sea of fire / molten lake / terrace | 炎の川 / 炎の海 / 溶岩湖 / 段丘 |
+| deck / plating / coolant canal, channel / bunker / gantry | デッキ / 装甲板 / 冷却水路 / バンカー / 連絡橋 |
+| channel (for ships) / reef / cove / ford, shallow bank / pass | 水路 / サンゴ礁 / 入り江 / 浅瀬 / 峠, 峠道 |
+| rock (in space) / void / balance point | 岩塊 / 虚空 / 均衡点 |
+| lantern / lantern string / great fir | ランタン / ランタン飾り / モミの大木 |

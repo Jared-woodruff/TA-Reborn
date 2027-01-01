@@ -1028,7 +1028,8 @@ fn look_through(request: &Request) -> Result<Option<Catalogue>> {
                 ("base", _) => ta_ui::i18n::t(map_origin.name()).to_string(),
                 _ => source.clone(),
             };
-            let search = [title.as_str(), info.description.as_str(), info.planet.as_str(), source.as_str(), stem.as_str(), ta_ui::i18n::t(map_origin.name()), map_origin.name()].map(|text| text.to_lowercase()).join("\n");
+            let (told, world) = (ta_ui::i18n::of_map(&ta_data::map::blurb(&info.description)), ta_ui::i18n::td(&info.planet));
+            let search = [title.as_str(), info.description.as_str(), told.as_str(), info.planet.as_str(), world, source.as_str(), stem.as_str(), ta_ui::i18n::t(map_origin.name()), map_origin.name()].map(|text| text.to_lowercase()).join("\n");
             // (One of the player's own: the map editor's save in their mods folder.)
             let own = origin.layer.starts_with("map-") && user_mods.is_some()
                 && origin.path.parent().and_then(|folder| std::fs::canonicalize(folder).ok()) == user_mods

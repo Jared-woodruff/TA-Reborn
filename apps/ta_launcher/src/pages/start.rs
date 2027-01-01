@@ -27,7 +27,7 @@ use ta_vfs::install::{self, InstallError, InstallSource, TaInstall};
 use super::{deck, path_label, wrapped};
 use crate::app::{Action, FramePlan, LauncherApp};
 use crate::detect::{self, Picked, Seeker, Sight};
-use crate::library::screen::{WASH, by, level_with};
+use crate::library::screen::{self, WASH, by, level_with};
 use crate::orbit::Orbit;
 use crate::theme::*;
 use crate::widgets::{self, Glyph, Mark};
@@ -938,7 +938,7 @@ fn paint_door(ui: &Ui, painter: &Painter, door: &Door, bay: Rect, strip: f32, we
     let large = if plate.height() >= 74.0 { 19.0 } else { 16.0 };
     let name = widgets::fitted_galley(ui, |size| RichText::new(t(door.name)).font(strong(size)), large, room, 0.6);
     // (A capital's accent stays clear of what hangs under the line over it.)
-    let under = caption.size().y + 1.0 + (caption.mesh_bounds.max.y - caption.size().y - name.mesh_bounds.min.y + 1.0).max(0.0);
+    let under = (caption.size().y + 1.0).max(screen::clear_of(&caption, &name) + 1.0);
     let top = plate.center().y - (under + name.size().y) / 2.0;
     painter.galley_with_override_text_color(pos2(left, top).round_ui(), caption, STEEL.lerp_to_gamma(CREAM, lit.press));
     let place = pos2(left, top + under + pressed).round_ui();

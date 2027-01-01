@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Română"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Un jucător computer care vine cu TA Reborn: Reborn AI, dus mai departe. Împarte harta în zone, ține un registru al amenințărilor din fiecare, construiește ce cere lupta, își trimite forțele asupra celui mai bogat teren al inamicului, le cheamă acasă când baza e în pericol și își retrage unitățile avariate ca să fie reparate. Poate respecta limitele de unități din profilul AI al hărții, cum făcea jucătorul computer din TA."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Împarte harta în zone și ține un registru al amenințărilor din fiecare; construiește ce cere lupta, își cheamă forțele acasă să apere baza și își retrage unitățile avariate ca să fie reparate."
+"Difficulty" = "Dificultate"
+"Easy" = "Ușor"
+"Normal" = "Normal"
+"Hard" = "Greu"
+"Style" = "Stil"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Prioritățile lui, cu aceleași zone și același registru: un joc echilibrat, o năvală timpurie, o fortăreață, o cursă spre nivelurile tehnologice înalte sau un război în aer, pe uscat ori pe mare."
+"General" = "Echilibrat"
+"Rush" = "Năvală"
+"Turtle" = "Defensiv"
+"Tech" = "Tehnologie"
+"Air" = "Aerian"
+"Land" = "Terestru"
+"Naval" = "Naval"
+"Random" = "Aleatoriu"
+"Map's unit limits" = "Limitele de unități ale hărții"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Fiecare hartă TA numește un profil AI: câte unități de fiecare fel poate construi jucătorul ei computer, după dificultate (pe o hartă maritimă, puține unități terestre). Dacă respectă limitele, TA42 AI joacă pe tema hărții, cum făcea cel din TA; fără ele e mai puternic."
+"Ignore them" = "Ignorate"
+"Keep to them" = "Respectate"
+"Pushing into enemy ground with {count} units." = "Înaintare în teritoriul inamic. Unități: {count}."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 în funcțiune. Zone cartografiate: {zones}. Zăcăminte de metal în ele: {deposits}."
+"Base under threat: {count} units called home to defend it." = "Baza e amenințată. Unități chemate acasă s-o apere: {count}."

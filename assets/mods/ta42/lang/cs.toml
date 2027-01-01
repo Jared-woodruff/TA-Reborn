@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Čeština"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Počítačový hráč dodávaný s TA Reborn: Reborn AI dotažená dál. Rozdělí mapu na zóny, vede evidenci hrozeb v každé z nich, staví, co si boje žádají, posílá své síly na nejbohatší území nepřítele, odvolává je domů, když je základna v ohrožení, a poškozené jednotky stahuje k opravě. Umí dodržovat limity jednotek z profilu AI dané mapy, jako to dělal vlastní počítačový hráč TA."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Rozdělí mapu na zóny a vede evidenci hrozeb v každé z nich; staví, co si boje žádají, odvolává své síly na obranu základny a poškozené jednotky stahuje k opravě."
+"Difficulty" = "Obtížnost"
+"Easy" = "Lehká"
+"Normal" = "Normální"
+"Hard" = "Těžká"
+"Style" = "Styl"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Jeho priority při stejných zónách a stejné evidenci: všestranná hra, brzký nájezd, pevnost, závod vzhůru po technologických úrovních, nebo válka ve vzduchu, na souši či na moři."
+"General" = "Vyvážený"
+"Rush" = "Nájezdník"
+"Turtle" = "Obránce"
+"Tech" = "Technik"
+"Air" = "Letec"
+"Land" = "Pozemní"
+"Naval" = "Námořník"
+"Random" = "Náhodný"
+"Map's unit limits" = "Limity jednotek mapy"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Každá mapa TA uvádí profil AI: kolik jednotek každého druhu smí její počítačový hráč podle obtížnosti postavit (na námořní mapě málo pozemních). Když tyto limity dodržuje, hraje TA42 AI v duchu mapy, jako to dělal počítačový hráč TA; bez nich hraje silněji."
+"Ignore them" = "Ignorovat"
+"Keep to them" = "Dodržovat"
+"Pushing into enemy ground with {count} units." = "Postupuji na území nepřítele. Počet jednotek: {count}."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 online. Zmapované zóny: {zones}, ložiska kovu v nich: {deposits}."
+"Base under threat: {count} units called home to defend it." = "Základna v ohrožení. Počet jednotek odvolaných domů k obraně: {count}."

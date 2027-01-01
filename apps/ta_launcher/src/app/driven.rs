@@ -430,7 +430,13 @@ pub(crate) const LANGUAGE: &str = "TA_TEST_LANGUAGE";
 /// whole program's, and the other tests want theirs. `test` is the calling test's full name, which that
 /// process runs again. (`TA_LANG`: a launcher that is started takes up its settings' language else, English.)
 pub(crate) fn in_every_language(test: &str, check: impl FnOnce()) {
-    in_languages(test, &["en", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "uk", "zh-Hans", "zh-Hant"], check);
+    in_languages(test, &ta_data::lang::WITH_ENGLISH, check);
+}
+
+/// [`in_every_language`], in those written in letters alone (Chinese, Japanese and Korean words are short).
+pub(crate) fn in_every_lettered_language(test: &str, check: impl FnOnce()) {
+    let lettered: Vec<&str> = ta_data::lang::WITH_ENGLISH.into_iter().filter(|code| !ta_ui::i18n::is_cjk(code)).collect();
+    in_languages(test, &lettered, check);
 }
 
 /// [`in_every_language`], in these `languages` alone.

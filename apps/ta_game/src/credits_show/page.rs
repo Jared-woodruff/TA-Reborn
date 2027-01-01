@@ -169,12 +169,16 @@ fn told(painter: &egui::Painter, window: Rect, card: &Card, come: f32) {
     painter.multiply_opacity(come.clamp(0.0, 1.0));
     let capital = { let (top, foot) = metal::cap_band(&painter.layout_no_wrap("H".into(), display(SET), CREAM)); foot - top };
     let rows = |lines: &[Line], scale: f32| -> Rows {
-        let (mut rows, mut size) = (Vec::new(), egui::Vec2::ZERO);
+        // (What hangs under the capitals of the line before: the comma of a Ț, the tail of a Ç.)
+        let (mut rows, mut size, mut hangs) = (Vec::new(), egui::Vec2::ZERO, 0.0_f32);
         for (k, line) in lines.iter().enumerate() {
             let colour = match line.paint { Paint::Cream => CREAM_BRIGHT, Paint::Lichen => LICHEN };
             let galley = painter.layout_no_wrap(line.words.clone(), display(SET * line.size * scale), colour);
             let (top, foot) = metal::cap_band(&galley);
-            if k > 0 { size.y += (line.gap + UNDER) * capital * scale; }
+            // The marks over a line keep clear of those under the one before it, in the languages that have both.
+            let stands = top - galley.mesh_bounds.min.y;
+            if k > 0 { size.y += ((line.gap + UNDER) * capital * scale).max(hangs + stands + 0.12 * capital * scale); }
+            hangs = galley.mesh_bounds.max.y - foot;
             size.x = size.x.max(galley.size().x);
             rows.push((galley, size.y - top, colour));
             size.y += foot - top;

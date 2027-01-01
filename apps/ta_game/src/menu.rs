@@ -2,7 +2,7 @@
 //! battle: MENU BACKDROP), and the pages it leads to.
 
 use egui::{Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::sound::{self, UiSound};
@@ -550,7 +550,7 @@ fn film_caption(ui: &Ui, screen: Rect, world: &str, moment: &str, alpha: f32, fo
     let still = ta_ui::motion::still(ui.ctx());
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha.clamp(0.0, 1.0));
-    let name = w::galley(ui, RichText::new(world.to_uppercase()).font(display(15.0)));
+    let name = w::galley(ui, RichText::new(upper_name(world)).font(display(15.0)));
     let line = w::galley(ui, RichText::new(moment).font(body(13.5)));
     let right = screen.max.x - 26.0;
     let rise = if still { 0.0 } else { (1.0 - alpha) * 6.0 };

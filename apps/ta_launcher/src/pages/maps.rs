@@ -7,7 +7,7 @@
 //! it cannot be played. A card's star (or F) marks a favourite; a right-click on a card or a row
 //! (or Shift+F10) opens what can be done with that map.
 use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, TextureHandle, Ui, UiBuilder, Vec2, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, of_map, t, td, tf, upper_name};
 use ta_ui::steel::{self, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use crate::app::{Action, LauncherApp};
@@ -437,7 +437,7 @@ impl LauncherApp {
         if maps.filter != Filter::All && shelf != 2 { set.push(FILTERS.iter().find(|(filter, _)| *filter == maps.filter).map_or("", |(_, name)| t(name)).to_string()); }
         if maps.players != Players::Any { set.push(tf("{n} players", &[("n", &players_named(maps.players))])); }
         if maps.size != Size::Any { set.push(size_named(maps.size).to_string()); }
-        if !maps.world.is_empty() { set.push(maps.world.clone()); }
+        if !maps.world.is_empty() { set.push(td(&maps.world).to_string()); }
         if !maps.source.is_empty() && shelf != 1 { set.push(maps.source.clone()); }
         set
     }
@@ -449,7 +449,7 @@ impl LauncherApp {
         const GAP: f32 = 8.0;
         let width = ui.available_width();
         let mut worlds: Vec<String> = self.maps.catalogue.entries.iter().map(|entry| entry.planet.clone()).filter(|planet| !planet.is_empty()).collect();
-        worlds.sort_by_key(|world| world.to_lowercase());
+        worlds.sort_by_key(|world| (td(world).to_lowercase(), world.clone()));
         worlds.dedup();
         // (The sources by name: the game's own maps by where they come from, Core Contingency's
         // and Battle Tactics' apart from TA's.)
@@ -459,7 +459,7 @@ impl LauncherApp {
         let sizes = [Size::Any, Size::Small, Size::Medium, Size::Large, Size::Huge].map(|size| (size, size_named(size).to_string()));
         // (Worlds and sources by their place in the list, the first being all of them.)
         let numbered = |names: &[String]| -> Vec<(usize, String)> { std::iter::once((0, t("All").to_string())).chain(names.iter().cloned().enumerate().map(|(at, name)| (at + 1, name))).collect() };
-        let (world_choices, source_choices) = (numbered(&worlds), numbered(&sources));
+        let (world_choices, source_choices) = (numbered(&worlds.iter().map(|world| td(world).to_string()).collect::<Vec<_>>()), numbered(&sources));
         let sorts = [Sort::Name, Sort::Players, Sort::Size, Sort::Recent, Sort::Source];
         let orders: Vec<(usize, String)> = [t("Name"), t("Players"), t("Size"), t("Last played"), t("Source")].into_iter().map(str::to_string).enumerate().collect();
         let wide = |ui: &Ui, label: &str, names: Vec<&String>| widgets::combo_width(ui, names.into_iter().map(|name| format!("{label}  {name}")), 84.0);
@@ -612,11 +612,11 @@ impl LauncherApp {
             let columns = [
                 library::Column { text: &players, width: 104.0 },
                 library::Column { text: &cells, width: 82.0 },
-                library::Column { text: &entry.planet, width: 150.0 },
+                library::Column { text: td(&entry.planet), width: 150.0 },
                 library::Column { text: &entry.source, width: 190.0 },
             ];
             let wide = view == View::List && library::shows_columns(rect.width(), 1.3, &columns);
-            let detail = if wide && !entry.blurb.is_empty() { entry.blurb.clone() } else { facts.clone() };
+            let detail = if wide && !entry.blurb.is_empty() { of_map(&entry.blurb) } else { facts.clone() };
             // (On a card the star is its own button, over the picture. A lamp only for what is wrong with a map; one
             // that is out of the way, hidden or off, is dim.)
             let fault = [RED];
@@ -708,7 +708,7 @@ impl LauncherApp {
         });
         let weight = screen::weight(ui.ctx());
         let (inset, foot) = (by(weight, 10.0, 16.0), by(weight, 11.0, 18.0));
-        let title = entry.title.to_uppercase();
+        let title = upper_name(&entry.title);
         let name = widgets::fitted_galley(ui, |size| RichText::new(&title).font(display(size)), by(weight, 23.0, 34.0), (rect.width() - 2.0 * inset - 6.0).max(1.0), 0.55);
         // (The land stands clear of its name.)
         let band = (name.size().y * 0.62 + foot).round();
@@ -740,11 +740,11 @@ impl LauncherApp {
         library::facts(ui, &facts);
         ui.spacing_mut().item_spacing.y = gap;
         ui.add_space(space::S);
-        if !entry.blurb.is_empty() { super::wrapped(ui, &entry.blurb, TEXT); }
+        if !entry.blurb.is_empty() { super::wrapped(ui, &of_map(&entry.blurb), TEXT); }
         self.map_marks(ui, entry);
         ui.add_space(space::XS);
         let mut facts = Vec::new();
-        if !entry.planet.is_empty() { facts.push(Fact::new(n("WORLD"), entry.planet.clone())); }
+        if !entry.planet.is_empty() { facts.push(Fact::new(n("WORLD"), td(&entry.planet))); }
         facts.push(Fact::new(n("SOURCE"), entry.source.clone()));
         ui.spacing_mut().item_spacing.y = 0.0;
         library::facts(ui, &facts);
@@ -1075,7 +1075,7 @@ fn map_facts(entry: &Entry, size: Option<(u32, u32)>) -> String {
     if entry.players >= 2 { parts.push(tf("{n} players", &[("n", &entry.players)])); }
     else { parts.push(t(if entry.campaign { "Campaign" } else { "Editor only" }).to_string()); }
     if let Some((w, h)) = size { parts.push(format!("{w} × {h}")); } else if !entry.size.is_empty() { parts.push(entry.size.clone()); }
-    if !entry.planet.is_empty() { parts.push(entry.planet.clone()); }
+    if !entry.planet.is_empty() { parts.push(td(&entry.planet).to_string()); }
     parts.join(" · ")
 }
 

@@ -1,0 +1,37 @@
+# A mod's translations of TA Reborn's game text. Copy template.toml to <code>.toml, set the
+# language's name and fill in the translations; empty ones keep the English. The codes:
+# de, fr, es, it, pt-BR, nl, sv, da, nb, fi, pl, cs, sk, hu, ro, hr
+# bg, el, ru, uk, tr, ja, ko, zh-Hans, zh-Hant
+# A text is translated by its English as the game shows it, whatever data it comes from.
+# `ta-tools i18n mod <folder>` adds new texts to every language.
+
+[language]
+name = "Hrvatski"
+
+[strings]
+
+# mod.toml
+"TA42 AI" = "TA42 AI"
+"A computer player that comes with TA Reborn: Reborn AI taken further. It charts the map in zones, keeps a ledger of the threats in each, builds what the fighting calls for, sends its forces at the enemy's richest ground, calls them home when the base is in danger, and pulls its damaged units back to be repaired. It can keep to the unit limits of the map's AI profile, as TA's own computer player did." = "Računalni igrač koji dolazi uz TA Reborn: Reborn AI odveden korak dalje. Dijeli kartu na zone, vodi evidenciju prijetnji u svakoj od njih, gradi ono što borba traži, šalje snage na najbogatiji neprijateljski teritorij, poziva ih kući kad je baza u opasnosti i povlači oštećene jedinice na popravak. Može se držati granica jedinica iz AI profila karte, kao što je to činio TA-in vlastiti računalni igrač."
+"Charts the map in zones and keeps a ledger of the threats in each; builds what the fighting calls for, recalls its forces to defend home, and pulls its damaged units back to be repaired." = "Dijeli kartu na zone i vodi evidenciju prijetnji u svakoj od njih; gradi ono što borba traži, poziva snage u obranu baze i povlači oštećene jedinice na popravak."
+"Difficulty" = "Težina"
+"Easy" = "Lako"
+"Normal" = "Normalno"
+"Hard" = "Teško"
+"Style" = "Stil"
+"Its priorities over the same zones and ledger: an all-round game, an early rush, a fortress, a race up the tech tiers, or a war in the air, on land or at sea." = "Njegovi prioriteti uz iste zone i istu evidenciju: svestrana igra, rani juriš, utvrda, utrka uz tehnološke razine ili rat u zraku, na kopnu ili na moru."
+"General" = "Uravnotežen"
+"Rush" = "Juriš"
+"Turtle" = "Kornjača"
+"Tech" = "Tehnika"
+"Air" = "Zrak"
+"Land" = "Kopno"
+"Naval" = "Mornarica"
+"Random" = "Nasumično"
+"Map's unit limits" = "Granice jedinica iz karte"
+"Each of TA's maps names an AI profile: how many of each unit its computer player may build, by difficulty (on a sea map, few land units). Kept to, TA42 AI plays the map's theme, as TA's own did; it plays stronger without them." = "Svaka TA-ina karta navodi AI profil: koliko jedinica svake vrste njezin računalni igrač smije izgraditi, ovisno o težini (na pomorskoj karti malo kopnenih). Kad se drži tih granica, TA42 AI igra u duhu karte, kao što je to činio TA-in računalni igrač; bez njih igra jače."
+"Ignore them" = "Zanemari"
+"Keep to them" = "Poštuj"
+"Pushing into enemy ground with {count} units." = "Prodirem na neprijateljski teritorij. Broj jedinica: {count}."
+"TA42 online. {zones} zones charted, {deposits} metal deposits among them." = "TA42 aktivan. Kartirane zone: {zones}, nalazišta metala u njima: {deposits}."
+"Base under threat: {count} units called home to defend it." = "Baza je ugrožena. Broj jedinica pozvanih kući u obranu: {count}."

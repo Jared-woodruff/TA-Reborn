@@ -9,7 +9,7 @@ use std::time::Duration;
 use egui::emath::GuiRounding as _;
 use egui::text::LayoutJob;
 use egui::{Color32, Id, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::rows::{Row, Rows, Under};
 use ta_ui::steel::Lamp;
 use ta_ui::tooltip::TooltipExt as _;
@@ -298,7 +298,7 @@ pub(super) fn row(ui: &mut Ui, id: Id, rect: Rect, words: &Words<'_>, picture: i
 
     let (left, tall) = (frame.max.x + by(k, 12.0, 18.0), rect.height());
     let room = (rect.max.x - by(k, 10.0, 14.0) - words.keep - left).max(1.0);
-    let name = words.name.to_uppercase();
+    let name = upper_name(&words.name);
     let caption = widgets::galley(ui, RichText::new(words.caption).font(label(by(k, 11.4, 12.4))));
     // (What is wrong with it, or is under way, keeps its room beside the name; what it merely is gives way to that.)
     let beside = if words.caption.is_empty() { 0.0 } else { caption.size().x + 12.0 };

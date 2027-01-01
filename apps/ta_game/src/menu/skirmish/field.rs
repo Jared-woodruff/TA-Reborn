@@ -6,7 +6,7 @@
 
 use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, of_map, t, td, tf, upper};
 use ta_ui::screen;
 use ta_ui::steel::Works;
 use ta_ui::widgets::{self as w, ActionButton};
@@ -337,7 +337,7 @@ fn told(ui: &mut Ui, m: &MapEntry, plan: &Plan) {
     };
     let whole = |v: f64| format!("{v:.0}");
     let i = &m.info;
-    let what = tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)]);
+    let what = tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &upper(td(&m.planet))), ("size", &m.size), ("n", &m.start_positions)]);
     y += line(ui, &what, y, CREAM) + 1.0;
     // (Acid seas eat what goes in them: TA's `waterdoesdamage`.)
     let acid = (i.water_does_damage && i.water_damage > 0.0).then(|| tf("ACID SEA · {n} DAMAGE A SECOND", &[("n", &whole(i.water_damage))]));
@@ -357,7 +357,8 @@ fn told(ui: &mut Ui, m: &MapEntry, plan: &Plan) {
     let (low, high) = (i.min_wind / 100.0, i.max_wind / 100.0);
     let climate = screen::climate((low, high), i.tidal_strength, i.gravity);
     let words = tf("Wind {wind}, tides {tides}, gravity {gravity}.", &[("wind", &climate[0].value), ("tides", &climate[1].value), ("gravity", &climate[2].value)]);
-    let whole_text = lay(ui, &m.description, usize::MAX);
+    let told = of_map(&m.description);
+    let whole_text = lay(ui, &told, usize::MAX);
     let row = lay(ui, "A", 1).size().y;
     let free = room.max.y - y;
     let lines = whole_text.rows.len() as f32 * row;
@@ -368,16 +369,16 @@ fn told(ui: &mut Ui, m: &MapEntry, plan: &Plan) {
         ((free / row).floor() - 1.0, false)
     };
     let (mut under, mut cut) = (y, false);
-    if rows >= 1.0 && !m.description.is_empty() {
-        let shown = if lines <= rows * row + 0.5 { whole_text } else { lay(ui, &m.description, rows as usize) };
+    if rows >= 1.0 && !told.is_empty() {
+        let shown = if lines <= rows * row + 0.5 { whole_text } else { lay(ui, &told, rows as usize) };
         cut = shown.elided;
         under += shown.size().y;
         ui.painter().galley(pos2(room.min.x, y), shown, TEXT);
     }
     let response = ui.interact(Rect::from_min_max(room.min, pos2(room.max.x, under)), Id::new("skirmish_told_map"), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, [m.title.as_str(), &what, acid.as_deref().unwrap_or(""), &m.description, &words].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n")));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, [m.title.as_str(), &what, acid.as_deref().unwrap_or(""), &told, &words].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n")));
     if cut {
-        response.on_hover_text(&m.description);
+        response.on_hover_text(&told);
     }
     if scales {
         // (Their names no further from their values than the eye goes along.)

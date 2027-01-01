@@ -74,7 +74,7 @@ pub struct World {
 impl World {
     /// How the world is named: its planet, then its map.
     fn name(&self) -> String {
-        format!("{} · {}", self.planet.to_uppercase(), self.title)
+        format!("{} · {}", upper(td(&self.planet)), self.title)
     }
 }
 

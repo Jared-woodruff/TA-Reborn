@@ -909,7 +909,7 @@ pub fn open_ways(land: &Land, placed: &mut Placed, small: &[bool], sites: &[(usi
         let round = (0..121i64).filter_map(|k| {
             let (dx, dz) = (k % 11 - 5, k / 11 - 5);
             let (x, z) = (sx as i64 + dx, sz as i64 + dz);
-            (x >= 0 && z >= 0 && x < w as i64 && z < h as i64).then_some((dx * dx + dz * dz, z as usize * w + x as usize))
+            (x >= 0 && z >= 0 && x < w as i64 && z < h as i64).then(|| (dx * dx + dz * dz, z as usize * w + x as usize))
         });
         if round.clone().any(|(_, i)| homely(i)) {
             continue;
