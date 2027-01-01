@@ -23,6 +23,9 @@
   A battle of 5,000 units runs at 140 frames a second at 4K, where it ran at 128.
 
 ### Fixed
+- TA Reborn's own download, dropped on the launcher or picked with INSTALL FROM FILE…, was taken for
+  a mod: the computer player that comes with the game was installed out of it a second time. The
+  launcher now says that it is the game itself, and installs nothing. (On the MAPS page too.)
 - On Linux and macOS, a mod's download that had been broken off could start over instead of going on
   from where it was, if a program was being started at that very moment.
 - Coming back to a multiplayer battle:

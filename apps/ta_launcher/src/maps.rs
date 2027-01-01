@@ -1196,6 +1196,9 @@ pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, ImportedMaps)> {
     let metadata = std::fs::symlink_metadata(path).context(t(import_errors::OPENING))?;
     ensure!(metadata.is_file() && !is_link(&metadata), "{}", t(import_errors::ORDINARY_FILE));
     ensure!(metadata.len() <= 2 << 30, "{}", t(import_errors::PACKAGE_TOO_LARGE));
+    // (TA Reborn itself: its own maps are in it.)
+    let itself = || anyhow::anyhow!(crate::getmods::package_error(&package::PackageError::Reborn));
+    if path.file_name().is_some_and(|name| package::reborn_download(&name.to_string_lossy())) { return Err(itself()); }
     if let Ok(metadata) = std::fs::symlink_metadata(mods_dir) {
         ensure!(metadata.is_dir() && !is_link(&metadata), "{}", t(import_errors::LIBRARY_FOLDER));
     }
@@ -1213,7 +1216,10 @@ pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, ImportedMaps)> {
         std::fs::copy(path, &snapshot)?;
         let unpacked = workspace.0.join("unpacked");
         package::Unpacker::find().ok_or_else(|| anyhow::anyhow!("{}", t(import_errors::SEVEN_ZIP)))?.unpack(&snapshot, &unpacked)?;
-        let plan = package::plan(&unpacked).context(t(import_errors::NO_MAPS_FOUND))?;
+        let plan = match package::plan(&unpacked) {
+            Err(package::PackageError::Reborn) => return Err(itself()),
+            plan => plan.context(t(import_errors::NO_MAPS_FOUND))?,
+        };
         ensure!(plan.skipped.iter().all(|item| !item.contains("an extra")), "{}", t(import_errors::FOLDERS));
         ensure!(plan.skipped.iter().all(|item| !item.contains("empty placeholder") && !item.contains("(unreadable: ")), "{}", t(import_errors::UNREADABLE));
         ensure!(plan.rename.is_empty(), "{}", t(import_errors::GAME_DATA));

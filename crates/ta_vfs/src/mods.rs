@@ -686,6 +686,9 @@ pub fn read_mod(path: &Path) -> Result<Option<ModInfo>, ModError> {
                 return Err(ModError::Manifest { path: manifest_path, message: format!("rename {from} = {to}: a folder of the mod's own may stand only for one of TA's (units, guis, objects3d...)") });
             }
             manifest
+        } else if crate::package::is_reborn(path) {
+            // (TA Reborn unpacked here, as a mod is: it is none.)
+            return Ok(None);
         } else {
             implicit_folder_manifest(path)
         };
