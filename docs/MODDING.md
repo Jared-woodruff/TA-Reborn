@@ -859,7 +859,7 @@ The [example mod](examples/example-mod) has a theme of its own, with its panel a
 
 ### Translations
 
-The interface speaks fourteen languages, and a mod can give its text in them too. Units' names
+The interface speaks twenty-six languages, and a mod can give its text in them too. Units' names
 and descriptions, weapons' names, features' descriptions, sides' names, campaigns' titles and
 their missions' names, planets and briefings, and a mod's scenarios, mutator presets and
 soundtracks' names are written in English in the data. A mod's `lang/` folder holds that text in
@@ -876,9 +876,9 @@ name = "Deutsch"
 "Commander" = "Kommandant"
 ```
 
-- **The files.** Each is named after a language's code as the game names it: `de`, `fr`, `es`,
-  `it`, `pt-BR`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zh-Hans` or `zh-Hant`, in any case. They are
-  TOML, saved as UTF-8. `[language]` is optional. A translation left empty keeps the English.
+- **The files.** Each is named after a language's code as the game names it, in any case: `de`, `fr`, `es`,
+  `it`, `pt-BR`, `nl`, `sv`, `da`, `nb`, `fi`, `pl`, `cs`, `sk`, `hu`, `ro`, `hr`, `bg`, `el`, `ru`, `uk`, `tr`,
+  `ja`, `ko`, `zh-Hans` or `zh-Hant`. They are TOML, saved as UTF-8. `[language]` is optional. A translation left empty keeps the English.
 - **The key is the English as the game shows it.** A unit's `Name` and `Description` from its FBI
   file, its enhancements' `Name` (their id where they have none) and `Description`, its weapon
   toggle's `Name` ("Weapons" where it gives none), the `name` of a weapon a unit carries, a

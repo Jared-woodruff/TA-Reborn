@@ -832,8 +832,8 @@ pub fn outlined(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color3
 /// its tail under the line, an É its accent over it). (The ink, not the baseline: the theme moves the glyphs down in
 /// their line.)
 pub fn cap_band(galley: &Galley) -> (f32, f32) {
-    const FLAT: &str = "HEFILTKMNXZBDPRAVWY147НИПМКТЕГВРШЛЯЖЫ";
-    const ROUND: &str = "OCGSU0235689ОСЭЮФЗ";
+    const FLAT: &str = "HEFILTKMNXZBDPRAVWY147НИПМКТЕГВРШЛЯЖЫΗΕΙΤΚΜΝΧΖΒΡΑΥΓΔΛΞΠΣΨ";
+    const ROUND: &str = "OCGSU0235689ОСЭЮФЗΟΘΩ";
     for placed in &galley.rows {
         let letters = || placed.row.glyphs.iter().filter(|glyph| glyph.chr.is_alphanumeric() && !glyph.uv_rect.is_nothing());
         if let Some(glyph) = [FLAT, ROUND].iter().find_map(|of| letters().find(|glyph| of.contains(glyph.chr))).or_else(|| letters().next()) {

@@ -5,8 +5,9 @@ veteran berth = posto per veterani; deploy = schierare; in reserve = in riserva.
 Compatibility playback = riproduzione compatibile.
 
 Register: the player is addressed with "tu". Capitals keep accents (È, À, Ì, Ò, Ù).
-Foreign unit names from the game data are treated as masculine (Italian default for loanwords);
-where a gender would clash, "un'unità {unit}" or no article is used.
+Unit names that are names (Peewee, Zeus, Krogoth) stay as they are and are treated as masculine;
+where a gender would clash, "un'unità {unit}" or no article is used. Units named by what they are
+are translated (the table at the end).
 
 | English | Italiano |
 |---|---|
@@ -993,3 +994,92 @@ The surprise skins are named for their colours, not word for word (Paddock is ra
 | the commanders of this device / change commander | comandanti di questo dispositivo / cambiare comandante |
 | the wall (behind the title menu, with both sides' signs) | la parete |
 | win rate / duration (a battle's) | tasso di vittorie / durata |
+
+## Units named by what they are (`crates/ta_data/src/game_words.rs`)
+
+Names on buttons and cards; many follow the original game of 1997. Advanced / Adv. = avanzato; Construction = costruttore; Launcher = Lancia-; Tech Level = Livello tecn..
+
+| English | Italiano |
+|---|---|
+| Commander | Comandante |
+| Decoy Commander | Comandante esca |
+| Kbot Lab | Laboratorio Kbot |
+| Adv. Kbot Lab | Laboratorio Kbot avanzato |
+| Vehicle Plant | Fabbrica veicoli |
+| Adv. Vehicle Plant | Fabbrica veicoli avanzata |
+| Aircraft Plant | Fabbrica aerei |
+| Adv. Aircraft Plant | Fabbrica aerei avanzata |
+| Shipyard | Cantiere navale |
+| Adv. Shipyard | Cantiere navale avanzato |
+| Hovercraft Platform | Piattaforma hovercraft |
+| Seaplane Platform | Piattaforma idrovolanti |
+| Krogoth Gantry | Fabbrica Krogoth |
+| Construction Kbot | Kbot costruttore |
+| Adv. Construction Kbot | Kbot costruttore avanzato |
+| Construction Vehicle | Veicolo costruttore |
+| Adv. Construction Vehicle | Veicolo costruttore avanzato |
+| Construction Aircraft | Velivolo costruttore |
+| Adv. Construction Aircraft | Velivolo costruttore avanzato |
+| Construction Ship | Nave costruttrice |
+| Advanced Construction Sub | Sottomarino costruttore avanzato |
+| Construction Hovercraft | Hovercraft costruttore |
+| Construction Seaplane | Idrovolante costruttore |
+| Resurrection Kbot | Kbot di resurrezione |
+| Metal Extractor | Estrattore di metallo |
+| Moho Mine | Miniera Moho |
+| Underwater Metal Extractor | Estrattore di metallo subacqueo |
+| Metal Maker | Convertitore di metallo |
+| Moho Metal Maker | Convertitore Moho |
+| Floating Metal Maker | Convertitore galleggiante |
+| Metal Storage | Deposito di metallo |
+| Underwater Metal Storage | Deposito di metallo subacqueo |
+| Energy Storage | Deposito di energia |
+| Underwater Energy Storage | Deposito di energia subacqueo |
+| Solar Collector | Pannello solare |
+| Wind Generator | Generatore eolico |
+| Tidal Generator | Generatore a maree |
+| Geothermal Powerplant | Centrale geotermica |
+| Fusion Reactor | Reattore a fusione |
+| Cloakable Fusion Reactor | Reattore a fusione occultabile |
+| Underwater Fusion Plant | Centrale a fusione subacquea |
+| Fusion Power Plant | Centrale a fusione |
+| Hydration Plant | Impianto di idratazione |
+| Radar Tower | Torre radar |
+| Advanced Radar Tower | Torre radar avanzata |
+| Sonar Station | Stazione sonar |
+| Advanced Sonar Station | Stazione sonar avanzata |
+| Targeting Facility | Stazione di puntamento |
+| Light Laser Tower | Torretta laser leggera |
+| Torpedo Launcher | Lanciasiluri |
+| Advanced Torpedo Launcher | Lanciasiluri avanzato |
+| Dragon's Teeth | Denti di drago |
+| Floating Dragon's Teeth | Denti di drago galleggianti |
+| Fortification Wall | Muro fortificato |
+| Air Repair Pad | Piattaforma di riparazione |
+| Galactic Gate | Galactic Gate |
+| Implosion Device | Dispositivo di implosione |
+| Alien Beacon | Faro alieno |
+| Mobile Artillery | Artiglieria mobile |
+| Missile Frigate | Fregata lanciamissili |
+| Doomsday Machine | Macchina del Giudizio |
+| Truck | Camion |
+| Area Mine | Mina ad area |
+| Focused Mine | Mina focalizzata |
+| HE Area Mine | Mina ad alto esplosivo |
+| Precision Mine | Mina di precisione |
+| Nuclear Mine | Mina nucleare |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+Here too the reader is "tu", as NSIS has it. A button or a choice named in a sentence stands between straight
+single quotes, as NSIS's do: "seleziona 'Sfoglia'", "scegli 'Chiudi'".
+
+| English | Italiano |
+|---|---|
+| Setup | questo programma, il programma di installazione, or left out ("Il gioco è stato trovato qui") |
+| to close Setup | per chiudere il programma di installazione |
+| original game / your own copy of Total Annihilation | gioco originale / una tua copia di Total Annihilation |
+| shortcut / logs / administrator rights | collegamento / log / diritti di amministratore |
+| Browse / Finish / Retry / No | Sfoglia / Chiudi / Riprova / No |
+| Get it on Steam / Detect again | Acquistalo su Steam / Cerca di nuovo |
+| the launcher's Play page | la pagina AVVIA del launcher |

@@ -20,8 +20,11 @@
 //!
 //! The game's data (units' names, briefings...) is translated apart, by [`td`]: from the mods'
 //! own language files (`lang/<code>.toml` in a mod's folder, `ta_data::lang`), in the same
-//! format, for the same language. A mod's file never changes the interface's text, nor the
-//! interface's files the data's: the two catalogues are read and looked in apart.
+//! format, for the same language; the original game's plain words ("Metal Extractor") from the
+//! interface's own (`ta_data::game_words`), so that both say the same; and what neither has from
+//! what the original's files say themselves in German, French, Spanish and Italian
+//! ([`set_game_words`]). A mod's file never changes the interface's text: the two catalogues are
+//! read and looked in apart.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -50,8 +53,8 @@ const PSEUDO_MAX: usize = 20_000;
 /// The pseudo-language's code.
 pub const PSEUDO_CODE: &str = "pseudo";
 
-/// The mods' translations of the game's data into the language in use ([`td`]'s), by their
-/// English; none in English, the pseudo-language, or without mods that translate into it.
+/// The game's data in the language in use ([`td`]'s), by its English: the mods' translations, the
+/// interface's words for the original's plain ones, and the original's own; none in English.
 static DATA: RwLock<Option<HashMap<String, &'static str>>> = RwLock::new(None);
 /// [`DATA`] holds translations (the fast path skips the lookup otherwise).
 static DATA_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -60,11 +63,24 @@ static DATA_SOURCES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Counts the changes of the data's translations: the language's, or the mods' in play.
 static DATA_GENERATION: AtomicU32 = AtomicU32::new(0);
 
+/// What the game's own files call things in a language, by the English (`ta_data::lang::own`).
+pub type GameWords = std::sync::Arc<dyn Fn(&str) -> HashMap<String, String> + Send + Sync>;
+
+/// Where the original's own words are read from ([`set_game_words`]), and the last read: the
+/// language and its words (reading them opens every unit's file).
+struct Own {
+    read: Option<GameWords>,
+    last: Option<(String, HashMap<String, String>)>,
+}
+static OWN: Mutex<Own> = Mutex::new(Own { read: None, last: None });
+
 /// A text of the game's data (a unit's name, a weapon's, a briefing's paragraph...) in the
-/// current language, as the mods in play translate it ([`set_data_sources`]); the text itself
-/// where none does. Never the interface's text: that is [`t`]'s, which a mod does not change.
-/// The data itself stays in English: this is for what the interface shows, never for what the
-/// simulation, the network or a saved game reads.
+/// current language: as the mods in play translate it ([`set_data_sources`]), else as the
+/// interface does (the original game's plain words, `ta_data::game_words`), else as the original's
+/// files have it themselves ([`set_game_words`]); the text itself where none does. Never the
+/// interface's text: that is [`t`]'s, which a mod does not change. The data itself stays in
+/// English: this is for what the interface shows, never for what the simulation, the network or a
+/// saved game reads.
 pub fn td(text: &str) -> &str {
     if !DATA_ACTIVE.load(Ordering::Relaxed) {
         return text;
@@ -77,6 +93,18 @@ pub fn td(text: &str) -> &str {
     guard.as_ref().and_then(|strings| strings.get(key).copied()).unwrap_or(text)
 }
 
+/// What is said of a map (`ta_data::map::blurb`) in the current language ([`td`]), with how many it is for.
+pub fn of_map(blurb: &str) -> String {
+    match ta_data::map::for_up_to(blurb) {
+        (words, Some(players)) => {
+            let (said, many) = (td(words), tf("Up to {n} players.", &[("n", &players)]));
+            // (Chinese and Japanese leave nothing between two sentences.)
+            format!("{said}{}{many}", if said.ends_with('。') { "" } else { " " })
+        }
+        (words, None) => td(words).to_string(),
+    }
+}
+
 /// The mods in play, by their folders in load order: their `lang/<code>.toml` translate the
 /// game's data ([`td`]) from now on, in the current language and every language set after.
 /// Mods that are archives give none (their folder is not one).
@@ -85,25 +113,60 @@ pub fn set_data_sources(folders: Vec<PathBuf>) {
     reload_data(true);
 }
 
+/// Where the game's own files' words are read from, a language at a time ([`td`] shows them where
+/// neither a mod nor the interface has a text).
+pub fn set_game_words(read: Option<GameWords>) {
+    *OWN.lock().unwrap_or_else(|e| e.into_inner()) = Own { read, last: None };
+    reload_data(true);
+}
+
+/// The original's own words in the language `code` ([`set_game_words`]), read once a language.
+fn own_words(code: &str) -> HashMap<String, String> {
+    let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(read) = own.read.clone() else { return HashMap::new() };
+    match &own.last {
+        Some((last, words)) if last == code => words.clone(),
+        _ => {
+            let words = read(code);
+            own.last = Some((code.to_string(), words.clone()));
+            words
+        }
+    }
+}
+
 /// Goes up each time the data's translations change (with the language, or the mods in play):
 /// what keeps translated data text (a sorted list, a briefing) reads it again then.
 pub fn data_generation() -> u32 {
     DATA_GENERATION.load(Ordering::Relaxed)
 }
 
-/// Reads the mods' translations into the language in use again: a change (`turned`: the language's, or the
+/// Puts the data's texts in the language in use together again: a change (`turned`: the language's, or the
 /// mods' in play), or else only where they come out otherwise than they were.
 fn reload_data(turned: bool) {
     let code = language();
-    let folders = DATA_SOURCES.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let strings = if code.is_empty() || code == PSEUDO_CODE || folders.is_empty() {
+    let strings = if code.is_empty() {
         None
     } else {
-        let merged = ta_data::lang::merged(&folders, &code);
-        if !merged.is_empty() {
-            log::info!("language {code}: {} of the game's data's texts translated by its mods", merged.len());
+        let marked = code == PSEUDO_CODE;
+        let mut words: HashMap<String, &'static str> = HashMap::new();
+        if !marked {
+            words.extend(own_words(&code).into_iter().map(|(english, said)| (english, kept(&said))));
         }
-        (!merged.is_empty()).then(|| merged.into_iter().map(|(english, translation)| (english, kept(&translation))).collect::<HashMap<_, _>>())
+        for (text, key) in ta_data::game_words::all() {
+            let said = t(key);
+            if said != key {
+                words.insert(text.to_string(), said);
+            }
+        }
+        if !marked {
+            let folders = DATA_SOURCES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let merged = ta_data::lang::merged(&folders, &code);
+            if !merged.is_empty() {
+                log::info!("language {code}: {} of the game's data's texts translated by its mods", merged.len());
+            }
+            words.extend(merged.into_iter().map(|(english, said)| (english, kept(&said))));
+        }
+        (!words.is_empty()).then_some(words)
     };
     let active = strings.is_some();
     let mut changed = turned;
@@ -200,12 +263,23 @@ pub fn grouped(value: u64) -> String {
     grouped_in(value, &language())
 }
 
-fn grouped_in(value: u64, code: &str) -> String {
-    let separator = match code.split('-').next().unwrap_or("") {
-        "de" | "es" | "it" | "pt" | "tr" => '.',
-        "fr" | "pl" | "ru" | "uk" => '\u{a0}',
+/// What stands between a number's thousands in the language `code`.
+fn thousands(code: &str) -> char {
+    match code.split('-').next().unwrap_or("") {
+        "da" | "de" | "el" | "es" | "hr" | "it" | "nl" | "pt" | "ro" | "tr" => '.',
+        "bg" | "cs" | "fi" | "fr" | "hu" | "nb" | "pl" | "ru" | "sk" | "sv" | "uk" => '\u{a0}',
         _ => ',',
-    };
+    }
+}
+
+/// Whether the language `code` ("" English) writes a comma before a number's decimals: those that
+/// do not write one between its thousands.
+pub fn decimal_comma(code: &str) -> bool {
+    thousands(code) != ','
+}
+
+fn grouped_in(value: u64, code: &str) -> String {
+    let separator = thousands(code);
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3 * 2);
     for (i, c) in digits.chars().enumerate() {
@@ -252,14 +326,72 @@ pub fn tracking(px: f32) -> f32 {
 }
 
 /// Translated text in capitals, as the language writes them: in Turkish and Azerbaijani
-/// i is İ (Rust's `to_uppercase` gives I).
+/// i is İ (Rust's `to_uppercase` gives I), and Greek capitals bear no accents.
 pub fn upper(text: &str) -> String {
-    let dotted = matches!(language().split('-').next(), Some("tr" | "az"));
-    if dotted { text.replace('i', "İ").to_uppercase() } else { text.to_uppercase() }
+    match language().split('-').next() {
+        Some("tr" | "az") => text.replace('i', "İ").to_uppercase(),
+        Some("el") => greek_capitals(text),
+        _ => text.to_uppercase(),
+    }
+}
+
+/// A name in capitals that may be one of our words (a skin's, a campaign's) or anyone's in any language (a map's, a
+/// mod's, a player's): as [`upper`], but that a name which is no word of ours keeps its own i in Turkish ("TIMBERLINE").
+pub fn upper_name(text: &str) -> String {
+    match language().split('-').next() {
+        Some("tr" | "az") if !translation(text) => text.to_uppercase(),
+        _ => upper(text),
+    }
+}
+
+/// Whether `text` is how the language in use says something (they are gathered once a language).
+fn translation(text: &str) -> bool {
+    type Said = (u32, std::collections::HashSet<&'static str>);
+    static SAID: Mutex<Option<Said>> = Mutex::new(None);
+    let now = generation();
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if said.as_ref().is_none_or(|(of, _)| *of != now) {
+        *said = Some((now, CATALOG.read().ok().and_then(|c| c.as_ref().map(|c| c.strings.values().copied().collect())).unwrap_or_default()));
+    }
+    said.as_ref().is_some_and(|(_, words)| words.contains(text))
+}
+
+/// Text in Greek capitals: without the accents ("Ναυπηγείο" is ΝΑΥΠΗΓΕΙΟ), but for the word ή alone
+/// ("or", which would read as "the"); a diaeresis stays, and one comes where only the accent told two
+/// vowels apart ("Μάιος", ΜΑΪΟΣ).
+fn greek_capitals(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut stressed = false;
+    let letters: Vec<char> = text.chars().collect();
+    for (i, &c) in letters.iter().enumerate() {
+        let after_stress = std::mem::take(&mut stressed);
+        let alone = || !(i > 0 && letters[i - 1].is_alphabetic()) && !letters.get(i + 1).is_some_and(|n| n.is_alphabetic());
+        let plain = match c {
+            'ή' | 'Ή' if alone() => 'Ή',
+            'ά' | 'Ά' => 'Α',
+            'έ' | 'Έ' => 'Ε',
+            'ή' | 'Ή' => 'Η',
+            'ί' | 'Ί' => 'Ι',
+            'ό' | 'Ό' => 'Ο',
+            'ύ' | 'Ύ' => 'Υ',
+            'ώ' | 'Ώ' => 'Ω',
+            'ΐ' => 'Ϊ',
+            'ΰ' => 'Ϋ',
+            'ι' if after_stress => 'Ϊ',
+            'υ' if after_stress => 'Ϋ',
+            _ => {
+                out.extend(c.to_uppercase());
+                continue;
+            }
+        };
+        stressed = matches!(c, 'ά' | 'έ' | 'ή' | 'ό' | 'ύ' | 'ώ');
+        out.push(plain);
+    }
+    out
 }
 
 /// A key to sort names by as a reader would, whatever language they are shown in: case and the
-/// accents of Latin letters left out ("Ärger" among the A's, "Éclair" among the E's; ß as ss, æ
+/// accents of Latin and Greek letters left out ("Ärger" among the A's, "Éclair" among the E's; ß as ss, æ
 /// as ae, œ as oe, þ as th), other scripts by their characters. For lists of names that a mod may
 /// translate ([`td`]) or the player's language changes.
 pub fn sort_key(text: &str) -> String {
@@ -281,6 +413,14 @@ pub fn sort_key(text: &str) -> String {
             'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ů' | 'ű' | 'ų' => 'u',
             'ý' | 'ÿ' => 'y',
             'ź' | 'ż' | 'ž' => 'z',
+            'ά' => 'α',
+            'έ' => 'ε',
+            'ή' => 'η',
+            'ί' | 'ϊ' | 'ΐ' => 'ι',
+            'ό' => 'ο',
+            'ύ' | 'ϋ' | 'ΰ' => 'υ',
+            'ώ' => 'ω',
+            'ς' => 'σ',
             'ß' => { key.push_str("ss"); continue; }
             'æ' => { key.push_str("ae"); continue; }
             'œ' => { key.push_str("oe"); continue; }
@@ -301,12 +441,16 @@ pub fn is_cjk(code: &str) -> bool {
 
 /// Of `available` (from [`languages`]), the one for the computer's language `system` (a
 /// tag such as "de-DE", "pt_PT.UTF-8" or "zh-TW"): the same tag, else the same language
-/// (Portugal's Portuguese reads Brazil's); Chinese by its script, Taiwan's, Hong Kong's and
-/// Macao's traditional. None for English, or a language without a translation.
+/// (Portugal's Portuguese reads Brazil's, every Norwegian the Bokmål); Chinese by its script,
+/// Taiwan's, Hong Kong's and Macao's traditional. None for English, or a language without a
+/// translation.
 pub fn closest(system: &str, available: &[(String, String)]) -> Option<String> {
     let tag = system.split(['.', '@']).next().unwrap_or("").replace('_', "-").to_ascii_lowercase();
     let mut parts = tag.split('-');
-    let primary = parts.next().unwrap_or("");
+    let primary = match parts.next().unwrap_or("") {
+        "no" | "nn" => "nb",
+        primary => primary,
+    };
     if primary.is_empty() || primary == "en" {
         return None;
     }
@@ -522,8 +666,19 @@ mod tests {
         assert_eq!(grouped_in(1_250_000, "de"), "1.250.000");
         assert_eq!(grouped_in(275_800, "pt-BR"), "275.800");
         assert_eq!(grouped_in(10_000, "fr"), "10\u{a0}000");
+        assert_eq!(grouped_in(10_000, "nl"), "10.000");
+        assert_eq!(grouped_in(10_000, "nb"), "10\u{a0}000");
         assert_eq!(grouped_in(10_000, "ja"), "10,000");
+        // (Every language but English and those of Chinese characters writes its decimals after a comma.)
+        assert!(ta_data::lang::LANGUAGES.iter().all(|code| decimal_comma(code) != is_cjk(code)) && !decimal_comma(""));
         assert_eq!(grouped_in(u64::MAX, ""), "18,446,744,073,709,551,615");
+    }
+
+    #[test]
+    fn greek_capitals_bear_no_accents() {
+        for (said, capitals) in [("Ναυπηγείο", "ΝΑΥΠΗΓΕΙΟ"), ("Όπλα ή κτίρια", "ΟΠΛΑ Ή ΚΤΙΡΙΑ"), ("Μάιος", "ΜΑΪΟΣ"), ("προϋπόθεση", "ΠΡΟΫΠΟΘΕΣΗ"), ("Ταΐστε", "ΤΑΪΣΤΕ"), ("εύκολο", "ΕΥΚΟΛΟ"), ("Kbot ή Core", "KBOT Ή CORE")] {
+            assert_eq!(greek_capitals(said), capitals);
+        }
     }
 
     // (Switching the language is tests/i18n.rs's, in a process of its own: the language is the
@@ -531,7 +686,7 @@ mod tests {
 
     #[test]
     fn the_computers_language_finds_its_translation() {
-        let available: Vec<(String, String)> = ["en", "de", "pt-BR", "zh-Hans", "zh-Hant", "ja", PSEUDO_CODE].iter().map(|c| (c.to_string(), c.to_string())).collect();
+        let available: Vec<(String, String)> = ["en", "de", "pt-BR", "nb", "zh-Hans", "zh-Hant", "ja", PSEUDO_CODE].iter().map(|c| (c.to_string(), c.to_string())).collect();
         assert_eq!(closest("de-DE", &available).as_deref(), Some("de"));
         assert_eq!(closest("de_AT.UTF-8", &available).as_deref(), Some("de"));
         assert_eq!(closest("pt-BR", &available).as_deref(), Some("pt-BR"));
@@ -541,7 +696,10 @@ mod tests {
         assert_eq!(closest("zh-Hant-HK", &available).as_deref(), Some("zh-Hant"));
         assert_eq!(closest("ja-JP", &available).as_deref(), Some("ja"));
         assert_eq!(closest("en-AU", &available), None);
-        assert_eq!(closest("nb-NO", &available), None);
+        assert_eq!(closest("nb-NO", &available).as_deref(), Some("nb"));
+        assert_eq!(closest("nn-NO", &available).as_deref(), Some("nb"));
+        assert_eq!(closest("no", &available).as_deref(), Some("nb"));
+        assert_eq!(closest("th-TH", &available), None);
         assert_eq!(closest("", &available), None);
     }
 }

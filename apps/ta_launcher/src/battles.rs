@@ -252,10 +252,10 @@ impl Battles {
     /// Asks for the campaign mission to play next (NEXT MISSION), for the commander `profile`
     /// (its store and id) of the install at `install` with the mods `enabled` of those
     /// `available` (read only when it is asked): looked for on a thread of its own, again only
-    /// when these change (these battles are looked at anew after each game, the career and the
-    /// progress with them).
+    /// when these change or the language does, which its campaign is named in (these battles are
+    /// looked at anew after each game, the career and the progress with them).
     pub fn want_next_mission(&mut self, profile: Option<(ta_config::profiles::ProfileStore, String)>, install: Option<PathBuf>, enabled: &[String], available: impl FnOnce() -> Vec<ta_vfs::mods::ModInfo>) {
-        let key = format!("{:?}|{install:?}|{enabled:?}", profile.as_ref().map(|(_, id)| id));
+        let key = format!("{:?}|{install:?}|{enabled:?}|{}", profile.as_ref().map(|(_, id)| id), ta_ui::i18n::generation());
         if self.next_asked.as_deref() == Some(key.as_str()) {
             return;
         }
@@ -327,7 +327,7 @@ fn next_mission(store: &ta_config::profiles::ProfileStore, id: &str, settings: &
     let kept = progress.campaigns().find(|kept| kept.eq_ignore_ascii_case(&last)).unwrap_or(&last);
     let index = progress.next(kept, campaign.missions.len())?;
     // (Its title as the game's menus write it: "Core Contingency – Arm".)
-    let title = campaign.title.replace(" - ", " \u{2013} ");
+    let title = ta_ui::i18n::td(&campaign.title).replace(" - ", " \u{2013} ");
     Some(NextMission { missions: campaign.missions.len(), campaign: campaign.id, title, index })
 }
 

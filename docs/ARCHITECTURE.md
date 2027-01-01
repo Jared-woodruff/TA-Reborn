@@ -6148,12 +6148,21 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   language (translations kept, unused ones listed at the end).
 * Also collected: the built-in scenarios' `title`, `tagline` and `briefing`
   (`apps/ta_game/scenarios/*.toml`, shown through `t`; players' own scenarios stay as
-  written), and the strings given to `message` (the map editor's translate themselves).
+  written), the strings given to `message` (the map editor's translate themselves), and what
+  the installers say (below).
 * The game's data (units' names and descriptions, weapons' names, features' descriptions,
-  sides' names, campaigns' titles, missions' names and briefings) stays in English. Mods
-  translate it in `lang/<code>.toml` of their own (`ta_data::lang`, docs/MODDING.md,
-  "Translations"), and the interface shows it through `ta_ui::i18n::td`: a catalogue apart
-  from `t`'s, so a mod's file never changes the interface's words. It holds the mods in play's
+  sides' names, campaigns' titles, missions' names and briefings) stays in English. The
+  interface shows it through `ta_ui::i18n::td`, which takes each text from the first of three
+  that has it: a mod in play (`lang/<code>.toml` of its own, `ta_data::lang`, docs/MODDING.md,
+  "Translations"); the interface's languages, for the original's plain words
+  (`ta_data::game_words`: what a thing is, a "Metal Extractor", an "Infantry Kbot", a "Rock";
+  names that are names, Peewee and Big Bertha, are in no list and stay as they are); and the
+  player's own copy of the game, whose files have German, French, Spanish and Italian beside the
+  English (`ta_data::lang::own`: `GermanName`, `frenchmissionname`; read once a language, as the
+  game mounts its data: `set_game_words`). A briefing no mod translates is told whole as the copy
+  has it (`camps/briefs-german/...`, `mission::briefing_in`), unless a mod brought another
+  briefing of that name. It is a catalogue apart from `t`'s, so a mod's file never changes the
+  interface's words. It holds the mods in play's
   translations into the language in use (`set_data_sources`, their folders in load order, a
   later mod's word winning; the game sets them as it mounts the mods, `InPlay::translate`), read
   again with each change of language; `data_generation` counts the changes for what keeps
@@ -6191,18 +6200,33 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   cannot parse). A change of language puts the fonts in again at the next frame
   (`follow_language`, on `i18n::generation`). Their text is set solid
   (`i18n::tracking` zeroes the capitals' letter spacing).
-* Shipped: `lang/de|es|fr|it|ja|ko|pl|pt-BR|ru|tr|uk|zh-Hans|zh-Hant.toml`, machine
-  translations of every string (made one language per agent from chunks of the template,
-  each keeping a glossary, checked for placeholders and fitted to the buttons' widths;
-  `tools/i18n`: the brief, the glossaries, and the scripts that split the template, gather
-  new strings and merge translations).
+* Shipped: the twenty-five of `ta_data::lang::LANGUAGES` (a file in `lang/` for each and none
+  besides, held by a test), machine translations of every string (made one language per agent
+  from chunks of the template, each keeping a glossary, checked for placeholders and fitted to
+  the buttons' widths; `tools/i18n`: the brief, the glossaries, and the scripts that split the
+  template, gather new strings and merge translations; its README says what a new language
+  takes). Not there: Arabic and Hebrew (egui lays text out from left to right alone),
+  Vietnamese and Thai (Sofia Sans has not all their letters).
   `TA_I18N_MISSING=1` logs each text shown without a translation in the language in use
   (what the template lacks shows up there, names from the game's data among it).
-  Translated text put in capitals goes through `i18n::upper` (Turkish i is İ).
+  Translated text put in capitals goes through `i18n::upper` (Turkish i is İ, Greek capitals
+  bear no accents), whole numbers through `grouped` (1,250 in English, 1.250 in German, 1 250 in
+  Czech); `decimal_comma` says which languages write a comma before the decimals.
 * The first start (launcher's or game's) sets the language to the computer's
   (`hardware::system_language`: Windows' display language, `LC_ALL`/`LANG` elsewhere) when
-  `i18n::closest` finds a translation: the same tag, else the same language; Chinese by
-  script (Taiwan's, Hong Kong's and Macao's traditional).
+  `i18n::closest` finds a translation: the same tag, else the same language (every Norwegian the
+  Bokmål, Portugal's Portuguese Brazil's); Chinese by script (Taiwan's, Hong Kong's and Macao's
+  traditional).
+* The installers' words are in `installer/texts.toml`, in English, with what the setup fills in
+  (`{folder}` is NSIS's `$INSTDIR`, say). `ta-tools i18n lang` puts them in the template among the
+  interface's strings, and from their translations writes `installer/texts.nsh` (an NSIS
+  `LangString` a text and language, in step with NSIS's own pages in that language) and the
+  comments of the Linux desktop entry (`apps/ta_tools/src/i18n/setup.rs`). Both are kept in the
+  repository, so packaging needs no tool of ours, and a test holds them to `lang/`. Each button's
+  and choice's key (`&`) is picked there, apart from the others' on the page and from NSIS's own
+  buttons'. The setup speaks Windows' display language (`PickLanguage` in
+  `installer/ta_reborn.nsi`: NSIS alone would take whichever Chinese comes last for every other
+  Chinese), and English where it has none of it.
 
 ## Launcher (`apps/ta_launcher`)
 

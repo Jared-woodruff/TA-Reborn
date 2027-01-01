@@ -7,7 +7,7 @@
 use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, CursorIcon, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use ta_skins::{Entry, Pattern};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::metal::{self, Slab};
 use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
@@ -724,7 +724,7 @@ impl LauncherApp {
             if hot > 0.01 { ui.painter().add(screen::wash(at, 0.7 * hot)); }
             let (x, room) = (left + before, (half - before - after).max(1.0));
             let caption = widgets::fitted_galley(ui, |size| RichText::new(t(title)).font(label(size)), 12.0, room, 0.7);
-            let worn = widgets::fitted_galley(ui, |size| RichText::new(name.to_uppercase()).font(strong(size)), 14.5, room, 0.7);
+            let worn = widgets::fitted_galley(ui, |size| RichText::new(upper_name(&name)).font(strong(size)), 14.5, room, 0.7);
             let ink = if there { TEXT_BRIGHT.lerp_to_gamma(CREAM_BRIGHT, hot) } else { STEEL_DIM };
             ui.painter().galley_with_override_text_color(screen::standing_on(&caption, x, rect.top() + rect.height() * 0.41), caption, CREAM_DIM);
             screen::lettered(ui, screen::standing_on(&worn, x, rect.top() + rect.height() * 0.77), worn, ink);

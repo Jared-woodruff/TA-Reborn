@@ -16,8 +16,8 @@ saved-games tag) = 리플레이; PLAY (launcher + jukebox) = 플레이; N/E/S/W 
 cockpit compass = 북/동/남/서 (key names never go through t()).
 
 Never translated: Arm/Core (ARM/CORE), TA, TA Reborn, Total Annihilation, Cavedog, GOG,
-ModDB, Steam, Windows, key names, +chat commands, file names, unit and map names (Kbot Lab,
-Peewee, Metal Extractor, Solar Collector, Luger, Painted Desert...), planet names in lore
+ModDB, Steam, Windows, key names, +chat commands, file names, map names and units' names
+that are names (Peewee, Luger, Painted Desert...; units named by what they are are translated), planet names in lore
 (Empyrrean, Hydross...), expansion titles (The Core Contingency, Battle Tactics,
 Commander Pack).
 
@@ -986,3 +986,78 @@ is TA Reborn에 기본으로 포함된 모드. Seating a computer player (the ho
 | the commanders of this device / change commander | 이 기기의 사령관 / 사령관 전환 |
 | the wall (behind the title menu, with both sides' signs) | 벽 |
 | win rate / duration (a battle's) | 승률 / 진행 시간 |
+
+## Unit names
+
+Units named by what they are, and their descriptions, weapons, features and worlds, are translated
+(`crates/ta_data/src/game_words.rs`); names that are names (Peewee, Zeus, Krogoth, Moho in compounds)
+stay English. Adv./Advanced 고급; Construction 건설; Mobile 이동식; Launcher (a weapon) 발사대.
+
+| English | Korean |
+|---|---|
+| Commander | 사령관 |
+| Kbot Lab | K봇 연구소 |
+| Adv. Kbot Lab | 고급 K봇 연구소 |
+| Vehicle Plant | 차량 공장 |
+| Adv. Vehicle Plant | 고급 차량 공장 |
+| Aircraft Plant | 항공기 공장 |
+| Shipyard | 조선소 |
+| Hovercraft Platform | 호버 생산대 |
+| Seaplane Platform | 수상기 생산대 |
+| Krogoth Gantry | Krogoth 갠트리 |
+| Construction Kbot | 건설 K봇 |
+| Adv. Construction Kbot | 고급 건설 K봇 |
+| Construction Vehicle | 건설 차량 |
+| Construction Aircraft | 건설 항공기 |
+| Construction Ship | 건설선 |
+| Metal Extractor | 금속 추출기 |
+| Moho Mine | Moho 광산 |
+| Metal Maker | 금속 생성기 |
+| Metal Storage | 금속 저장고 |
+| Energy Storage | 에너지 저장고 |
+| Solar Collector | 태양광 수집기 |
+| Wind Generator | 풍력 발전기 |
+| Tidal Generator | 조력 발전기 |
+| Geothermal Powerplant | 지열 발전소 |
+| Fusion Reactor | 핵융합로 |
+| Radar Tower | 레이더 탑 |
+| Sonar Station | 소나 기지 |
+| Targeting Facility | 조준 지원 시설 |
+| Light Laser Tower | 경레이저 포탑 |
+| Torpedo Launcher | 어뢰 발사대 |
+| Dragon's Teeth | 용치 |
+| Galactic Gate | 은하 게이트 |
+| Doomsday Machine | 종말 병기 |
+| Heavy Laser Tower | 중레이저 포탑 |
+| Missile Tower | 미사일 포탑 |
+| Plasma Tower | 플라즈마 포탑 |
+| Missile Launcher | 미사일 발사대 |
+
+## The Windows setup (`installer/texts.toml`, beside NSIS's own words)
+
+Here, as NSIS does and unlike the game, requests end in 해 주세요 (선택해 주세요, 눌러 주세요). A button named in a
+sentence: '찾아보기' 버튼을 눌러.
+
+| English | 한국어 |
+|---|---|
+| Setup | 이 프로그램 (on its welcome page), 설치 프로그램, or left out (게임을 찾은 위치:) |
+| original game / your own copy, your copy of Total Annihilation | 원작 게임 / 직접 소유한, 소유하신 Total Annihilation |
+| shortcut / logs / administrator rights / package | 바로 가기 / 로그 / 관리자 권한 / 패키지 |
+| Browse / Finish / Retry / No | 찾아보기 / 마침 / 다시 시도 / 아니요 |
+| Get it on Steam / Detect again | Steam에서 구매 / 다시 감지 |
+| personal mods (those the player added) | 직접 설치한 모드 (개인 모드 reads as "private mode") |
+| TA Reborn saved game (a kind of file, in Explorer) | TA Reborn 저장 게임 |
+| the launcher's Play page | 런처의 플레이 탭 |
+
+## TA Reborn's own maps (`ta_data::game_words`, 2027-01)
+
+Short sentences in plain -다 and noun endings, no colon.
+
+| English | 한국어 |
+|---|---|
+| canyon / mesa / butte / spire / plateau | 협곡 / 메사 / 뷰트 / 첨탑 바위 / 고원 |
+| river of fire / sea of fire / molten lake / terrace | 불의 강 / 불의 바다 / 용암 호수 / 단구 |
+| deck / plating / coolant canal, channel / bunker / gantry | 갑판 / 장갑 (갑판) / 냉각 수로 / 벙커 / 갠트리 |
+| channel (for ships) / reef / cove / ford, shallow bank / pass | 수로 / 산호초 / 작은 만 / 여울, 얕은 바다 / 고갯길 |
+| rock (in space) / void / balance point | 암석 / 공허 / 균형점 |
+| lantern / lantern string / great fir | 등불 / 줄에 매단 등불 / 큰 전나무 |

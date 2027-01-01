@@ -38,7 +38,20 @@ pub const TEMPLATE: &str = "template";
 
 /// The languages TA Reborn's interface speaks besides English, by the codes its own files are
 /// named by (`lang/<code>.toml` beside the programs): the names a mod's files take.
-pub const LANGUAGES: [&str; 13] = ["de", "fr", "es", "it", "pt-BR", "pl", "ru", "uk", "tr", "ja", "ko", "zh-Hans", "zh-Hant"];
+pub const LANGUAGES: [&str; 25] = [
+    "de", "fr", "es", "it", "pt-BR", "nl", "sv", "da", "nb", "fi", "pl", "cs", "sk", "hu", "ro", "hr", "bg", "el", "ru", "uk", "tr", "ja", "ko", "zh-Hans", "zh-Hant",
+];
+
+/// Every language the interface comes in, English first.
+pub const WITH_ENGLISH: [&str; LANGUAGES.len() + 1] = {
+    let mut all = ["en"; LANGUAGES.len() + 1];
+    let mut i = 0;
+    while i < LANGUAGES.len() {
+        all[i + 1] = LANGUAGES[i];
+        i += 1;
+    }
+    all
+};
 
 /// Whether TA Reborn speaks the language of this code (in any case).
 pub fn is_language(code: &str) -> bool {
@@ -61,12 +74,24 @@ pub fn meant(code: &str) -> Option<&'static str> {
         "spanish" | "espanol" | "español" => "es",
         "italian" | "italiano" => "it",
         "portuguese" | "portugues" | "português" => "pt-BR",
+        "dutch" | "nederlands" | "flemish" => "nl",
+        "swedish" | "svenska" => "sv",
+        "danish" | "dansk" => "da",
+        "no" | "nn" | "norwegian" | "norsk" => "nb",
+        "finnish" | "suomi" => "fi",
         "polish" | "polski" => "pl",
+        "czech" | "cz" | "cestina" | "čeština" => "cs",
+        "slovak" | "slovencina" | "slovenčina" => "sk",
+        "hungarian" | "magyar" => "hu",
+        "romanian" | "romana" | "română" => "ro",
+        "croatian" | "hrvatski" => "hr",
+        "bulgarian" => "bg",
+        "greek" | "gr" => "el",
         "russian" => "ru",
-        "ukrainian" => "uk",
+        "ukrainian" | "ua" => "uk",
         "turkish" | "turkce" | "türkçe" => "tr",
-        "japanese" => "ja",
-        "korean" => "ko",
+        "japanese" | "jp" => "ja",
+        "korean" | "kr" => "ko",
         _ => primary,
     };
     LANGUAGES.iter().copied().find(|known| known.split('-').next().is_some_and(|p| p.eq_ignore_ascii_case(by_name)))
@@ -183,6 +208,48 @@ fn add(out: &mut HashMap<String, String>, dir: &Path, code: &str) {
         Ok(read) => out.extend(read.strings.into_iter().map(|(english, translation)| (english.trim().to_string(), translation))),
         Err(error) => log::warn!("{}: {} (line {:?}): its translations are left out", path.display(), error.message, error.line),
     }
+}
+
+/// How the original game's files name one of the four languages it was sold in besides English
+/// (`GermanName`, `frenchmissionname`, `camps/briefs-spanish`), in small letters; none for another.
+pub fn own_name(code: &str) -> Option<&'static str> {
+    match code.split('-').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "de" => Some("german"),
+        "fr" => Some("french"),
+        "es" => Some("spanish"),
+        "it" => Some("italian"),
+        _ => None,
+    }
+}
+
+/// What the original game's own files call things in the language `code`, by the English: its units'
+/// names and descriptions and its missions' names, which the player's copy has in German, French,
+/// Spanish and Italian (its briefings: `mission::briefing_in`). Empty for any other language.
+/// Where the files give two for a text, the first.
+pub fn own(vfs: &Vfs, code: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Some(own) = own_name(code) else { return out };
+    // (Some are there without a word in them: a mission's bare number, "3: ".)
+    let mut add = |english: Option<&str>, said: Option<&str>| {
+        let (Some(english), Some(said)) = (english.map(str::trim), said.map(str::trim)) else { return };
+        if !english.is_empty() && said.chars().any(char::is_alphabetic) && said != english {
+            out.entry(english.to_string()).or_insert_with(|| said.to_string());
+        }
+    };
+    for path in vfs.list("units", Some("fbi"), false) {
+        let Some(doc) = read_tdf(vfs, &path) else { continue };
+        let Some(unit) = doc.section("UNITINFO") else { continue };
+        for what in ["name", "description"] {
+            add(unit.get(what), unit.get(&format!("{own}{what}")));
+        }
+    }
+    for path in vfs.list("camps", Some("tdf"), false) {
+        let Some(doc) = read_tdf(vfs, &path) else { continue };
+        for mission in &doc.sections {
+            add(mission.get("missionname"), mission.get(&format!("{own}missionname")));
+        }
+    }
+    out
 }
 
 /// The `{name}` placeholders in a text (letters, digits and `_` between braces), each once.
@@ -411,6 +478,26 @@ mod tests {
         assert!(files(&dir.0.join("nowhere")).is_empty());
     }
 
+    /// The original's own German, French, Spanish and Italian, as its files write their keys: in any case, with
+    /// spaces after some, some left empty.
+    #[test]
+    fn the_games_own_languages_are_read_from_its_files() {
+        let dir = Folder::new("own");
+        dir.put("units/armllt.fbi", "[UNITINFO]\n\t{\n\tName=Light Tower;\n\tDescription=Tower;\n\tGermanName=Leichter Turm ;\n\tgermandescription=Turm;\n\tFrenchName=;\n\tSpanishName=Torre;\n\t}\n")
+            .put("units/armpw.fbi", "[UNITINFO]\n\t{\n\tName=Peewee;\n\tDescription=Tower;\n\tGermanName=Peewee;\n\tGermanDescription=Anderer Turm;\n\t}\n")
+            .put("camps/one.tdf", "[HEADER]\n\t{\n\tcampaignside=ARM;\n\t}\n[MISSION0]\n\t{\n\tmissionfile=a.ota;\n\tmissionname=1: Landing;\n\tGermanmissionname=1: Landung;\n\tItalianmissionname=1: ;\n\t}\n");
+        let mut vfs = Vfs::new();
+        vfs.mount_game_dir(&dir.0, "base").unwrap();
+        let german = own(&vfs, "de");
+        assert_eq!(german.get("Light Tower").map(String::as_str), Some("Leichter Turm"));
+        assert_eq!(german.get("Tower").map(String::as_str), Some("Turm"), "the first of two");
+        assert_eq!(german.get("1: Landing").map(String::as_str), Some("1: Landung"));
+        assert!(!german.contains_key("Peewee"), "a name that is the same is no translation");
+        assert!(own(&vfs, "fr").is_empty() && own(&vfs, "it").is_empty(), "nothing but empty ones");
+        assert_eq!(own(&vfs, "es").len(), 1);
+        assert!(own(&vfs, "ja").is_empty() && own(&vfs, "").is_empty(), "the original was not sold in it");
+    }
+
     #[test]
     fn later_mods_win_where_two_translate_a_text() {
         let (first, second) = (Folder::new("first"), Folder::new("second"));
@@ -435,13 +522,28 @@ mod tests {
 
     #[test]
     fn codes_are_the_games_and_near_misses_are_told() {
-        assert!(is_language("de") && is_language("pt-br") && is_language("zh-Hant") && !is_language("en") && !is_language("nl"));
+        assert!(is_language("de") && is_language("pt-br") && is_language("zh-Hant") && is_language("nl") && !is_language("en") && !is_language("th"));
         assert_eq!(meant("pt"), Some("pt-BR"));
         assert_eq!(meant("zh-CN"), Some("zh-Hans"));
         assert_eq!(meant("zh_TW"), Some("zh-Hant"));
         assert_eq!(meant("de-DE"), Some("de"));
         assert_eq!(meant("German"), Some("de"));
-        assert_eq!(meant("nl"), None);
+        assert_eq!(meant("no"), Some("nb"));
+        assert_eq!(meant("nn-NO"), Some("nb"));
+        assert_eq!(meant("cz"), Some("cs"));
+        assert_eq!(meant("th"), None);
+    }
+
+    /// The list is the languages there are: a file in `lang/` for each, and none besides.
+    #[test]
+    fn every_language_has_its_file() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang");
+        let mut there: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter_map(|name| name.strip_suffix(".toml").map(str::to_string)).filter(|code| code != TEMPLATE).collect();
+        there.sort();
+        let mut listed = LANGUAGES.map(str::to_string);
+        listed.sort();
+        assert_eq!(there, listed);
+        assert_eq!((WITH_ENGLISH[0], &WITH_ENGLISH[1..]), ("en", &LANGUAGES[..]));
     }
 
     #[test]
@@ -549,7 +651,7 @@ mod tests {
                 let mission = crate::mission::Mission::load(&vfs, &entry.file).unwrap();
                 look(&mission.name);
                 look(&mission.planet);
-                crate::mission::briefing_in(&vfs, &mission.brief, &|line| {
+                crate::mission::briefing_in(&vfs, &mission.brief, "", &|line| {
                     look(line);
                     line.to_string()
                 })

@@ -22,7 +22,7 @@ stands, what is still open, and what is ahead.
 | **Opponents** | Reborn AI on three levels, TA42 AI, and any a mod brings, each in a sandbox; they see only what their side sees |
 | **Mods** | Folders and TA's archives, a catalogue to install from, a check that says what fits; a kit for units and computer players; a map editor; skins; Supreme Commander: Forged Alliance's factions, maps, music and menus made from the player's own copy |
 | **The launcher** | Finds the game, sets the graphics up, measures the computer, keeps commanders' careers with 134 achievements, updates itself |
-| **Languages** | English and thirteen more, the tutorial spoken in thirteen |
+| **Languages** | English and twenty-five more, the tutorial spoken in nineteen |
 
 ## Open
 
@@ -31,7 +31,7 @@ stands, what is still open, and what is ahead.
 - **Starts in the lobby.** The skirmish page lets you choose who starts where; the multiplayer lobby
   shows the starts but deals them out itself.
 - **Signed packages.** Without a paid certificate Windows and macOS warn before the first start.
-- **Translations by native speakers.** The thirteen translations were made by machine and have had few
+- **Translations by native speakers.** The twenty-five translations were made by machine and have had few
   native readers ([how to help](../tools/i18n/README.md)). Right-to-left and shaped scripts, such as Arabic
   and Hindi, cannot be laid out yet.
 - **Playing by screen reader, and battles by keyboard alone.** The menus work with the keyboard or a

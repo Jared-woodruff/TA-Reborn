@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
 use ta_net::{MapStatus, SlotKind};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, of_map, t, td, tf, upper};
 use ta_ui::widgets::{self as w, ActionButton};
 use ta_ui::{metal, motion, panel};
 
@@ -59,7 +59,7 @@ impl NetLobby {
             MapStatus::Ready | MapStatus::Checking => None,
         };
         if let Some(m) = entry {
-            let facts = tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)]);
+            let facts = tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &upper(td(&m.planet))), ("size", &m.size), ("n", &m.start_positions)]);
             let facts = w::fitted_galley(ui, |size| RichText::new(&facts).font(strong(size)).color(CREAM), 11.0, across, 0.8);
             ui.add(egui::Label::new(facts));
         }
@@ -81,12 +81,13 @@ impl NetLobby {
             const LINE: f32 = 16.0;
             let rows = ((spare - gap - 6.0) / LINE).floor().min(5.0);
             if rows >= 1.0 {
-                let mut words = egui::text::LayoutJob::simple(m.description.clone(), body(12.5), TEXT, across);
+                let told = of_map(&m.description);
+                let mut words = egui::text::LayoutJob::simple(told.clone(), body(12.5), TEXT, across);
                 (words.wrap.max_rows, words.wrap.overflow_character) = (rows as usize, Some('…'));
                 let words = ui.painter().layout_job(words);
                 if words.size().y + gap <= spare {
                     spare -= words.size().y + gap;
-                    ui.add(egui::Label::new(words)).on_hover_text(&m.description);
+                    ui.add(egui::Label::new(words)).on_hover_text(told);
                 }
             }
         }

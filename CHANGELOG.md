@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Added
+- Twelve more languages: Dutch, Swedish, Danish, Norwegian, Finnish, Czech, Slovak, Hungarian,
+  Romanian, Croatian, Bulgarian and Greek. With English that makes twenty-six. TA Reborn starts in
+  the computer's own where it has it; LANGUAGE in the settings and in the game's OPTIONS changes it.
+- The tutorial is spoken in Dutch, Swedish, Danish, Norwegian, Finnish and Greek too: nineteen
+  languages in all.
+- Battles read in your language throughout: what Total Annihilation calls a Metal Extractor, an
+  Infantry Kbot, a Rock or a Laser is translated into all of them. In German, French, Spanish and
+  Italian the missions' names and most briefings are shown as your own copy of the game has them.
+  (Names that are names, Peewee and Big Bertha, stay as they are.)
+- Maps too: the kind of world is named in your language wherever a map is shown, and TA Reborn's own
+  twenty-nine maps describe themselves in it. So are the campaigns; the launcher tells of their missions in
+  the same words as the game.
+- The Windows setup speaks your language as well, from its first page to the question what to keep
+  when TA Reborn is removed.
 - Grass: close to the ground with the modern camera, tufts of grass stand on the meadows, straw on dry
   soil and sand, ferns under the trees, flowers here and there and stones at the feet of cliffs. It bends
   in the wind, burns where shells land and grows back, and leaves your buildings their room. It is on every map,

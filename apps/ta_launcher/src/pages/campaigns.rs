@@ -11,7 +11,7 @@ use std::rc::Rc;
 use egui::{Color32, Id, Rect, Response, RichText, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_config::profiles::{Allegiance, MatchRecord};
 use ta_data::mission::BriefColor;
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::profiles::{CampaignSummary, CareerData, campaign_side};
 use ta_ui::steel::{Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
@@ -395,7 +395,7 @@ impl LauncherApp {
             right -= done.size().x + 5.0;
             metal::embossed(painter, screen::standing_on(&done, right, foot), done, if march.complete() { LIVE_BRIGHT } else { TEXT_BRIGHT });
         }
-        let name = widgets::fitted_galley(ui, |size| RichText::new(march.campaign.title.to_uppercase()).font(display(size)), by(weight, 17.0, 21.0), (right - left - 14.0).max(1.0), 0.62);
+        let name = widgets::fitted_galley(ui, |size| RichText::new(upper_name(&march.campaign.title)).font(display(size)), by(weight, 17.0, 21.0), (right - left - 14.0).max(1.0), 0.62);
         lettered(ui, screen::level_with(&name, left, bay.name.center()), name, ink);
         // Its missions.
         let mut works = Works::new(ctx, 1.0);
@@ -459,7 +459,7 @@ impl LauncherApp {
             if let Some((main, _)) = stand.among(ui) && let Some(play) = this.borrow().briefing_button(ui, main, march, mission) {
                 *asked.borrow_mut() = Some(play);
             }
-            ui.add(egui::Label::new(RichText::new(march.campaign.title.to_uppercase()).font(strong(by(weight, 14.0, 16.0))).color(CREAM)).wrap());
+            ui.add(egui::Label::new(RichText::new(upper_name(&march.campaign.title)).font(strong(by(weight, 14.0, 16.0))).color(CREAM)).wrap());
             if known {
                 let number = tf("MISSION {n} OF {total}", &[("n", &(at + 1)), ("total", &march.missions())]);
                 ui.label(RichText::new(number).font(label(by(weight, 11.4, 12.4))).color(STEEL));

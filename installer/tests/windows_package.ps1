@@ -87,7 +87,7 @@ $target = Join-Path $fixture 'target'
 $dist = Join-Path $fixture 'dist'
 $redist = Join-Path $fixture 'VisualStudio/VC/Redist/MSVC/14.99.0'
 foreach ($dir in 'installer/files/mods', 'branding', 'assets/reborn', 'lang', 'docs') { [void][IO.Directory]::CreateDirectory((Join-Path $fixture $dir)) }
-foreach ($file in 'build_installer.ps1', 'windows_package.ps1', 'ta_reborn.nsi', 'artwork.nsh') {
+foreach ($file in 'build_installer.ps1', 'windows_package.ps1', 'ta_reborn.nsi', 'artwork.nsh', 'texts.nsh') {
     Copy-Item -LiteralPath (Join-Path $repo "installer/$file") -Destination (Join-Path $fixture 'installer')
 }
 foreach ($file in 'ta-reborn.ico', 'installer-header.bmp', 'installer-welcome.bmp') {

@@ -3,9 +3,11 @@
 //! plate (`pages::plate`) and a screen with what the part holds, at the right what is chosen of that.
 //! What it shows is read off the interface's thread when the page is shown.
 
+use std::collections::HashMap;
+
 use egui::{Align, Id, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use ta_config::profiles::{Career, Profile};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, upper_name};
 use ta_ui::panel::{Exit, Panel};
 use ta_ui::steel;
 use ta_ui::tooltip::TooltipExt as _;
@@ -49,10 +51,32 @@ fn share(tab: ProfileTab, weight: f32) -> Option<Share> {
     }
 }
 
-/// What the briefing of the mission in `file` says, as the game has it: nothing where there is none.
-fn briefing(vfs: &ta_vfs::Vfs, file: &str) -> ta_ui::profiles::Briefing {
-    use ta_data::mission::{Mission, briefing};
-    Mission::load(vfs, file).and_then(|mission| briefing(vfs, &mission.brief)).unwrap_or_default().into()
+/// The campaigns in the player's language as the game tells them: in the words of the mods that translate them, else in
+/// TA Reborn's own, else in those the player's copy has (German, French, Spanish and Italian).
+struct Told { code: String, mods: HashMap<String, String>, own: HashMap<String, String> }
+
+impl Told {
+    /// Of the game mounted in `vfs` with the mods `enabled`.
+    fn of(vfs: &ta_vfs::Vfs, enabled: &[String], available: &[ta_vfs::mods::ModInfo]) -> Told {
+        let code = ta_ui::i18n::language();
+        let order = ta_vfs::mods::resolve_load_order(enabled, available).unwrap_or_default();
+        let folders: Vec<_> = order.iter().filter(|m| m.kind == ta_vfs::mods::ModKind::Directory).map(|m| m.path.clone()).collect();
+        Told { mods: ta_data::lang::merged(&folders, &code), own: ta_data::lang::own(vfs, &code), code }
+    }
+
+    fn say(&self, text: &str) -> String {
+        let text = text.trim();
+        self.mods.get(text).cloned().unwrap_or_else(|| match ta_ui::i18n::td(text) {
+            same if same == text => self.own.get(text).cloned().unwrap_or_else(|| text.to_string()),
+            said => said.to_string(),
+        })
+    }
+
+    /// What the briefing of the mission in `file` says: nothing where there is none.
+    fn briefing(&self, vfs: &ta_vfs::Vfs, file: &str) -> ta_ui::profiles::Briefing {
+        use ta_data::mission::{Mission, briefing_in};
+        Mission::load(vfs, file).and_then(|mission| briefing_in(vfs, &mission.brief, &self.code, &|line| self.say(line))).unwrap_or_default().into()
+    }
 }
 
 impl LauncherApp {
@@ -180,7 +204,7 @@ impl LauncherApp {
         menu.add(n("OPEN PROFILE FOLDER"), Icon::Folder, Choice::Folder);
         menu.rule();
         menu.add(n("NEW PROFILE"), Icon::New, Choice::New).unless(blocked);
-        let name = profile.name.to_uppercase();
+        let name = upper_name(&profile.name);
         let fits = head::tabs_fit(ui, &tabs, n("COMMANDERS"), ui.available_width());
         let mut all = |ui: &mut Ui| {
             let [a, b, c, d] = PARTS;
@@ -372,9 +396,11 @@ impl LauncherApp {
     }
 
     /// Reads the record and the careers of this device's commanders on a worker: once, and again
-    /// when they may have changed ([`super::profiles::Profiles::stale_details`]), one read at a time.
+    /// when they may have changed ([`super::profiles::Profiles::stale_details`]) or the language has (the campaigns are
+    /// told in it), one read at a time.
     fn load_profile_details(&mut self, ctx: &egui::Context) {
-        let due = self.profiles.details.is_none() || self.profiles.details_stale;
+        let language = ta_ui::i18n::generation();
+        let due = self.profiles.details.is_none() || self.profiles.details_stale || self.profiles.details_language.is_some_and(|read| read != language);
         if !due || self.profiles.details_error.is_some() || self.profiles.details_pending.is_some() { return; }
         let Some(store) = self.profiles.store.clone() else {
             self.profiles.details_error = Some(t("Choose a profile first.").to_string());
@@ -386,6 +412,7 @@ impl LauncherApp {
         let enabled = self.config.mods.enabled.clone();
         let available: Vec<_> = self.mods.mods.iter().map(|m| m.info.clone()).collect();
         self.profiles.details_stale = false;
+        self.profiles.details_language = Some(language);
         let (send, receive) = std::sync::mpsc::channel();
         let context = ctx.clone();
         std::thread::spawn(move || {
@@ -423,11 +450,12 @@ impl LauncherApp {
                 let game = ta_vfs::mods::mount_enabled(Some(&install), ta_vfs::builtin_dir().as_deref(), &enabled, &available);
                 game.install.map_err(|e| e.to_string())?;
                 game.mods.map_err(|e| e.to_string())?;
+                let told = Told::of(&game.vfs, &enabled, &available);
                 Ok(ta_data::mission::campaigns(&game.vfs).into_iter().map(|c|
-                    ta_ui::profiles::CampaignSummary { id: c.id, title: c.title,
-                        briefings: c.missions.iter().map(|m| briefing(&game.vfs, &m.file)).collect(),
+                    ta_ui::profiles::CampaignSummary { id: c.id, title: told.say(&c.title).replace(" - ", " \u{2013} "),
+                        briefings: c.missions.iter().map(|m| told.briefing(&game.vfs, &m.file)).collect(),
                         maps: c.missions.iter().map(|m| m.file.rsplit_once('.').map_or(m.file.as_str(), |(stem, _)| stem).to_string()).collect(),
-                        missions: c.missions.into_iter().map(|m| m.name).collect() }).collect())
+                        missions: c.missions.into_iter().map(|m| told.say(&m.name)).collect() }).collect())
             });
             tell(DetailsRead::Campaigns(campaigns));
         });
