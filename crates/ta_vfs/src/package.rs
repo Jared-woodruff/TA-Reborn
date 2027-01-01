@@ -35,6 +35,9 @@ pub enum PackageError {
     Incomplete { file: String },
     #[error("no Total Annihilation content was found in the package")]
     NoContent,
+    /// TA Reborn as it is downloaded ([`reborn_download`], [`is_reborn`]), and no mod with it.
+    #[error("this is Total Annihilation Reborn itself, not a mod for it")]
+    Reborn,
     /// The `mod.toml` of the package's content (`path`, where the package has it) does not read,
     /// or says what no mod may (an id of the game's own content's, a renamed folder the game
     /// cannot follow): its author meant it, so the package is not installed by guesswork.
@@ -606,6 +609,31 @@ fn look_at_each(
     Ok(found.into_iter().map(|found| found.into_inner().unwrap_or(Err(None))).collect())
 }
 
+/// Whether a file named `name` is TA Reborn itself, as its releases are named
+/// (`TA-Reborn-1.2.0-windows-x64.zip`, `TA-Reborn-1.2.0-setup.exe`).
+pub fn reborn_download(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let Some((version, of)) = name.strip_prefix("ta-reborn-").and_then(|rest| rest.split_once('-')) else { return false };
+    let numbers: Vec<&str> = version.split('.').collect();
+    numbers.len() == 3 && numbers.iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) && ["windows", "linux", "macos", "setup"].iter().any(|system| of.starts_with(system))
+}
+
+/// TA Reborn's launcher and its game, as they are named on every system but for Windows' `.exe`: a
+/// folder with both is TA Reborn's own.
+const PROGRAMS: [&str; 2] = ["ta-launcher", "ta-reborn"];
+
+/// Where a Mac's bundle has its programs (`TA Reborn.app/Contents/MacOS`), and where its `mods` folder.
+const BUNDLED_PROGRAMS: &str = "Contents/MacOS";
+const BUNDLED_MODS: &str = "Contents/Resources/mods";
+
+/// Whether `dir` is TA Reborn itself, unpacked or installed there (on a Mac: its bundle), or a
+/// folder it was unpacked into.
+pub fn is_reborn(dir: &Path) -> bool {
+    let here = |dir: &Path| [dir.to_path_buf(), dir.join(BUNDLED_PROGRAMS)].iter()
+        .any(|dir| PROGRAMS.iter().all(|program| dir.join(program).is_file() || dir.join(format!("{program}.exe")).is_file()));
+    here(dir) || std::fs::read_dir(dir).into_iter().flatten().flatten().any(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()) && here(&entry.path()))
+}
+
 /// Chooses the TA content of an unpacked package; see the module documentation.
 pub fn plan(unpacked: &Path) -> Result<Plan, PackageError> {
     plan_cancellable(unpacked, &|| false, &|_, _| {})
@@ -632,6 +660,9 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64, cancelled: &
     // (Each file that may be an archive, its size, and whether it is named as one.)
     let mut candidates: Vec<PathBuf> = Vec::new();
     let mut known: Vec<(u64, bool)> = Vec::new();
+    // (Where TA Reborn's own launcher and game are, and whether a release of it is in the package as it is.)
+    let mut programs: [Vec<PathBuf>; 2] = Default::default();
+    let mut release = false;
     walk(unpacked, 0, &mut |path, is_dir| {
         if is_dir {
             let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().to_ascii_lowercase());
@@ -645,6 +676,11 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64, cancelled: &
             return;
         }
         let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+        let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().to_ascii_lowercase());
+        for (folders, program) in programs.iter_mut().zip(PROGRAMS) {
+            if name.strip_suffix(".exe").unwrap_or(&name) == program { folders.extend(path.parent().map(Path::to_path_buf)); }
+        }
+        release |= reborn_download(&name);
         if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("mod.toml")) {
             manifests.push(path.parent().unwrap_or(unpacked).to_path_buf());
         }
@@ -664,6 +700,17 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64, cancelled: &
             Err(None) if named => stubs.push(path.clone()),
             Err(None) => {}
         }
+    }
+    // TA Reborn itself is no mod: the computer player and the maps it comes with lie in it as a mod's do, and
+    // were installed as one. (A mod somebody packed with it is in its `mods` folder, or beside it.)
+    let whole = |folder: &PathBuf| if folder.ends_with(BUNDLED_PROGRAMS) { folder.ancestors().nth(2).map(Path::to_path_buf) } else { Some(folder.clone()) };
+    let reborn: Vec<PathBuf> = programs[0].iter().filter(|folder| programs[1].contains(folder)).filter_map(whole).collect();
+    if release || !reborn.is_empty() {
+        let its_own = |path: &Path| reborn.iter().any(|folder| path.starts_with(folder) && !["mods", BUNDLED_MODS].iter().any(|mods| path.starts_with(folder.join(mods))));
+        archives.retain(|(path, _)| !its_own(path));
+        for list in [&mut folder_parents, &mut reborn_parents, &mut manifests, &mut stubs] { list.retain(|path| !its_own(path)); }
+        unreadable.retain(|(path, _)| !its_own(path));
+        if archives.is_empty() && folder_parents.is_empty() && manifests.is_empty() { return Err(PackageError::Reborn); }
     }
     // An authored mod's manifest takes precedence over legacy layout guesses when its
     // own folder contains data. A wrapper manifest without data still uses the old layout.
@@ -2844,6 +2891,62 @@ banner = \"docs/banner.png\"
     fn write(path: PathBuf, bytes: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
+    }
+
+    /// TA Reborn as it is downloaded is not a mod for it: the computer player that comes with it, its
+    /// maps and its example were taken for one. A mod packed with it, in its `mods` folder or beside it,
+    /// is found; and a mod with a program of ours in it is still a mod.
+    #[test]
+    fn ta_reborn_itself_is_no_mod() {
+        let base = fresh("itself");
+        let lay = |dir: &Path, programs: &str, content: &str, exe: &str| {
+            for program in ["ta-launcher", "ta-reborn", "ta-tools"] { write(dir.join(programs).join(format!("{program}{exe}")), b"program"); }
+            write(dir.join(content).join("assets/mods/ta42/mod.toml"), b"id = \"ta42\"\nname = \"TA42 AI\"\n");
+            write(dir.join(content).join("assets/mods/ta42/ai/ta42.wasm"), b"module");
+            write(dir.join(content).join("assets/reborn/maps/Ours.tnt"), b"terrain");
+            write(dir.join(content).join("docs/examples/example-mod/mod.toml"), b"id = \"example\"\nname = \"Example\"\n");
+            write(dir.join(content).join("docs/examples/example-mod/units/x.fbi"), b"[UNITINFO]{UnitName=X;}");
+            write(dir.join(content).join("mods/README.txt"), b"mods go here");
+        };
+        for (name, folder, programs, content, exe) in [("windows", "TA Reborn", "", "", ".exe"), ("flat", "", "", "", ".exe"), ("linux", "ta-reborn-1.2.0-linux-x64", "", "", ""), ("mac", "TA Reborn.app", "Contents/MacOS", "Contents/Resources", "")] {
+            let package = base.join(name);
+            lay(&package.join(folder), programs, content, exe);
+            assert!(matches!(plan(&package), Err(PackageError::Reborn)), "{name}");
+            assert!(is_reborn(&package) && is_reborn(&package.join(folder)), "{name}");
+        }
+        // (Only the setup, packed again.)
+        write(base.join("setup/TA-Reborn-1.2.0-setup.exe"), b"setup");
+        assert!(matches!(plan(&base.join("setup")), Err(PackageError::Reborn)));
+        // A mod handed out together with the game.
+        write(base.join("windows/TA Reborn/mods/mine/mod.toml"), b"id = \"mine\"\nname = \"Mine\"\n");
+        write(base.join("windows/TA Reborn/mods/mine/units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}");
+        assert_eq!(plan(&base.join("windows")).unwrap().root, base.join("windows/TA Reborn/mods/mine"));
+        // (In a Mac's bundle that folder lies among its resources.)
+        let bundled = base.join("mac/TA Reborn.app").join(BUNDLED_MODS).join("mine");
+        write(bundled.join("mod.toml"), b"id = \"mine\"\nname = \"Mine\"\n");
+        write(bundled.join("units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}");
+        assert_eq!(plan(&base.join("mac")).unwrap().root, bundled);
+        write(base.join("linux/A Mod/units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}");
+        assert_eq!(plan(&base.join("linux")).unwrap().root, base.join("linux/A Mod"));
+        // A mod that brings one of our programs.
+        write(base.join("tooled/ta-tools.exe"), b"program");
+        write(base.join("tooled/ta-reborn.exe"), b"program");
+        write(base.join("tooled/units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}");
+        assert_eq!(plan(&base.join("tooled")).unwrap().root, base.join("tooled"));
+        assert!(!is_reborn(&base.join("tooled")));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// TA Reborn's downloads are told by their names, as a browser saves them a second time too.
+    #[test]
+    fn ta_reborns_downloads_are_told_by_name() {
+        for name in ["TA-Reborn-1.2.0-setup.exe", "TA-Reborn-1.2.0-windows-x64-setup.exe", "TA-Reborn-1.2.0-windows-x64.zip", "ta-reborn-1.10.23-windows-arm64 (1).zip",
+            "TA-Reborn-1.2.0-linux-x64.tar.gz", "TA-Reborn-1.2.0-linux-x64-ubuntu.deb", "TA-Reborn-1.2.0-macos-arm64.dmg", "TA-Reborn-1.2.0-macos-x64.zip"] {
+            assert!(reborn_download(name), "{name}");
+        }
+        for name in ["TA-Reborn-Units-1.2.zip", "TA-Reborn-1.2.0.zip", "ta-reborn-units-windows.zip", "ta-reborn-1.2.x-windows.zip", "Reborn-1.2.0-windows-x64.zip", "Windows.zip", ""] {
+            assert!(!reborn_download(name), "{name}");
+        }
     }
 
     /// A download holding several mods, each in a folder with its manifest: the first is planned as
