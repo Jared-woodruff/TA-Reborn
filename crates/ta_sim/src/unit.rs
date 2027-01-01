@@ -475,30 +475,51 @@ pub struct DirectControl {
 
 /// What a unit's attack order is after, one that can move, as its side last had it in sight or on
 /// radar: where the unit goes on to once it is lost (`Sim::lose_contact`), never where it has got to
-/// by then.
+/// by then. Or what a plane came upon itself on an attack-move or a patrol, which it comes round for
+/// (`Sim::come_round`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quarry {
     pub unit: UnitId,
-    /// Where it was last seen.
+    /// Where it was last seen; once it is lost, where the unit looks for it now.
     pub at: FxVec3,
+    /// Once it is lost, the first place it was looked for at: an aircraft looks on either side of it.
+    pub first: FxVec3,
+    /// The way it was going when it was last seen, in pixels a tick (none: it stood).
+    pub going: FxVec3,
     /// Lost: an attack-move to `at` stands in the order's place, until it is found again or the unit
-    /// has been there (`Sim::seek_quarry`).
+    /// has looked for it (`Sim::seek_quarry`).
     pub lost: bool,
     /// A plane looking for it: on its way in at `at`, past which it has looked.
     pub run_in: bool,
     /// The order was to fire by hand (`Order::ManualFire`), and is again once the target is found.
     pub manual: bool,
+    /// How many places it has been looked for at in vain (`Sim::look_further`).
+    pub looks: u8,
+    /// No order's: what a plane came upon on its own way, which goes on once it is done with it.
+    pub on_the_way: bool,
 }
 
 impl Quarry {
-    /// Whether `order` is the attack order on it, or the attack-move in that one's place.
+    /// Whether `order` is the attack order on it, or the attack-move in that one's place, or the way a
+    /// plane came upon it.
     pub(crate) fn is_of(&self, order: Option<&Order>) -> bool {
         match order {
+            Some(Order::Fight(_) | Order::Patrol(_)) if self.on_the_way => true,
             Some(Order::Attack(Target::Unit(t)) | Order::ManualFire(Target::Unit(t))) => *t == self.unit,
             Some(Order::Fight(p)) => self.lost && *p == self.at,
             _ => false,
         }
     }
+}
+
+/// Where a unit's side last had in sight or on radar an enemy unit that can move and that one of its
+/// orders is to attack: what is known of it when that order's turn comes (`Sim::lose_contact`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sighting {
+    pub unit: UnitId,
+    pub at: FxVec3,
+    /// The way it was going, in pixels a tick.
+    pub going: FxVec3,
 }
 
 copied_in_place! {
@@ -575,6 +596,12 @@ pub struct Unit {
     pub orders: VecDeque<Order>,
     /// What its attack order is after, as last seen (one that can move; none without such an order).
     pub quarry: Option<Quarry>,
+    /// Where the targets of its attack orders were last seen, those that can move (an order queued
+    /// behind others too: `Sim::keep_sightings`).
+    pub sightings: Vec<Sighting>,
+    /// An aircraft: where it last stood when it was given an order, and flies back to when it has
+    /// looked for its target in vain (`Sim::look_further`).
+    pub post: Option<FxVec3>,
     /// Remaining waypoints (anchor cells) of the current path.
     pub path: Vec<(i32, i32)>,
     pub path_goal: Option<FxVec3>,
@@ -842,6 +869,8 @@ impl Unit {
             move_state: 1,
             orders: VecDeque::new(),
             quarry: None,
+            sightings: Vec::new(),
+            post: None,
             path: Vec::new(),
             path_goal: None,
             move_request: None,

@@ -424,14 +424,25 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   bombs nothing. An attack order closes to the reach of the weapons it fires.
   Out of sight and off radar, an attack order keeps an enemy building all the same
   (`Sim::attack_keeps`: it stands where it was found; not a cloaked one; a unit that cannot move
-  keeps one within its reach). What can move is lost
-  (`Sim::lose_contact`): a unit that can move goes on by attack-move to where its side last saw it
-  (`Unit::quarry`, the place noted each tick the target is known, never where it is by now), takes
-  the attack up again if it is found on the way, and goes on with the orders queued behind; a plane
-  makes one run at the place, its bombs let go there (`Sim::seek_quarry`). A unit that cannot move
-  ends the order, and so does one whose turn comes with the target hidden: it has no last place to
-  give away. (Planes halted over the enemy's base as their run carried them out of sight of a target,
-  and landed there, issue 283.) A mission's script knows what it names, seen or not (docs/FORMATS.md).
+  keeps one within its reach), as orders to capture or reclaim one do (`Sim::target_or_building`). What
+  can move is lost (`Sim::lose_contact`): a unit that can move goes on by attack-move to where its side
+  last saw it, never to where it is by now. The place, and the way it was going, is noted each tick for
+  the target attacked (`Unit::quarry`), every eighth for those further down the queue (`Unit::sightings`:
+  an area attack's, or those given with Shift, whose turn comes when whoever found them may be gone; the
+  lines on the battlefield and the minimap go there, `Game::target_place`). Found on the way, in sight or
+  on radar, it is attacked again. Not found, the orders queued behind are next; with none, it is looked
+  for further (`Sim::look_further`): by aircraft a sight and a half to either side of the first place
+  (`AIR_LOOKS`, three in all), by anything else, unless it holds its position, ten seconds of the
+  target's way on. Then an aircraft flies back to where it stood when it was given the order
+  (`Unit::post`), and anything else stays. A plane makes for where its target would be by the time it is
+  there, going on as it was, and its bombs are let go on that run (`Sim::seek_quarry`): a bomber sees
+  nothing that it could still bomb on it. A unit that cannot move ends the order, and so does one told to
+  attack what is hidden already: it has no last place to give away. (Planes halted over the enemy's base
+  as their run carried them out of sight of a target, and landed there, issue 283.) On an attack-move or a
+  patrol of its own a plane comes round once for what it flew past (`Sim::came_upon`, `Sim::come_round`:
+  not a bad target of its weapon's, which it fires on in passing): a bomber, free to fire, lets its bombs
+  go from farther off than it sees, and dropped none on anything that can move unless another unit had it
+  in sight. A mission's script knows what it names, seen or not (docs/FORMATS.md).
   An aircraft fires nothing until it is up (`Sim::clear_of_ground`: a third of its cruise altitude,
   30 px at most, over the ground or water). Shells pick targets
   they carry to (v² / g on level ground, with the height between: `Sim::weapon_reach`).

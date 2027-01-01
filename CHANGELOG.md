@@ -90,6 +90,15 @@
   or in part, at the very level of the lava, where the ground counted as dry. Nothing goes, lands or is
   built there now, and those lakes are drawn as lava from shore to shore. They broke off along a
   straight line into flat red paint.
+- Units whose target goes out of sight keep at it:
+  - Aircraft look for a target that has left in two more places, then fly back to where they came from.
+    They stopped over the spot, often in the middle of the enemy's base, and landed there.
+  - An area attack, or targets queued with Shift, is seen through to the last, though the scout that found
+    them is gone. Those that could move were dropped as soon as nobody saw them.
+  - Bombers on an attack-move or a patrol, free to fire, come round for the tanks and lorries they fly
+    past. They let their bombs go from farther off than they see, and dropped none on anything that could
+    move unless another unit had it in sight.
+  - Orders to capture or reclaim an enemy building go on when it is out of sight.
 - Shots into the sea of four maps made from Supreme Commander's (Haven Reef, The Great Void, The Scar and
   Varga Pass) threw up molten rock. They splash.
 - The launcher's BENCHMARK page had a scroll bar where all of it was in the window, and the button that
