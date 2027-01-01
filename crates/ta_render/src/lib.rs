@@ -1704,7 +1704,7 @@ impl Renderer {
         self.lighting.undergrowth && self.lighting.hd_surfaces > 0.0 && self.world_reborn && self.plated_land.is_none() && self.terrain.as_ref().is_some_and(|t| !t.in_space())
     }
 
-    /// Whether this map's crags are drawn, seen by the perspective camera from near enough.
+    /// Whether this map has crags to be drawn.
     fn has_crags(&self) -> bool {
         self.lighting.crags && self.lighting.hd_surfaces > 0.0 && self.world_reborn && self.crags.as_ref().is_some_and(|c| c.any())
     }
@@ -1715,9 +1715,11 @@ impl Renderer {
         self.crags_out = close.clamp(0.0, 1.0);
     }
 
-    /// Whether they stand out of them, seen from where the view is ([`Renderer::near_ground`]).
-    pub fn crags_show(&self) -> bool {
-        self.crags_out > 0.5 && self.has_crags()
+    /// How this map's crags are seen through `camera`: none where they are not drawn.
+    pub fn crags_seen(&self, camera: &Camera) -> Option<crags::CragsSeen> {
+        let out = self.crags_out * self.crags_out * (3.0 - 2.0 * self.crags_out);
+        let drawn = camera.mode == CameraMode::Perspective && out > 0.0 && self.has_crags() && self.crags.as_ref().is_some_and(|c| c.made());
+        drawn.then(|| crags::CragsSeen { eye: camera.eye(), pixel: 2.0 * (0.5 * camera.fov_y).tan() / camera.viewport.y.max(1.0), out })
     }
 
     /// What rock the hills of the map loaded are of: which of the walls' faces they have (`terrain_detail::WALLS`). None
@@ -1738,8 +1740,9 @@ impl Renderer {
 
     /// The crags set into the hills of the map loaded (none: it has none).
     pub fn set_crags(&mut self, crags: &[crags::Crag]) {
+        let lowest = self.terrain.as_ref().map_or(0.0, |t| t.field.display.iter().copied().fold(f32::MAX, f32::min).max(t.field.sea_level));
         if let Some(c) = &mut self.crags {
-            c.set(crags);
+            c.set(crags, lowest);
         }
     }
 
@@ -3147,11 +3150,11 @@ impl Renderer {
             let view = undergrowth::GrowthView { eye: camera.eye(), view_proj: camera.view_proj(), pixel: 2.0 * (0.5 * camera.fov_y).tan() / camera.viewport.y.max(1.0) };
             self.undergrowth.prepare(&self.gpu.queue, &view, &t.field, t.pads())
         });
-        let craggy = camera.mode == CameraMode::Perspective && self.has_crags() && {
-            let out = self.crags_out * self.crags_out * (3.0 - 2.0 * self.crags_out);
-            let view = crags::CragView { eye: camera.eye(), view_proj: camera.view_proj(), pixel: 2.0 * (0.5 * camera.fov_y).tan() / camera.viewport.y.max(1.0), out };
+        let craggy = self.crags_seen(camera).is_some_and(|seen| {
+            let light = (self.frame_lighting.shadow_strength > 0.0).then_some(self.frame_lighting.sun_dir);
+            let view = crags::CragView { seen, view_proj: camera.view_proj(), light };
             self.crags.as_mut().is_some_and(|c| c.prepare(&self.gpu.queue, &view))
-        };
+        });
         let mut fx = self.prepare_effects(camera);
         fx.shores = shores;
         fx.reflections = self.prepare_reflections(camera, min, max);

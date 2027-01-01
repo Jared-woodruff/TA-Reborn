@@ -610,7 +610,8 @@ mod tests {
 }
 
 fn height_at(sim: &Sim, p: Vec3) -> f32 {
-    crate::scene::drawn_ground(&sim.world, p.x, p.z) + crate::crags::over(p.x, p.z)
+    let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
+    ground + crate::crags::over(Vec3::new(p.x, ground, p.z))
 }
 
 /// Smoothstep on 0..1 (clamped).

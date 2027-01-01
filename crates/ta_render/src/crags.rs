@@ -13,9 +13,10 @@ use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3};
 
 use crate::compiling::Pipelines;
+use crate::camera::shadow_caster_offset;
 use crate::foliage::LODS;
 use crate::gpu::CheckedBufferInit;
 use crate::kept::clip_planes;
@@ -31,6 +32,10 @@ const FINE: [f32; LODS - 1] = [1.3, 0.55];
 
 /// How high (pixels) a crag is on the screen when it begins to come out of its hill, and when it stands there whole.
 const COMES: (f32, f32) = (7.0, 14.0);
+
+/// How much of its height one that is still in its hill stands lower, and how far back it is (units of its model's).
+pub const SINKS: f32 = 0.35;
+const RETIRES: f32 = 26.0;
 
 /// A model of the crags' kit, in its own units: y up, its foot's middle at the origin, its front towards +z and its back in
 /// the hill.
@@ -90,14 +95,37 @@ pub(crate) struct Uniform {
     comes: [f32; 4],
 }
 
-/// From where the crags are seen this frame.
-pub(crate) struct CragView {
+/// From where the crags are seen, and how far they have come out of their hills.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CragsSeen {
     pub eye: Vec3,
-    pub view_proj: Mat4,
     /// World units a pixel spans, one unit from the eye.
     pub pixel: f32,
-    /// How far they have come out of their hills, 0 to 1.
+    /// How far they have come out as the view came near, 0 to 1; each does on its own as well, by how large it looks.
     pub out: f32,
+}
+
+impl CragsSeen {
+    /// How far one `tall` high at `at` still is in its hill: 1, all of it, to 0, it stands there whole. (`crag_point` in
+    /// crags.wgsl.)
+    pub fn back(&self, at: Vec3, tall: f32) -> f32 {
+        let t = ((tall / (self.pixel * self.eye.distance(at)).max(1e-4) - COMES.0) / (COMES.1 - COMES.0)).clamp(0.0, 1.0);
+        1.0 - self.out * t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Where the middle of `crag`'s foot is drawn.
+    pub fn foot(&self, crag: &Crag) -> Vec3 {
+        let back = self.back(crag.at, crag.tall);
+        crag.at - Vec3::new(crag.down.x * RETIRES * crag.scale.z, SINKS * crag.tall, crag.down.y * RETIRES * crag.scale.z) * back
+    }
+}
+
+/// How a frame sees them.
+pub(crate) struct CragView {
+    pub seen: CragsSeen,
+    pub view_proj: Mat4,
+    /// Towards the sun or the moon, where they cast shadows.
+    pub light: Option<Vec3>,
 }
 
 /// What a crag is looked at by: a ball round it, and which it is.
@@ -151,8 +179,11 @@ pub struct Crags {
     places: Vec<u32>,
     /// The places of those drawn this frame in the list, mesh by mesh.
     slots: wgpu::Buffer,
-    batches: Vec<Batch>,
-    order: Vec<(u32, u32)>,
+    /// Those in the picture, and those out of it whose shadows may fall into it.
+    batches: [Vec<Batch>; 2],
+    order: [Vec<(u32, u32)>; 2],
+    /// The lowest their shadows fall.
+    lowest: f32,
 }
 
 const VERTICES: [wgpu::VertexBufferLayout<'static>; 2] = [
@@ -220,8 +251,9 @@ impl Crags {
             looks: Vec::new(),
             places: Vec::new(),
             slots: Self::room(device, 1),
-            batches: Vec::new(),
-            order: Vec::new(),
+            batches: Default::default(),
+            order: Default::default(),
+            lowest: 0.0,
         })
     }
 
@@ -229,12 +261,13 @@ impl Crags {
         device.create_buffer(&wgpu::BufferDescriptor { label: Some("crags drawn"), size: slots.max(1) as u64 * 4, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
     }
 
-    /// The crags of another map (none: it has none).
-    pub(crate) fn set(&mut self, crags: &[Crag]) {
+    /// The crags of another map (none: it has none), whose lowest ground, or its sea's level, is `lowest`.
+    pub(crate) fn set(&mut self, crags: &[Crag], lowest: f32) {
         self.squares.clear();
         self.looks.clear();
         self.places = vec![u32::MAX; crags.len()];
-        self.batches.clear();
+        self.batches = Default::default();
+        self.lowest = lowest;
         self.group = None;
         if crags.is_empty() {
             return;
@@ -309,32 +342,38 @@ impl Crags {
 
     /// Lists the crags seen this frame; whether there are any.
     pub(crate) fn prepare(&mut self, queue: &wgpu::Queue, view: &CragView) -> bool {
-        self.batches.clear();
-        if view.out <= 0.0 || self.group.is_none() || !self.made() {
+        self.batches = Default::default();
+        let CragsSeen { eye, pixel, out } = view.seen;
+        if self.group.is_none() || !self.made() {
             return false;
         }
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&Uniform { eye: [view.eye.x, view.eye.y, view.eye.z, view.pixel], comes: [view.out, COMES.0, COMES.1, 0.0] }));
-        see(&self.squares, &self.looks, view, &mut self.order);
-        batch(&self.order, self.models.len() * LODS, &mut self.batches);
-        if self.batches.is_empty() {
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&Uniform { eye: [eye.x, eye.y, eye.z, pixel], comes: [out, COMES.0, COMES.1, 0.0] }));
+        see(&self.squares, &self.looks, view, self.lowest, &mut self.order);
+        let meshes = self.models.len() * LODS;
+        let mut slots = vec![0u32; self.order[0].len() + self.order[1].len()];
+        let mut first = 0;
+        for (order, batches) in self.order.iter().zip(&mut self.batches) {
+            batch(order, meshes, first, batches);
+            first += order.len() as u32;
+            // (Each mesh's one after another, the nearest first.)
+            let mut next: Vec<u32> = vec![0; meshes];
+            for b in &*batches {
+                next[b.mesh] = b.slots.start;
+            }
+            for &(mesh, crag) in order {
+                let at = &mut next[mesh as usize];
+                slots[*at as usize] = crag;
+                *at += 1;
+            }
+        }
+        if slots.is_empty() {
             return false;
-        }
-        // (Each mesh's one after another, the nearest first.)
-        let mut next: Vec<u32> = vec![0; self.models.len() * LODS];
-        for b in &self.batches {
-            next[b.mesh] = b.slots.start;
-        }
-        let mut slots = vec![0u32; self.order.len()];
-        for &(mesh, crag) in &self.order {
-            let at = &mut next[mesh as usize];
-            slots[*at as usize] = crag;
-            *at += 1;
         }
         queue.write_buffer(&self.slots, 0, bytemuck::cast_slice(&slots));
         true
     }
 
-    fn draw_with<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, [terrain, detail]: [&'a wgpu::BindGroup; 2], coarser: usize) {
+    fn draw_with<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, [terrain, detail]: [&'a wgpu::BindGroup; 2], batches: &[Batch], coarser: usize) {
         let Some(group) = &self.group else { return };
         pass.set_pipeline(pipeline);
         for (k, group) in [terrain, detail, group].into_iter().enumerate() {
@@ -343,7 +382,7 @@ impl Crags {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_vertex_buffer(1, self.slots.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for b in &self.batches {
+        for b in batches {
             let (model, lod) = (b.mesh / LODS, b.mesh % LODS);
             let (base, range) = &self.models[model].lods[(lod + coarser).min(LODS - 1)];
             pass.draw_indexed(range.clone(), *base, b.slots.clone());
@@ -351,7 +390,7 @@ impl Crags {
     }
 
     fn drawn(&self) -> Option<&Made> {
-        LazyLock::get(&*self.made).filter(|_| !self.batches.is_empty())
+        LazyLock::get(&*self.made).filter(|_| !self.batches[0].is_empty())
     }
 
     /// Their depth in the scene, before anything else of it: the ground behind them is then not shaded, and once the
@@ -359,66 +398,83 @@ impl Crags {
     /// (Shading is what they cost.)
     pub(crate) fn draw_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, groups: [&'a wgpu::BindGroup; 2]) {
         if let Some(made) = self.drawn() {
-            self.draw_with(pass, &made.depth, groups, 0);
+            self.draw_with(pass, &made.depth, groups, &self.batches[0], 0);
         }
     }
 
     pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, groups: [&'a wgpu::BindGroup; 2], shores: bool) {
         if let Some(made) = self.drawn() {
-            self.draw_with(pass, &made.scene[shores as usize], groups, 0);
+            self.draw_with(pass, &made.scene[shores as usize], groups, &self.batches[0], 0);
         }
     }
 
     /// Their depth, for ray tracing.
     pub(crate) fn draw_prepass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, groups: [&'a wgpu::BindGroup; 2]) {
         if let Some(prepass) = self.drawn().and_then(|made| made.prepass.as_ref()) {
-            self.draw_with(pass, prepass, groups, 0);
+            self.draw_with(pass, prepass, groups, &self.batches[0], 0);
         }
     }
 
-    /// Their depth as the light sees them, a little coarser.
+    /// Their depth as the light sees them, a little coarser, and with them those whose shadows alone are seen.
     pub(crate) fn draw_shadow<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, groups: [&'a wgpu::BindGroup; 2]) {
-        if let Some(made) = self.drawn() {
-            self.draw_with(pass, &made.shadow, groups, 1);
+        if let Some(made) = LazyLock::get(&*self.made) {
+            for batches in self.batches.iter().filter(|b| !b.is_empty()) {
+                self.draw_with(pass, &made.shadow, groups, batches, 1);
+            }
         }
     }
 }
 
-/// Into `order` the crags seen from `view`, the nearest squares' first: the mesh each is drawn with, and its place in the list.
-fn see(squares: &[Square], looks: &[Look], view: &CragView, order: &mut Vec<(u32, u32)>) {
-    order.clear();
+/// The crags seen from `view`, the nearest squares' first, and those out of its sight whose shadows may fall into it, down to
+/// the `lowest` ground: the mesh each is drawn with, and its place in the list.
+fn see(squares: &[Square], looks: &[Look], view: &CragView, lowest: f32, order: &mut [Vec<(u32, u32)>; 2]) {
+    let [seen, shade] = order;
+    seen.clear();
+    shade.clear();
     let planes = clip_planes(view.view_proj);
-    let inside = |p: &Vec4, at: Vec3, round: f32| p.truncate().dot(at) + p.w >= -round;
-    let mut near: Vec<(f32, &Square)> = squares
+    let (eye, pixel) = (view.seen.eye, view.seen.pixel);
+    // (Whether what is `round` about `at` is in sight, somewhere on its `way`.)
+    let inside = |at: Vec3, way: Vec3, round: &dyn Fn(Vec3) -> f32| planes.iter().map(|p| (p.truncate(), p.w)).all(|(n, w)| n.dot(at) + n.dot(way).max(0.0) + w >= -round(n));
+    let shadow = |high: f32| view.light.map(|light| -shadow_caster_offset(light, high - lowest));
+    let mut near: Vec<(f32, bool, &Square)> = squares
         .iter()
-        .filter(|s| {
+        .filter_map(|s| {
             let (middle, half) = ((s.low + s.high) * 0.5, (s.high - s.low) * 0.5);
-            planes.iter().all(|p| inside(p, middle, p.truncate().abs().dot(half)))
+            let round = |n: Vec3| n.abs().dot(half);
+            let there = inside(middle, Vec3::ZERO, &round);
+            let shows = there || shadow(s.high.y).is_some_and(|way| inside(middle, way, &round));
+            shows.then(|| (eye.distance(eye.clamp(s.low, s.high)), there, s))
         })
-        .map(|s| (view.eye.distance(view.eye.clamp(s.low, s.high)), s))
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, s) in near {
+    for (_, there, s) in near {
         for i in s.crags.clone() {
             let look = &looks[i as usize];
-            let unit = 1.0 / (view.pixel * view.eye.distance(look.middle).max(1.0));
-            // (Out of sight, or so small that it has not come out yet. A little room round the view: for their shadows.)
-            if !look.there || look.tall * unit <= COMES.0 || !planes.iter().all(|p| inside(p, look.middle, look.radius + 40.0)) {
+            let unit = 1.0 / (pixel * eye.distance(look.middle).max(1.0));
+            // (So small that it has not come out yet.)
+            if !look.there || look.tall * unit <= COMES.0 {
                 continue;
             }
+            let round = |_: Vec3| look.radius;
+            let list = if there && inside(look.middle, Vec3::ZERO, &round) {
+                &mut *seen
+            } else if shadow(look.middle.y + 0.5 * look.tall).is_some_and(|way| inside(look.middle, way, &round)) {
+                &mut *shade
+            } else {
+                continue;
+            };
             let lod = FINE.iter().position(|&f| unit * look.large >= f).unwrap_or(LODS - 1);
-            order.push((look.model as u32 * LODS as u32 + lod as u32, i));
+            list.push((look.model as u32 * LODS as u32 + lod as u32, i));
         }
     }
 }
 
-/// Where each of `meshes` meshes' crags come among the frame's.
-fn batch(order: &[(u32, u32)], meshes: usize, batches: &mut Vec<Batch>) {
+/// Where each of `meshes` meshes' crags come among the frame's, these from the `first` on.
+fn batch(order: &[(u32, u32)], meshes: usize, mut first: u32, batches: &mut Vec<Batch>) {
     let mut count = vec![0u32; meshes];
     for &(mesh, _) in order {
         count[mesh as usize] += 1;
     }
-    let mut first = 0;
     batches.clear();
     for (mesh, &n) in count.iter().enumerate().filter(|&(_, &n)| n > 0) {
         batches.push(Batch { mesh, slots: first..first + n });
@@ -482,7 +538,7 @@ mod tests {
     }
 
     /// A row of crags along x, each 40 units from the next (the fiftieth gave way), looked at from before its middle.
-    fn row(n: usize, view: &CragView) -> Vec<(u32, u32)> {
+    fn row(n: usize, view: &CragView) -> [Vec<(u32, u32)>; 2] {
         let looks: Vec<Look> = (0..n).map(|i| Look { there: i != 50, middle: Vec3::new(40.0 * i as f32, 15.0, 0.0), radius: 40.0, large: 1.0, tall: 30.0, model: (i % 3) as u16 }).collect();
         let squares: Vec<Square> = (0..n)
             .step_by(6)
@@ -492,32 +548,66 @@ mod tests {
                 Square { low: round(-1.0, crags.start), high: round(1.0, crags.end - 1), crags }
             })
             .collect();
-        let mut order = Vec::new();
-        see(&squares, &looks, view, &mut order);
+        let mut order = Default::default();
+        see(&squares, &looks, view, 0.0, &mut order);
         order
     }
 
     fn from(eye: Vec3, at: Vec3) -> CragView {
         let fov = 40f32.to_radians();
         let view_proj = Mat4::perspective_rh(fov, 16.0 / 9.0, 1.0, 20_000.0) * Mat4::look_at_rh(eye, at, Vec3::Y);
-        CragView { eye, view_proj, pixel: 2.0 * (0.5 * fov).tan() / 1080.0, out: 1.0 }
+        CragView { seen: CragsSeen { eye, pixel: 2.0 * (0.5 * fov).tan() / 1080.0, out: 1.0 }, view_proj, light: None }
     }
 
     /// Those in view are drawn, the near ones by finer meshes; those behind it, and those that are specks, are not.
     #[test]
     fn what_is_seen_is_drawn_as_fine_as_it_looks() {
         let middle = Vec3::new(2000.0, 0.0, 0.0);
-        let near = row(100, &from(middle + Vec3::new(0.0, 120.0, 400.0), middle));
+        let [near, _] = row(100, &from(middle + Vec3::new(0.0, 120.0, 400.0), middle));
         assert!(!near.is_empty() && near.len() < 40, "{} of a hundred", near.len());
         assert!(near.iter().all(|&(_, i)| (40.0 * i as f32 - 2000.0).abs() < 700.0));
         assert!(near.iter().all(|&(mesh, i)| mesh / LODS as u32 == i % 3));
         assert!([49, 51].iter().all(|i| near.iter().any(|n| n.1 == *i)) && near.iter().all(|n| n.1 != 50), "but the one that is gone");
         let fine = |order: &[(u32, u32)]| order.iter().map(|&(mesh, _)| mesh as usize % LODS).min().unwrap();
         assert_eq!(fine(&near), 0, "near, in full");
-        let far = row(100, &from(middle + Vec3::new(0.0, 1500.0, 3000.0), middle));
+        let [far, _] = row(100, &from(middle + Vec3::new(0.0, 1500.0, 3000.0), middle));
         assert!(far.len() > near.len() && fine(&far) > 0, "further off, more of them, and coarser");
-        assert!(row(100, &from(middle + Vec3::new(0.0, 12_000.0, 9_000.0), middle)).is_empty(), "specks");
-        assert!(row(100, &from(middle + Vec3::new(0.0, 120.0, 400.0), middle + Vec3::new(0.0, 120.0, 2_000.0))).is_empty(), "behind the view");
+        assert!(row(100, &from(middle + Vec3::new(0.0, 12_000.0, 9_000.0), middle))[0].is_empty(), "specks");
+        assert!(row(100, &from(middle + Vec3::new(0.0, 120.0, 400.0), middle + Vec3::new(0.0, 120.0, 2_000.0)))[0].is_empty(), "behind the view");
+    }
+
+    /// Those out of the picture cast their shadows into it: as many more as the light is lower, and none of them twice.
+    #[test]
+    fn shadows_come_from_out_of_sight() {
+        let middle = Vec3::new(2000.0, 0.0, 0.0);
+        let shaded = |up: f32| {
+            let view = from(middle + Vec3::new(0.0, 120.0, 400.0), middle);
+            let [seen, shade] = row(100, &CragView { light: Some(Vec3::new(-1.0, up, 0.0)), ..view });
+            assert_eq!(seen, row(100, &view)[0], "the picture is the same");
+            assert!(shade.iter().all(|s| seen.iter().all(|o| o.1 != s.1)));
+            let last = seen.iter().map(|o| o.1).min().unwrap();
+            assert!(shade.iter().all(|s| s.1 < last), "only from where the light comes");
+            shade.len()
+        };
+        assert!(shaded(10.0) <= 2 && shaded(0.5) >= 2, "{} by noon, {} in the evening", shaded(10.0), shaded(0.5));
+        assert!(shaded(0.1) > shaded(0.5) + 4, "{} at its end", shaded(0.1));
+        // A cliff behind the eye, the sun behind it.
+        let view = CragView { light: Some(Vec3::new(0.0, 0.15, -1.0)), ..from(middle + Vec3::new(0.0, 60.0, 90.0), middle + Vec3::new(0.0, 0.0, 400.0)) };
+        let [seen, shade] = row(100, &view);
+        assert!(seen.is_empty() && !shade.is_empty(), "{} seen, {} by their shadows", seen.len(), shade.len());
+    }
+
+    /// The shader and the game go by the same figures.
+    #[test]
+    fn the_shader_moves_them_as_told_here() {
+        let shader = crate::wgsl!("crags.wgsl");
+        for line in [format!("const CRAG_FRONT: f32 = {FRONT:?};"), format!("const CRAG_SINKS: f32 = {SINKS:?};"), format!("const CRAG_RETIRES: f32 = {RETIRES:?};")] {
+            assert!(shader.contains(&line), "{line}");
+        }
+        let seen = CragsSeen { eye: Vec3::ZERO, pixel: 0.001, out: 1.0 };
+        let at = |far: f32| seen.back(Vec3::new(0.0, 0.0, far), 30.0);
+        assert!(at(2000.0) == 0.0 && at(4400.0) == 1.0 && (0.2..0.8).contains(&at(2900.0)), "{} {} {}", at(2000.0), at(2900.0), at(4400.0));
+        assert_eq!(CragsSeen { out: 0.25, ..seen }.back(Vec3::ZERO, 30.0), 0.75);
     }
 
     /// Each mesh's crags come one after another among the frame's, and all of them do.
@@ -525,9 +615,9 @@ mod tests {
     fn crags_of_a_mesh_are_drawn_together() {
         let order = [(4, 9), (0, 1), (4, 2), (7, 3), (0, 5), (4, 6)];
         let mut batches = Vec::new();
-        batch(&order, 9, &mut batches);
-        assert_eq!(batches, [Batch { mesh: 0, slots: 0..2 }, Batch { mesh: 4, slots: 2..5 }, Batch { mesh: 7, slots: 5..6 }]);
-        batch(&[], 9, &mut batches);
+        batch(&order, 9, 3, &mut batches);
+        assert_eq!(batches, [Batch { mesh: 0, slots: 3..5 }, Batch { mesh: 4, slots: 5..8 }, Batch { mesh: 7, slots: 8..9 }]);
+        batch(&[], 9, 0, &mut batches);
         assert!(batches.is_empty());
     }
 }

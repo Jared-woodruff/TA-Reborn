@@ -2599,7 +2599,7 @@ fn bolt_start(p: &ta_sim::Projectile) -> Vec3 {
 /// of it there, not inside it (crags.rs).
 fn on_the_rock(sim: &Sim, mut p: Vec3) -> (Vec3, f32) {
     let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
-    let rock = crate::crags::over(p.x, p.z);
+    let rock = crate::crags::over(Vec3::new(p.x, ground, p.z));
     if rock > 0.0 && p.y > ground - 8.0 {
         p.y = p.y.max(ground + rock);
     }

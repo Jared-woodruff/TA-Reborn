@@ -8048,7 +8048,7 @@ impl State {
         }
         let foliage = self.foliage_view();
         self.renderer.near_ground(foliage.close);
-        crate::crags::show(self.renderer.crags_show());
+        crate::crags::show(self.renderer.crags_seen(&self.camera));
         // Reflections and long shadows need objects beyond the visible ground. Keep this
         // expansion out of the HUD/effect bounds above, which describe the picture itself.
         let top = self.game.features.source_height();

@@ -69,20 +69,31 @@ impl Pose {
     /// (`ta_sim::Sim::settle`: the slope under its whole footprint), so that over a building's
     /// pad and the bank round it, as anywhere the drawn ground is not the simulation's, it
     /// rides the ground it is drawn on. What stands level (upright, big walkers:
-    /// `ta_sim::UnitType::level`) stays level.
-    fn on_drawn_ground(mut self, ground: &Ground, t: &UnitType) -> Pose {
+    /// `ta_sim::UnitType::level`) stays level. And whether there is rock about it there, which it
+    /// is lifted onto as it is drawn ([`Visual::stands`]).
+    fn on_drawn_ground(mut self, ground: &Ground, t: &UnitType) -> (Pose, bool) {
         let p = self.pos;
         // (A ship gone ashore stands with its keel a little in it.)
         let keel = if t.goes_ashore { ta_sim::defs::KEEL_ASHORE.to_f32() } else { 0.0 };
-        let Some(below) = ground.under(p + Vec3::Y * keel) else { return self };
-        self.pos.y += ground.climbed(p.x, p.z) - below;
+        let Some(below) = ground.under(p + Vec3::Y * keel) else { return (self, false) };
+        self.pos.y += ground.drawn(p.x, p.z) - below;
+        let rock = |x: f32, z: f32| ground.rock.as_ref().is_some_and(|rock| rock.any(x, z));
+        let mut climbs = rock(p.x, p.z);
+        let pose = self.tilted(t, ground.world.sea_level.to_f32(), |x, z| {
+            climbs |= rock(x, z);
+            ground.drawn(x, z)
+        });
+        (pose, climbs)
+    }
+
+    /// A vehicle tilted with ground so high at (x, z), or with the sea where it floats.
+    fn tilted(mut self, t: &UnitType, sea: f32, mut height: impl FnMut(f32, f32) -> f32) -> Pose {
         if !t.level() && (matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover) || t.goes_ashore) {
             let (half_l, half_w) = (t.footprint.1.clamp(1, 8) as f32 * 8.0, t.footprint.0.clamp(1, 8) as f32 * 8.0);
             let (s, c) = self.heading.sin_cos();
-            let (fwd, left) = (Vec2::new(s, c) * half_l, Vec2::new(c, -s) * half_w);
-            let sea = ground.world.sea_level.to_f32();
-            let h = |d: Vec2| {
-                let g = ground.climbed(p.x + d.x, p.z + d.y);
+            let (p, fwd, left) = (self.pos, Vec2::new(s, c) * half_l, Vec2::new(c, -s) * half_w);
+            let mut h = |d: Vec2| {
+                let g = height(p.x + d.x, p.z + d.y);
                 if matches!(t.locomotion, Locomotion::Hover | Locomotion::Naval) { g.max(sea) } else { g }
             };
             self.pitch = -(h(fwd) - h(-fwd)).atan2(half_l * 2.0);
@@ -103,6 +114,10 @@ impl Pose {
 /// heights under its footprint: one straddling a cliff's edge would lie against the cliff's face
 /// (60 degrees and more on The Pass), half into the rock.
 const GROUND_TILT: f32 = 0.5;
+
+fn ground_tilt(a: f32) -> f32 {
+    a.clamp(-GROUND_TILT, GROUND_TILT)
+}
 
 /// The ground's height at world (`x`, `z`) as the terrain draws it: the simulation's heights
 /// smoothed within a tolerance (`ta_render::terrain_surface`: a unit or so where units walk,
@@ -142,18 +157,24 @@ pub fn ground_offset(world: &ta_sim::world::World, p: Vec3) -> f32 {
 pub(crate) struct Ground<'a> {
     world: &'a ta_sim::world::World,
     drawn: Option<std::sync::Arc<ta_render::terrain::HeightField>>,
-    /// The rock that stands out of its hills, while it shows (see crags.rs).
-    rock: Option<std::sync::Arc<crate::crags::Relief>>,
+    /// The rock that stands out of its hills, as it is seen now (see crags.rs).
+    rock: Option<crate::crags::Rock>,
 }
 
 impl<'a> Ground<'a> {
     pub(crate) fn of(world: &'a ta_sim::world::World) -> Ground<'a> {
-        Ground { world, drawn: ta_render::terrain::drawn_field(world.width, world.height), rock: crate::crags::relief() }
+        Ground { world, drawn: ta_render::terrain::drawn_field(world.width, world.height), rock: crate::crags::rock_seen() }
     }
 
     /// As [`Ground::drawn`], for what walks or lies there: over the rock of a cliff.
     pub(crate) fn climbed(&self, x: f32, z: f32) -> f32 {
-        self.drawn(x, z) + self.rock.as_ref().map_or(0.0, |rock| rock.over(x, z))
+        let ground = self.drawn(x, z);
+        ground + self.rock_over(Vec3::new(x, ground, z))
+    }
+
+    /// How far over the drawn ground the rock stands about `at`, a place on that, as it is seen now.
+    fn rock_over(&self, at: Vec3) -> f32 {
+        self.rock.as_ref().map_or(0.0, |rock| rock.over(at))
     }
 
     /// As [`drawn_ground`].
@@ -517,7 +538,7 @@ impl Motion {
         let hard = (yaw / self.turns.max(1e-4)).clamp(-1.0, 1.0) * (flown / self.turning.max(0.1)).clamp(0.0, 1.0);
         // (Positive pitch dips the nose; positive roll lifts the left side.) The ground tilts a
         // vehicle at most `GROUND_TILT` (see there).
-        let ground = |a: f32| a.clamp(-GROUND_TILT, GROUND_TILT);
+        let ground = ground_tilt;
         let (pitch, roll, omega, zeta) = match self.body {
             Body::Still => unreachable!(),
             // Squats as it speeds up, dives as it brakes, leans out of turns; the ground's tilt
@@ -615,8 +636,11 @@ impl Body {
 struct Visual {
     /// The unit it is of (its slot may go to another unit once it is gone).
     id: UnitId,
+    /// Where it stands on the ground as it is drawn, at the tick before and at this one; and whether there is rock about it
+    /// there, which it is drawn up on ([`Visual::stands`]).
     prev: Pose,
     cur: Pose,
+    climbs: [bool; 2],
     matrices: Vec<Mat4>,
     model: Option<ModelId>,
     motion: Motion,
@@ -645,6 +669,39 @@ struct Visual {
     lights: [f32; 2],
     /// Its guns' kicks as drawn (see [`recoil`]).
     recoil: recoil::Recoil,
+}
+
+impl Visual {
+    /// How much of the rock about it lifts it, `alpha` of the way through the tick: all or none, as at the ticks' ends.
+    fn on_rock(&self, alpha: f32) -> f32 {
+        let [before, now] = self.climbs.map(|on| on as u8 as f32);
+        before + (now - before) * alpha
+    }
+
+    /// Where it stands `alpha` of the way through the tick: up on the rock about it, as far `over` the ground as that is now.
+    /// (It comes out of its hill as the view comes near, with the battle stopped too: the poses of the ticks know nothing of
+    /// it.)
+    fn stands(&self, alpha: f32, over: impl Fn(Vec3) -> f32) -> Pose {
+        let mut pose = Pose::lerp(self.prev, self.cur, alpha);
+        if self.climbs != [false; 2] {
+            pose.pos.y += over(pose.pos) * self.on_rock(alpha);
+        }
+        pose
+    }
+
+    /// What `stands` there as it is drawn, `time` seconds into the game: as its motion has it, and leaning with the rock.
+    fn pose(&self, stands: Pose, ground: &Ground, t: &UnitType, alpha: f32, time: f64) -> Pose {
+        let mut pose = stands;
+        self.motion.apply(&mut pose, alpha, time);
+        if self.climbs != [false; 2] && ground.rock.as_ref().is_some_and(|rock| rock.shows()) {
+            let sea = ground.world.sea_level.to_f32();
+            let (bare, up) = (stands.tilted(t, sea, |x, z| ground.drawn(x, z)), stands.tilted(t, sea, |x, z| ground.climbed(x, z)));
+            let more = |up: f32, bare: f32| (ground_tilt(up) - ground_tilt(bare)) * self.on_rock(alpha);
+            pose.pitch += more(up.pitch, bare.pitch);
+            pose.roll += more(up.roll, bare.roll);
+        }
+        pose
+    }
 }
 
 /// Ticks a unit's lights take to come on or go out, all the way (a third of a second): a
@@ -1177,8 +1234,8 @@ impl Scene {
         let clips = self.work.get(&u.type_id).cloned();
         let v = self.visuals.get_mut(id.slot as usize)?.as_mut().filter(|v| v.id == id)?;
         let t = sim.types.get(u.type_id);
-        let mut pose = Pose::lerp(v.prev, v.cur, alpha);
-        v.motion.apply(&mut pose, alpha, time);
+        let ground = Ground::of(&sim.world);
+        let pose = v.pose(v.stands(alpha, |p| ground.rock_over(p)), &ground, t, alpha, time);
         refresh_anim(v, u, t, sim.tick);
         let root = pose.matrix();
         let [travel, turned] = [0, 1].map(|k| v.travel[0][k] + (v.travel[1][k] - v.travel[0][k]) * alpha);
@@ -1198,7 +1255,7 @@ impl Scene {
             before
         };
         pose_pieces(t, before, now, alpha, root, out, blank);
-        plant_feet(legs.as_ref().map(|l| l.as_slice()), u, &pose, &Ground::of(&sim.world), out);
+        plant_feet(legs.as_ref().map(|l| l.as_slice()), u, &pose, &ground, out);
         Some(root)
     }
 
@@ -1273,7 +1330,7 @@ impl Scene {
                 && !v.matrices.is_empty()
             {
                 let velocity = if v.motion.body == Body::Still { Vec3::ZERO } else { v.motion.vel / TICK };
-                self.departed.insert(v.id, Remnant { model, pieces: v.matrices, root: v.cur.matrix(), velocity, team: v.team, flying: v.motion.flying });
+                self.departed.insert(v.id, Remnant { model, root: v.stands(1.0, crate::crags::over).matrix(), pieces: v.matrices, velocity, team: v.team, flying: v.motion.flying });
             }
         }
         // Every unit's pose, motion and hits, each its own (on all cores for a big battle); the
@@ -1291,7 +1348,7 @@ impl Scene {
             let t = sim.types.get(u.type_id);
             // (A building on land stands on its pad: the drawn ground levelled at its base.)
             let padded = levels_ground(sim, u, t);
-            let mut pose = if padded { Pose::of(u) } else { Pose::of(u).on_drawn_ground(&ground, t) };
+            let (mut pose, climbs) = if padded { (Pose::of(u), false) } else { Pose::of(u).on_drawn_ground(&ground, t) };
             pose.pos.y += ride.get(&u.type_id).copied().unwrap_or(0.0);
             let new = visual.is_none();
             let lit = lights_target(sim, u);
@@ -1299,6 +1356,7 @@ impl Scene {
                 id: u.id,
                 prev: pose,
                 cur: pose,
+                climbs: [climbs; 2],
                 matrices: Vec::new(),
                 model: models.get(&u.type_id).copied().flatten(),
                 motion: Motion::new(u, t),
@@ -1335,8 +1393,8 @@ impl Scene {
             v.team = sim.players.get(u.owner as usize).map_or(0, |p| p.color as u32);
             let variants = if sim.is_enemy(u.owner, skin_viewer) { enemy_models } else { models };
             v.model = variants.get(&u.type_id).copied().flatten();
-            v.prev = if jump { pose } else { v.cur };
-            v.cur = pose;
+            (v.prev, v.cur) = (if jump { pose } else { v.cur }, pose);
+            v.climbs = [if jump { climbs } else { v.climbs[1] }, climbs];
             if t.goes_ashore {
                 let hull = hulls.get(&u.type_id).map_or(0.0, |&(piece, low)| (ta_sim::piece_world_position(u, t, u.cob.as_ref(), piece).y - u.model_pos(t).y).to_f32() + low);
                 v.motion.beach(sim.in_water(u), hull, jump || new);
@@ -1454,7 +1512,7 @@ impl Scene {
 
     /// Interpolated world position of a unit (for selection, UI anchors).
     pub fn unit_position(&self, id: UnitId, alpha: f32) -> Option<Vec3> {
-        self.visual(id).map(|v| Pose::lerp(v.prev, v.cur, alpha).pos)
+        self.visual(id).map(|v| v.stands(alpha, crate::crags::over).pos)
     }
 
     /// How far a unit's lights are on, 0 (out) to 1, `alpha` of the way to the next tick: on
@@ -1499,10 +1557,8 @@ impl Scene {
         // where the game puts it alone, cargo slid about under a transport rocking over it.
         let seated = |u: &Unit| {
             let v = visuals.get(u.id.slot as usize)?.as_ref().filter(|v| v.id == u.id)?;
-            let plain = Pose::lerp(v.prev, v.cur, alpha);
-            let mut drawn = plain;
-            v.motion.apply(&mut drawn, alpha, time);
-            Some((u.id, drawn.matrix() * plain.matrix().inverse()))
+            let drawn = v.pose(v.stands(alpha, |p| ground.rock_over(p)), &ground, sim.types.get(u.type_id), alpha, time);
+            Some((u.id, drawn.matrix() * Pose::lerp(v.prev, v.cur, alpha).matrix().inverse()))
         };
         let carrying = many::of_units(sim, |u| (!u.cargo.is_empty()).then_some(u));
         let sway: HashMap<UnitId, Mat4> = carrying.into_iter().filter_map(seated).collect();
@@ -1521,11 +1577,11 @@ impl Scene {
                 return None;
             }
             let t = sim.types.get(u.type_id);
-            let mut pose = Pose::lerp(v.prev, v.cur, alpha);
-            if !in_view(pose.pos, t.radius.to_f32()) || !visible(u) {
+            let stands = v.stands(alpha, |p| ground.rock_over(p));
+            if !in_view(stands.pos, t.radius.to_f32()) || !visible(u) {
                 return None;
             }
-            v.motion.apply(&mut pose, alpha, time);
+            let pose = v.pose(stands, &ground, t, alpha, time);
             refresh_anim(v, u, t, tick);
             let root = match u.carried_by.and_then(|c| sway.get(&c)) {
                 Some(&carrier) => carrier * pose.matrix(),
@@ -1890,6 +1946,52 @@ mod tests {
         let ground = Ground { world: &world, drawn: Some(std::sync::Arc::new(field)), rock: None };
         assert!(!ground.clear_above(pos, 2.0, -30.0), "a raised pad at the edge must reach the exact contact test");
         assert!(ground.clear_above(Vec3::new(31.0, 103.0, 31.0), 2.0, -30.0));
+    }
+
+    /// What climbs a crag is drawn up on it as far as it stands out of its hill at that moment, with the battle stopped too: no
+    /// pose of a tick has the rock in it. What is not on any, and what is picked up from it, is drawn as ever. A tank half on a
+    /// ledge leans, what stands upright does not.
+    #[test]
+    fn climbers_go_with_the_rock_between_ticks() {
+        use crate::crags::Rock;
+        use ta_render::crags::CragsSeen;
+        use ta_sim::{Fx, FxVec3};
+        let fbi = |more: &str| format!("[UNITINFO]{{UnitName=TEST;MaxDamage=1000;BuildTime=100;CanMove=1;MaxVelocity=1;FootprintX=2;FootprintZ=2;{more}}}");
+        let data = std::sync::Arc::new(data_of(&[("units/test.fbi", &fbi("")), ("units/kbot.fbi", &fbi("Upright=1;").replace("TEST", "KBOT"))]));
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 32, height: 32, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![10; 1024], features: vec![ta_formats::tnt::FEATURE_NONE; 1024], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players = [ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false }];
+        let mut sim = Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &players, 7);
+        let [id, upright] = [("TEST", 200), ("KBOT", 300)].map(|(name, x)| sim.spawn_unit(sim.types.id(name).unwrap(), 0, FxVec3::from_ints(x, 0, 200), 0, true).unwrap());
+        let mut scene = Scene::default();
+        scene.after_tick(&sim);
+        let (u, t) = (sim.unit(id).unwrap(), sim.types.get(sim.unit(id).unwrap().type_id));
+        let seen = |far: f32| Some(CragsSeen { eye: Vec3::new(200.0, far, 200.0), pixel: 0.001, out: 1.0 });
+        let on = |rock: Option<Rock>| Ground { world: &sim.world, drawn: None, rock };
+        let about = |seen| on(Some(Rock::made(32, seen, |_, _| [6, 30])));
+        let (standing, climbs) = Pose::of(u).on_drawn_ground(&about(seen(1000.0)), t);
+        assert!(climbs && standing.pos.y == 10.0, "the tick's pose is on the plain ground");
+        assert!(!Pose::of(u).on_drawn_ground(&on(None), t).1 && Pose::of(u).on_drawn_ground(&about(None), t).1, "whether it shows or not");
+        let v = scene.visual_mut(id).unwrap();
+        let posed = |v: &Visual, ground: &Ground, t: &UnitType, alpha: f32| v.pose(v.stands(alpha, |p| ground.rock_over(p)), ground, t, alpha, 0.0);
+        let drawn = |v: &Visual, far: Option<f32>, alpha: f32| posed(v, &about(far.and_then(seen)), t, alpha).pos.y;
+        assert_eq!(drawn(v, Some(1000.0), 0.5), 10.0, "none about it");
+        v.climbs = [true; 2];
+        let up: Vec<f32> = [1000.0, 2600.0, 3000.0, 5000.0].map(|far| drawn(v, Some(far), 0.5)).to_vec();
+        assert!(up[0] == 16.0 && up[1] < 16.0 && up[1] > up[2] && up[2] >= 10.0 && up[3] == 10.0, "{up:?}");
+        assert_eq!(drawn(v, None, 0.5), 10.0);
+        v.climbs = [true, false];
+        assert_eq!([0.0, 0.5, 1.0].map(|alpha| drawn(v, Some(1000.0), alpha)), [16.0, 13.0, 10.0], "picked up from it");
+        // A ledge before both of them, towards +z, as they look.
+        v.climbs = [true; 2];
+        let ledge = |far| on(Some(Rock::made(32, seen(far), |_, z| if z > 25 { [8, 30] } else { [0; 2] })));
+        let leans = |v: &Visual, far: f32, t: &UnitType| posed(v, &ledge(far), t, 1.0).pitch;
+        assert!((-0.5..-0.2).contains(&leans(v, 1000.0, t)) && leans(v, 5000.0, t) == 0.0, "its nose is up: {}", leans(v, 1000.0, t));
+        assert!(leans(v, 2600.0, t) > leans(v, 1000.0, t) && leans(v, 2600.0, t) < 0.0);
+        let t = sim.types.get(sim.unit(upright).unwrap().type_id);
+        let v = scene.visual_mut(upright).unwrap();
+        v.climbs = [true; 2];
+        assert_eq!(leans(v, 1000.0, t), 0.0);
     }
 
     /// Lasers and lightning give no kick, beam weapons or not; shells and missiles do.

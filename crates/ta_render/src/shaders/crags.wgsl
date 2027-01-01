@@ -25,8 +25,11 @@ struct Crag {
     tall: f32,
 };
 
-// How far before its middle a model's front stands (`FRONT` in crags.rs).
+// How far before its middle a model's front stands; how much of its height one that is still in its hill stands lower, and
+// how far back it is (`FRONT`, `SINKS` and `RETIRES` in crags.rs).
 const CRAG_FRONT: f32 = 9.0;
+const CRAG_SINKS: f32 = 0.35;
+const CRAG_RETIRES: f32 = 26.0;
 
 @group(3) @binding(0) var<uniform> crags: Crags;
 @group(3) @binding(1) var<storage, read> crag_list: array<Crag>;
@@ -39,14 +42,14 @@ struct CragIn {
     @location(3) slot: u32,
 };
 
-// Where a crag's point stands.
+// Where a crag's point stands. (`CragsSeen` in crags.rs tells the game the same: what climbs there goes with it.)
 fn crag_point(c: Crag, pos: vec3<f32>) -> vec3<f32> {
     let s = sin(c.yaw);
     let k = cos(c.yaw);
     let q = pos * c.scale + vec3<f32>(0.0, c.lean * max((CRAG_FRONT - pos.z) * c.scale.z, 0.0), 0.0);
     let pixels = c.tall / max(crags.eye.w * distance(crags.eye.xyz, c.at), 1e-4);
     let back = 1.0 - crags.comes.x * smoothstep(crags.comes.y, crags.comes.z, pixels);
-    return c.at + vec3<f32>(q.x * k + q.z * s, q.y - back * 0.35 * c.tall, q.z * k - q.x * s) - vec3<f32>(s, 0.0, k) * (back * 26.0 * c.scale.z);
+    return c.at + vec3<f32>(q.x * k + q.z * s, q.y - back * CRAG_SINKS * c.tall, q.z * k - q.x * s) - vec3<f32>(s, 0.0, k) * (back * CRAG_RETIRES * c.scale.z);
 }
 
 @vertex

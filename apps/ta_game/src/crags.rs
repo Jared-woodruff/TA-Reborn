@@ -4,13 +4,12 @@
 //! They are the land's, not the battle's: the simulation knows nothing of them, and they stand only where its units do not
 //! go (but for spiders and the like), on cells steeper than a tank climbs.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-use ta_render::crags::{Crag, CragModel, FRONT};
+use ta_render::crags::{Crag, CragModel, CragsSeen, FRONT, SINKS};
 use ta_render::terrain::{HeightField, drawn_field};
 use ta_render::{GroundPad, Renderer};
 use ta_sim::Sim;
@@ -469,55 +468,100 @@ const STEP: f32 = 8.0;
 pub(crate) struct Relief {
     width: usize,
     height: usize,
-    /// In world units, row by row.
-    over: Vec<u8>,
-    /// The crags, as the renderer was given them, and how high its models stand.
+    /// At each place, row by row: how far (world units), and how tall the crag is that does.
+    over: Vec<[u8; 2]>,
+    /// The crags, as the renderer was given them; which they are from north to south, and the furthest that any reaches round
+    /// its place; and how high its models stand.
     crags: Vec<Crag>,
+    rows: Vec<u32>,
+    most: f32,
     tops: Arc<Vec<Tops>>,
     /// Those that gave way to what was built there, and at which tick.
     gone: Vec<(usize, u64)>,
+    /// Where it was laid anew for what was built, and at which tick.
+    laid: Vec<([usize; 4], u64)>,
 }
 
-/// That of the map loaded last, and whether the crags show now.
+/// That of the map loaded last, and how its crags are seen now (none: they do not show).
 static RELIEF: RwLock<Option<Arc<Relief>>> = RwLock::new(None);
-static SHOWN: AtomicBool = AtomicBool::new(false);
+static SEEN: RwLock<Option<CragsSeen>> = RwLock::new(None);
 
-/// How far over the drawn ground the rock stands about (`x`, `z`), while it shows.
-pub(crate) fn over(x: f32, z: f32) -> f32 {
-    relief().map_or(0.0, |rock| rock.over(x, z))
+/// The rock of the map loaded, as it is seen now.
+pub(crate) struct Rock {
+    relief: Arc<Relief>,
+    seen: Option<CragsSeen>,
 }
 
-/// That of the map loaded, while its crags show.
-pub(crate) fn relief() -> Option<Arc<Relief>> {
-    if SHOWN.load(Ordering::Relaxed) { RELIEF.read().ok()?.clone() } else { None }
+impl Rock {
+    /// How far over the drawn ground it stands about `at`, a place on that: one that is still on its way out of its hill
+    /// stands lower, and further back in it.
+    pub(crate) fn over(&self, at: Vec3) -> f32 {
+        let Some(seen) = &self.seen else { return 0.0 };
+        let [over, tall] = self.relief.at(at.x, at.z);
+        if over <= 0.0 {
+            return 0.0;
+        }
+        let back = seen.back(at, tall);
+        (over - SINKS * tall * back).max(0.0) * (1.0 - back)
+    }
+
+    /// Whether any stands there once it is out of its hill.
+    pub(crate) fn any(&self, x: f32, z: f32) -> bool {
+        self.relief.at(x, z)[0] > 0.0
+    }
+
+    /// Whether it shows.
+    pub(crate) fn shows(&self) -> bool {
+        self.seen.is_some()
+    }
+
+    /// The most it stands out within half a cell of the ground's vertex (`x`, `z`).
+    pub(crate) fn most_about(&self, x: i32, z: i32) -> f32 {
+        if self.shows() { self.relief.most_about(x, z) } else { 0.0 }
+    }
 }
 
-/// Told every frame whether the crags show.
-pub(crate) fn show(shown: bool) {
-    SHOWN.store(shown, Ordering::Relaxed);
+/// That of the map loaded, if it has any.
+pub(crate) fn rock_seen() -> Option<Rock> {
+    let relief = RELIEF.read().ok()?.clone()?;
+    Some(Rock { relief, seen: *SEEN.read().ok()? })
+}
+
+/// How far over the drawn ground the rock stands about `at`, a place on that ([`Rock::over`]).
+pub(crate) fn over(at: Vec3) -> f32 {
+    rock_seen().map_or(0.0, |rock| rock.over(at))
+}
+
+/// Told every frame how the crags are seen.
+pub(crate) fn show(seen: Option<CragsSeen>) {
+    *SEEN.write().unwrap() = seen;
 }
 
 /// The ground was levelled for `pads` (`Renderer::add_ground_pads`): what would stand in the buildings there is taken out of
-/// its hill. (TA's missile towers stand on slopes that its tanks do not climb, its dragon's teeth on steeper ones.)
+/// its hill, and the rest stands out of the ground as it is now. (TA's missile towers stand on slopes that its tanks do not
+/// climb, its dragon's teeth on steeper ones.)
 pub(crate) fn give_way(world: &World, pads: &[GroundPad], renderer: &mut Renderer) {
-    let Some(mut relief) = (if pads.is_empty() { None } else { RELIEF.read().unwrap().clone() }) else { return };
-    let crags = relief.within(pads);
-    let Some(field) = drawn_field(world.width, world.height).filter(|_| !crags.is_empty()) else { return };
-    for &(crag, _) in &crags {
+    if pads.is_empty() {
+        return;
+    }
+    let mut slot = RELIEF.write().unwrap();
+    let Some(relief) = slot.as_mut() else { return };
+    let (gone, anew) = relief.changed(pads);
+    let Some(field) = drawn_field(world.width, world.height).filter(|_| !anew.is_empty()) else { return };
+    for &(crag, _) in &gone {
         renderer.crag_stands(crag, false);
     }
-    Arc::make_mut(&mut relief).without(world, &field, crags);
-    *RELIEF.write().unwrap() = Some(relief);
+    Arc::make_mut(relief).without(world, &field, gone, anew);
 }
 
 /// The battle went back to `tick`, and what was built since with it: its crags stand there again.
 pub(crate) fn come_back(world: &World, tick: u64, renderer: &mut Renderer) {
-    let Some(mut relief) = RELIEF.read().unwrap().clone().filter(|r| r.gone.iter().any(|g| g.1 > tick)) else { return };
+    let mut slot = RELIEF.write().unwrap();
+    let Some(relief) = slot.as_mut().filter(|r| r.laid.iter().any(|l| l.1 > tick)) else { return };
     let Some(field) = drawn_field(world.width, world.height) else { return };
-    for crag in Arc::make_mut(&mut relief).again(world, &field, tick) {
+    for crag in Arc::make_mut(relief).again(world, &field, tick) {
         renderer.crag_stands(crag, true);
     }
-    *RELIEF.write().unwrap() = Some(relief);
 }
 
 /// How high a model stands about each place of it: every [`Tops::STEP`] units across, its own.
@@ -549,7 +593,10 @@ impl Tops {
 impl Relief {
     fn of(world: &World, field: &HeightField, crags: Vec<Crag>, models: &[CragModel]) -> Relief {
         let (width, height) = ((world.width as f32 * CELL / STEP) as usize, (world.height as f32 * CELL / STEP) as usize);
-        let mut relief = Relief { width, height, over: vec![0; width * height], crags, tops: Arc::new(models.iter().map(Tops::of).collect()), gone: Vec::new() };
+        let mut rows: Vec<u32> = (0..crags.len() as u32).collect();
+        rows.sort_by(|&a, &b| crags[a as usize].at.z.total_cmp(&crags[b as usize].at.z));
+        let mut relief = Relief { width, height, over: vec![[0; 2]; width * height], crags, rows, most: 0.0, tops: Arc::new(models.iter().map(Tops::of).collect()), gone: Vec::new(), laid: Vec::new() };
+        relief.most = relief.crags.iter().map(|c| relief.reach(c)).fold(0.0, f32::max);
         relief.lay(world, field, [0, 0, width, height]);
         relief
     }
@@ -557,6 +604,22 @@ impl Relief {
     /// How far round its place a crag reaches.
     fn reach(&self, crag: &Crag) -> f32 {
         0.5 * self.tops[crag.model as usize].width * crag.scale.x + 24.0 * crag.scale.z
+    }
+
+    /// The crags that stand there and reach into `area` (`[x0, z0, x1, z1]`, world units).
+    fn within(&self, [x0, z0, x1, z1]: [f32; 4]) -> impl Iterator<Item = usize> {
+        let z = |i: &u32| self.crags[*i as usize].at.z;
+        let rows = self.rows.partition_point(|i| z(i) < z0 - self.most)..self.rows.partition_point(|i| z(i) <= z1 + self.most);
+        self.rows[rows].iter().map(|&i| i as usize).filter(move |&i| {
+            let (at, reach) = (self.crags[i].at, self.reach(&self.crags[i]));
+            at.x + reach > x0 && at.x - reach < x1 && at.z + reach > z0 && at.z - reach < z1 && self.gone.iter().all(|g| g.0 != i)
+        })
+    }
+
+    /// The places within `area` (as above) and the next round them (`[x0, z0, x1, z1)`).
+    fn places(&self, [x0, z0, x1, z1]: [f32; 4]) -> [usize; 4] {
+        let place = |v: f32, most: usize| (v.max(0.0) as usize).min(most);
+        [place((x0 / STEP).floor() - 1.0, self.width), place((z0 / STEP).floor() - 1.0, self.height), place((x1 / STEP).ceil() + 2.0, self.width), place((z1 / STEP).ceil() + 2.0, self.height)]
     }
 
     /// How high (in the world) `crag` stands at `p`, if it does.
@@ -572,8 +635,9 @@ impl Relief {
         let [x0, z0, x1, z1] = area;
         let (left, top, right, bottom) = (x0.saturating_sub(1), z0.saturating_sub(1), (x1 + 1).min(self.width), (z1 + 1).min(self.height));
         let across = right.saturating_sub(left);
-        let mut over = vec![0.0f32; across * bottom.saturating_sub(top)];
-        for (_, crag) in self.crags.iter().enumerate().filter(|(i, _)| self.gone.iter().all(|g| g.0 != *i)) {
+        let mut over = vec![[0.0f32; 2]; across * bottom.saturating_sub(top)];
+        for i in self.within([left, top, right, bottom].map(|v| v as f32 * STEP)) {
+            let crag = &self.crags[i];
             let reach = self.reach(crag);
             let places = |v: f32, from: usize, to: usize| (((v - reach) / STEP).floor().max(0.0) as usize).max(from)..(((v + reach) / STEP).ceil().max(0.0) as usize).min(to);
             let xs = places(crag.at.x, left, right);
@@ -582,23 +646,28 @@ impl Relief {
                     let p = Vec2::new(x as f32, z as f32) * STEP;
                     if slope(world, p) > OPEN && let Some(stands) = self.top(crag, p) {
                         let o = &mut over[(z - top) * across + x - left];
-                        *o = o.max(stands - height(field, p));
+                        let stands = stands - height(field, p);
+                        if stands > o[0] {
+                            *o = [stands, crag.tall];
+                        }
                     }
                 }
             }
         }
         // (A step at a time, not from block to block.)
         let (width, height) = (self.width, self.height);
-        let soft = |(k, row): (usize, &mut [u8])| {
+        let soft = |(k, row): (usize, &mut [[u8; 2]])| {
             let z = z0 + k;
             for x in x0..x1 {
-                let mut sum = 0.0;
+                let (mut sum, mut tall) = (0.0, 0.0f32);
                 for z in [z.saturating_sub(1), z, (z + 1).min(height - 1)] {
                     for x in [x.saturating_sub(1), x, (x + 1).min(width - 1)] {
-                        sum += over[(z - top) * across + x - left];
+                        let o = over[(z - top) * across + x - left];
+                        sum += o[0];
+                        tall = tall.max(o[1]);
                     }
                 }
-                row[x] = (sum / 9.0).round().clamp(0.0, 255.0) as u8;
+                row[x] = [sum / 9.0, tall].map(|v| v.round().clamp(0.0, 255.0) as u8);
             }
         };
         let rows = &mut self.over[z0 * width..z1 * width];
@@ -606,63 +675,88 @@ impl Relief {
         if z1 - z0 > 256 { rows.par_chunks_mut(width).enumerate().for_each(soft) } else { rows.chunks_mut(width).enumerate().for_each(soft) }
     }
 
-    /// Lays it anew where these crags are, on the ground as it is drawn now.
-    fn lay_round(&mut self, world: &World, field: &HeightField, crags: &[usize]) {
-        for &i in crags {
-            let (crag, most) = (self.crags[i], [self.width, self.height]);
-            let reach = self.reach(&crag) + STEP;
-            let [x, z] = std::array::from_fn(|k| [-1.0, 1.0].map(|way| (((crag.at[2 * k] + way * reach) / STEP).round().max(0.0) as usize).min(most[k])));
-            self.lay(world, field, [x[0], z[0], x[1], z[1]]);
-        }
-    }
-
-    /// The crags that would stand in what is built on `pads`, higher than a stone: which, and since when.
-    fn within(&self, pads: &[GroundPad]) -> Vec<(usize, u64)> {
+    /// What the ground levelled for `pads` changes: the crags that would stand in what is built there, higher than a stone, and
+    /// since when; and where it is to be laid anew, round them and where the ground under others is another now.
+    #[allow(clippy::type_complexity)]
+    fn changed(&self, pads: &[GroundPad]) -> (Vec<(usize, u64)>, Vec<([usize; 4], u64)>) {
         let across = |from: f32, to: f32| (0..((to - from) / 4.0) as i32).map(move |k| from + 4.0 * k as f32 + 2.0);
         let meets = |crag: &Crag, pad: &GroundPad| {
-            let ([x0, z0, x1, z1], reach) = (pad.cells.map(|c| c as f32 * CELL), self.reach(crag));
-            let near = crag.at.x + reach > x0 && crag.at.x - reach < x1 && crag.at.z + reach > z0 && crag.at.z - reach < z1;
-            near && across(z0, z1).any(|z| across(x0, x1).any(|x| self.top(crag, Vec2::new(x, z)).is_some_and(|top| top > pad.height + LOW)))
+            let [x0, z0, x1, z1] = pad.cells.map(|c| c as f32 * CELL);
+            across(z0, z1).any(|z| across(x0, x1).any(|x| self.top(crag, Vec2::new(x, z)).is_some_and(|top| top > pad.height + LOW)))
         };
-        let there = |i: &usize| self.gone.iter().all(|g| g.0 != *i);
-        (0..self.crags.len()).filter(there).filter_map(|i| Some((i, pads.iter().find(|pad| meets(&self.crags[i], pad))?.tick))).collect()
+        let (mut gone, mut anew): (Vec<(usize, u64)>, Vec<_>) = Default::default();
+        for pad in pads {
+            let mut near = self.within(pad.reach()).peekable();
+            if near.peek().is_some() {
+                anew.push((self.places(pad.reach()), pad.tick));
+            }
+            for i in near.filter(|&i| meets(&self.crags[i], pad)) {
+                if gone.iter().all(|g| g.0 != i) {
+                    let (at, reach) = (self.crags[i].at, self.reach(&self.crags[i]));
+                    gone.push((i, pad.tick));
+                    anew.push((self.places([at.x - reach, at.z - reach, at.x + reach, at.z + reach]), pad.tick));
+                }
+            }
+        }
+        (gone, anew)
     }
 
-    fn without(&mut self, world: &World, field: &HeightField, gone: Vec<(usize, u64)>) {
-        let crags: Vec<usize> = gone.iter().map(|g| g.0).collect();
+    /// Without those `gone`, and laid `anew` on the ground as it is drawn now ([`Relief::changed`]).
+    fn without(&mut self, world: &World, field: &HeightField, gone: Vec<(usize, u64)>, anew: Vec<([usize; 4], u64)>) {
         self.gone.extend(gone);
-        self.lay_round(world, field, &crags);
+        for &(area, _) in &anew {
+            self.lay(world, field, area);
+        }
+        self.laid.extend(anew);
     }
 
-    /// Those that gave way after `tick` stand there again: which.
+    /// Those that gave way after `tick` stand there again, all of it on the ground as it was: which.
     fn again(&mut self, world: &World, field: &HeightField, tick: u64) -> Vec<usize> {
         let crags: Vec<usize> = self.gone.iter().filter(|g| g.1 > tick).map(|g| g.0).collect();
         self.gone.retain(|g| g.1 <= tick);
-        self.lay_round(world, field, &crags);
+        for (area, _) in self.laid.extract_if(.., |l| l.1 > tick).collect::<Vec<_>>() {
+            self.lay(world, field, area);
+        }
         crags
     }
 
-    /// How far over the drawn ground the rock stands about (`x`, `z`).
-    pub(crate) fn over(&self, x: f32, z: f32) -> f32 {
+    /// How far over the drawn ground the rock stands about (`x`, `z`) once it is out of its hill, and how tall it is there.
+    fn at(&self, x: f32, z: f32) -> [f32; 2] {
         let (x, z) = (x / STEP, z / STEP);
         let (x0, z0) = (x.floor(), z.floor());
         if x0 < 0.0 || z0 < 0.0 || x0 as usize + 1 >= self.width || z0 as usize + 1 >= self.height {
-            return 0.0;
+            return [0.0; 2];
         }
         let i = z0 as usize * self.width + x0 as usize;
-        let [a, b, c, d] = [i, i + 1, i + self.width, i + self.width + 1].map(|i| self.over[i] as f32);
-        mix(mix(a, b, x - x0), mix(c, d, x - x0), z - z0)
+        let [a, b, c, d] = [i, i + 1, i + self.width, i + self.width + 1].map(|i| self.over[i].map(|v| v as f32));
+        [mix(mix(a[0], b[0], x - x0), mix(c[0], d[0], x - x0), z - z0), a[1].max(b[1]).max(c[1]).max(d[1])]
     }
 
     /// The most it stands out within half a cell of the ground's vertex (`x`, `z`).
-    pub(crate) fn most_about(&self, x: i32, z: i32) -> f32 {
+    fn most_about(&self, x: i32, z: i32) -> f32 {
         let place = |v: i32, d: i32, most: usize| (v * (CELL / STEP) as i32 + d).clamp(0, most as i32 - 1) as usize;
-        (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| self.over[place(z, dz, self.height) * self.width + place(x, dx, self.width)]).max().unwrap_or(0) as f32
+        (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| self.over[place(z, dz, self.height) * self.width + place(x, dx, self.width)][0]).max().unwrap_or(0) as f32
+    }
+}
+
+#[cfg(test)]
+impl Rock {
+    /// Rock on a map of `side` cells as it is `seen`: how far `over` the ground at each place, eight units apart, and how tall.
+    pub(crate) fn made(side: usize, seen: Option<CragsSeen>, over: impl Fn(usize, usize) -> [u8; 2]) -> Rock {
+        let places = side * (CELL / STEP) as usize;
+        let over = (0..places * places).map(|i| over(i % places, i / places)).collect();
+        let relief = Relief { width: places, height: places, over, crags: Vec::new(), rows: Vec::new(), most: 0.0, tops: Arc::default(), gone: Vec::new(), laid: Vec::new() };
+        Rock { relief: Arc::new(relief), seen }
     }
 }
 
 #[cfg(test)]
 impl Relief {
+    /// How far it stands over the drawn ground at (`x`, `z`), all of it out of its hills.
+    pub(crate) fn over(&self, x: f32, z: f32) -> f32 {
+        self.at(x, z)[0]
+    }
+
     /// That of `world`, a `planet` by its map's word, without a renderer: what of its slopes TA painted as stone is not known then,
     /// and all of them are taken for it.
     pub(crate) fn about(world: &World, planet: &str) -> Relief {
@@ -884,10 +978,10 @@ mod tests {
         assert!(whole.over(p.x, p.y) > 8.0, "rock over {p}");
         let tower = GroundPad { cells: [x - 1, z - 1, x + 1, z + 1], height: height(&field, p), tick: 90 };
         let mut relief = whole.clone();
-        let gone = relief.within(&[tower]);
+        let (gone, anew) = relief.changed(&[tower]);
         assert!((1..8).contains(&gone.len()) && gone.iter().all(|g| g.1 == 90), "{} of {}", gone.len(), whole.crags.len());
-        relief.without(&world, &field, gone.clone());
-        assert!(relief.within(&[tower]).is_empty(), "once");
+        relief.without(&world, &field, gone.clone(), anew);
+        assert!(relief.changed(&[tower]).0.is_empty(), "once");
         let left = |from: f32, to: f32| (0..8).flat_map(|k| (0..8).map(move |i| (k, i))).map(|(k, i)| Vec2::new(from + (to - from) * k as f32 / 7.0, from + (to - from) * i as f32 / 7.0) + p).map(|q| relief.over(q.x, q.y) + height(&field, q) - tower.height).fold(f32::MIN, f32::max);
         assert!(left(-8.0, 8.0) < whole.over(p.x, p.y), "free of it: {}", left(-8.0, 8.0));
         let far = |r: &Relief| (64..SIDE * 16 - 64).step_by(16).filter(|&z| (z as f32 - p.y).abs() > 120.0).map(|z| (600..740).step_by(8).map(|x| r.over(x as f32, z as f32)).collect::<Vec<_>>()).collect::<Vec<_>>();
@@ -895,6 +989,70 @@ mod tests {
         // (Gone back to when the tower stood there already: nothing. To before it: all of it.)
         assert!(relief.again(&world, &field, 90).is_empty());
         assert_eq!(relief.again(&world, &field, 89), gone.iter().map(|g| g.0).collect::<Vec<_>>());
-        assert!(relief.over == whole.over && relief.gone.is_empty());
+        assert!(relief.over == whole.over && relief.gone.is_empty() && relief.laid.is_empty());
+    }
+
+    /// Where a building's bank raises the ground under rock that stays, this stands out of it by so much less; far from any
+    /// rock nothing is laid anew. Gone back to before, it is as it was.
+    #[test]
+    fn a_bank_rises_about_the_rock() {
+        let models = ta_render::crags::models().unwrap();
+        let (world, field) = step(80.0, 3.0);
+        let land = Land::new(&world, field.clone(), &STONE_ALL_OVER, &[]);
+        let crags: Vec<Crag> = set_into(&land, &Kit::of(&models, 0)).iter().map(Set::crag).collect();
+        let whole = Relief::of(&world, &field, crags.clone(), &models);
+        // (On the plateau, well over every crag's top; its bank goes down the cliff. And one on the plain.)
+        let pads = [GroundPad { cells: [44, 20, 47, 23], height: 130.0, tick: 7 }, GroundPad { cells: [8, 20, 11, 23], height: 21.0, tick: 8 }];
+        let mut banked = (*field).clone();
+        for z in 14..30 {
+            for x in 38..54 {
+                let out = (44 - x).max(x - 47).max(20 - z).max(z - 23).max(0) as f32;
+                let y = &mut banked.display[z as usize * SIDE as usize + x as usize];
+                *y = y.max(mix(130.0, *y, out / 6.0));
+            }
+        }
+        let mut relief = whole.clone();
+        let (gone, anew) = relief.changed(&pads);
+        assert!(gone.is_empty() && anew.iter().all(|a| a.1 == 7) && !anew.is_empty(), "{gone:?} {anew:?}");
+        relief.without(&world, &banked, gone, anew);
+        assert!(relief.over != whole.over && relief.over == Relief::of(&world, &banked, crags, &models).over, "as if it had been laid there from the start");
+        assert!(relief.over.iter().zip(&whole.over).all(|(now, before)| now[0] <= before[0]));
+        assert!(relief.again(&world, &field, 6).is_empty() && relief.over == whole.over);
+    }
+
+    /// What climbs a crag goes with it as it comes out of its hill: it is never far from where the rock is drawn.
+    #[test]
+    fn climbers_go_with_the_rock_as_it_comes() {
+        let models = ta_render::crags::models().unwrap();
+        let (world, field) = step(80.0, 3.0);
+        let land = Land::new(&world, field.clone(), &STONE_ALL_OVER, &[]);
+        let crags: Vec<Crag> = set_into(&land, &Kit::of(&models, 0)).iter().map(Set::crag).collect();
+        let relief = Arc::new(Relief::of(&world, &field, crags.clone(), &models));
+        let places: Vec<Vec3> = (200..1300).step_by(12).flat_map(|z| (640..720).step_by(8).map(move |x| Vec2::new(x as f32, z as f32))).filter(|p| relief.over(p.x, p.y) > 2.0).map(|p| Vec3::new(p.x, height(&field, p), p.y)).collect();
+        assert!(places.len() > 200);
+        let mut last = f32::INFINITY;
+        for far in [500.0, 4000.0, 7000.0, 9000.0, 11_000.0, 20_000.0] {
+            let seen = CragsSeen { eye: Vec3::new(680.0, far, 750.0), pixel: 0.0007, out: 1.0 };
+            let rock = Rock { relief: relief.clone(), seen: Some(seen) };
+            // (The crags where the shader has them, laid as the relief is.)
+            let drawn = Relief::of(&world, &field, crags.iter().map(|c| Crag { at: seen.foot(c), ..*c }).collect(), &models);
+            let (mut sum, mut off, mut most) = (0.0, 0.0, 0.0f32);
+            for p in &places {
+                let (stands, over) = (drawn.over(p.x, p.z), rock.over(*p));
+                sum += over;
+                off += (over - stands).abs();
+                most = most.max((over - stands).abs());
+            }
+            let n = places.len() as f32;
+            println!("from {far}: {:.1} over the ground, {:.1} off the rock, {most:.1} at the most", sum / n, off / n);
+            assert!(sum <= last, "they go down as it does");
+            last = sum;
+            assert!(off / n < 0.6 * far * seen.pixel, "{} off at {far}, where a pixel is {} units", off / n, far * seen.pixel);
+        }
+        assert_eq!(last, 0.0, "all of it is in its hill");
+        let near = Rock { relief: relief.clone(), seen: Some(CragsSeen { eye: Vec3::new(680.0, 300.0, 750.0), pixel: 0.0007, out: 1.0 }) };
+        assert!(places.iter().all(|p| near.over(*p) == relief.over(p.x, p.z)), "and all of it out");
+        let unseen = Rock { relief, seen: None };
+        assert!(places.iter().all(|p| unseen.over(*p) == 0.0 && unseen.any(p.x, p.z)));
     }
 }

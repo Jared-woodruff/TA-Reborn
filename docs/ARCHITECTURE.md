@@ -1795,7 +1795,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     without them, by up to 1.7 ms of 7.
   * **What touches it**: a building laid where a piece stands has it taken out of its hill (`give_way`; TA's missile towers
     and dragon's teeth stand on such slopes). What climbs there, spiders and the Commanders, walks over the rock, and wrecks,
-    debris and hits lie on it (`Relief`: how far it stands out over the ground, every eight units).
+    debris and hits lie on it (`Relief`: how far it stands out over the ground, every eight units; `Rock`: as far as it is out
+    of its hill in this view, `CragsSeen`). Units are lifted onto it as they are drawn (`Visual::stands`), not in their ticks'
+    poses: the view may come near with the battle stopped.
+  * **Its shadows** fall into the picture from out of it as well: `see` lists those pieces apart, for the shadow pass alone.
   * `TA_CRAGS=0` leaves it out, to compare; `TA_FEATURES=<folder>` reads the models from there.
 * **The undergrowth** (`undergrowth.rs`, `shaders/undergrowth_grow.wgsl` and `undergrowth.wgsl`; perspective camera,
   Reborn's world look): within 900 units of the eye tufts of grass stand on meadows, straw on dry soil and
