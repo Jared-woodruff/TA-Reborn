@@ -91,7 +91,7 @@ impl Clips {
 
 /// Whether a unit works, as its work clips have it (see the module's notes).
 pub(super) fn works(sim: &Sim, u: &Unit, t: &UnitType) -> bool {
-    sim.working(u) && u.self_work.is_none() && (!(t.is_factory || t.def.builder) || u.build.is_some())
+    sim.working(u) && u.self_work().is_none() && (!(t.is_factory || t.def.builder) || u.build.is_some())
 }
 
 /// A unit's work clips as they play: what the game says of it at each tick, and where each clip is.

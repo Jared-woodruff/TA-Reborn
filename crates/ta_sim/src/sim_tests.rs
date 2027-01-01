@@ -158,7 +158,7 @@ fn possession_waits_for_scripted_aim_and_obeys_a_refusal() {
         let command = Command::DirectControl { player: 0, unit, input: Some(input) };
         for _ in 0..29 {
             sim.step(&[command.clone()]);
-            assert!(sim.unit(unit).unwrap().direct_control.is_some());
+            assert!(sim.unit(unit).unwrap().direct_control().is_some());
             assert!(!sim.take_events().iter().any(|event| matches!(event, SimEvent::WeaponFired { unit: shooter, .. } if *shooter == unit)));
         }
         let mut fired = false;
@@ -292,7 +292,7 @@ fn checksums_detect_missile_inventory_production_reload_and_flight_divergence() 
     // A way out of a factory counts too.
     let mut leaving = sim.clone();
     let way = crate::unit::Way { from: FxVec3::from_ints(100, 76, 100), to: FxVec3::from_ints(196, 60, 100), ramp: (Fx::from_int(24), Fx::from_int(40)) };
-    leaving.unit_mut(silo).unwrap().roll_off = Some(crate::unit::RollOff { exit: 1, way: Some(way) });
+    leaving.unit_mut(silo).unwrap().roll_off = Some(Box::new(crate::unit::RollOff { exit: 1, way: Some(way) }));
     let before = leaving.checksum();
     assert_ne!(before, expected, "a way out");
     leaving.unit_mut(silo).unwrap().roll_off.as_mut().unwrap().way.as_mut().unwrap().ramp.1 += Fx::ONE;
@@ -3980,7 +3980,7 @@ fn a_factory_with_ways_out_takes_one_it_can_leave_by() {
     }
     let tank = tank.expect("the plant begins the tank");
     let u = sim.unit(tank).unwrap();
-    assert_eq!((u.heading, u.roll_off.map(|r| r.exit)), (-16384, Some(1)), "built facing the west way, the east one's end built over");
+    assert_eq!((u.heading, u.roll_off.as_ref().map(|r| r.exit)), (-16384, Some(1)), "built facing the west way, the east one's end built over");
     for _ in 0..30 * 20 {
         sim.step(&[]);
     }
@@ -4000,7 +4000,7 @@ fn a_factory_with_ways_out_takes_one_it_can_leave_by() {
     }
     let lifter = lifter.expect("the plant begins the lifter");
     let u = sim.unit(lifter).unwrap();
-    assert_eq!((u.heading, u.roll_off.map(|r| r.exit)), (wrap_angle(32768), Some(1)), "facing the plant's back, to leave by the west way");
+    assert_eq!((u.heading, u.roll_off.as_ref().map(|r| r.exit)), (wrap_angle(32768), Some(1)), "facing the plant's back, to leave by the west way");
     for _ in 0..30 * 20 {
         sim.step(&[]);
     }
@@ -4017,7 +4017,7 @@ fn a_factory_with_ways_out_takes_one_it_can_leave_by() {
         }
     }
     let u = sim.unit(module.expect("the plant begins the module")).unwrap();
-    assert_eq!((u.heading, u.roll_off), (0, None), "made as the pad faces");
+    assert_eq!((u.heading, u.roll_off.is_none()), (0, true), "made as the pad faces");
 }
 
 /// A unit its script holds still (`IMMOBILE`) is not pushed about by the crowd: one standing on it

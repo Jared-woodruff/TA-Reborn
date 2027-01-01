@@ -96,7 +96,7 @@ impl Sim {
             f = self.flows_of(u.type_id, u.boost.as_deref(), active, u.upkeep_paid, u.occupied_origin, u.adjacency.as_deref(), self.ai_bonus(u.owner));
         }
         // A view from afar, paid for this tick (`sim/remote_view.rs`).
-        if u.remote_view.is_some()
+        if u.remote_view().is_some()
             && let Some(view) = u.abilities(t).remote_view
         {
             f.energy_use += view.energy * TICKS_PER_SECOND;

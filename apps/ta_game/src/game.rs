@@ -1434,13 +1434,13 @@ impl Game {
     /// Where an order of `u`'s against the enemy `t` is drawn to: where it is while in sight or on
     /// radar, and a building's place out of both too, where the order goes on (`Sim::held_building`).
     /// Anything else hidden: where it was last seen, as the order goes there when its turn comes
-    /// (`Unit::sightings`), or nowhere.
+    /// (`ta_sim::Trail`), or nowhere.
     pub fn target_place(&self, t: UnitId, u: &Unit) -> Option<[f32; 3]> {
         let x = self.sim.unit(t)?;
         if self.seen(x) != Seen::Hidden || self.sim.held_building(ta_sim::Target::Unit(t), u.owner) {
             return Some(x.pos.to_f32());
         }
-        u.sightings.iter().find(|s| s.unit == t).map(|s| s.at.to_f32())
+        u.sightings().iter().find(|s| s.unit == t).map(|s| s.at.to_f32())
     }
 
     /// How the viewer perceives a unit (fog of war).
@@ -2031,7 +2031,7 @@ impl Game {
             return;
         }
         let me = self.local_player;
-        let driven: Vec<UnitId> = self.sim.units().filter(|u| u.owner == me && u.direct_control.is_some_and(|c| c.player == me)).map(|u| u.id).collect();
+        let driven: Vec<UnitId> = self.sim.units().filter(|u| u.owner == me && u.direct_control().is_some_and(|c| c.player == me)).map(|u| u.id).collect();
         for unit in driven {
             self.issue(Command::DirectControl { player: me, unit, input: None });
         }
@@ -4393,7 +4393,7 @@ impl Game {
             // (One on duty has its own work, and waits for it when there is none; so does a
             // building that works round it by itself, an engineering station. One we drive has us:
             // driven off, it has no orders left.)
-            .filter(|u| !self.on_duty(u.id) && !Sim::works_by_itself(self.sim.unit_type(u)) && u.direct_control.is_none())
+            .filter(|u| !self.on_duty(u.id) && !Sim::works_by_itself(self.sim.unit_type(u)) && u.direct_control().is_none())
             .map(|u| u.id)
             .collect()
     }
@@ -4406,7 +4406,7 @@ impl Game {
             .units()
             .filter(|u| u.owner == self.local_player && u.is_complete() && !u.dead && u.factory_queue.is_empty() && u.build.is_none())
             // (One upgrading in place is at work.)
-            .filter(|u| u.self_work.is_none() && !matches!(u.orders.front(), Some(Order::Upgrade(_))))
+            .filter(|u| u.self_work().is_none() && !matches!(u.orders.front(), Some(Order::Upgrade(_))))
             .filter(|u| self.sim.types.makes_units(self.sim.unit_type(u)))
             .map(|u| u.id)
             .collect()

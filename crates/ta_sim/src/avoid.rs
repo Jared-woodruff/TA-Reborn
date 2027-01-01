@@ -18,6 +18,7 @@
 
 use crate::combat::UnitGrid;
 use crate::defs::{Locomotion, UnitTypes};
+use crate::fetch::fetch_bytes;
 use crate::fixed::{Fx, FxVec3, heading_of, heading_vector, wrap_angle};
 use crate::unit::Unit;
 
@@ -65,6 +66,7 @@ pub fn plan(steers: &mut Vec<Steer>, units: &[Option<Unit>], types: &UnitTypes, 
     steers.resize(units.len(), Steer::default());
     // Everyone's place and motion, once.
     let body_of = |u: &Option<Unit>| -> Body {
+        fetch_bytes(std::ptr::from_ref(u).wrapping_add(crate::sim::SOON), Unit::FIRST);
         match u {
             Some(u) if surface_unit(u, types) => {
                 // (Astern too: a driven unit backing away moves against its heading.)

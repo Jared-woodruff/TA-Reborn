@@ -236,7 +236,7 @@ fn queued_targets_are_kept_out_of_sight() {
         told(&mut sim, lorries[2], &[Order::Move(on)]);
         for _ in 0..120 { sim.step(&[]); }
         for scout in scouts { sim.remove_unit(scout); }
-        assert_eq!(sim.unit(unit).unwrap().sightings.len(), if name == "TANK" { 3 } else { sim.unit(unit).unwrap().sightings.len() }, "{name}");
+        assert_eq!(sim.unit(unit).unwrap().sightings().len(), if name == "TANK" { 3 } else { sim.unit(unit).unwrap().sightings().len() }, "{name}");
         let mut ticks = 0;
         while lorries.iter().any(|&l| sim.unit(l).is_some_and(|u| !u.dead)) {
             sim.step(&[]);
@@ -244,7 +244,7 @@ fn queued_targets_are_kept_out_of_sight() {
             assert!(ticks < 30 * 150 && !orders(&sim, unit).is_empty(), "{name} let go of {:?} after {ticks} ticks", lorries.iter().map(|&l| sim.unit(l).is_some()).collect::<Vec<_>>());
         }
         for _ in 0..20 { sim.step(&[]); }
-        assert!(sim.unit(unit).unwrap().sightings.is_empty(), "{name}: none of them is kept in mind");
+        assert!(sim.unit(unit).unwrap().sightings().is_empty(), "{name}: none of them is kept in mind");
     }
 }
 
@@ -316,15 +316,16 @@ fn an_aircraft_captured_in_the_air_is_sent_from_there() {
     for _ in 0..12 { sim.step(&[]); }
     told(&mut sim, ship, &[Order::Move(FxVec3::from_ints(1900, 60, 500)), Order::Attack(Target::Unit(lorry))]);
     for _ in 0..90 { sim.step(&[]); }
-    let u = sim.unit(ship).unwrap();
+    let sent_from = |sim: &Sim| sim.unit(ship).unwrap().trail.as_ref().and_then(|t| t.post);
     let post = FxVec3::from_ints(500, 60, 500);
-    assert!(!u.landed && u.post.is_some_and(|p| p.within_xz(post, Fx::ONE)) && !u.sightings.is_empty(), "on its way: {:?}, {:?}", u.post, u.sightings);
+    let u = sim.unit(ship).unwrap();
+    assert!(!u.landed && sent_from(&sim).is_some_and(|p| p.within_xz(post, Fx::ONE)) && !u.sightings().is_empty(), "on its way: {:?}", u.trail);
     sim.transfer_unit(ship, 1);
     let u = sim.unit(ship).unwrap();
-    assert!(u.post.is_none() && u.sightings.is_empty() && u.quarry.is_none());
+    assert!(u.trail.is_none() && u.quarry.is_none());
     let here = place(&sim, ship);
     told(&mut sim, ship, &[Order::Move(FxVec3::from_ints(2500, 60, 500))]);
-    assert_eq!(sim.unit(ship).unwrap().post, Some(here));
+    assert_eq!(sent_from(&sim), Some(here));
 }
 
 /// Sent on an attack-move or a patrol with fire at will over what nobody else sees, a bomber comes round
@@ -438,13 +439,19 @@ fn the_checksum_covers_where_a_target_was_last_seen() {
         Some(crate::Quarry { lost: true, ..quarry }),
         Some(crate::Quarry { run_in: true, ..quarry }),
         Some(crate::Quarry { manual: true, ..quarry }),
-        Some(crate::Quarry { first: FxVec3::from_ints(1, 0, 0), ..quarry }),
-        Some(crate::Quarry { going: FxVec3::from_ints(1, 0, 0), ..quarry }),
         Some(crate::Quarry { looks: 1, ..quarry }),
         Some(crate::Quarry { on_the_way: true, ..quarry }),
     ] {
         let mut other = sim.clone();
         other.unit_mut(tank).unwrap().quarry = change;
         assert_ne!(other.checksum(), sum, "{change:?}");
+    }
+    let aside = FxVec3::from_ints(1, 0, 0);
+    let changes: [fn(&mut crate::Trail, FxVec3); 5] =
+        [|t, v| t.first = v, |t, v| t.going = v, |t, v| t.post = Some(v), |t, v| t.sightings[0].at = v, |t, v| t.sightings[0].going = v];
+    for (k, change) in changes.iter().enumerate() {
+        let mut other = sim.clone();
+        change(other.unit_mut(tank).unwrap().trail.as_mut().expect("where its target was seen"), aside);
+        assert_ne!(other.checksum(), sum, "change {k} of what it knows");
     }
 }

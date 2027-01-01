@@ -71,7 +71,7 @@ fn capturing_a_loaded_transport_transfers_its_passenger_too() {
         sim.step(&[]);
     }
     assert_eq!(sim.unit(carrier).unwrap().owner, 1, "the entire captured group must fit");
-    assert_eq!(sim.unit(carrier).unwrap().capture_progress, Fx::ONE);
+    assert_eq!(sim.unit(carrier).unwrap().capture_progress(), Fx::ONE);
     sim.unit_limit = 3;
     sim.step(&[]);
     assert_eq!(sim.unit(carrier).unwrap().owner, 0, "the capture finishes");

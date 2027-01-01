@@ -254,7 +254,7 @@ fn remote_viewing_shows_a_far_place_while_it_is_paid_for() {
     assert!(spent >= Fx::from_int(28) && spent <= Fx::from_int(32), "its energy, a second's: {spent:?}");
     sim.step(&[Command::Order { player: 0, units: vec![eye], order: Order::Stop, queue: false }]);
     run(&mut sim, 12);
-    assert!(!sim.in_sight(0, place) && sim.unit(eye).unwrap().remote_view.is_none(), "Stop ends it");
+    assert!(!sim.in_sight(0, place) && sim.unit(eye).unwrap().remote_view().is_none(), "Stop ends it");
     // Short of energy: nothing seen.
     sim.players[0].economy.energy = Fx::ZERO;
     sim.step(&[Command::Order { player: 0, units: vec![eye], order: Order::RemoteView(place), queue: false }]);
@@ -276,7 +276,7 @@ fn remote_viewing_waits_while_its_unit_is_driven() {
     assert!(sim.in_sight(0, place), "viewing");
     let input = ta_sim::DirectInput { throttle: 0, turn: 0, course: None, heading: 0, pitch: 0, fire: false, alt: ta_sim::AltTrigger::Off, eye: None };
     sim.step(&[Command::DirectControl { player: 0, unit: seer, input: Some(input) }]);
-    assert!(sim.unit(seer).unwrap().direct_control.is_some(), "driven");
+    assert!(sim.unit(seer).unwrap().direct_control().is_some(), "driven");
     let energy = sim.players[0].economy.energy;
     for _ in 0..30 {
         sim.step(&[Command::DirectControl { player: 0, unit: seer, input: Some(input) }]);

@@ -32,8 +32,8 @@ impl Sim {
     /// view's payment, wait meanwhile).
     pub fn viewing(&self, u: &Unit) -> Option<(FxVec3, Fx)> {
         let view = u.abilities(self.types.get(u.type_id)).remote_view?;
-        let at = u.remote_view?;
-        (matches!(u.orders.front(), Some(Order::RemoteView(p)) if self.on_map(*p) == at) && self.working(u) && u.direct_control.is_none()).then_some((at, view.radius))
+        let at = u.remote_view()?;
+        (matches!(u.orders.front(), Some(Order::RemoteView(p)) if self.on_map(*p) == at) && self.working(u) && u.direct_control().is_none()).then_some((at, view.radius))
     }
 
     /// `p` held within the map.
@@ -51,7 +51,9 @@ impl Sim {
             self.events.push(SimEvent::OrderFailed { unit: id, reason: "it cannot see from afar" });
             if let Some(u) = self.unit_mut(id) {
                 u.orders.pop_front();
-                u.remote_view = None;
+                if let Some(unusual) = &mut u.unusual {
+                    unusual.remote_view = None;
+                }
             }
             return;
         };
@@ -68,17 +70,17 @@ impl Sim {
             paid
         };
         if let Some(u) = self.unit_mut(id) {
-            u.remote_view = paid.then_some(at);
+            u.unusual_mut().remote_view = paid.then_some(at);
         }
     }
 
     /// A unit's view from afar given up with its order (Stop, another order).
     pub(super) fn end_remote_view(&mut self, id: UnitId) {
         if let Some(u) = self.unit_mut(id)
-            && u.remote_view.is_some()
             && !matches!(u.orders.front(), Some(Order::RemoteView(_)))
+            && let Some(unusual) = &mut u.unusual
         {
-            u.remote_view = None;
+            unusual.remote_view = None;
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Grid A* pathfinding over footprint anchor cells.
 //!
-//! Scratch arrays are sized to the map once and invalidated with a search stamp, so each
+//! Scratch arrays are sized to the map once and invalidated with a search mark, so each
 //! search only touches the cells it expands. Ties are broken on cell index so results are
 //! deterministic.
 //!
@@ -11,6 +11,8 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::world::{Footing, MoveSpec, World};
 
@@ -25,39 +27,157 @@ const LEAVE_SLACK: i32 = 16;
 /// Most cells of the way it tries leaving from.
 const LEAVE_LOOKS: usize = 12;
 
+/// Searches for ways, one at a time ([`Pathfinders`]).
 pub struct Pathfinder {
     width: i32,
     height: i32,
-    /// What the search knows of each cell, valid where it holds the search's stamp.
-    nodes: Vec<Node>,
+    /// What the search knows of each cell ([`Node`]s), valid where it holds the search's mark. (Plain
+    /// numbers: a big map's are memory the system hands out only as searches come to it.)
+    nodes: Vec<u64>,
+    /// The search's mark (from [`NEXT_SEARCH`] up).
     current: u32,
-    heap: BinaryHeap<Reverse<(u64, u32, u32)>>,
+    ahead: Ahead,
 }
 
-/// A search's knowledge of a cell, all together (one fetch from memory, not six): its cost so
-/// far and where from (valid where `stamp` is the search's), whether it is done (`closed`),
-/// and whether it is open (valid where `seen` is: asked once a search, as every cell is a
-/// neighbour of several others and a corner of more).
-#[derive(Clone, Copy, Default)]
+/// A search's knowledge of a cell, in eight bytes, as a search goes back and forth over so many of
+/// them: its cost so far, and over that the mark of the search it is told by, with what is known in the
+/// mark's lowest bits.
+#[derive(Clone, Copy)]
 struct Node {
-    stamp: u32,
-    g: u32,
-    parent: u32,
-    closed: u32,
-    seen: u32,
-    open: bool,
+    mark: u32,
+    cost: u32,
 }
 
-impl Clone for Pathfinder {
-    fn clone(&self) -> Pathfinder {
-        self.fresh()
+/// The mark's bits: its cost is known, and where from (`FROM`, one of [`WAYS`]); it is done with; it has
+/// been asked whether it is open (once a search, as every cell is a neighbour of several others and a
+/// corner of more), and it is.
+const COSTED: u32 = 1;
+const DONE: u32 = 2;
+const ASKED: u32 = 4;
+const OPEN: u32 = 8;
+const FROM: u32 = 4;
+const NEXT_SEARCH: u32 = 1 << 8;
+/// The cells round one, those beside it first.
+const WAYS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+
+impl Node {
+    /// What the search marked `current` knows of it: nothing, where another's mark stands.
+    #[inline(always)]
+    fn read(packed: u64, current: u32) -> Node {
+        let mark = (packed >> 32) as u32;
+        if mark & !(NEXT_SEARCH - 1) == current { Node { mark, cost: packed as u32 } } else { Node { mark: current, cost: 0 } }
     }
 
-    /// (What searches it has made is nothing to the next one: it keeps its own memory of them.)
-    fn clone_from(&mut self, from: &Pathfinder) {
-        if (self.width, self.height) != (from.width, from.height) {
-            *self = from.fresh();
+    #[inline(always)]
+    fn packed(self) -> u64 {
+        u64::from(self.mark) << 32 | u64::from(self.cost)
+    }
+}
+
+/// The cells a search has yet to look at, in the order it does: the least promise first (its cost so
+/// far and the distance left), of those alike the one farthest on its way, which follows one straight
+/// line on open ground instead of flooding a wedge, then the lowest.
+///
+/// The distance left never falls by more than a step costs, so no cell promises less than the one it is
+/// reached from, nor more by [`RINGS`]: kept by promise in so many small heaps, in a ring, the next one
+/// is in the first that holds any.
+#[derive(Default)]
+struct Ahead {
+    rings: [BinaryHeap<Reverse<u64>>; RINGS],
+    /// Which hold any (a bit each).
+    filled: u32,
+    /// The last one's promise.
+    promise: u64,
+}
+
+const RINGS: usize = 32;
+const _: () = assert!(RINGS as u32 > 2 * DIAGONAL);
+
+impl Ahead {
+    fn start(&mut self, promise: u64) {
+        self.rings.iter_mut().for_each(BinaryHeap::clear);
+        self.filled = 0;
+        self.promise = promise;
+    }
+
+    #[inline]
+    fn push(&mut self, promise: u64, cost: u32, cell: u32) {
+        debug_assert!((self.promise..self.promise + RINGS as u64).contains(&promise));
+        let ring = promise as usize % RINGS;
+        self.rings[ring].push(Reverse(u64::from(u32::MAX - cost) << 32 | u64::from(cell)));
+        self.filled |= 1 << ring;
+    }
+
+    /// The next one: its cost when it was put there, and the cell.
+    #[inline]
+    fn pop(&mut self) -> Option<(u32, u32)> {
+        if self.filled == 0 {
+            return None;
         }
+        let on = self.filled.rotate_right(self.promise as u32 % RINGS as u32).trailing_zeros();
+        self.promise += u64::from(on);
+        let ring = self.promise as usize % RINGS;
+        let Reverse(next) = self.rings[ring].pop()?;
+        if self.rings[ring].is_empty() {
+            self.filled &= !(1 << ring);
+        }
+        Some((u32::MAX - (next >> 32) as u32, next as u32))
+    }
+}
+
+/// What a search found: the way (anchor cells, the start left out), whether it gets to the goal, and how many cells it took
+/// ([`Pathfinder::find`]).
+pub type Found = (Vec<(i32, i32)>, bool, usize);
+
+/// What a battle's searches are made with: a [`Pathfinder`] for each of those under way at once, kept from search to search,
+/// and shared with the battle's copies. (A search takes nothing from the one before it, whoever's that was.)
+#[derive(Clone)]
+pub struct Pathfinders {
+    width: u32,
+    height: u32,
+    idle: Arc<Mutex<Vec<Pathfinder>>>,
+}
+
+/// The most searches under way at once: each has eight bytes for every cell of the map.
+const AT_ONCE: usize = 8;
+
+impl Pathfinders {
+    pub fn new(width: u32, height: u32) -> Pathfinders {
+        Pathfinders { width, height, idle: Default::default() }
+    }
+
+    fn with_one<T>(&self, work: impl FnOnce(&mut Pathfinder) -> T) -> T {
+        let idle = || self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = idle().pop();
+        let mut finder = kept.unwrap_or_else(|| Pathfinder::new(self.width, self.height));
+        let done = work(&mut finder);
+        idle().push(finder);
+        done
+    }
+
+    /// See [`Pathfinder::find`].
+    pub fn find(&self, world: &World, q: &PathQuery) -> Found {
+        self.with_one(|finder| finder.find(world, q))
+    }
+
+    /// Several searches at once, on all cores: what each of them finds, in their order.
+    pub fn find_all(&self, world: &World, queries: &[PathQuery]) -> Vec<Found> {
+        use rayon::prelude::*;
+        // (Some take a hundred times as long as others: whoever is done takes the next.)
+        let next = AtomicUsize::new(0);
+        let search = |_| {
+            self.with_one(|finder| {
+                let mut found = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(q) = queries.get(i) else { return found };
+                    found.push((i, finder.find(world, q)));
+                }
+            })
+        };
+        let mut found: Vec<(usize, Found)> = (0..queries.len().min(AT_ONCE)).into_par_iter().with_max_len(1).flat_map_iter(search).collect();
+        found.sort_unstable_by_key(|&(i, _)| i);
+        found.into_iter().map(|(_, found)| found).collect()
     }
 }
 
@@ -108,14 +228,7 @@ impl Pathfinder {
     pub fn new(width: u32, height: u32) -> Pathfinder {
         let n = width as usize * height as usize;
         assert!(n as u64 <= ta_formats::tnt::MAX_CELLS, "a map of {width} x {height} cells is more than routes can be found on");
-        Pathfinder { width: width as i32, height: height as i32, nodes: vec![Node::default(); n], current: 0, heap: BinaryHeap::new() }
-    }
-
-    /// A copy: one with nothing searched yet, as a search takes nothing from the last (what it
-    /// knows of the cells is only its scratch, 24 bytes a cell: not worth copying with the
-    /// game).
-    fn fresh(&self) -> Pathfinder {
-        Pathfinder::new(self.width as u32, self.height as u32)
+        Pathfinder { width: width as i32, height: height as i32, nodes: vec![0; n], current: 0, ahead: Ahead::default() }
     }
 
     fn heuristic(a: (i32, i32), b: (i32, i32)) -> u64 {
@@ -129,111 +242,96 @@ impl Pathfinder {
     /// closest to it). The start cell is not included. Also returns whether the goal was
     /// reached (false = partial path, e.g. the expansion budget ran out) and the number of
     /// nodes expanded.
-    pub fn find(&mut self, world: &World, q: &PathQuery) -> (Vec<(i32, i32)>, bool, usize) {
-        self.current = self.current.wrapping_add(1);
+    pub fn find(&mut self, world: &World, q: &PathQuery) -> Found {
+        self.current = self.current.wrapping_add(NEXT_SEARCH);
         if self.current == 0 {
-            self.nodes.fill(Node::default());
-            self.current = 1;
+            self.nodes.fill(0);
+            self.current = NEXT_SEARCH;
         }
-        let cur = self.current;
-        let w = self.width;
-        let index = |c: (i32, i32)| c.1 as usize * w as usize + c.0 as usize;
-        let in_bounds = |c: (i32, i32)| c.0 >= 0 && c.1 >= 0 && c.0 < self.width && c.1 < self.height;
+        let Pathfinder { width, height, current, .. } = *self;
+        let (nodes, ahead) = (&mut self.nodes[..], &mut self.ahead);
+        let index = |c: (i32, i32)| c.1 as usize * width as usize + c.0 as usize;
+        let cell = |i: usize| (i as i32 % width, i as i32 / width);
+        let in_bounds = |c: (i32, i32)| c.0 >= 0 && c.1 >= 0 && c.0 < width && c.1 < height;
         if !in_bounds(q.start) {
             return (Vec::new(), false, 0);
         }
-        let goal = (q.goal.0.clamp(0, self.width - 1), q.goal.1.clamp(0, self.height - 1));
+        let goal = (q.goal.0.clamp(0, width - 1), q.goal.1.clamp(0, height - 1));
         let passable_at = world.passable_for(&q.spec);
-        self.heap.clear();
+        // (A cell on the map, asked about once.)
+        let open = |nodes: &mut [u64], i: usize, c: (i32, i32)| {
+            let mut n = Node::read(nodes[i], current);
+            if n.mark & ASKED == 0 {
+                n.mark |= ASKED | if passable_at(c, q.ignore) { OPEN } else { 0 };
+                nodes[i] = n.packed();
+            }
+            n.mark & OPEN != 0
+        };
         let s = index(q.start);
-        self.nodes[s] = Node { stamp: cur, g: 0, parent: u32::MAX, ..self.nodes[s] };
-        // Heap key: (f, deepest-first tie break, cell). Preferring larger g among equal f
-        // follows one straight line on open ground instead of flooding a wedge.
-        self.heap.push(Reverse((Self::heuristic(q.start, goal), u32::MAX, s as u32)));
-        let mut best = (Self::heuristic(q.start, goal), s as u32);
+        nodes[s] = Node { mark: current | COSTED, cost: 0 }.packed();
+        let left = Self::heuristic(q.start, goal);
+        ahead.start(left);
+        ahead.push(left, 0, s as u32);
+        let mut best = (left, s);
         let mut expansions = 0;
-        let mut found: Option<u32> = None;
+        let mut found: Option<usize> = None;
 
-        while let Some(Reverse((_, inv_g, node))) = self.heap.pop() {
-            let g = u32::MAX - inv_g;
-            let n = node as usize;
-            if self.nodes[n].closed == cur || g > self.nodes[n].g {
+        while let Some((cost, n)) = ahead.pop() {
+            let n = n as usize;
+            let mut node = Node::read(nodes[n], current);
+            if node.mark & DONE != 0 || cost > node.cost {
                 continue;
             }
-            self.nodes[n].closed = cur;
-            let c = ((node as i32) % w, (node as i32) / w);
-            let h = Self::heuristic(c, goal);
-            if h < best.0 {
-                best = (h, node);
+            node.mark |= DONE;
+            nodes[n] = node.packed();
+            let c = cell(n);
+            let left = Self::heuristic(c, goal);
+            if left < best.0 {
+                best = (left, n);
             }
             if q.ends.holds(goal, c) {
-                found = Some(node);
+                found = Some(n);
                 break;
             }
             expansions += 1;
             if expansions > q.max_expansions {
                 break;
             }
-            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-                let nc = (c.0 + dx, c.1 + dz);
-                if !in_bounds(nc) {
+            for (way, (dx, dz)) in WAYS.into_iter().enumerate() {
+                let to = (c.0 + dx, c.1 + dz);
+                if !in_bounds(to) {
                     continue;
                 }
-                let ni = index(nc);
-                if self.nodes[ni].closed == cur {
-                    continue;
-                }
-                let diagonal = dx != 0 && dz != 0;
-                let mut passable = |cell: (i32, i32)| {
-                    let n = &mut self.nodes[index(cell)];
-                    if n.seen != cur {
-                        n.seen = cur;
-                        n.open = passable_at(cell, q.ignore);
-                    }
-                    n.open
-                };
-                if !passable(nc) {
+                let i = index(to);
+                if Node::read(nodes[i], current).mark & DONE != 0 || !open(nodes, i, to) {
                     continue;
                 }
                 // No corner cutting past blocked orthogonal neighbours (both lie on the map
                 // when the diagonal neighbour does).
-                if diagonal && (!passable((c.0 + dx, c.1)) || !passable((c.0, c.1 + dz))) {
+                let diagonal = dx != 0 && dz != 0;
+                if diagonal && (!open(nodes, index((to.0, c.1)), (to.0, c.1)) || !open(nodes, index((c.0, to.1)), (c.0, to.1))) {
                     continue;
                 }
-                let ng = g.saturating_add(if diagonal { DIAGONAL } else { STRAIGHT });
-                let next = &mut self.nodes[ni];
-                if next.stamp != cur || ng < next.g {
-                    next.stamp = cur;
-                    next.g = ng;
-                    next.parent = node;
-                    self.heap.push(Reverse((ng as u64 + Self::heuristic(nc, goal), u32::MAX - ng, ni as u32)));
+                let cost = cost.saturating_add(if diagonal { DIAGONAL } else { STRAIGHT });
+                let next = Node::read(nodes[i], current);
+                if next.mark & COSTED == 0 || cost < next.cost {
+                    nodes[i] = Node { mark: next.mark & !(7 << FROM) | COSTED | (way as u32) << FROM, cost }.packed();
+                    ahead.push(u64::from(cost) + Self::heuristic(to, goal), cost, i as u32);
                 }
             }
         }
 
-        let end = found.unwrap_or(best.1);
         let mut path = Vec::new();
-        let mut n = end;
-        while n != u32::MAX && n as usize != s {
-            path.push(((n as i32) % w, (n as i32) / w));
-            n = self.nodes[n as usize].parent;
+        let mut c = cell(found.unwrap_or(best.1));
+        while c != q.start {
+            path.push(c);
+            let (dx, dz) = WAYS[(Node::read(nodes[index(c)], current).mark >> FROM & 7) as usize];
+            c = (c.0 - dx, c.1 - dz);
         }
         path.reverse();
         // (The lines are walked over the cells the search knows, and the others are asked
         // once: the same answers as asking the world for each.)
-        let (width, height) = (self.width, self.height);
-        let nodes = &mut self.nodes;
-        let open = |c: (i32, i32)| {
-            if c.0 < 0 || c.1 < 0 || c.0 >= width || c.1 >= height {
-                return passable_at(c, q.ignore);
-            }
-            let n = &mut nodes[index(c)];
-            if n.seen != cur {
-                n.seen = cur;
-                n.open = passable_at(c, q.ignore);
-            }
-            n.open
-        };
+        let open = |c: (i32, i32)| if in_bounds(c) { open(nodes, index(c), c) } else { passable_at(c, q.ignore) };
         (smooth(q.start, path, open), found.is_some(), expansions)
     }
 }
@@ -1014,6 +1112,111 @@ mod tests {
             }
         }
         dist
+    }
+
+    /// A search as plainly as it can be written: one heap of (promise, cost from the top, cell), what is known
+    /// of each cell in lists of their own, every cell asked of the world each time.
+    fn plain(world: &World, q: &PathQuery) -> (Vec<(i32, i32)>, bool, usize) {
+        let (w, h) = (world.width as i32, world.height as i32);
+        let index = |c: (i32, i32)| (c.1 * w + c.0) as usize;
+        let on_map = |c: (i32, i32)| c.0 >= 0 && c.1 >= 0 && c.0 < w && c.1 < h;
+        let open = |c: (i32, i32)| on_map(c) && world.passable(&q.spec, c, q.ignore);
+        let goal = (q.goal.0.clamp(0, w - 1), q.goal.1.clamp(0, h - 1));
+        let (mut cost, mut from, mut done) = (vec![u32::MAX; (w * h) as usize], vec![None; (w * h) as usize], vec![false; (w * h) as usize]);
+        cost[index(q.start)] = 0;
+        let mut heap = BinaryHeap::from([Reverse((Pathfinder::heuristic(q.start, goal), u32::MAX, index(q.start)))]);
+        let (mut best, mut end, mut reached, mut expansions) = (Pathfinder::heuristic(q.start, goal), q.start, false, 0);
+        while let Some(Reverse((_, inv, i))) = heap.pop() {
+            let (g, c) = (u32::MAX - inv, (i as i32 % w, i as i32 / w));
+            if done[i] || g > cost[i] {
+                continue;
+            }
+            done[i] = true;
+            if Pathfinder::heuristic(c, goal) < best {
+                (best, end) = (Pathfinder::heuristic(c, goal), c);
+            }
+            if q.ends.holds(goal, c) {
+                (end, reached) = (c, true);
+                break;
+            }
+            expansions += 1;
+            if expansions > q.max_expansions {
+                break;
+            }
+            for (dx, dz) in WAYS {
+                let n = (c.0 + dx, c.1 + dz);
+                let diagonal = dx != 0 && dz != 0;
+                if !open(n) || done[index(n)] || diagonal && !(open((n.0, c.1)) && open((c.0, n.1))) {
+                    continue;
+                }
+                let g = g + if diagonal { DIAGONAL } else { STRAIGHT };
+                if g < cost[index(n)] {
+                    (cost[index(n)], from[index(n)]) = (g, Some(c));
+                    heap.push(Reverse((g as u64 + Pathfinder::heuristic(n, goal), u32::MAX - g, index(n))));
+                }
+            }
+        }
+        let mut path: Vec<(i32, i32)> = std::iter::successors(Some(end), |&c| from[index(c)]).take_while(|&c| c != q.start).collect();
+        path.reverse();
+        (smooth(q.start, path, |c| world.passable(&q.spec, c, q.ignore)), reached, expansions)
+    }
+
+    /// Kept small and looked through in a ring, a search finds the very way the plain one does, having
+    /// looked at as many cells: however it ends, one after the other in the same memory, its marks begun
+    /// again once they run out.
+    #[test]
+    fn a_search_finds_what_the_plain_one_does() {
+        let mut world = test_world();
+        let (w, h) = (world.width as i32, world.height as i32);
+        let mut pf = Pathfinder::new(world.width, world.height);
+        let mut rng = crate::rng::Rng::new(41);
+        let specs = [(1, 1), (2, 2), (3, 3), (5, 4)].map(|footprint| MoveSpec { footprint, max_slope: 12, max_depth: 12, min_depth: -10_000, hover: false });
+        specs.iter().for_each(|s| world.prepare(s));
+        // (The marks run out on the way.)
+        pf.current = u32::MAX - 300 * NEXT_SEARCH + 1;
+        let (mut came, mut short, mut cut) = (0, 0, 0);
+        for i in 0..1_500 {
+            let mut somewhere = || (rng.range_i32(0, w - 1), rng.range_i32(0, h - 1));
+            let (start, goal) = (somewhere(), somewhere());
+            let ends = match i % 4 {
+                0 | 1 => Ends::THERE,
+                2 => Ends::Square(2),
+                _ => Ends::Round { of: (goal.0 + 2, goal.1 - 1), cells: 4 },
+            };
+            let q = PathQuery { spec: specs[i % 3 + usize::from(i % 7 == 0)], start, goal, ends, ignore: (i % 5 == 0).then_some(1), max_expansions: [1, 40, 400, 20_000][i % 11 % 4] };
+            let found = pf.find(&world, &q);
+            assert_eq!(found, plain(&world, &q), "{:?} from {start:?} to {ends:?} of {goal:?}, {} looks", q.spec.footprint, q.max_expansions);
+            came += usize::from(found.1);
+            short += usize::from(!found.1 && found.2 <= q.max_expansions);
+            cut += usize::from(found.2 > q.max_expansions);
+        }
+        assert!(pf.current < 2_000 * NEXT_SEARCH, "the marks began again");
+        assert!(came > 300 && short > 50 && cut > 300, "{came} came there, {short} could not, {cut} were cut short");
+    }
+
+    /// Searches made side by side find what each finds by itself, in the order they were asked for, whatever memory each
+    /// gets to work in.
+    #[test]
+    fn searches_side_by_side_find_what_each_finds_by_itself() {
+        let mut world = test_world();
+        let (w, h) = (world.width as i32, world.height as i32);
+        let spec = MoveSpec { footprint: (2, 2), max_slope: 12, max_depth: 12, min_depth: -10_000, hover: false };
+        world.prepare(&spec);
+        let mut rng = crate::rng::Rng::new(7);
+        let finders = Pathfinders::new(world.width, world.height);
+        for round in 0..40 {
+            let queries: Vec<PathQuery> = (0..round)
+                .map(|i| {
+                    let mut somewhere = || (rng.range_i32(0, w - 1), rng.range_i32(0, h - 1));
+                    PathQuery { spec, start: somewhere(), goal: somewhere(), ends: Ends::THERE, ignore: None, max_expansions: [40, 2_000, 400][i % 3] }
+                })
+                .collect();
+            let found = finders.clone().find_all(&world, &queries);
+            assert_eq!(found, queries.iter().map(|q| finders.find(&world, q)).collect::<Vec<_>>());
+            assert_eq!(found, queries.iter().map(|q| plain(&world, q)).collect::<Vec<_>>());
+        }
+        let kept = finders.idle.lock().unwrap().len();
+        assert!((1..=AT_ONCE).contains(&kept), "{kept} kept for the next");
     }
 
     /// A field to several places leads each cell to whichever of the open ones it comes to first: its

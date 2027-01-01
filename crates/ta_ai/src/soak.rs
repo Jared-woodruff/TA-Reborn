@@ -926,7 +926,7 @@ impl Battle {
                 if !sim.types.makes_units(t) {
                     continue;
                 }
-                let idle = u.factory_queue.is_empty() && u.build.is_none() && u.self_work.is_none() && !matches!(u.orders.front(), Some(ta_sim::Order::Upgrade(_)));
+                let idle = u.factory_queue.is_empty() && u.build.is_none() && u.self_work().is_none() && !matches!(u.orders.front(), Some(ta_sim::Order::Upgrade(_)));
                 let e = self.factory_seconds[u.owner as usize].entry(u.type_id).or_insert((0, 0));
                 e.0 += 1;
                 e.1 += idle as u32;

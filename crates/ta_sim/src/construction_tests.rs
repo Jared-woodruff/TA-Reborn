@@ -272,7 +272,7 @@ fn loaded_units_cannot_be_repaired_reclaimed_or_captured_from_outside() {
         let u = sim.unit(passenger).expect("the passenger remains aboard");
         assert_eq!(u.health, Fx::from_int(500), "inaccessible cargo must not be worked on (action {action})");
         assert!(u.is_complete());
-        assert_eq!(u.capture_work, 0);
+        assert_eq!(u.unusual.as_ref().map_or(0, |u| u.capture_work), 0);
         assert_eq!(u.carried_by, Some(carrier));
         assert!(sim.unit(builder).unwrap().orders.is_empty());
     }
@@ -313,12 +313,12 @@ fn capture_stops_when_its_enemy_target_becomes_hidden() {
     let t = sim.types.by_name("BUILDER").unwrap().clone();
     sim.update_capture_order(builder, &t, target);
     sim.update_capture_order(builder, &t, target);
-    let work = sim.unit(target).unwrap().capture_work;
+    let work = sim.unit(target).unwrap().unusual.as_ref().unwrap().capture_work;
     assert!(work > 0);
     sim.vision.rebuild(&[]);
     assert_eq!(sim.seen_by(sim.unit(target).unwrap(), 0), Seen::Hidden);
     sim.update_capture_order(builder, &t, target);
-    assert_eq!(sim.unit(target).unwrap().capture_work, work, "capture cannot work on an unseen live position");
+    assert_eq!(sim.unit(target).unwrap().unusual.as_ref().unwrap().capture_work, work, "capture cannot work on an unseen live position");
     assert!(sim.unit(builder).unwrap().orders.is_empty());
     assert!(!sim.unit(builder).unwrap().in_build_stance);
 }
@@ -332,7 +332,7 @@ fn capture_waits_for_room_at_the_unit_limit() {
     sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Capture(target), queue: false }]);
     for _ in 0..300 { sim.step(&[]); }
     assert_eq!(sim.unit(target).unwrap().owner, 1, "capture must not exceed the ownership limit");
-    assert_eq!(sim.unit(target).unwrap().capture_progress, Fx::ONE, "keep completed work while waiting for room");
+    assert_eq!(sim.unit(target).unwrap().capture_progress(), Fx::ONE, "keep completed work while waiting for room");
     sim.unit_limit = 2;
     sim.step(&[]);
     assert_eq!(sim.unit(target).unwrap().owner, 0);
@@ -370,7 +370,7 @@ fn capturing_takes_the_guides_time_whoever_does_it() {
                 worked += 1;
                 break;
             }
-            if u.capture_progress > Fx::ZERO { worked += 1; }
+            if u.capture_progress() > Fx::ZERO { worked += 1; }
         }
         assert_eq!(sim.unit(target).unwrap().owner, 0, "{name} captured");
         assert_eq!(worked, ticks, "{name} by {by}, {health}% whole, {kills} kills: ticks of work");

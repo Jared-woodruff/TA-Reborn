@@ -67,6 +67,15 @@ impl Charge {
     }
 }
 
+impl Unit {
+    /// Its teleport is done with, or called off.
+    fn no_teleport(&mut self) {
+        if let Some(unusual) = &mut self.unusual {
+            unusual.teleport = None;
+        }
+    }
+}
+
 impl Sim {
     /// The teleport `u` has: its type's, else one of its enhancements' (the last installed's).
     pub fn teleport_of(&self, u: &Unit) -> Option<Teleport> {
@@ -100,7 +109,7 @@ impl Sim {
             sim.events.push(SimEvent::OrderFailed { unit: id, reason });
             if let Some(u) = sim.unit_mut(id) {
                 u.orders.pop_front();
-                u.teleport = None;
+                u.no_teleport();
             }
         };
         let Some(u) = self.unit(id) else { return };
@@ -109,7 +118,7 @@ impl Sim {
             return;
         };
         let (owner, from, type_id) = (u.owner, u.pos, u.type_id);
-        let charge = match u.teleport.filter(|c| c.to == to) {
+        let charge = match u.teleport().filter(|c| c.to == to) {
             Some(c) => c,
             None => {
                 // (Somewhere to land, or it is not started.)
@@ -132,7 +141,7 @@ impl Sim {
         let charge = Charge { work: charge.work + paid, ..charge };
         if charge.work < charge.total {
             if let Some(u) = self.unit_mut(id) {
-                u.teleport = Some(charge);
+                u.unusual_mut().teleport = Some(charge);
                 u.speed = Fx::ZERO;
             }
             return;
@@ -155,7 +164,7 @@ impl Sim {
         if let Some(u) = self.unit_mut(id) {
             u.pos = FxVec3::new(spot.x, ground + height, spot.z);
             u.orders.pop_front();
-            u.teleport = None;
+            u.no_teleport();
             u.air_pad = None;
             u.repair_trip = false;
             if t.locomotion == Locomotion::Air {
@@ -183,10 +192,10 @@ impl Sim {
     /// A charge whose order is gone (Stop, another order) is called off: what was paid is spent.
     pub(super) fn end_teleport(&mut self, id: UnitId) {
         if let Some(u) = self.unit_mut(id)
-            && let Some(c) = u.teleport
+            && let Some(c) = u.teleport()
             && !matches!(u.orders.front(), Some(Order::Teleport(p)) if *p == c.to)
         {
-            u.teleport = None;
+            u.no_teleport();
         }
     }
 }

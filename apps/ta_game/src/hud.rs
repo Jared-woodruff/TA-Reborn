@@ -1277,7 +1277,7 @@ impl Hud {
             let damaged = u.health < u.max_health(t);
             let countdown = u.self_destruct_manual && u.self_destruct_at.is_some();
             let group = if close || selected { group_of.get(&u.id).copied() } else { None };
-            let capturing = u.capture_progress > ta_sim::Fx::ZERO;
+            let capturing = u.capture_progress() > ta_sim::Fx::ZERO;
             // Upgrading in place (ours and our allies'): how far along, under its health.
             let remaking = game.sim.self_work_progress(u).filter(|_| game.may_inspect(u.owner)).map(|(_, done)| done.to_f32().clamp(0.0, 1.0));
             let shown = match game.health_bars {
@@ -1319,8 +1319,8 @@ impl Hud {
             if !bar || strategic && selected && !damaged && u.is_complete() && !capturing && remaking.is_none() && u.paralyzed_until <= game.sim.tick && game.hovered != Some(u.id) {
                 continue;
             }
-            if u.capture_progress > ta_sim::Fx::ZERO {
-                let c = u.capture_progress.to_f32().clamp(0.0, 1.0);
+            if u.capture_progress() > ta_sim::Fx::ZERO {
+                let c = u.capture_progress().to_f32().clamp(0.0, 1.0);
                 let cb = Rect::from_min_size(Pos2::new(s.x - w / 2.0, s.y - 12.0), EVec2::new(w, 3.0));
                 painter.rect_filled(cb, 0.0, Color32::from_black_alpha(180));
                 painter.rect_filled(Rect::from_min_size(cb.min, EVec2::new(w * c, 3.0)), 0.0, Color32::from_rgb(200, 120, 255));

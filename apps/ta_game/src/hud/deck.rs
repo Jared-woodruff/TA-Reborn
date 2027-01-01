@@ -553,7 +553,7 @@ pub(super) fn force_list(game: &Game) -> Vec<Force> {
         // (As the idle counters on the top bar count them.)
         f.idle += match f.group {
             Group::Builders => usize::from(u.orders.is_empty() && u.build.is_none() && !game.on_duty(u.id)),
-            Group::Factories => usize::from(u.factory_queue.is_empty() && u.build.is_none() && u.self_work.is_none()),
+            Group::Factories => usize::from(u.factory_queue.is_empty() && u.build.is_none() && u.self_work().is_none()),
             _ => 0,
         };
         f.health += u.health.to_f32();
@@ -1693,10 +1693,10 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
         Some(Order::Enhance { index, remove: false }) => (tf("About to install {name}", &[("name", &super::enhance::name(ty, *index))]), pal().accent),
         Some(Order::Enhance { index, remove: true }) => (tf("Taking out {name}", &[("name", &super::enhance::name(ty, *index))]), pal().accent),
         // (A view from afar: seeing there while it pays for it.)
-        Some(Order::RemoteView(_)) if u.remote_view.is_some() => (t("Viewing from afar").to_string(), pal().live),
+        Some(Order::RemoteView(_)) if u.remote_view().is_some() => (t("Viewing from afar").to_string(), pal().live),
         Some(Order::RemoteView(_)) => (t("Too short of energy to view from afar").to_string(), pal().bad),
         // (A teleport: its charge, as far as it has been paid.)
-        Some(Order::Teleport(_)) => match u.teleport {
+        Some(Order::Teleport(_)) => match u.teleport() {
             Some(charge) => (tf("Charging to teleport: {pct}%", &[("pct", &percent(charge.progress()))]), pal().live),
             None => (t("About to teleport").to_string(), pal().live),
         },
