@@ -429,7 +429,10 @@ pub const RECORD_VERSION: u32 = 51;
 /// 170: factories give the units they make their standing orders (`Command::SetMadeOrder`,
 /// `sim/made_orders.rs`).
 /// 171: the lava of a lava world begins at its level, not below it (`World::in_lava`), and no aircraft lands on it.
-pub const SIMULATION_VERSION: u32 = 171;
+/// 172: fixed guns respect their weapon's Tolerance against the hull's heading (a standing mobile
+/// unit turns to bring its target inside it), a new aim clears the old ready answer until its script
+/// answers, and turrets track a moving target within a tick.
+pub const SIMULATION_VERSION: u32 = 172;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
