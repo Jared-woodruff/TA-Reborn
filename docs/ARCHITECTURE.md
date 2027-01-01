@@ -1414,7 +1414,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     goes, in Reborn's look, by how large one of its pixels looks (`seen_rho`): as a battle opens, and from further up,
     the painting is the ground; nearer (`near`, from about twice that zoom) the material's grain takes the place of its
     pixels, sooner on grass, sand, soil and snow than on the rock and gravel TA drew stone by stone, while its larger
-    shapes stay drawn (`drawn_shapes`); from the closest zooms (`blown_up`), and wherever the eye looks along the ground
+    shapes stay drawn (`drawn_shapes`) and a good part of its light and dark shows under the grain, until each of its
+    pixels is a blot of five of the screen's (`blotted`); from the closest zooms (`blown_up`), and wherever the eye looks along the ground
     (`low`: a unit's own eyes), the material alone is the ground, in the painting's broad colours: a hillside of rock or
     a road's gravel was blots of black and grey there. TA Reborn's own maps, whose painter gives rock no more than its
     colours, have the material's rock from any height (`set_ground_world`'s `painted_by_ta`). A hillside TA painted as anything but the map's plain ground, its grass or its snow is

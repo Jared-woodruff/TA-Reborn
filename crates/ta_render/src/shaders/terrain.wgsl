@@ -1573,6 +1573,9 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     let along = low * smoothstep(0.95, 0.4, art.rho);
     let close_up = max(smoothstep(0.58, 0.34, seen_rho), along);
     var near = reborn * close_up;
+    // (Until a pixel of the painting is some three of the screen's, its light and dark still shows under the materials' grain,
+    // crisp; from five on, `blotted`, and along the ground, it is blots and smears.)
+    let blotted = max(smoothstep(0.34, 0.2, seen_rho), low);
     let blown_up = reborn * max(smoothstep(0.27, 0.12, seen_rho), along);
     // What the night and the rain leave of the paint's light and of its colour (`weathered`): the
     // surfaces drawn close up below, with colours of their own from the art, take the same. (By
@@ -1748,7 +1751,9 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
             near = mix(near, reborn * max(smoothstep(0.64, 0.45, seen_rho), along), even);
             // (And on our own maps from any height a part of the way: what their painter wove colours from is all speckle.)
             near = max(near, 0.35 * reborn * (1.0 - detail_world.painted.x));
-            mat_smooth = mix(mix(1.0, 0.25, reborn) * mat_smooth, max(mat_smooth, 0.86), select(near, 0.0, PLATED));
+            // (Less of the painting's under turf, which has its blades, and on our own maps.)
+            let covered = mix(0.33, 0.86, max(blotted, 0.4 * max(mat_turf, 1.0 - detail_world.painted.x)));
+            mat_smooth = mix(mix(1.0, 0.25, reborn) * mat_smooth, max(mat_smooth, covered), select(near, 0.0, PLATED));
             if (frame.rain.z > 0.0 && mat_k > 0.02) {
                 let wind = clamp(length(frame.wind.xy) / 0.8, 0.35, 1.3);
                 let fields = LifeFields(in.life_a, in.life_b);
@@ -1793,7 +1798,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let large = smoothstep(0.95, 0.5, art.rho);
         // (Nearer in the painting is looked at through the ground's own relief, a pixel of it this way or that: its
         // shapes, smooth blots by then, have the edges of stones, sand and bark.)
-        let g = hd_ground(shown.px + vec2<f32>(mat_d.y, mat_d.z) * select(2.6, 0.0, PLATED) * near * mat_k, large, large * select(smoothstep(0.42, 0.6, seen_rho) * (1.0 - low), 1.0, PLATED), select(0.0, close_up, PLATED));
+        let g = hd_ground(shown.px + vec2<f32>(mat_d.y, mat_d.z) * select(2.6, 0.0, PLATED) * near * mat_k, large, large * select(mix(0.6 * (1.0 - blotted) * reborn, 1.0, smoothstep(0.42, 0.6, seen_rho)) * (1.0 - low), 1.0, PLATED), select(0.0, close_up, PLATED));
         // (Unwoven, what the paint has of its own is drawn out from what lies round it, as clear as
         // before; where the colour is calmed, the texture comes from the grain below instead:
         // turned up very close, down where the view grazes.)
@@ -1812,7 +1817,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let drawn = select(near, 0.0, PLATED);
         // (Enhanced Classic's ground is the painting however near: smooth there, drawn out from what lies round it.)
         let clear = mix(g.color, max(g.soft + (g.soft - soft2) * 0.6, 0.25 * g.soft), close_up * (1.0 - reborn));
-        let paint = mix(mix(clear, hue, mix(0.75 * max(reborn, 1.0 - close_up), 1.0, drawn)), drawn_shapes, 0.8 * drawn);
+        let paint = mix(mix(clear, hue, mix(0.75 * max(reborn, 1.0 - close_up), 1.0, drawn)), drawn_shapes, mix(0.3, 0.8, blotted) * drawn);
         let color_shown = shown_color(paint, shown);
         var color = mix(color_shown, calmed_paint(paint, shown_color(soft2, shown), grazing, reborn), calmed);
         color = weathered(mix(color, shore.strand, bare), weather);
@@ -1865,7 +1870,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let physical = mix(vec3<f32>(luminance(albedo)), albedo, 0.87) * mat_tint;
         let preserved_value = physical * luminance(albedo) / max(luminance(physical), 1e-3);
         albedo = mix(albedo, preserved_value, reborn * mat_k * 0.72);
-        albedo *= max(1.0 + mat_d.x * mat_grain * mat_k * mix(0.16, 0.76, grain_style) * mix(1.0 - 0.8 * speckled * reborn, 1.0 + 0.7 * speckled, max(near, 1.0 - reborn)) * (1.0 + 0.45 * near), 0.12);
+        albedo *= max(1.0 + mat_d.x * mat_grain * mat_k * mix(0.16, 0.76, grain_style) * mix(1.0 - 0.8 * speckled * reborn, 1.0 + 0.7 * speckled, max(near, 1.0 - reborn)) * (1.0 + mix(0.9, 0.45, blotted) * near), 0.12);
         albedo *= 1.0 - max(mat_d.w, 0.0) * reborn * mat_k * 0.15;
         let lit = clamp(frame.sun_color.a / 0.35, 0.0, 2.0);
         relief_n = normalize(relief_n + vec3<f32>(-mat_d.y, 0.0, -mat_d.z) * mat_k * lit * mix(0.45, 0.88, grain_style) * (1.0 - 0.8 * speckled * reborn * (1.0 - near)));

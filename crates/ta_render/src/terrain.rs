@@ -313,9 +313,10 @@ struct TerrainEdit {
     height_mips: Vec<(u32, u32, Vec<f32>)>,
     /// Whether the drawn heights are a metal or urban world's (see `set_built`).
     built: bool,
-    /// The map's void cells (TA's impassable cells, `FEATURE_VOID`), and whether they are drawn
-    /// as nothing (a world in space, see `set_space`).
+    /// The map's void cells (TA's impassable cells, `FEATURE_VOID`), whether its world is one in space (see
+    /// `set_space`), and whether any of them are drawn as nothing then.
     void: Vec<bool>,
+    sky: bool,
     space: bool,
     /// Its vertices' [`void_marks`], once it is, and whether they are those of a `built` world.
     marks: Vec<f32>,
@@ -1350,6 +1351,7 @@ impl TerrainGpu {
             height_mips,
             built: false,
             void: map.features.iter().map(|&f| f == ta_formats::tnt::FEATURE_VOID).collect(),
+            sky: false,
             space: false,
             marks: Vec::new(),
             marks_built: false,
@@ -1706,28 +1708,43 @@ impl TerrainGpu {
     /// draws that). To be told after [`Self::set_built`]. Whether it was drawn again (as there).
     pub fn set_space(&mut self, queue: &wgpu::Queue, space: bool) -> bool {
         let e = &mut self.edit;
-        let space = space && e.void.iter().any(|&v| v);
-        let marked = !space || !e.marks.is_empty() && e.marks_built == e.built;
-        if !marked {
-            let (w, h) = (self.field.width as usize, self.field.height as usize);
-            let void = if e.built {
-                // (Each quarter of a tile judged once: a map shows most of them over and over.)
-                let mut known = vec![None; e.tiles.len() * 4];
-                let black = |k: usize| {
-                    let Some((tile, quarter)) = cell_quarter(&e.shown, w, k).filter(|&(tile, _)| tile < e.tiles.len()) else { return true };
-                    *known[tile * 4 + quarter].get_or_insert_with(|| quarter_light(&e.tiles[tile], quarter, &e.palette) < BLACK)
-                };
-                open_void(&e.void, w, h, black)
-            } else {
-                e.void.clone()
-            };
-            (e.marks, e.marks_built) = (void_marks(&void, w, h, e.built), e.built);
+        e.sky = space;
+        let unmarked = space && e.void.iter().any(|&v| v) && (e.marks.is_empty() || e.marks_built != e.built);
+        let marks = unmarked.then(|| self.open_marks());
+        self.open_to_sky(queue, marks)
+    }
+
+    /// The marks ([`void_marks`]) of the void cells that are open: all of them, or on a metal world those its tiles, as
+    /// they are now, are painted black on ([`open_void`]).
+    fn open_marks(&self) -> Vec<f32> {
+        let e = &self.edit;
+        let (w, h) = (self.field.width as usize, self.field.height as usize);
+        if !e.built {
+            return void_marks(&e.void, w, h, false);
         }
-        let space = space && e.marks.iter().any(|&m| m > 0.0);
-        if marked && e.space == space {
+        // (Each quarter of a tile judged once: a map shows most of them over and over.)
+        let mut known = vec![None; e.tiles.len() * 4];
+        let black = |k: usize| {
+            let Some((tile, quarter)) = cell_quarter(&e.shown, w, k).filter(|&(tile, _)| tile < e.tiles.len()) else { return true };
+            *known[tile * 4 + quarter].get_or_insert_with(|| quarter_light(&e.tiles[tile], quarter, &e.palette) < BLACK)
+        };
+        void_marks(&open_void(&e.void, w, h, black), w, h, true)
+    }
+
+    /// Opens its void, or closes it, as its world is and as it is marked (`marks`, where that is found anew). Whether it
+    /// was drawn again.
+    fn open_to_sky(&mut self, queue: &wgpu::Queue, marks: Option<Vec<f32>>) -> bool {
+        let e = &mut self.edit;
+        let mut other = false;
+        if let Some(marks) = marks {
+            other = marks != e.marks;
+            (e.marks, e.marks_built) = (marks, e.built);
+        }
+        let space = e.sky && e.marks.iter().any(|&m| m > 0.0);
+        if e.space == space && !(space && other) {
             return false;
         }
-        self.edit.space = space;
+        e.space = space;
         self.redraw(queue);
         true
     }
@@ -1958,13 +1975,15 @@ impl TerrainGpu {
     /// map's, row-major) into the tile map texture and the tile-average image. Tiles past
     /// [`TerrainGpu::tile_count`] show as tile 0 until the map is loaded again. TA's unseen
     /// strip shows as loading the map shows it (see `shown_tiles`): a change at its edge, or in
-    /// it, shows the whole strip again.
-    pub fn update_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) {
+    /// it, shows the whole strip again. Whether the ground was drawn again with them: what is painted over a metal
+    /// world's void says whether it is open (see [`Self::set_space`]).
+    pub fn update_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) -> bool {
         let (tw, th) = (self.edit.avg_levels[0].0, self.edit.avg_levels[0].1);
         if tile_map.len() < (tw * th) as usize {
-            return;
+            return false;
         }
-        if x1 + 1 >= tw || z1 + 5 >= th {
+        let strip = x1 + 1 >= tw || z1 + 5 >= th;
+        if strip {
             let shown = shown_tiles(tile_map, tw as usize, th as usize, &self.edit.tile_means);
             self.upload_tiles(queue, &shown, x0, z0, x1, z1);
             self.upload_tiles(queue, &shown, tw.saturating_sub(1), 0, tw, th);
@@ -1972,6 +1991,14 @@ impl TerrainGpu {
         } else {
             self.upload_tiles(queue, tile_map, x0, z0, x1, z1);
         }
+        let (e, w) = (&self.edit, self.field.width as usize);
+        let [x0, x1] = [x0, x1].map(|x| (x.min(tw) * 2) as usize);
+        let over_void = || strip || (z0.min(th) * 2..z1.min(th) * 2).any(|z| (x0..x1).any(|x| e.void[z as usize * w + x]));
+        if !(e.sky && e.built && over_void()) {
+            return false;
+        }
+        let marks = self.open_marks();
+        self.open_to_sky(queue, Some(marks))
     }
 
     fn upload_tiles(&mut self, queue: &wgpu::Queue, tile_map: &[u16], x0: u32, z0: u32, x1: u32, z1: u32) {

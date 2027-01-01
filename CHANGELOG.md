@@ -19,7 +19,8 @@
   stones come out of the grass.
 - The ground from the height you play at: every pebble, crack and layer of rock TA painted is as sharp as in the
   painting, without the specks of magenta and blue its 256 colours needed. It was smoothed with them, and looked
-  worse than the original's. As you zoom in it turns into the grass, sand and stone of the new ground.
+  worse than the original's. As you zoom in it turns into the grass, sand and stone of the new ground, with the light
+  and dark TA painted still in them.
 - Metal worlds are as light as in 1997. Their steel was so dark that units were hard to tell from it; now both sides
   and their shadows stand out. Seams are fine lines and no longer a black net, and stay sharp however near you are.
 - On metal worlds the lower decks, the lit floors of the shafts and the feet of the walls are there again. With the
@@ -28,7 +29,7 @@
 - The ground takes less of the graphics card's time: from a battle's height a frame at 4K is done 4 to 15% sooner, and on
   metal worlds as soon as before. Close to the ground, leaves and grass and all, it takes no longer than it did, but for
   14% more beside water in a wood.
-  A battle of 5,000 units runs at 140 frames a second at 4K, where it ran at 128.
+  A battle of 5,000 units runs at some 155 frames a second at 4K, where it ran at 141.
 - The launcher's LOAD ORDER is a rack with a drawer for each mod that is on: its picture, its name
   and its number, stamped into the handle it is dragged by. Two mods stand as high as the library's
   rows, a dozen as close as before. A drawer says which other mods change the same files and who
