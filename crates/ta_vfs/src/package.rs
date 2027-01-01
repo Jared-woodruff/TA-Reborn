@@ -622,8 +622,9 @@ pub fn reborn_download(name: &str) -> bool {
 /// folder with both is TA Reborn's own.
 const PROGRAMS: [&str; 2] = ["ta-launcher", "ta-reborn"];
 
-/// Where a Mac's bundle has its programs (`TA Reborn.app/Contents/MacOS`).
+/// Where a Mac's bundle has its programs (`TA Reborn.app/Contents/MacOS`), and where its `mods` folder.
 const BUNDLED_PROGRAMS: &str = "Contents/MacOS";
+const BUNDLED_MODS: &str = "Contents/Resources/mods";
 
 /// Whether `dir` is TA Reborn itself, unpacked or installed there (on a Mac: its bundle), or a
 /// folder it was unpacked into.
@@ -705,7 +706,7 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64, cancelled: &
     let whole = |folder: &PathBuf| if folder.ends_with(BUNDLED_PROGRAMS) { folder.ancestors().nth(2).map(Path::to_path_buf) } else { Some(folder.clone()) };
     let reborn: Vec<PathBuf> = programs[0].iter().filter(|folder| programs[1].contains(folder)).filter_map(whole).collect();
     if release || !reborn.is_empty() {
-        let its_own = |path: &Path| reborn.iter().any(|folder| path.starts_with(folder) && !path.starts_with(folder.join("mods")));
+        let its_own = |path: &Path| reborn.iter().any(|folder| path.starts_with(folder) && !["mods", BUNDLED_MODS].iter().any(|mods| path.starts_with(folder.join(mods))));
         archives.retain(|(path, _)| !its_own(path));
         for list in [&mut folder_parents, &mut reborn_parents, &mut manifests, &mut stubs] { list.retain(|path| !its_own(path)); }
         unreadable.retain(|(path, _)| !its_own(path));
@@ -2920,6 +2921,11 @@ banner = \"docs/banner.png\"
         write(base.join("windows/TA Reborn/mods/mine/mod.toml"), b"id = \"mine\"\nname = \"Mine\"\n");
         write(base.join("windows/TA Reborn/mods/mine/units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}");
         assert_eq!(plan(&base.join("windows")).unwrap().root, base.join("windows/TA Reborn/mods/mine"));
+        // (In a Mac's bundle that folder lies among its resources.)
+        let bundled = base.join("mac/TA Reborn.app").join(BUNDLED_MODS).join("mine");
+        write(bundled.join("mod.toml"), b"id = \"mine\"\nname = \"Mine\"\n");
+        write(bundled.join("units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}");
+        assert_eq!(plan(&base.join("mac")).unwrap().root, bundled);
         write(base.join("linux/A Mod/units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}");
         assert_eq!(plan(&base.join("linux")).unwrap().root, base.join("linux/A Mod"));
         // A mod that brings one of our programs.

@@ -889,8 +889,9 @@ fn prepare_package(path: &Path, source: &Source, terms: &Terms, work: &Work<'_>)
     if (work.cancelled)() {
         return Err(Failure::Cancelled);
     }
-    // (TA Reborn's own download, by its name: said at once. By any other name it is known once unpacked.)
-    if ta_vfs::package::reborn_download(&file_name(path)) { return Err(package_error(&ta_vfs::package::PackageError::Reborn).into()); }
+    // (TA Reborn's own download, by its name: said at once. By any other name it is known once unpacked; and so is a
+    // folder, whatever its name: unpacked, a mod may lie in its `mods` folder.)
+    if path.is_file() && ta_vfs::package::reborn_download(&file_name(path)) { return Err(package_error(&ta_vfs::package::PackageError::Reborn).into()); }
     (work.send)(Stage::Unpacking);
     // (The id asked for is checked once the package is read: its own manifest may name it
     // otherwise, whatever its file is called.)
@@ -2745,6 +2746,17 @@ mod tests {
         for program in ["ta-launcher.exe", "ta-reborn.exe"] { std::fs::write(unpacked.join(program), b"program").unwrap(); }
         for path in [dir.join("Something"), unpacked] { assert!(refused(&path).contains("not a mod"), "{}", path.display()); }
         assert!(ta_vfs::mods::scan(&mods).0.is_empty());
+        // A release unpacked under its own name, as Linux's archive has it: none either, but for the mod somebody
+        // packed with it.
+        let release = dir.join("TA-Reborn-1.2.0-linux-x64");
+        std::fs::create_dir_all(release.join("mods")).unwrap();
+        for program in ["ta-launcher", "ta-reborn"] { std::fs::write(release.join(program), b"program").unwrap(); }
+        assert!(refused(&release).contains("not a mod"));
+        std::fs::create_dir_all(release.join("mods/mine/units")).unwrap();
+        std::fs::write(release.join("mods/mine/mod.toml"), "id = \"mine\"\nname = \"Mine\"\n").unwrap();
+        std::fs::write(release.join("mods/mine/units/new.fbi"), b"[UNITINFO]{UnitName=NEW;}").unwrap();
+        install(&Source::package(&release).unwrap(), &mods, &dir.join("cache"), &|_| {}, &|| false, &Mutex::new(None), &Mutex::default()).unwrap();
+        assert!(ta_vfs::mods::scan(&mods).0.iter().map(|m| m.manifest.id.as_str()).eq(["mine"]));
         // Unpacked into the mods folder by hand, it is not taken for one either.
         assert!(ta_vfs::mods::scan(&dir).0.iter().all(|m| m.manifest.name != "Something"));
         let _ = std::fs::remove_dir_all(dir);
