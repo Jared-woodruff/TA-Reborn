@@ -196,7 +196,8 @@ recognises; TA's own files never begin with one.
   (and in the padding), otherwise `TntMap::write` reproduces the files byte for byte.
 * Feature slots: index into the name table, `0xFFFF` none, `0xFFFC` void (impassable to all
   but aircraft; on a world in space the perspective view draws nothing there and the sky shows
-  through, see `TerrainGpu::set_space`). A feature's index
+  through, on a metal world only where it is painted black: TA marked painted decks, rims and slopes
+  as void too, see `TerrainGpu::set_space`). A feature's index
   sits in its footprint's top-left cell. `0xFFFE` marks cells covered by a multi-cell
   feature on only some maps (2,580 of 43,468 multi-cell features; campaign maps, Coast To
   Coast, Metal Heck) — the rest leave those cells alone and footprints overlap freely — and

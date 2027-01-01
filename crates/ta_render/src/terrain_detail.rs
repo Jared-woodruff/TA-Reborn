@@ -75,6 +75,8 @@ pub(crate) struct WorldUniform {
     /// The walls' face ([`WorldWalls`]): x its layer of the texture, y and z the sizes of its two
     /// copies (world units a tile), w how much of the ground lies on its ledges.
     walls: [f32; 4],
+    /// x: its ground is TA's own painting (1), or another painter's (0).
+    painted: [f32; 4],
 }
 
 /// The face a world's walls have.
@@ -134,9 +136,9 @@ impl WorldLook {
     /// soot of ages.
     pub const PLATING: WorldLook = WorldLook {
         dry: [1.27, 0.965, 0.762, 0.95],
-        dark: [1.0, 1.0, 1.0, 0.6],
+        dark: [1.0, 1.0, 1.0, 0.84],
         shore: [1.0; 4],
-        strength: [0.2, 0.55, 0.0, 0.0],
+        strength: [0.2, 0.45, 0.0, 0.0],
         grade: [0.045, 0.06, 190.0, 1100.0],
     };
 }
@@ -219,9 +221,10 @@ impl WorldGrade {
     /// The ground as painted.
     pub const NONE: WorldGrade = WorldGrade { key: 0.05, pull: 0.0, balance: [0.0; 3], balance_pull: 0.0, contrast: 1.0, saturation: 1.0, shade: [1.0; 3], light: [1.0; 3], split: 0.0 };
     /// A metal world's while its ground is shown as plating (see [`world_plated`]): steel under a black
-    /// sky, cold in the shade, only its rust warm.
+    /// sky, cold in the shade, only its rust warm; and on the whole as light as TA painted it, for the units'
+    /// sake.
     pub const PLATING: WorldGrade =
-        WorldGrade { key: 0.062, pull: 0.8, contrast: 1.2, saturation: 1.1, shade: [0.86, 0.965, 1.19], light: [1.0, 0.99, 0.98], split: 0.6, ..WorldGrade::NONE };
+        WorldGrade { key: 0.145, pull: 0.8, contrast: 1.02, saturation: 1.1, shade: [0.86, 0.965, 1.19], light: [1.0, 0.99, 0.98], split: 0.6, ..WorldGrade::NONE };
     /// The most a grade brightens or darkens a map's key, and a channel of its balance.
     pub const MAX_GAIN: f32 = 3.0;
     pub const MAX_BALANCE: f32 = 1.6;
@@ -452,18 +455,18 @@ impl TerrainDetail {
             ],
         });
         let detail = TerrainDetail { layout, bind_group, world };
-        detail.set_world(queue, "", false, WorldGrade::NONE.key, [1.0; 3]);
+        detail.set_world(queue, "", false, true, WorldGrade::NONE.key, [1.0; 3]);
         detail
     }
 
     /// The map's world (its OTA's `planet`): which materials its ground may be, and its look;
-    /// and its grade (`key` and `balance`: the key of the map's land and its colour balance, see
+    /// `by_ta`, whether TA painted it ([`crate::Renderer::set_ground_world`]); and its grade (`key` and `balance`: the key of the map's land and its colour balance, see
     /// [`WorldGrade`]): the gains the grade balances its colours by, and the grade as the shaders
     /// take it (the frame's `world_grade`, see `world_grade` in common.wgsl: x the gain, y the
     /// contrast, z the saturation, w the key after the gain; the shade's tint, w how strongly
     /// the tints show; the light's tint, w 1 when there is a grade at all). (`TA_GROUND_DETAIL=0`
     /// leaves the materials out, to compare.)
-    pub fn set_world(&self, queue: &wgpu::Queue, planet: &str, plated: bool, key: f32, balance: [f32; 3]) -> ([f32; 3], [[f32; 4]; 3]) {
+    pub fn set_world(&self, queue: &wgpu::Queue, planet: &str, plated: bool, by_ta: bool, key: f32, balance: [f32; 3]) -> ([f32; 3], [[f32; 4]; 3]) {
         let (mut w, mut metal) = world_weights(planet);
         if std::env::var("TA_GROUND_DETAIL").is_ok_and(|v| v == "0") {
             (w, metal) = ([0.0; 10], false);
@@ -483,6 +486,7 @@ impl TerrainDetail {
         u.look = [look.dry, look.dark, look.shore, look.strength, look.grade];
         let walls = world_walls(planet);
         u.walls = [(MATERIALS.len() + walls.face) as f32, walls.great, walls.fine, walls.cover];
+        u.painted[0] = if by_ta { 1.0 } else { 0.0 };
         // (`TA_WORLD_GRADE=0` leaves the grade out, to compare.)
         let mut grade = if plated { WorldGrade::PLATING } else { world_grade(planet) };
         if std::env::var("TA_WORLD_GRADE").is_ok_and(|v| v == "0") {
@@ -759,7 +763,7 @@ mod tests {
             assert!([look.dry, look.dark, look.shore].iter().all(|t| t[0] == t[1] && t[1] == t[2]), "{name}");
         }
         assert!(world_look("Lava").dark[3] >= 0.6);
-        assert_eq!(std::mem::size_of::<WorldUniform>(), 160);
+        assert_eq!(std::mem::size_of::<WorldUniform>(), 176);
     }
 
     #[test]

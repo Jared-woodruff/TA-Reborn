@@ -240,9 +240,11 @@ fn refracted(px: vec2<f32>, under: vec3<f32>, below: f32, slope: vec2<f32>) -> v
 fn sun_sparkles(xz: vec2<f32>, dxz: vec2<f32>, dyz: vec2<f32>, footprint: f32, t: f32, share: f32) -> f32 {
     let det = dxz.x * dyz.y - dxz.y * dyz.x;
     let to_pixels = mat2x2<f32>(vec2<f32>(dyz.y, -dxz.y), vec2<f32>(-dyz.x, dxz.x)) * (1.0 / select(det, 1e-6, abs(det) < 1e-6));
-    // (A point in each cell of a grid, of the size it takes to stand a few pixels from the next: of the two
-    // sizes about it, one coming as the other goes while the camera zooms.)
-    let level = log2(max(footprint, 1e-3) * 2.2);
+    // (A point in each cell of a grid, of the size it takes to stand well apart from the next: of the two
+    // sizes about it, one coming as the other goes while the camera zooms. Closer together the sea was a
+    // television without a station. On a finer screen they are as large as on any other.)
+    let scale = max(frame.screen.y / 1080.0, 1.0);
+    let level = log2(max(footprint, 1e-3) * 4.5 * scale);
     let fine = floor(level);
     let coming = level - fine;
     var light = 0.0;
@@ -253,7 +255,7 @@ fn sun_sparkles(xz: vec2<f32>, dxz: vec2<f32>, dyz: vec2<f32>, footprint: f32, t
         let h = hash_u32(bitcast<u32>(i32(cell.x)) ^ hash_u32(bitcast<u32>(i32(cell.y)) + 0x9E3779B9u + j));
         let r = vec4<f32>(f32(h & 0xFFu), f32((h >> 8u) & 0xFFu), f32((h >> 16u) & 0xFFu), f32(h >> 24u)) / 255.0;
         let off = to_pixels * ((0.5 + (r.xy - 0.5) * 0.7 - (q - cell)) * size);
-        let point = saturate(1.1 - dot(off, off) * 1.3);
+        let point = saturate(1.1 - dot(off, off) * 1.3 / (scale * scale));
         // (Its turn comes round every second or three, and is as long as `share` of that. Few are bright.)
         let turn = fract(r.z + t * mix(0.35, 0.9, r.w));
         let there = turn / max(share, 1e-3);
@@ -611,7 +613,7 @@ fn water_fragment(p: vec3<f32>, column: f32, far: f32, frag: vec3<f32>) -> vec4<
         bright += above * sheen;
         if (faces > 0.02) {
             let share = min(faces, 1.0);
-            bright += above * (0.03 * share + 1.5 * sun_sparkles(p.xz, dxz, dyz, footprint, t, 0.4 * share * share));
+            bright += above * (0.03 * share + 1.3 * sun_sparkles(p.xz, dxz, dyz, footprint, t, 0.25 * share * share));
         }
     }
     let glitter = sun_rad * shadow * bright;
