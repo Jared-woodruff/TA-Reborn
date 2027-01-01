@@ -84,7 +84,10 @@ pub mod space;
 pub mod sprites;
 mod surroundings;
 pub mod terrain;
+mod ground_cover;
+pub use ground_cover::Standing;
 mod terrain_pads;
+mod terrain_painting;
 mod terrain_plating;
 pub mod terrain_shadow;
 mod terrain_strands;
@@ -92,6 +95,7 @@ pub mod terrain_surface;
 pub mod timing;
 pub mod tube;
 pub mod turntable;
+mod undergrowth;
 pub mod util;
 pub mod wakes;
 pub mod water;
@@ -381,12 +385,15 @@ fn frame_group(device: &wgpu::Device, label: &str, layout: &wgpu::BindGroupLayou
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
 }
 
-/// Layout entry for a filterable 2D texture read by fragment shaders (and vertex shaders: the
-/// particles work out their light, fog of war and height above the ground per vertex).
+/// Who reads the frame's group: vertex shaders too (the particles work out their light, fog of war and height
+/// above the ground per vertex), and the undergrowth's compute pass (undergrowth.rs).
+pub(crate) const FRAME_STAGES: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX_FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
+
+/// Layout entry for a filterable 2D texture of the frame's group.
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        visibility: FRAME_STAGES,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D2,
@@ -396,11 +403,11 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// Layout entry for a read-only storage buffer used by fragment (and vertex) shaders.
+/// Layout entry for a read-only storage buffer of the frame's group.
 fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        visibility: FRAME_STAGES,
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage { read_only: true },
             has_dynamic_offset: false,
@@ -470,6 +477,9 @@ pub struct Lighting {
     /// that roll downwind, sand and snow smoke with blown grains and powder (see `ground_life` in
     /// terrain.wgsl). 0 leaves the painted ground still, as reduced motion does.
     pub ground_life: f32,
+    /// Whether grass, ferns, flowers and stones stand on the ground near the eye (perspective camera, Reborn's
+    /// world look; see undergrowth.rs).
+    pub undergrowth: bool,
     /// How wet the world is (0..1; perspective camera): the ground darkens and gleams, water
     /// stands in its low, flat places, units darken and shine.
     pub wetness: f32,
@@ -554,6 +564,7 @@ impl Default for Lighting {
             wind: Vec2::new(0.5, 0.2),
             foliage_sway: 1.0,
             ground_life: 1.0,
+            undergrowth: true,
             wetness: 0.0,
             rain: 0.0,
             soft_shadows: 0.035,
@@ -751,6 +762,8 @@ pub struct Renderer {
     terrain_pipeline: TerrainPipeline,
     /// The ground's detail materials (shared by every map; its world set per map).
     terrain_detail: terrain_detail::TerrainDetail,
+    /// What grows and lies on the ground near the eye.
+    undergrowth: undergrowth::Undergrowth,
     pub terrain: Option<TerrainGpu>,
     /// The map overlay shown on the ground (see [`Renderer::set_overlay`]).
     overlay: MapOverlay,
@@ -944,7 +957,7 @@ impl Renderer {
         let mut frame_entries = vec![
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    visibility: FRAME_STAGES,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -954,7 +967,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -964,7 +977,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
@@ -975,7 +988,7 @@ impl Renderer {
                 texture_entry(5),
                 wgpu::BindGroupLayoutEntry {
                     binding: 6,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    visibility: FRAME_STAGES,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -990,7 +1003,7 @@ impl Renderer {
             for binding in [10, 11] {
                 frame_entries.push(wgpu::BindGroupLayoutEntry {
                     binding,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1005,7 +1018,7 @@ impl Renderer {
         if gpu.ray_tracing {
             frame_entries.push(wgpu::BindGroupLayoutEntry {
                 binding: 12,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Depth,
                     view_dimension: wgpu::TextureViewDimension::D2,
@@ -1114,6 +1127,7 @@ impl Renderer {
             });
             (terrain, water)
         });
+        let undergrowth = undergrowth::Undergrowth::new(device, &frame_layout, &terrain_layout, &terrain_detail.layout, util::HDR_FORMAT, samples);
         let sky_pipeline = building.step("the sky's pipelines", || SkyPipeline::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let sprites = building.step("the sprites' pipelines", || SpriteRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let foliage = building.step("the trees' and rocks' pipelines", || foliage::FoliageRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples).map_err(|e| log::error!("foliage: {e:#}")).ok());
@@ -1155,6 +1169,7 @@ impl Renderer {
             shadow_extent: 0.0,
             terrain_pipeline,
             terrain_detail,
+            undergrowth,
             terrain: None,
             overlay: MapOverlay::None,
             water_pipeline,
@@ -1344,6 +1359,21 @@ impl Renderer {
     fn grade_ground(&mut self) {
         let (gains, grade) = self.terrain_detail.set_world(&self.gpu.queue, &self.ground_planet, self.plated_land.is_some(), self.map_key, self.map_balance);
         (self.map_balance_gains, self.world_grade) = (Vec3::from(gains), grade);
+        self.tell_look();
+    }
+
+    /// Tells the terrain its world's broad look, which it works out for every vertex (ground_cover.rs).
+    fn tell_look(&mut self) {
+        if let Some(t) = self.terrain.as_mut() {
+            t.set_look(&terrain_detail::ground_look(&self.ground_planet, self.plated_land.is_some()), &terrain_detail::world_weights(&self.ground_planet).0);
+        }
+    }
+
+    /// The trees and the rocks that stand on the map: the floor of its woods and the stones round its rocks.
+    pub fn set_standing(&mut self, standing: &Standing) {
+        if let Some(t) = self.terrain.as_mut() {
+            t.set_standing(standing);
+        }
     }
 
     /// The map's painted sea and the land beside it, in the colours its tiles are shown in.
@@ -1494,6 +1524,7 @@ impl Renderer {
         self.skirt = None;
         self.terrain = Some(terrain);
         self.tell_shores();
+        self.tell_look();
         self.rebuild_frame_groups();
         self.update_skirt();
     }
@@ -1647,6 +1678,12 @@ impl Renderer {
         ground(false) && ground(true) && std::sync::LazyLock::get(&*self.water_pipeline.by_shores).is_some()
     }
 
+    /// Whether anything may grow on the map's ground, seen by the perspective camera: a metal world is bare, and so
+    /// is a rock adrift in space.
+    fn grows(&self) -> bool {
+        self.lighting.undergrowth && self.lighting.hd_surfaces > 0.0 && self.world_reborn && self.plated_land.is_none() && self.terrain.as_ref().is_some_and(|t| !t.in_space())
+    }
+
     /// What draws this map's ground, as it is shown with the perspective camera, and is not there yet: its
     /// own kinds of ground, and the water by the shores.
     fn ground_to_make(&self) -> (Vec<terrain::GroundKind>, bool) {
@@ -1682,7 +1719,8 @@ impl Renderer {
     /// What makes all that [`Renderer::ground_to_make`] lists, if there is any.
     fn ground_maker(&self) -> Option<impl FnOnce() + Send + 'static> {
         let (kinds, water) = self.ground_to_make();
-        if kinds.is_empty() && !water {
+        let undergrowth = (self.grows() && !self.undergrowth.made()).then(|| self.undergrowth.maker());
+        if kinds.is_empty() && !water && undergrowth.is_none() {
             return None;
         }
         let mut ground: Vec<_> = kinds.iter().map(|&kind| self.terrain_pipeline.later(kind)).collect();
@@ -1694,7 +1732,8 @@ impl Renderer {
             let started = Instant::now();
             let ground: Vec<_> = ground.iter().map(|later| &**later).collect();
             util::with_laters(water.as_deref().as_slice(), || util::with_laters(&ground, || ()));
-            let names: Vec<String> = kinds.iter().map(|kind| kind.name()).chain(water.is_some().then(|| "water_shores".to_owned())).collect();
+            let grown = undergrowth.map(|make| make());
+            let names: Vec<String> = kinds.iter().map(|kind| kind.name()).chain(water.is_some().then(|| "water_shores".to_owned())).chain(grown.map(|()| "undergrowth".to_owned())).collect();
             log::info!("{}: pipelines built in {:.1} s", names.join(", "), started.elapsed().as_secs_f64());
         })
     }
@@ -1891,6 +1930,12 @@ impl Renderer {
         self.sprites.show_marks(&self.gpu.device, &self.gpu.queue, kinds, now);
     }
 
+    /// Where blasts burnt the ground (their marks, as [`Renderer::prepare_marks`] shows them): nothing grows there
+    /// until they fade.
+    pub fn burn_undergrowth(&mut self, burns: &Marks, now: f32) {
+        self.undergrowth.burn(burns, &self.sprites.atlas, now);
+    }
+
     /// Adds a source of hot air to this frame's heat haze (perspective camera; strength set by
     /// [`post::PostSettings::heat_haze`]): a soft column rising from `position`, `radius` wide
     /// and about twice as high, at `strength` (1 = a big explosion's fireball, 0.3 = a
@@ -1978,11 +2023,13 @@ impl Renderer {
     /// there were; seen where [`Renderer::prepare_ore`] says.
     pub fn set_lodes(&mut self, lodes: &[ore::Lode]) {
         self.ore.set(&self.gpu.device, &self.gpu.queue, lodes);
+        self.undergrowth.set_lodes(lodes);
     }
 
     /// This frame's metal deposits.
     pub fn prepare_ore(&mut self, deposits: &[ore::Deposit]) {
         self.ore.prepare(&self.gpu.device, &self.gpu.queue, deposits);
+        self.undergrowth.keep_off(deposits);
     }
 
     /// No letters any more, nor what draws them.
@@ -3014,11 +3061,16 @@ impl Renderer {
         }
         let shores = self.shores_drawn(camera);
         if let Some(t) = &mut self.terrain {
+            t.lay_cover(&self.gpu.queue);
             t.cull(&self.gpu.queue, min, max, shores);
         }
         if let Some(w) = &mut self.water {
             w.cull(&self.gpu.queue, min, max, self.terrain.as_ref().filter(|_| shores).map(|t| t.chunks_by_shores()));
         }
+        let grows = camera.mode == CameraMode::Perspective && self.grows() && self.terrain.as_ref().is_some_and(|t| {
+            let view = undergrowth::GrowthView { eye: camera.eye(), view_proj: camera.view_proj(), pixel: 2.0 * (0.5 * camera.fov_y).tan() / camera.viewport.y.max(1.0) };
+            self.undergrowth.prepare(&self.gpu.queue, &view, &t.field, t.pads())
+        });
         let mut fx = self.prepare_effects(camera);
         fx.shores = shores;
         fx.reflections = self.prepare_reflections(camera, min, max);
@@ -3179,6 +3231,9 @@ impl Renderer {
             self.occlusion.draw(&mut encoder, self.kept.as_ref().map(|k| (&k.occluders, self.kept_draws.occluders.as_slice())));
         }
         self.particles.encode(&mut encoder, particles_ts.as_ref());
+        if let (Some(t), true) = (&self.terrain, grows) {
+            self.undergrowth.grow(&mut encoder, &self.frame_bind_group, t.bind_group(), &self.terrain_pipeline.detail);
+        }
         if fx.reflections {
             self.draw_reflection(&mut encoder, sky_on, reflection_ts.as_ref());
             self.reflections.filter(&mut encoder, &self.frame_bind_group);
@@ -3250,6 +3305,9 @@ impl Renderer {
             let beyond = terrain::GroundKind { beyond: true, shores: fx.shores, plated, space: false };
             if !ground_first {
                 self.draw_standing(&mut pass);
+                if grows {
+                    self.undergrowth.draw(&mut pass);
+                }
             }
             if let Some(t) = &self.terrain {
                 t.draw(&mut pass, &self.terrain_pipeline, plated);
@@ -3588,7 +3646,7 @@ mod tests {
     }
 
     /// Parses and validates a shader exactly as the renderer assembles it (no GPU needed).
-    fn validated(label: &str, source: &str) -> naga::Module {
+    pub(crate) fn validated(label: &str, source: &str) -> naga::Module {
         validated_for(label, source, false)
     }
 
@@ -3602,7 +3660,7 @@ mod tests {
         module
     }
 
-    /// The terrain's and the water's shaders as wgpu's DirectX 12 backend hands them to its shader
+    /// The terrain's, the water's and the undergrowth's shaders as wgpu's DirectX 12 backend hands them to its shader
     /// compiler (HLSL, an entry point a file, its constants settled), with wgpu's loop bounding
     /// and without, into `TA_HLSL_OUT`: `tools/shaders/hlsl_times.ps1` times fxc and dxc on them.
     /// (Windows only, as the compilers are: naga's HLSL writer comes with wgpu's Direct3D 12
@@ -3619,6 +3677,7 @@ mod tests {
             Ok(file) => vec![(std::path::Path::new(&file).file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&file).unwrap())],
             Err(_) => ground_and_water()
                 .into_iter()
+                .chain([("undergrowth_grow".to_owned(), undergrowth::grow_source()), ("undergrowth".to_owned(), undergrowth::draw_source())])
                 .map(|(name, source)| {
                     let full = util::with_common_for(&source, false);
                     std::fs::write(out.join(format!("{name}.wgsl")), &full).unwrap();
@@ -3630,7 +3689,8 @@ mod tests {
             let name = name.as_str();
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
             let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
-            for ep in &module.entry_points {
+            // (The pass that grows the undergrowth has the ground's own source in it, and its entry points.)
+            for ep in module.entry_points.iter().filter(|ep| name != "undergrowth_grow" || ep.name == "cs_grow") {
                 let stage = match ep.stage {
                     naga::ShaderStage::Vertex => "vs",
                     naga::ShaderStage::Fragment => "ps",
@@ -3858,7 +3918,7 @@ mod tests {
         }
     }
 
-    fn type_size(module: &naga::Module, name: &str) -> usize {
+    pub(crate) fn type_size(module: &naga::Module, name: &str) -> usize {
         let mut layouter = naga::proc::Layouter::default();
         layouter.update(module.to_ctx()).expect("layout");
         let (handle, _) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no type {name}"));
@@ -3900,6 +3960,8 @@ mod tests {
         validated("unit", &model::unit_source());
         validated("sprites", &sprites::shader_source());
         validated("foliage", include_str!("shaders/foliage.wgsl"));
+        validated("undergrowth grows", &undergrowth::grow_source());
+        validated("undergrowth", &undergrowth::draw_source());
         validated("beams", include_str!("shaders/beam.wgsl"));
         validated("rings", include_str!("shaders/ring.wgsl"));
         validated("shock fronts", &shocks::shader_source());
@@ -3934,6 +3996,8 @@ mod tests {
         validated_for("unit (ray traced)", &model::unit_source(), true);
         validated_for("sprites (ray traced)", &sprites::shader_source(), true);
         validated_for("foliage (ray traced)", include_str!("shaders/foliage.wgsl"), true);
+        validated_for("undergrowth grows (ray traced)", &undergrowth::grow_source(), true);
+        validated_for("undergrowth (ray traced)", &undergrowth::draw_source(), true);
         validated_for("ore (ray traced)", &ore::shader_source(), true);
         validated_for("letters (ray traced)", &util::with_surfaces(include_str!("shaders/letters.wgsl")), true);
         validated_for("world text (ray traced)", &world_text::scene_source(4), true);
@@ -3964,6 +4028,9 @@ mod tests {
         for name in ["vs_main", "vs_shadow", "fs_cutout", "fs_opaque", "fs_shadow_cutout", "fs_cutout_reflection", "fs_opaque_reflection"] {
             assert!(has(&foliage, name), "foliage: {name}");
         }
+        assert!(has(&validated("undergrowth grows", &undergrowth::grow_source()), "cs_grow"));
+        let undergrowth = validated("undergrowth", &undergrowth::draw_source());
+        assert!(has(&undergrowth, "vs_undergrowth") && has(&undergrowth, "fs_undergrowth"));
         let beams = validated("beams", include_str!("shaders/beam.wgsl"));
         assert!(has(&beams, "fs_beam") && has(&beams, "fs_beam_reflection"));
         let text = validated("world text", &world_text::scene_source(4));
@@ -4006,7 +4073,6 @@ mod tests {
         assert_eq!(type_size(&module, "PointLightGpu"), std::mem::size_of::<GpuLight>());
         let terrain = validated("terrain", &ground_with_everything());
         assert_eq!(type_size(&terrain, "TerrainParams"), std::mem::size_of::<terrain::TerrainParams>());
-        assert_eq!(type_size(&terrain, "PlainTiles"), std::mem::size_of::<terrain::PlainTiles>());
         assert_eq!(type_size(&terrain, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
         let water = validated("water", &water::shader_source_for(true, true));
         assert_eq!(type_size(&water, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());

@@ -8063,6 +8063,7 @@ impl State {
         renderer.prepare_sprites(decals, billboards, &self.game.effects.additive, &self.game.effects.smoke_sprites, lying);
         // (The scorch marks and tread marks, over the map's own decals: its metal patches and painted shadows.)
         renderer.prepare_marks(&[&self.game.effects.scorches, &self.game.effects.tracks], time);
+        renderer.burn_undergrowth(&self.game.effects.scorches, time);
         renderer.prepare_features(&foliage, time, self.game.features.foliage(), foliage_sight);
         renderer.prepare_beams(&self.game.effects.beams);
         // (The selection's rings, and the effects': ripples on the water; under them the big
@@ -10743,6 +10744,12 @@ fn ground_life_for(g: &ta_config::Graphics) -> f32 {
     if g.ground_life && g.hd_surfaces && matches!(g.effects, ta_config::Quality::High | ta_config::Quality::Ultra) { 1.0 } else { 0.0 }
 }
 
+/// Whether grass, ferns, flowers and stones stand on the ground near the eye: they belong with the 3D trees and
+/// the ground's materials, and with the effects from High up.
+fn undergrowth_for(g: &ta_config::Graphics) -> bool {
+    g.trees_3d && g.hd_surfaces && matches!(g.effects, ta_config::Quality::High | ta_config::Quality::Ultra)
+}
+
 fn apply_effect_settings(g: &ta_config::Graphics, lighting: &mut ta_render::Lighting, post: &mut ta_render::post::PostSettings) {
     // SHADOW DEPTH: the shadows darker (the sun all kept out, less of the sky's fill let in) and
     // their edges sharper (the renderer's: `Lighting::shadow_depth`), as far as it is set. Low
@@ -10770,6 +10777,8 @@ fn apply_effect_settings(g: &ta_config::Graphics, lighting: &mut ta_render::Ligh
     if let Some(v) = std::env::var("TA_GROUND_LIFE").ok().and_then(|v| v.parse().ok()) {
         lighting.ground_life = v;
     }
+    // `TA_UNDERGROWTH=0|1` likewise.
+    lighting.undergrowth = std::env::var("TA_UNDERGROWTH").map_or_else(|_| undergrowth_for(g), |v| v != "0");
     if let Some(v) = std::env::var("TA_HD_TEST").ok().and_then(|v| v.parse().ok()) {
         lighting.hd_surfaces = v;
     }

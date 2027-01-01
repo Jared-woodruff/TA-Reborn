@@ -2302,7 +2302,7 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     setting_row(ui, rows, "GROUND IN THE WIND", "Up close, grass waves, sand streams and snow drifts in the wind (modern camera, with HD surfaces and High or Ultra effects; reduced motion keeps it still)", "grass sand snow wind animated terrain ground moving", |ui| {
         ui.add_enabled_ui(can_move, |ui| toggle_control(ui, switch, &mut g.ground_life, "GROUND IN THE WIND"));
     });
-    toggle_row(ui, rows, "3D TREES AND ROCKS", "Close to the ground, trees, bushes and rocks are modelled in 3D, swaying in the wind and casting shadows (modern camera)", "trees forest foliage bushes rocks models 3d", &mut g.trees_3d);
+    toggle_row(ui, rows, "3D TREES AND ROCKS", "Close to the ground, trees, bushes and rocks are modelled in 3D, swaying in the wind and casting shadows; with HD surfaces and High or Ultra effects, grass and flowers grow between them (modern camera)", "trees forest foliage bushes rocks models 3d grass flowers meadow undergrowth", &mut g.trees_3d);
     let ray_tracing = if !g.gpu.is_empty() && !g.gpu_ray_tracing {
         n("This graphics card has no hardware ray tracing")
     } else if host.in_game && g.ray_tracing && !host.ray_tracing_running {

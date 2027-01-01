@@ -231,38 +231,6 @@ def soil():
     return height, np.clip(shade + pale * 0.42 + damp * 0.28, -1, 1)
 
 
-def grass():
-    """Turf: thousands of blades leaning every way, thicker in clumps, soil between."""
-    rng = np.random.default_rng(31)
-    height = np.zeros((N, N))
-    tips = np.zeros((N, N))
-    clumps = norm01(spectral(2.4, lo=2, hi=14, seed=32))
-    count = 16000
-    for _ in range(count):
-        x, y = rng.random(2) * N
-        if rng.random() > 0.35 + 0.65 * clumps[int(y) % N, int(x) % N]:
-            continue
-        angle = rng.uniform(0, TAU)
-        length = rng.uniform(6.0, 16.0)
-        width = rng.uniform(0.9, 1.7)
-        dx, dy = np.cos(angle), np.sin(angle)
-        size = int(length + 4)
-        gy, gx = np.mgrid[-size:size + 1, -size:size + 1].astype(np.float64)
-        # Distance to the blade's line, how far along it, and its taper.
-        along = gx * dx + gy * dy
-        across = np.abs(-gx * dy + gy * dx)
-        t = along / length
-        inside = (t >= 0.0) & (t <= 1.0)
-        w = width * (1.0 - t * 0.8)
-        blade = np.where(inside, np.clip(1.0 - across / np.maximum(w, 0.2), 0.0, 1.0), 0.0)
-        h = blade * (0.3 + 0.7 * t) * rng.uniform(0.6, 1.0)
-        stamp(height, x - size, y - size, h)
-        stamp(tips, x - size, y - size, blade * t * t)
-    height = blur(height, 1)
-    shade = (height - 0.35) * 0.9 + tips * 0.35 - (height < 0.05) * 0.35 + spectral(2.0, lo=2, hi=24, seed=33) * 0.1
-    return norm01(height + clumps * 0.25), np.clip(shade, -1, 1)
-
-
 def rock():
     """Broken rock from above: ledges and slabs of it lying every way, their edges broken off, a
     few cracks through them, stones and grit in the gaps."""
@@ -395,7 +363,7 @@ def regolith():
 MATERIALS = [
     ("sand", sand),
     ("soil", soil),
-    ("grass", grass),
+    ("grass", None),  # (Modelled blade by blade and photographed: `turf.py`.)
     ("rock", rock),
     ("gravel", gravel),
     ("snow", snow),
@@ -427,7 +395,7 @@ def preview(height, shade, base):
     return np.tile(img, (2, 2, 1))
 
 
-BASES = {"sand": (205, 170, 120), "soil": (120, 92, 64), "grass": (70, 120, 45), "rock": (120, 115, 108), "gravel": (140, 132, 120),
+BASES = {"sand": (205, 170, 120), "soil": (120, 92, 64), "rock": (120, 115, 108), "gravel": (140, 132, 120),
          "snow": (225, 230, 238), "ice": (170, 200, 220), "volcanic": (60, 52, 50), "metal": (120, 124, 128), "regolith": (150, 148, 145)}
 
 
@@ -441,7 +409,7 @@ def main():
     only = args.only.split(",") if args.only else [name for name, _ in MATERIALS + walls.WALLS]
     sheets = []
     for name, make in MATERIALS:
-        if name not in only:
+        if name not in only or make is None:
             continue
         height, shade = make()
         check_tiles(height, name)
