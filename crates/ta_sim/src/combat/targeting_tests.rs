@@ -847,6 +847,85 @@ fn a_fresh_aim_revokes_the_old_ready_answer() {
     assert!(shots > 0, "and fires once the script has turned and answered");
 }
 
+/// A slow-turning turret takes a newer target solution while it is still waiting for its piece to
+/// turn, instead of waiting for the old solution to finish or for the three-second patience retry.
+#[test]
+fn a_slow_turret_takes_a_new_target_solution_while_it_turns() {
+    use crate::cob::CobProgram;
+    use crate::defs::{ModelDef, PieceDef};
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = game_of(&[("GUNNER", "Weapon1=RIOTLASER;"), ("TARGET", "")]);
+    sim.los_enabled = false;
+    let kind = sim.types.id("GUNNER").unwrap();
+    {
+        let ty = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+        ty.model = Arc::new(ModelDef {
+            pieces: vec![PieceDef { name: "turret".into(), parent: None, offset: FxVec3::ZERO, top: Fx::ZERO }],
+            height: Fx::from_int(32),
+            ..Default::default()
+        });
+        ty.model_to_cob = vec![Some(0)];
+        let script = CobScript {
+            pieces: vec!["turret".into()],
+            functions: vec![CobFunction { name: "AimPrimary".into(), offset: 0 }],
+            code: vec![
+                op::CREATE_LOCAL,
+                op::CREATE_LOCAL,
+                op::PUSH_CONSTANT,
+                2,
+                op::SIGNAL,
+                op::PUSH_CONSTANT,
+                2,
+                op::SET_SIGNAL_MASK,
+                op::PUSH_CONSTANT,
+                910,
+                op::PUSH_LOCAL,
+                0,
+                op::TURN,
+                0,
+                1,
+                op::WAIT_TURN,
+                0,
+                1,
+                op::PUSH_CONSTANT,
+                1,
+                op::RETURN,
+            ],
+            ..Default::default()
+        };
+        ty.script = Some(Arc::new(CobProgram::new(script, &["turret".into()])));
+    }
+    let shooter = sim.spawn_unit(sim.types.id("GUNNER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(300, 60, 500), 0, true).unwrap();
+    sim.unit_mut(shooter).unwrap().weapons[0].reload = 10_000;
+    let mut aimed = false;
+    for _ in 0..120 {
+        sim.step(&[]);
+        let u = sim.unit(shooter).unwrap();
+        if u.weapons[0].aimed && u.weapons[0].target == Some(Target::Unit(target)) {
+            aimed = true;
+            break;
+        }
+    }
+    assert!(aimed, "the gun found and aimed at the target");
+    // Start a slow turn of a quarter circle, then move the target again while it is still turning.
+    sim.unit_mut(target).unwrap().pos = FxVec3::from_ints(441, 60, 441);
+    sim.step(&[]);
+    let first = sim.unit(shooter).unwrap().weapons[0].aim_heading;
+    assert!(
+        sim.unit(shooter).unwrap().cob.as_ref().is_some_and(|c| c.is_running(crate::cob::ThreadTag::Aim(0))),
+        "the slow aim is still running"
+    );
+    sim.unit_mut(target).unwrap().pos = FxVec3::from_ints(460, 60, 441);
+    sim.step(&[]);
+    let second = sim.unit(shooter).unwrap().weapons[0].aim_heading;
+    assert_ne!(second, first, "the slow aim takes the newer target solution while turning");
+    assert!(
+        sim.unit(shooter).unwrap().cob.as_ref().is_some_and(|c| c.is_running(crate::cob::ThreadTag::Aim(0))),
+        "the newer aim is still turning"
+    );
+}
+
 /// A fast turret follows a moving target as soon as it has moved a little, not in half-second
 /// steps: the aim is updated again within two ticks of the target's move.
 #[test]

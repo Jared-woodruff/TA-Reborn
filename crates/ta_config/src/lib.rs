@@ -433,7 +433,7 @@ pub const RECORD_VERSION: u32 = 51;
 /// (`Sim::look_further`); targets further down a queue are gone for where they were last seen
 /// (`Unit::sightings`); bombers come round for what they flew past (`Sim::come_round`); orders to capture or
 /// reclaim an enemy building go on out of sight.
-/// 173: fixed guns respect their weapon's Tolerance against the hull's heading; a fresh aim clears the old ready answer; turrets track a moving target within a tick.
+/// 173: fixed guns respect their weapon's Tolerance against the hull's heading; a fresh aim clears the old ready answer; turrets track a moving target within a tick and take newer solutions while a slow turn is under way.
 pub const SIMULATION_VERSION: u32 = 173;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.

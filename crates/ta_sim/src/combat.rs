@@ -1535,9 +1535,13 @@ impl Sim {
                     let tracking = drift > 0 && since >= 1 && (!newest || c.waiting_for_turn(tag) && !answers);
                     !ws.aim_asked || tracking || !newest && answered.is_none() && since >= 15
                 } else if newest || c.is_running(ThreadTag::OldAim(slot as u16)) {
-                    // An aim unanswered for long (its target gone, or waiting on something
-                    // that never comes): asked again anyway.
-                    since >= AIM_PATIENCE && (!newest || drift > REAIM_DRIFT || !ws.aim_yes)
+                    // A slow aim takes a newer target solution while it waits for its piece to
+                    // turn; it does not wait for the old solution to finish. (A script busy
+                    // unpacking or changing state is left alone.) An aim unanswered for long
+                    // (its target gone, or waiting on something that never comes) is asked
+                    // again anyway.
+                    newest && c.waiting_for_turn(tag) && drift > REAIM_DRIFT && since >= REAIM_TICKS
+                        || since >= AIM_PATIENCE && (!newest || drift > REAIM_DRIFT || !ws.aim_yes)
                 } else {
                     !ws.aim_asked || drift > FAR_DRIFT || drift > REAIM_DRIFT && since >= REAIM_TICKS || !ws.aimed && since >= RETRY_TICKS
                 };

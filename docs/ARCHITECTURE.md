@@ -381,11 +381,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   on along it, to the end of its range (`WeaponType::ends_at_range`: 240 px for the D-gun, as in TA, whose
   `weapontimer` of 4 s would take it 800), or of its `weapontimer` with `noautorange=1`.
   Aiming never kills a script's aim: the script's own `signal` ends the last one when a new
-  one starts, and some guard a step from it (see FORMATS.md). A new aim is asked for only
-  once the last has answered (else after three seconds): after every shot, when the target
+  one starts, and some guard a step from it (see FORMATS.md). A new aim is asked for once
+  the last has answered (else after three seconds): after every shot, when the target
   has moved (within a tick, about 0.35°, at once past 22°), and after a "no" every
-  0.2 s; older aims still running are `ThreadTag::OldAim`, their answers dropped. A new aim clears
-  an autonomous weapon's yes until its script answers anew; an answer that just came still counts
+  0.2 s; older aims still running are `ThreadTag::OldAim`, their answers dropped. A slow aim
+  waiting for a piece to turn takes a newer target solution as the target moves (a script busy
+  unpacking or changing state is left alone). A new aim clears an autonomous weapon's yes until
+  its script answers anew; an answer that just came still counts
   for that tick's shot (a driven weapon fires on its script's last answer while its sight moves).
   A fixed gun (`turret=0`) fires only within its `Tolerance`
   of the hull's heading (TA's default is 150 angle units, 0.8°); a standing mobile unit turns to

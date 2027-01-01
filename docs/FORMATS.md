@@ -774,7 +774,9 @@ take up to all 32 bits of a texel.
   * Starting a new aim clears a weapon's ready answer until the script answers it: a turret does
     not fire on its old answer while a new aim is still turning.
   * A moving target is aimed at again a tick after it has moved (about 0.35°), once the last aim
-    has answered; an answer that just came still counts for that tick's shot.
+    has answered; an answer that just came still counts for that tick's shot. A slow aim waiting
+    for a piece to turn takes the newer target solution before the old aim finishes; a script busy
+    unpacking or changing state is left alone.
   * Only the Commanders' `AimPrimary` answers "no" (0: while building); the others answer 1
     once on target.
   * A fixed gun (`turret=0`) fires only within its `Tolerance` of the unit's hull heading (TA's
