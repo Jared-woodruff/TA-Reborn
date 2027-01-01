@@ -395,11 +395,23 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   on along it, to the end of its range (`WeaponType::ends_at_range`: 240 px for the D-gun, as in TA, whose
   `weapontimer` of 4 s would take it 800), or of its `weapontimer` with `noautorange=1`.
   Aiming never kills a script's aim: the script's own `signal` ends the last one when a new
-  one starts, and some guard a step from it (see FORMATS.md). A new aim is asked for only
-  once the last has answered (else after three seconds): after every shot, when the target
-  has moved (every half second at most, at once past 22°), and after a "no" every 0.2 s;
-  older aims still running are `ThreadTag::OldAim`, their answers dropped. A yes holds
-  until the next answer.
+  one starts, and some guard a step from it (see FORMATS.md). A new aim is asked for once
+  the last has answered (else after three seconds): after every shot, as soon as the target has
+  moved a third of a degree, and after a "no" every 0.2 s; older aims still running are
+  `ThreadTag::OldAim`, their answers dropped. An aim whose piece is still turning is asked anew
+  too as the target moves, so that a slow turret turns to where its target is by now, but not in
+  the tick that turn ends (`CobInstance::turn_wait_ends`): it answers then, and asked anew every
+  tick it never would (a gun on the march then fires a tenth as often: judge a change here by
+  every gun's rate of fire at what passes, and on the move). A script busy with anything else
+  (unpacking, changing state) is left alone. A yes holds while the target stays within the
+  weapon's `Tolerance`, 5° at the least, of where it was aimed with it (`combat::aim_holds`);
+  gone further, the gun waits for its next answer. (A burst goes on along the aim it began
+  with; a driven weapon fires on its script's last answer while its sight moves.)
+  A gun fixed to its unit (`turret=0`) fires only at a target within its `Tolerance` of the
+  unit's heading (`combat::bearing_within`; about 16° where its file gives none), and its unit,
+  standing, turns to it (`Sim::face_to_fire_fixed`). What turns to its target by itself needs no
+  bearing: a missile launched upright (`vlaunch=1`), and a homing shot of a unit whose file says
+  which way its shots leave (`[LAUNCHDIRECTIONS]`: Supreme Commander's ships' torpedo tubes).
   A turret, or a missile launched upright, that the script has no function to aim never fires
   (`WeaponDef::needs_aim`): it is none of the unit's weapons, but kept aside (`UnitType::unaimed`),
   since mods give one to what is unarmed so that it can be sent along with an attack. An attack

@@ -521,13 +521,13 @@ fn drive(sim: &mut Sim, t: &UnitType, at: FxVec3, target_type: usize, check: &mu
                 for (slot, was) in was.iter_mut().enumerate() {
                     let ws = &u.weapons[slot];
                     if t.weapons[slot].is_some() && ws.aimed && !*was {
-                        pending.extend(heading_turrets(t, t.callins.weapon_functions[slot][ta_data::unit::WeaponFunction::Aim as usize]).into_iter().map(|turret| (slot, turret, ws.aim_heading)));
+                        pending.extend(heading_turrets(t, t.callins.weapon_functions[slot][ta_data::unit::WeaponFunction::Aim as usize]).into_iter().map(|turret| (slot, turret, ws.aim_heading as i32)));
                     }
                     *was = ws.aimed;
                 }
                 let turning = |piece: usize| t.model_to_cob[piece].zip(u.cob.as_ref()).is_some_and(|(c, cob)| cob.is_turning(c, 1));
                 pending.retain(|&(slot, turret, heading)| {
-                    if u.weapons[slot].aim_heading != heading {
+                    if u.weapons[slot].aim_heading as i32 != heading {
                         return false;
                     }
                     if turning(turret) {

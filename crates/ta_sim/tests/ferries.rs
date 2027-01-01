@@ -408,10 +408,10 @@ impl Play {
             unit("KILLER", "CanAttack=1; FootprintX=2; FootprintZ=2; Weapon1=DOOM;"),
             (
                 "weapons/all.tdf".into(),
-                "[NULL_GUN] { range=750; reloadtime=1; weaponvelocity=300; [DAMAGE] { default=0; } }\n\
-                 [LINK] { range=5000; reloadtime=1; weaponvelocity=300; interceptor=1; coverage=10; [DAMAGE] { default=0; } }\n\
-                 [HOOKS] { range=120; reloadtime=2; weaponvelocity=300; commandfire=1; [DAMAGE] { default=0; } }\n\
-                 [ZAP] { range=200; reloadtime=1; weaponvelocity=300; commandfire=1; [DAMAGE] { default=500; } }\n\
+                "[NULL_GUN] { range=750; reloadtime=1; weaponvelocity=300; tolerance=65535; [DAMAGE] { default=0; } }\n\
+                 [LINK] { range=5000; reloadtime=1; weaponvelocity=300; interceptor=1; coverage=10; tolerance=65535; [DAMAGE] { default=0; } }\n\
+                 [HOOKS] { range=120; reloadtime=2; weaponvelocity=300; commandfire=1; tolerance=3000; [DAMAGE] { default=0; } }\n\
+                 [ZAP] { range=200; reloadtime=1; weaponvelocity=300; commandfire=1; tolerance=65535; [DAMAGE] { default=500; } }\n\
                  [GUN] { range=300; reloadtime=0.5; weaponvelocity=400; turret=1; [DAMAGE] { default=1; } }\n\
                  [DOOM] { range=600; reloadtime=9; weaponvelocity=900; turret=1; tolerance=9000; [DAMAGE] { default=9000; } }"
                     .into(),

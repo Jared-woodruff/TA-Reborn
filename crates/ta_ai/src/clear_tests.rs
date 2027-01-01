@@ -30,7 +30,7 @@ fn shut_pass(builder: bool, commander_reclaims: bool) -> (Sim, Vec<usize>, Vec<U
         std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Objectname={name}; MaxDamage=3000; SightDistance=400; BuildCostMetal=100; {keys} }}")).unwrap();
     }
     // (The tanks' guns arc over the ground: a made-up unit has no model to fire from up off it.)
-    std::fs::write(dir.join("weapons/test.tdf"),"[GUN] { range=200; reloadtime=0.5; weaponvelocity=400; ballistic=1; [DAMAGE] { default=40; } }").unwrap();
+    std::fs::write(dir.join("weapons/test.tdf"),"[GUN] { tolerance=65535; range=200; reloadtime=0.5; weaponvelocity=400; ballistic=1; [DAMAGE] { default=40; } }").unwrap();
     std::fs::write(dir.join("features/all/wreck.tdf"), "[WRECK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=50; damage=200; featuredead=HEAP; } [HEAP] { footprintx=2; footprintz=2; blocking=0; reclaimable=1; metal=25; }").unwrap();
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_mod_dir(&dir, "test").unwrap();

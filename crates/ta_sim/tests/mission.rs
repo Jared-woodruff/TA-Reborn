@@ -1043,7 +1043,7 @@ fn made_up_data() -> GameData {
         // (A gun TA builds on hold fire, though its file says fire at will: the Annihilator.)
         unit("ANNI", "Weapon1=GUN;\nNoAutoFire=1;\nStandingFireOrder=2;\nBuildTime=300;\nFootprintX=2;\nFootprintZ=2;"),
         unit("NANO", "Builder=1;\nWorkerTime=300;\nBuildDistance=300;\nMaxVelocity=1;\nCanMove=1;"),
-        ("weapons/gun.tdf".into(), "[GUN]\n{\nrange=400;\nreloadtime=3;\nweaponvelocity=400;\n[DAMAGE]\n{\ndefault=1;\n}\n}\n".into()),
+        ("weapons/gun.tdf".into(), "[GUN]\n{\nrange=400;\nreloadtime=3;\nweaponvelocity=400;\ntolerance=65535;\n[DAMAGE]\n{\ndefault=1;\n}\n}\n".into()),
         (
             "download/plant.tdf".into(),
             "[MENUENTRY1]\n{\nUNITMENU=PLANT;\nMENU=1;\nBUTTON=0;\nUNITNAME=TANK;\n}\n[MENUENTRY2]\n{\nUNITMENU=PLANT;\nMENU=1;\nBUTTON=1;\nUNITNAME=TANK2;\n}\n".into(),

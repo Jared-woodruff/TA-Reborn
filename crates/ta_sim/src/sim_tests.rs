@@ -57,7 +57,7 @@ fn possession_adjusts_elevation_for_a_visible_enemy_under_the_sight() {
     sim.step(&[Command::DirectControl { player: 0, unit: driver, input: Some(input) }]);
     let state = sim.unit(driver).unwrap().weapons[0];
     assert_eq!(state.target, Some(Target::Unit(enemy)));
-    assert!(state.aim_pitch > input.pitch, "the cannon elevates above the direct line to compensate for gravity");
+    assert!(state.aim_pitch as i32 > input.pitch, "the cannon elevates above the direct line to compensate for gravity");
     assert!(sim.projectiles.iter().any(|shot| shot.owner == driver && shot.vel.y > Fx::ZERO));
     sim.unit_mut(enemy).unwrap().cloaked = true;
     sim.unit_mut(enemy).unwrap().revealed_to = 0;
@@ -930,7 +930,9 @@ fn sonar_detects_submerged_ground_units_and_respects_jamming() {
 }
 
 fn weapon_file(name: &str, keys: &str) -> (String, String) {
-    (format!("weapons/{name}.tdf"), format!("[{name}] {{ range=400; reloadtime=0.1; weaponvelocity=400; {keys} [DAMAGE] {{ default=1; }} }}"))
+    // (A full turn of tolerance unless the test says otherwise: fixtures are about the behaviour
+    // under test, not the hull-facing rule, which has its own tests.)
+    (format!("weapons/{name}.tdf"), format!("[{name}] {{ range=400; reloadtime=0.1; weaponvelocity=400; tolerance=65535; {keys} [DAMAGE] {{ default=1; }} }}"))
 }
 
 #[test]
@@ -4626,4 +4628,142 @@ fn a_missile_launched_upright_fires_over_a_friend() {
     assert!(fired[0] > 0, "the upright missile never fired");
     assert!(walls.iter().all(|w| sim.unit(*w).is_some_and(|u| u.health == Fx::from_int(1000))), "a wall was hit");
     assert_eq!(fired[1], 0, "the level missile fired into the wall");
+}
+
+/// A gun fixed to its unit fires only at what lies within its Tolerance of the unit's heading, here
+/// on a building, which cannot turn: 500 angle units (2.7°) where the weapon says so, some 16° where
+/// it says nothing.
+#[test]
+fn a_fixed_gun_fires_at_what_lies_within_its_tolerance_ahead() {
+    for (keys, aside, fires) in [("tolerance=500;", 30, false), ("tolerance=500;", 10, true), ("", 120, false), ("", 60, true)] {
+        let mut sim = sim_of(
+            data_of(&[
+                unit("BUNKER", "Weapon1=GUN;"),
+                unit("TARGET", "MaxDamage=1000;"),
+                ("weapons/gun.tdf".into(), format!("[GUN] {{ range=400; reloadtime=0.1; weaponvelocity=400; {keys} [DAMAGE] {{ default=1; }} }}")),
+            ]),
+            2,
+        );
+        sim.los_enabled = false;
+        let gun = sim.spawn_unit(sim.types.id("BUNKER").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+        sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(300 + aside, 60, 600), 0, true).unwrap();
+        let mut fired = 0;
+        for _ in 0..120 {
+            sim.step(&[]);
+            fired += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == gun)).count();
+        }
+        assert_eq!(fired > 0, fires, "\"{keys}\", its target {aside} px aside of 300 px ahead: {fired} shots");
+        assert_eq!(sim.unit(gun).unwrap().heading, 0, "it stands as it was built");
+    }
+}
+
+/// A fixed gun given a wide Tolerance fires all round its hull without turning, as stock TA's
+/// torpedoes and depth charges (Tolerance 32767, about 180°) do.
+#[test]
+fn a_fixed_gun_with_a_wide_tolerance_fires_all_round() {
+    let mut sim = sim_of(
+        data_of(&[
+            unit("WIDE", "Weapon1=WIDE;"),
+            unit("TARGET", "MaxDamage=1000;"),
+            ("weapons/wide.tdf".into(), "[WIDE] { range=400; reloadtime=0.1; weaponvelocity=400; tolerance=32767; [DAMAGE] { default=1; } }".into()),
+        ]),
+        2,
+    );
+    sim.los_enabled = false;
+    let gun = sim.spawn_unit(sim.types.id("WIDE").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(300, 60, 100), 0, true);
+    let mut fired = 0;
+    for _ in 0..120 {
+        sim.step(&[]);
+        fired += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == gun)).count();
+    }
+    assert!(fired > 0, "a target a quarter turn off the hull is within 180°: {fired} shots");
+}
+
+/// A static missile launcher's weapon is launched upright, not along the hull: it needs no bearing
+/// and fires at what lies anywhere in its reach (stock silos and anti-missile sites).
+#[test]
+fn a_static_vertical_launcher_needs_no_hull_facing() {
+    let mut sim = sim_of(
+        data_of(&[
+            unit("SILO", "Weapon1=ROCKET;"),
+            unit("TARGET", "MaxDamage=1000;"),
+            ("weapons/rocket.tdf".into(), "[ROCKET] { range=400; reloadtime=0.1; weaponvelocity=400; vlaunch=1; [DAMAGE] { default=1; } }".into()),
+        ]),
+        2,
+    );
+    sim.los_enabled = false;
+    let silo = sim.spawn_unit(sim.types.id("SILO").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(600, 60, 300), 0, true);
+    let mut fired = 0;
+    for _ in 0..120 {
+        sim.step(&[]);
+        fired += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == silo)).count();
+    }
+    assert!(fired > 0, "its target a quarter turn off is still in its reach: {fired} shots");
+}
+
+/// A mobile fixed gun (a missile truck's rockets as much as a tank's gun) turns its hull to bring
+/// the target inside its Tolerance, then fires.
+#[test]
+fn a_mobile_fixed_gun_turns_its_hull_toward_its_target() {
+    let mut sim = sim_of(
+        data_of(&[
+            unit("TRUCK", "CanMove=1; MaxVelocity=1; Acceleration=1; BrakeRate=1; TurnRate=1000; Weapon1=GUN;"),
+            unit("TARGET", "MaxDamage=1000;"),
+            ("weapons/gun.tdf".into(), "[GUN] { range=400; reloadtime=0.1; weaponvelocity=400; tolerance=500; [DAMAGE] { default=1; } }".into()),
+        ]),
+        2,
+    );
+    sim.los_enabled = false;
+    let truck = sim.spawn_unit(sim.types.id("TRUCK").unwrap(), 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+    let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(600, 60, 300), 0, true).unwrap();
+    let mut fired = 0;
+    for _ in 0..120 {
+        sim.step(&[]);
+        fired += sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == truck)).count();
+    }
+    assert!(fired > 0, "it turned and fired: {fired} shots");
+    let (u, tp) = (sim.unit(truck).unwrap(), sim.unit(target).unwrap().pos);
+    let off = crate::fixed::wrap_angle(crate::fixed::heading_of(tp - u.pos) - u.heading).abs();
+    assert!(off <= 500, "its hull came onto the target: {off} angle units off");
+}
+
+/// What turns to its target by itself needs no bearing on a unit that moves either, and its unit
+/// stands as it is: a missile launched upright (the Merl's, the Diplomat's), and a homing shot of a
+/// unit whose file says which way its tubes point (`[LAUNCHDIRECTIONS]`: Supreme Commander's ships,
+/// which would turn their bows to all they send a torpedo at, their rear guns out of their arcs).
+#[test]
+fn what_turns_to_its_target_by_itself_needs_no_bearing() {
+    let homing = "tracks=1; selfprop=1; guidance=1; turnrate=16000; rendertype=1;";
+    for (what, keys, tubes, turns) in [("upright", "vlaunch=1; tolerance=4000;", false, false), ("a homing one from a tube", homing, true, false), ("a homing one", homing, false, true)] {
+        let mut sim = sim_of(
+            data_of(&[
+                unit("TRUCK", "CanMove=1; MaxVelocity=1; Acceleration=1; BrakeRate=1; TurnRate=1000; Weapon1=ROCKET;"),
+                unit("TARGET", "MaxDamage=1000;"),
+                ("weapons/rocket.tdf".into(), format!("[ROCKET] {{ range=400; reloadtime=0.1; weaponvelocity=400; {keys} [DAMAGE] {{ default=1; }} }}")),
+            ]),
+            2,
+        );
+        sim.los_enabled = false;
+        let kind = sim.types.id("TRUCK").unwrap();
+        if tubes {
+            Arc::get_mut(&mut sim.types).unwrap().types[kind].launch_directions = vec![(0, FxVec3::from_ints(1, 0, 0))];
+        }
+        let truck = sim.spawn_unit(kind, 0, FxVec3::from_ints(300, 60, 300), 0, true).unwrap();
+        sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(600, 60, 300), 0, true).unwrap();
+        let (mut fired, mut first) = (0, None);
+        for _ in 0..120 {
+            sim.step(&[]);
+            let shots = sim.take_events().iter().filter(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == truck)).count();
+            if shots > 0 {
+                first = first.or(Some(sim.unit(truck).unwrap().heading));
+            }
+            fired += shots;
+        }
+        assert!(fired > 0, "{what}: it fires");
+        let (at_first, heading) = (first.unwrap(), sim.unit(truck).unwrap().heading);
+        assert_eq!(at_first != 0, turns, "{what}: facing {at_first} at its first shot");
+        assert_eq!(heading != 0, turns, "{what}: facing {heading} at the end");
+    }
 }

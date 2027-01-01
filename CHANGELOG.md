@@ -77,6 +77,17 @@
   at the foot.
 
 ### Fixed
+- Turrets follow a target on the move. A gun was aimed at it again every half second at most and fired on
+  meanwhile, its barrel pointing where the target had been, and a slow turret finished its turn to an old
+  place before it began the next. They follow without a stop now, and hold their fire while the target is out
+  of their weapon's `Tolerance` (5° at the least) of where they were aimed. At targets that pass or run, and from
+  units on the march, one shot in four left its barrel more than 6° off; one in twenty-five does now. Guns fire as
+  often as before, and hit as hard.
+- A gun fixed to its unit (`turret=0`) fires only at what lies within its `Tolerance` of the way the unit faces,
+  and a unit that stands turns to its target for it. It fired to any side. This is for mods: Total Annihilation's
+  own ships and submarines say of their torpedoes that they go all round, and go on so. What is launched upright
+  needs no bearing. (Multiplayer needs every player on the same version again; games saved before can't be resumed,
+  and replays recorded before may turn out differently.)
 - Units drove through glowing lava on two maps, Spire Sports and Capture Hanan Base: their lakes lie, all
   or in part, at the very level of the lava, where the ground counted as dry. Nothing goes, lands or is
   built there now, and those lakes are drawn as lava from shore to shore. They broke off along a

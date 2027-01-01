@@ -25,11 +25,15 @@ pub fn player_bit(player: u8) -> u64 {
 pub struct WeaponState {
     pub reload: u32,
     pub target: Option<Target>,
-    /// The newest aim the script answered (for the current target) said yes.
+    /// The newest aim the script answered (for the current target) said yes, and the target is
+    /// still about where it was aimed at then (`Sim::aim_weapon`).
     pub aimed: bool,
-    /// The solution the newest aim was asked with, and when.
-    pub aim_heading: i32,
-    pub aim_pitch: i32,
+    /// The solution (heading, pitch) that yes was given for; none if the script's last answer was no.
+    pub aim_yes: Option<(i16, i16)>,
+    /// The solution the newest aim was asked with, and when. (Angles, 65536 to a circle, in the sixteen
+    /// bits they need: a unit is copied whole every tick.)
+    pub aim_heading: i16,
+    pub aim_pitch: i16,
     pub last_aim_tick: u64,
     /// The script was asked to aim since the weapon last fired, or since its target changed:
     /// it is asked again after every shot, as TA did (turrets rest twice the reload time after
@@ -70,6 +74,7 @@ static FRESH: WeaponState = WeaponState {
     reload: 0,
     target: None,
     aimed: false,
+    aim_yes: None,
     aim_heading: 0,
     aim_pitch: 0,
     last_aim_tick: 0,
@@ -1229,6 +1234,7 @@ impl Unit {
         let ws = &mut self.weapons[slot];
         ws.target = target;
         ws.aimed = false;
+        ws.aim_yes = None;
         ws.aim_asked = false;
         if let Some(c) = &mut self.cob {
             c.supersede_aims(slot as u16);
@@ -1251,6 +1257,7 @@ impl Unit {
     pub(crate) fn forget_aim(&mut self, slot: usize) {
         if let Some(ws) = self.weapons.touched_mut(slot) {
             ws.aimed = false;
+            ws.aim_yes = None;
             ws.aim_asked = false;
         }
         if let Some(c) = &mut self.cob {

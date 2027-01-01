@@ -11,7 +11,7 @@ fn unit(name: &str, keys: &str) -> (String, String) {
 }
 
 fn weapon(name: &str, keys: &str) -> (String, String) {
-    (format!("weapons/{name}.tdf"), format!("[{name}] {{ range=400; reloadtime=0.1; weaponvelocity=400; {keys} [DAMAGE] {{ default=1; }} }}"))
+    (format!("weapons/{name}.tdf"), format!("[{name}] {{ range=400; reloadtime=0.1; weaponvelocity=400; tolerance=65535; {keys} [DAMAGE] {{ default=1; }} }}"))
 }
 
 fn game(files: &[(String, String)]) -> Sim {

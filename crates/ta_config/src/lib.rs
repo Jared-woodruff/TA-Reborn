@@ -433,7 +433,11 @@ pub const RECORD_VERSION: u32 = 51;
 /// (`Sim::look_further`); targets further down a queue are gone for where they were last seen
 /// (`Unit::sightings`); bombers come round for what they flew past (`Sim::come_round`); orders to capture or
 /// reclaim an enemy building go on out of sight.
-pub const SIMULATION_VERSION: u32 = 172;
+/// 173: turrets follow a target that moves tick by tick, while they still turn too, and fire only
+/// while it is near where they were last aimed (`combat::aim_holds`); guns fixed to their unit fire
+/// within their weapon's Tolerance of its heading, a standing unit turning for them
+/// (`combat::bearing_within`).
+pub const SIMULATION_VERSION: u32 = 173;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

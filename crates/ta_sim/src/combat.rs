@@ -40,6 +40,34 @@ fn weapon_function(t: &crate::defs::UnitType, f: WeaponFunction, slot: usize) ->
     t.callins.weapon_functions[slot][f as usize]
 }
 
+/// Whether a bearing (`heading`, relative to the unit's) lies within `tolerance`. TA's stock
+/// torpedoes and depth charges say 32767 for "all round": that is its widest half-turn, including
+/// a target dead astern (which wraps to ±32768).
+fn within_tolerance(heading: i32, tolerance: i32) -> bool {
+    tolerance >= 32767 || heading.abs() <= tolerance
+}
+
+/// How near the heading of its unit, of type `t`, the target of weapon `w` must lie for it to fire
+/// (angle units, either side): the `Tolerance` of a weapon fixed to its unit (`turret=0`). None for
+/// one whose unit need not face its target: on a turret, a bomb, a missile launched upright (not an
+/// aircraft's, which fly at their targets), and a homing shot where the unit's file says which way
+/// its shots leave (`[LAUNCHDIRECTIONS]`: Supreme Commander's ships send their torpedoes out of
+/// tubes that point to the side, and each turns to its target by itself).
+fn bearing_within(t: &crate::defs::UnitType, w: &WeaponType) -> Option<i32> {
+    let turns_itself = t.locomotion != Locomotion::Air && (w.vlaunch || w.trajectory == Trajectory::Guided && !t.launch_directions.is_empty());
+    if w.def.turret || w.trajectory == Trajectory::Dropped || turns_itself {
+        return None;
+    }
+    Some(if w.tolerance > 0 { w.tolerance } else { FIXED_TOLERANCE })
+}
+
+/// How far (angle units) the target of weapon `w` may come off the way its script last aimed it and
+/// that aim's yes still hold: the weapon's `Tolerance`, [`AIM_HOLD`] at the least. A missile launched
+/// upright leaves the same way wherever its target is.
+fn aim_holds(w: &WeaponType) -> i32 {
+    if w.vlaunch { i32::MAX } else { w.tolerance.max(AIM_HOLD) }
+}
+
 /// How far apart the planes of a group sent at one target come in on it, across their front
 /// (see `Sim::air_attack_pass`).
 pub(crate) const FAN_SPACING: Fx = Fx::from_int(48);
@@ -64,12 +92,15 @@ const FRIEND_PAD: i64 = 48;
 const FRIEND_TOP: i64 = 120;
 /// Blasts at least this wide (px) mustn't come down within half their width of a friend.
 const FRIEND_BLAST: i64 = 48;
-/// A moving target is aimed at again at most this often (Spring's half second).
-const REAIM_TICKS: u64 = 15;
-/// How far (angle units) the target must have moved from the last aim to be aimed at again.
-const REAIM_DRIFT: i32 = 300;
-/// A target this far (about 22°) from the last aim is aimed at again as soon as it answers.
-const FAR_DRIFT: i32 = 4096;
+/// How near its unit's heading (angle units, about 16°) a fixed gun's target must lie where its file
+/// gives no `Tolerance` (TA's own all do), as in the Spring engine.
+const FIXED_TOLERANCE: i32 = 3000;
+/// The least an aim's yes holds for (angle units, 5°): asked again as its target moves, a gun goes on
+/// firing while the next answer is on its way, but not at a target that has left its barrel behind.
+const AIM_HOLD: i32 = 910;
+/// How far (angle units, about a third of a degree) the target must have moved from the last aim to
+/// be aimed at again.
+const REAIM_DRIFT: i32 = 64;
 /// An aim the script answered "no" (a Commander building) is asked again this often.
 const RETRY_TICKS: u64 = 6;
 /// An aim unanswered this long is given up on and asked for again.
@@ -748,7 +779,7 @@ impl Sim {
             let from = self.aim_from_point(id, slot);
             let heading = wrap_angle(heading_of(ppos - from) - self.unit(id).unwrap().heading);
             let pitch = self.launch_pitch(w, ppos - from).unwrap_or(16384);
-            if !self.aim_weapon(id, slot, heading, pitch) { continue; }
+            if !self.aim_weapon(id, slot, heading, pitch, aim_holds(w)) { continue; }
             let before = self.projectiles.len();
             self.fire(id, slot, w, Target::Projectile(pid), ppos, pitch);
             if self.projectiles.len() > before {
@@ -862,7 +893,7 @@ impl Sim {
         // (`Sim::face_to_fire`). As it turns, a turret the turn has carried off the way it last
         // aimed (`TURN_DRIFT`) holds its fire and aims afresh: aimed before the turn, it would
         // fire wide of where it then points.
-        let face = self.face_to_fire(id, t, &slots, weapons);
+        let face = self.face_to_fire(id, t, &slots, weapons).or_else(|| self.face_to_fire_fixed(id, t, &slots, weapons));
         // (Slots index the type's weapons, the unit's weapon states and the aim functions.)
         #[allow(clippy::needless_range_loop)]
         for slot in 0..MAX_WEAPONS {
@@ -1001,7 +1032,7 @@ impl Sim {
             // its unit's turn to fire has carried off its aim (above), until it has aimed afresh.
             if face.is_some()
                 && w.def.turret
-                && self.unit(id).is_some_and(|u| u.weapons[slot].aim_asked && wrap_angle(heading - u.weapons[slot].aim_heading).abs() > TURN_DRIFT)
+                && self.unit(id).is_some_and(|u| u.weapons[slot].aim_asked && wrap_angle(heading - u.weapons[slot].aim_heading as i32).abs() > TURN_DRIFT)
             {
                 if let Some(u) = self.unit_mut(id) {
                     u.forget_aim(slot);
@@ -1027,7 +1058,7 @@ impl Sim {
                 }
                 continue;
             };
-            let aimed_now = self.aim_weapon(id, slot, heading, pitch);
+            let aimed_now = self.aim_weapon(id, slot, heading, pitch, aim_holds(w));
             // A command its script carries out as it aims (a gate's link) is over once the aim has
             // answered; one it carries out as it fires, with the shot (below).
             if commanded && (if aimed_now { w.def.interceptor } else { self.aim_answered(id, slot) }) {
@@ -1039,11 +1070,12 @@ impl Sim {
                 continue;
             }
             let ready = self.unit(id).is_some_and(|u| u.weapons[slot].ready());
-            // Aircraft weapons fire forward: bombs when they would land on the target,
-            // fixed guns and missiles when the nose points within the weapon's tolerance.
-            let lined_up = !aircraft || w.def.turret || match w.trajectory {
-                Trajectory::Dropped => self.bomb_on_target(id, from, tp, w, target),
-                _ => heading.abs() <= if w.tolerance > 0 { w.tolerance } else { 3000 },
+            // Fixed guns fire forward, at a target within their Tolerance of the unit's heading
+            // (`bearing_within`: not what is launched upright, nor what turns to its target by
+            // itself); an aircraft's bombs when they would land on the target.
+            let lined_up = match w.trajectory {
+                Trajectory::Dropped if aircraft && !w.def.turret => self.bomb_on_target(id, from, tp, w, target),
+                _ => bearing_within(t, w).is_none_or(|within| within_tolerance(heading, within)),
             };
             // Nothing fired by a unit its script holds still and packs up to go (an aim answered
             // before it was told to go answers no more), nor by an aircraft standing on the ground or
@@ -1145,6 +1177,33 @@ impl Sim {
             }
             let way = heading_of(tp - from);
             return arc.turn_for(wrap_angle(way - self.unit(id)?.heading)).map(|g| wrap_angle(way - g));
+        }
+        None
+    }
+
+    /// The way a standing unit turns to bring a gun fixed to it (`turret=0`, [`bearing_within`]) to
+    /// bear on its target, in the weapon's reach but outside its tolerance of the unit's heading.
+    /// (None for a building, which stays as it was built.)
+    fn face_to_fire_fixed(&mut self, id: UnitId, t: &crate::defs::UnitType, slots: &[Option<usize>; MAX_WEAPONS], weapons: &crate::defs::WeaponTypes) -> Option<i32> {
+        for (slot, w) in slots.iter().enumerate() {
+            // (Most units have no such gun, or one that fires all round.)
+            let Some(w) = w.map(|w| weapons.get(w)) else { continue };
+            let Some(within) = bearing_within(t, w).filter(|&within| within < 32767) else { continue };
+            let u = self.unit(id)?;
+            if !self.stands_to_turn(u, t) {
+                return None;
+            }
+            let Some(target) = u.weapons[slot].target else { continue };
+            let Some(tp) = self.weapon_target_point(w, target) else { continue };
+            let from = self.aim_from_point(id, slot);
+            let u = self.unit(id)?;
+            if from.distance_xz(tp) > w.range + self.target_radius(target) + Fx::from_int(16) || self.too_near(u, w, target) {
+                continue;
+            }
+            let way = heading_of(tp - from);
+            if !within_tolerance(wrap_angle(way - u.heading), within) {
+                return Some(way);
+            }
         }
         None
     }
@@ -1288,7 +1347,7 @@ impl Sim {
             // unit on the move: that new aim is not one to wait for.)
             let tag = ThreadTag::Aim(slot as u16);
             let answering = self.unit(id).and_then(|unit| unit.cob.as_ref()).is_some_and(|script| script.waiting_for_turn(tag) || script.has_result(tag));
-            let aimed = self.aim_weapon(id, slot, heading, pitch);
+            let aimed = self.aim_weapon(id, slot, heading, pitch, aim_holds(weapon));
             let Some(unit) = self.unit(id) else { return };
             let waiting = unit.cob.as_ref().is_some_and(|script| script.is_running(tag));
             let state = unit.weapons[slot];
@@ -1298,7 +1357,7 @@ impl Sim {
             let triggered = main && (input.fire || pulled);
             let alt_triggered = alt && (alt_pulled || alt_held && !charges);
             let trigger = triggered || alt_triggered || state.burst_left > 0;
-            let aligned = weapon.def.turret || heading.abs() <= weapon.tolerance.max(500);
+            let aligned = bearing_within(ty, weapon).is_none_or(|within| within_tolerance(heading, within.max(500)));
             if trigger && takes && aimed && ready && (!waiting || answering) && aligned && !unit.packing_to_go() {
                 let shot = self.fire(id, slot, weapon, target, point, pitch);
                 alt_fired |= shot && alt_triggered;
@@ -1448,11 +1507,17 @@ impl Sim {
     /// by ordinary weapons and missile defence, including deployment delays/refusals.
     /// Pending deployment finishes before another aim is started; the script's own
     /// signals cancel older threads, and only the newest answer updates readiness.
+    /// A turret follows a target on the move: it is aimed again as soon as the target has moved
+    /// ([`REAIM_DRIFT`]), while its piece still turns too, towards where the target is by then. Its
+    /// script's yes holds while the target stays within `hold` of where it was aimed with that yes
+    /// ([`aim_holds`]); gone further, the gun waits for the script's answer to a new aim. (A burst
+    /// goes on along the aim it began with.)
+    /// An answer it needs is let come: an aim whose turn is done this tick is left to give it. Asked
+    /// again every tick, as when its unit or its target moves, it never answered, and the gun fired
+    /// no more.
     /// (Driven, it is asked again whenever the sight moves, so that the gun follows the mouse at
-    /// its script's own pace. But an answer it needs is let come: each shot waits for one to a new
-    /// aim, and an aim whose turn is done this tick is left to give it. Asked again every tick, as
-    /// when its unit or its target moves, it never answered, and the gun fired no more.)
-    fn aim_weapon(&mut self, id: UnitId, slot: usize, heading: i32, pitch: i32) -> bool {
+    /// its script's own pace, and each shot waits for the answer to a new aim.)
+    fn aim_weapon(&mut self, id: UnitId, slot: usize, heading: i32, pitch: i32, hold: i32) -> bool {
         let Some(u) = self.unit(id) else { return false };
         let tag = ThreadTag::Aim(slot as u16);
         let aim = weapon_function(self.types.get(u.type_id), WeaponFunction::Aim, slot);
@@ -1465,8 +1530,8 @@ impl Sim {
             None => {
                 if direct {
                     let state = &mut u.weapons[slot];
-                    state.aim_heading = heading;
-                    state.aim_pitch = pitch;
+                    state.aim_heading = heading as i16;
+                    state.aim_pitch = pitch as i16;
                     state.aimed = true;
                     state.aim_asked = true;
                     state.last_aim_tick = tick;
@@ -1476,9 +1541,17 @@ impl Sim {
             Some(c) => {
                 // The newest aim's answer, when it comes.
                 let answered = c.take_result(tag);
-                if let Some(r) = &answered { u.weapons[slot].aimed = r.value != 0; }
-                let ws = u.weapons[slot];
-                let drift = wrap_angle(heading - ws.aim_heading).abs().max(wrap_angle(pitch - ws.aim_pitch).abs());
+                // (How far off the solution `h`, `p` the target is by now.)
+                let off = |h: i16, p: i16| wrap_angle(heading - h as i32).abs().max(wrap_angle(pitch - p as i32).abs());
+                let ws = &mut u.weapons[slot];
+                if let Some(r) = &answered {
+                    ws.aimed = r.value != 0;
+                    ws.aim_yes = ws.aimed.then_some((ws.aim_heading, ws.aim_pitch));
+                } else if !direct && ws.burst_left == 0 && ws.aim_yes.is_some_and(|(h, p)| off(h, p) > hold) {
+                    ws.aimed = false;
+                }
+                let ws = *ws;
+                let drift = off(ws.aim_heading, ws.aim_pitch);
                 let since = tick.saturating_sub(ws.last_aim_tick);
                 let newest = c.is_running(tag);
                 let ask = if direct {
@@ -1486,19 +1559,22 @@ impl Sim {
                     let tracking = drift > 0 && since >= 1 && (!newest || c.waiting_for_turn(tag) && !answers);
                     !ws.aim_asked || tracking || !newest && answered.is_none() && since >= 15
                 } else if newest || c.is_running(ThreadTag::OldAim(slot as u16)) {
-                    // An aim unanswered for long (its target gone, or waiting on something
-                    // that never comes): asked again anyway.
-                    since >= AIM_PATIENCE && (!newest || drift > REAIM_DRIFT || !ws.aimed)
+                    // One whose piece is still turning goes on to where its target is by now, but
+                    // not as that turn ends: it answers this tick. (A script busy unpacking or
+                    // changing state is left alone.) One unanswered for long (its target gone, or
+                    // waiting on something that never comes) is asked again anyway.
+                    newest && c.waiting_for_turn(tag) && !c.turn_wait_ends(tag) && drift > REAIM_DRIFT
+                        || since >= AIM_PATIENCE && (!newest || drift > REAIM_DRIFT || ws.aim_yes.is_none())
                 } else {
-                    !ws.aim_asked || drift > FAR_DRIFT || drift > REAIM_DRIFT && since >= REAIM_TICKS || !ws.aimed && since >= RETRY_TICKS
+                    !ws.aim_asked || drift > REAIM_DRIFT || !ws.aimed && since >= RETRY_TICKS
                 };
                 if ask {
                     c.supersede_aims(slot as u16);
                     // (As TA hands them, 0..65535: see `script_angle`.)
                     c.start(aim, &[script_angle(heading), script_angle(pitch)], tag);
                     let ws = &mut u.weapons[slot];
-                    ws.aim_heading = heading;
-                    ws.aim_pitch = pitch;
+                    ws.aim_heading = heading as i16;
+                    ws.aim_pitch = pitch as i16;
                     ws.last_aim_tick = tick;
                     ws.aim_asked = true;
                 }
@@ -2342,6 +2418,7 @@ impl Sim {
             // in an eighth of a second, "script timed" to two, fired them every few ticks.
             if ws.burst_left == 0 {
                 ws.aimed = false;
+                ws.aim_yes = None;
                 ws.aim_asked = false;
             }
         }

@@ -16,14 +16,14 @@ use crate::defs::{ModelDef, PieceDef};
 /// speed (a negative `weaponvelocity`) and slow down as they fly (`weaponacceleration` negative);
 /// the same, gathering speed as TA's launchers do; and one launched "upright" at a negative speed.
 const WEAPONS: &str = "
-    [GUN] { range=400; reloadtime=1; weaponvelocity=500; rendertype=0; [DAMAGE] { default=1; } }
-    [SLOWING] { range=600; reloadtime=2; rendertype=1; vlaunch=1; tracks=1; selfprop=1; twophase=1;
+    [GUN] { tolerance=65535; range=400; reloadtime=1; weaponvelocity=500; rendertype=0; [DAMAGE] { default=1; } }
+    [SLOWING] { tolerance=65535; range=600; reloadtime=2; rendertype=1; vlaunch=1; tracks=1; selfprop=1; twophase=1;
         startvelocity=600; weaponvelocity=-5; weaponacceleration=-60; turnrate=60000;
         weapontimer=0.5; flighttime=3; areaofeffect=40; [DAMAGE] { default=1; } }
-    [GATHERING] { range=600; reloadtime=2; rendertype=1; vlaunch=1; tracks=1; selfprop=1; twophase=1;
+    [GATHERING] { tolerance=65535; range=600; reloadtime=2; rendertype=1; vlaunch=1; tracks=1; selfprop=1; twophase=1;
         startvelocity=200; weaponvelocity=500; weaponacceleration=150; turnrate=60000;
         weapontimer=0.5; flighttime=3; areaofeffect=40; [DAMAGE] { default=1; } }
-    [DROP] { range=300; reloadtime=2; rendertype=1; vlaunch=1; guidance=1; selfprop=1; twophase=1;
+    [DROP] { tolerance=65535; range=300; reloadtime=2; rendertype=1; vlaunch=1; guidance=1; selfprop=1; twophase=1;
         startvelocity=-300; weaponvelocity=-300; weaponacceleration=-2; turnrate=40000;
         weapontimer=900; flighttime=900; areaofeffect=40; [DAMAGE] { default=1; } }
 ";
@@ -316,14 +316,14 @@ fn a_shot_leaves_from_where_the_fire_script_puts_its_firing_piece() {
 /// upright, and the same without the arc; and a rack that fires its missiles in an arc from where
 /// it stands, without an upright launch.
 const ARCS: &str = "
-    [LOFTED] { range=2000; minrange=160; reloadtime=5; rendertype=1; vlaunch=1; tracks=1; selfprop=1;
+    [LOFTED] { tolerance=65535; range=2000; minrange=160; reloadtime=5; rendertype=1; vlaunch=1; tracks=1; selfprop=1;
         guidance=1; lineofsight=1; startvelocity=120; weaponvelocity=384; weaponacceleration=96;
         turnrate=32768; weapontimer=0.5; flighttime=12; trajectoryheight=1; areaofeffect=40;
         [DAMAGE] { default=1; } }
-    [LEVEL] { range=2000; minrange=160; reloadtime=5; rendertype=1; vlaunch=1; tracks=1; selfprop=1;
+    [LEVEL] { tolerance=65535; range=2000; minrange=160; reloadtime=5; rendertype=1; vlaunch=1; tracks=1; selfprop=1;
         guidance=1; lineofsight=1; startvelocity=120; weaponvelocity=384; weaponacceleration=96;
         turnrate=32768; weapontimer=0.5; flighttime=12; areaofeffect=40; [DAMAGE] { default=1; } }
-    [LOBBED] { range=900; reloadtime=5; rendertype=1; tracks=1; selfprop=1; guidance=1;
+    [LOBBED] { tolerance=65535; range=900; reloadtime=5; rendertype=1; tracks=1; selfprop=1; guidance=1;
         startvelocity=200; weaponvelocity=300; weaponacceleration=100; turnrate=16000;
         flighttime=12; trajectoryheight=1; areaofeffect=40; [DAMAGE] { default=1; } }
 ";

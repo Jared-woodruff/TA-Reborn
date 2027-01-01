@@ -14,7 +14,7 @@ fn pass() -> Sim {
     let data = data_of(&[
         unit("KBOT", "CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=32768; FootprintX=2; FootprintZ=2; Weapon1=GUN; BuildCostMetal=100; Corpse=WRECK;"),
         unit("DEPOT", "FootprintX=2; FootprintZ=2;"),
-        ("weapons/gun.tdf".into(), "[GUN] { range=200; reloadtime=0.5; weaponvelocity=400; ballistic=1; [DAMAGE] { default=40; } }".into()),
+        ("weapons/gun.tdf".into(), "[GUN] { range=200; reloadtime=0.5; weaponvelocity=400; ballistic=1; tolerance=65535; [DAMAGE] { default=40; } }".into()),
         ("features/all/wreck.tdf".into(), "[WRECK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=50; damage=200; featuredead=HEAP; } [HEAP] { footprintx=2; footprintz=2; blocking=0; reclaimable=1; metal=25; }".into()),
     ]);
     let mut map = flat_map();

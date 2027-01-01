@@ -35,12 +35,12 @@ fn unit(name: &str, keys: &str) -> (String, String) {
 
 /// A weapon with TA's straight shot (`lineofsight=1`), its own keys after.
 fn weapon(name: &str, keys: &str) -> (String, String) {
-    (format!("weapons/{}.tdf", name.to_ascii_lowercase()), format!("[{name}] {{ range=400; reloadtime=0.5; weaponvelocity=600; lineofsight=1; {keys} [DAMAGE] {{ default=10; }} }}"))
+    (format!("weapons/{}.tdf", name.to_ascii_lowercase()), format!("[{name}] {{ range=400; reloadtime=0.5; weaponvelocity=600; lineofsight=1; tolerance=65535; {keys} [DAMAGE] {{ default=10; }} }}"))
 }
 
 /// A weapon firing shells (`ballistic=1`), its own keys after.
 fn shell(name: &str, keys: &str) -> (String, String) {
-    (format!("weapons/{}.tdf", name.to_ascii_lowercase()), format!("[{name}] {{ range=400; reloadtime=0.5; weaponvelocity=400; ballistic=1; {keys} [DAMAGE] {{ default=10; }} }}"))
+    (format!("weapons/{}.tdf", name.to_ascii_lowercase()), format!("[{name}] {{ range=400; reloadtime=0.5; weaponvelocity=400; ballistic=1; tolerance=65535; {keys} [DAMAGE] {{ default=10; }} }}"))
 }
 
 /// A flat map of 128 × 128 16-px cells, dry; with `sea` the western half (x under 1024) under 30 px

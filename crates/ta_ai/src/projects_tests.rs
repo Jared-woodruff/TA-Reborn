@@ -45,11 +45,11 @@ fn tech_fixture_with(minutes: u64, cells: u32, more: &[&str]) -> Sim {
             ("HEAVY", "FootprintX=2; FootprintZ=2; Weapon1=GUN; Category=LEVEL2; BuildCostMetal=2000; MaxDamage=8000;"),
             ("BIGBOT", "CanMove=1; MaxVelocity=1; Weapon1=GUN; Category=LEVEL3; BuildCostMetal=9000; MaxDamage=40000; FootprintX=4; FootprintZ=4;"),
         ],
-        "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
-         [LONGGUN] { range=3000; reloadtime=5; weaponvelocity=900; ballistic=1; [DAMAGE] { default=300; } } \
-         [MIDRANGE] { range=2000; reloadtime=5; weaponvelocity=900; ballistic=1; [DAMAGE] { default=200; } } \
-         [NUKE] { range=32000; reloadtime=30; weaponvelocity=400; stockpile=1; commandfire=1; targetable=1; [DAMAGE] { default=5000; } } \
-         [ABM] { range=32000; reloadtime=30; weaponvelocity=900; stockpile=1; interceptor=1; coverage=1000; [DAMAGE] { default=500; } }",
+        "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
+         [LONGGUN] { tolerance=65535; range=3000; reloadtime=5; weaponvelocity=900; ballistic=1; [DAMAGE] { default=300; } } \
+         [MIDRANGE] { tolerance=65535; range=2000; reloadtime=5; weaponvelocity=900; ballistic=1; [DAMAGE] { default=200; } } \
+         [NUKE] { tolerance=65535; range=32000; reloadtime=30; weaponvelocity=400; stockpile=1; commandfire=1; targetable=1; [DAMAGE] { default=5000; } } \
+         [ABM] { tolerance=65535; range=32000; reloadtime=30; weaponvelocity=900; stockpile=1; interceptor=1; coverage=1000; [DAMAGE] { default=500; } }",
         &[
             ("BUILD2", build2),
             ("FACT2", vec!["BUILD2", "TANK1", "TANK2"]),
@@ -129,12 +129,12 @@ fn late_fixture(minutes: u64) -> Sim {
             ("TOWER", "FootprintX=2; FootprintZ=2; Weapon1=GUN; Category=LEVEL1; BuildCostMetal=500;"),
             ("STORE", "FootprintX=2; FootprintZ=2; MetalStorage=1000; BuildCostMetal=600;"),
         ],
-        "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
-         [NUKE] { range=32000; reloadtime=300; weaponvelocity=400; stockpile=1; commandfire=1; targetable=1; areaofeffect=512; metalpershot=12000; energypershot=1350000; [DAMAGE] { default=5000; } } \
-         [TANUKE] { range=32000; reloadtime=180; weaponvelocity=400; stockpile=1; commandfire=1; targetable=1; areaofeffect=512; metalpershot=2000; energypershot=180000; [DAMAGE] { default=5000; } } \
-         [ABM] { range=32000; reloadtime=30; weaponvelocity=900; stockpile=1; interceptor=1; coverage=1000; [DAMAGE] { default=500; } } \
-         [CRUISE] { range=6000; reloadtime=30; weaponvelocity=400; stockpile=1; commandfire=1; targetable=2; metalpershot=180; energypershot=3600; areaofeffect=128; [DAMAGE] { default=6000; } } \
-         [FLAK] { range=400; reloadtime=2; weaponvelocity=900; interceptor=2; coverage=400; [DAMAGE] { default=100; } }",
+        "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
+         [NUKE] { tolerance=65535; range=32000; reloadtime=300; weaponvelocity=400; stockpile=1; commandfire=1; targetable=1; areaofeffect=512; metalpershot=12000; energypershot=1350000; [DAMAGE] { default=5000; } } \
+         [TANUKE] { tolerance=65535; range=32000; reloadtime=180; weaponvelocity=400; stockpile=1; commandfire=1; targetable=1; areaofeffect=512; metalpershot=2000; energypershot=180000; [DAMAGE] { default=5000; } } \
+         [ABM] { tolerance=65535; range=32000; reloadtime=30; weaponvelocity=900; stockpile=1; interceptor=1; coverage=1000; [DAMAGE] { default=500; } } \
+         [CRUISE] { tolerance=65535; range=6000; reloadtime=30; weaponvelocity=400; stockpile=1; commandfire=1; targetable=2; metalpershot=180; energypershot=3600; areaofeffect=128; [DAMAGE] { default=6000; } } \
+         [FLAK] { tolerance=65535; range=400; reloadtime=2; weaponvelocity=900; interceptor=2; coverage=400; [DAMAGE] { default=100; } }",
         &[
             ("BUILD1", vec!["EXTRACTOR", "POWER", "FACT1"]),
             ("BUILD2", vec!["EXTRACTOR", "POWER", "TACSILO", "TMD", "ANTI"]),
@@ -760,8 +760,8 @@ fn climb_fixture(minutes: u64, ext2_metal: u32) -> Sim {
             ("TANK2", "CanMove=1; MaxVelocity=2; Weapon1=GUN; Category=LEVEL2; BuildCostMetal=200; MaxDamage=3000;"),
             ("TANK3", "CanMove=1; MaxVelocity=2; Weapon1=GUN; Category=LEVEL3; BuildCostMetal=600; MaxDamage=9000;"),
         ],
-        "[GUN] { range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
-         [SHELL] { range=800; reloadtime=2; weaponvelocity=400; ballistic=1; [DAMAGE] { default=40; } }",
+        "[GUN] { tolerance=65535; range=200; reloadtime=1; weaponvelocity=400; [DAMAGE] { default=10; } } \
+         [SHELL] { tolerance=65535; range=800; reloadtime=2; weaponvelocity=400; ballistic=1; [DAMAGE] { default=40; } }",
         &[
             ("BUILD1", vec!["EXT1", "POWER", "FACT1", "LAB1"]),
             ("BUILD2", vec!["EXT1", "POWER"]),

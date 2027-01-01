@@ -196,7 +196,7 @@ impl Lob {
         // (A place on the ground at the end of its range: there it aims, looking farther.)
         let short = matches!(state.target, Some(ta_sim::Target::Ground(at)) if (at - u.pos).length_xz() >= w.range - Fx::from_int(2));
         let angle = |a: i32| a as f32 * TAU / 65536.0;
-        Some(Lob::of(angle(state.aim_pitch), angle(input.pitch), w.velocity.to_f32(), game.sim.gravity.to_f32(), w.range.to_f32(), short))
+        Some(Lob::of(angle(state.aim_pitch as i32), angle(input.pitch), w.velocity.to_f32(), game.sim.gravity.to_f32(), w.range.to_f32(), short))
     }
 }
 

@@ -197,7 +197,8 @@ pub use transport::{Client, Host, HostEvent};
 /// (`Command::SetMadeOrder`).
 /// 183: simulation 171, lava that begins at its level.
 /// 184: simulation 172, targets that go out of sight looked for.
-pub const PROTOCOL: u32 = 184;
+/// 185: simulation 173, turrets that follow what they aim at, and fixed guns' bearings.
+pub const PROTOCOL: u32 = 185;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;
