@@ -38,10 +38,11 @@ fn the_host_measures_and_shares_everyones_ping() {
 }
 
 #[test]
-fn a_seat_and_a_picture_reach_the_host_and_a_huge_picture_ends_the_connection() {
+fn a_seat_a_start_and_a_picture_reach_the_host_and_a_huge_picture_ends_the_connection() {
     let (mut host, mut client) = pair();
     let peer = client.peer.unwrap();
     client.send(&Msg::TakeSlot(3));
+    client.send(&Msg::TakeStart(5));
     client.send(&Msg::Portrait(vec![1; 100]));
     let mut seen = Vec::new();
     until(|| {
@@ -51,9 +52,9 @@ fn a_seat_and_a_picture_reach_the_host_and_a_huge_picture_ends_the_connection() 
                 seen.push(m);
             }
         }
-        seen.len() >= 2
+        seen.len() >= 3
     });
-    assert!(matches!(seen.as_slice(), [Msg::TakeSlot(3), Msg::Portrait(png)] if png.len() == 100), "{seen:?}");
+    assert!(matches!(seen.as_slice(), [Msg::TakeSlot(3), Msg::TakeStart(5), Msg::Portrait(png)] if png.len() == 100), "{seen:?}");
     // A picture over the limit closes the connection.
     client.send(&Msg::Portrait(vec![1; ta_net::PORTRAIT_BYTES + 1]));
     until(|| host.poll().iter().any(|e| matches!(e, HostEvent::Left(p, _) if *p == peer)));

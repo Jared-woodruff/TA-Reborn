@@ -49,6 +49,7 @@ fn native_multiplayer_drains_paused_ticks_and_resumed_history() {
     let token = client.reconnect_token();
     let slot = |peer, name: &str, color| ta_net::LobbySlot {
         kind: ta_net::SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color, team: color, ready: true,
+        start: None,
     };
     let info = ta_net::StartInfo { map: "Painted Desert".into(), seed: 7,
         slots: vec![slot(0, "Host", 0), slot(client.peer.unwrap(), "Guest", 1)],
@@ -136,7 +137,7 @@ fn native_a_host_is_asked_before_leaving_a_battle_others_fight() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     // The host, a guest and a computer player, each on a team of their own.
-    let slot = |kind, color| ta_net::LobbySlot { kind, side: "ARM".into(), color, team: color, ready: true };
+    let slot = |kind, color| ta_net::LobbySlot { kind, side: "ARM".into(), color, team: color, ready: true, start: None };
     let info = ta_net::StartInfo { map: "Painted Desert".into(), seed: 7, spectators: Vec::new(), rules: Default::default(),
         slots: vec![slot(ta_net::SlotKind::Human { peer: 0, name: "Host".into() }, 0), slot(ta_net::SlotKind::Human { peer: client.peer.unwrap(), name: "Guest".into() }, 1),
             slot(ta_net::SlotKind::Ai { difficulty: 1, persona: 0, bonus: Default::default() }, 2)] };
@@ -1083,6 +1084,7 @@ fn native_multiplayer_orders_given_while_paused_show_at_once() {
     wait(&mut || { host.poll(); client.poll(); client.peer.is_some() });
     let slot = |peer, name: &str, color| ta_net::LobbySlot {
         kind: ta_net::SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color, team: color, ready: true,
+        start: None,
     };
     let info = ta_net::StartInfo { map: "Painted Desert".into(), seed: 7,
         slots: vec![slot(0, "Host", 0), slot(client.peer.unwrap(), "Guest", 1)],

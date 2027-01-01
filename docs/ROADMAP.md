@@ -28,8 +28,6 @@ stands, what is still open, and what is ahead.
 
 - **Multiplayer over the internet needs a forwarded port.** The host's router must let players in: there
   is no relay and no hole punching yet. Games on a local network list themselves.
-- **Starts in the lobby.** The skirmish page lets you choose who starts where; the multiplayer lobby
-  shows the starts but deals them out itself.
 - **Signed packages.** Without a paid certificate Windows and macOS warn before the first start.
 - **Translations by native speakers.** The twenty-five translations were made by machine and have had few
   native readers ([how to help](../tools/i18n/README.md)). Right-to-left and shaped scripts, such as Arabic

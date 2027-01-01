@@ -2,10 +2,12 @@
 //! it, on a warm screen, what there is to tell of it; and the ways to another.
 //!
 //! A click on a start begins there, a drag takes one player's start onto another's (the two swap), a right-click has the
-//! game deal it again ([`crate::setup::pin_starts`]); allies' starts are joined.
+//! game deal it again; whatever teams are set, a start stays its player's ([`crate::setup::settle_starts`]). Allies'
+//! starts are joined.
 
 use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use ta_net::Start;
 use ta_ui::i18n::{n, of_map, t, td, tf, upper};
 use ta_ui::screen;
 use ta_ui::steel::Works;
@@ -14,7 +16,7 @@ use ta_ui::widgets::{self as w, ActionButton};
 use super::super::{Menu, SlotKind};
 use super::plan::Plan;
 use crate::palette::team_color;
-use crate::setup::{Assets, Controller, MapEntry, SlotSetup};
+use crate::setup::{Assets, MapEntry};
 use crate::theme::*;
 
 /// A start's marker on the map: half its width, its dark edge with it.
@@ -47,7 +49,7 @@ impl Menu {
         let after = at.x + words.size().x + screen::by(plan.weight, 14.0, 22.0);
         let named = Rect::from_min_size(at, words.size());
         screen::lettered(ui, at, words, CREAM);
-        let words = named.union(self.starts_word(ui, Rect::from_min_max(pos2(after, plan.named.y - 22.0), pos2(plan.table.path.max.x, plan.named.y + 5.0)), plan.named.y));
+        let words = named.union(self.starts_word(ui, assets, Rect::from_min_max(pos2(after, plan.named.y - 22.0), pos2(plan.table.path.max.x, plan.named.y + 5.0)), plan.named.y));
 
         plan.map.glass(ui);
         plan.told.glass_of(ui, INSET);
@@ -87,22 +89,15 @@ impl Menu {
         }
     }
 
-    /// Where each seat in view starts on map `map` (by its place among the seats), as the battle
-    /// will deal them ([`Menu::build_setup`]'s rule, the starts chosen kept); none with random
-    /// starts.
-    fn starts_shown(&self, assets: &Assets, map: &str) -> Option<Vec<usize>> {
+    /// Where each seat in view starts on map `map` (by its place among the seats), everyone with
+    /// a start of their own ([`crate::setup::settle_starts`]); none with random starts.
+    fn starts_shown(&mut self, assets: &Assets, map: &str) -> Option<Vec<usize>> {
         if self.rules.random_starts {
             return None;
         }
         let room = self.seats_room(assets);
-        let seats = &self.slots[..self.slots.len().min(room)];
-        let mut players: Vec<SlotSetup> =
-            seats.iter().enumerate().map(|(i, s)| SlotSetup { side: String::new(), color: s.color, controller: Controller::Human, start: i, team: s.team, name: String::new() }).collect();
-        let spots = crate::setup::start_spots(assets, map);
-        crate::setup::assign_starts(&mut players, room, 0, false, &spots);
-        let pins: Vec<Option<usize>> = seats.iter().map(|s| s.start).collect();
-        crate::setup::pin_starts(&mut players, &pins, room, &spots);
-        Some(players.iter().map(|p| p.start).collect())
+        self.with_starts(assets, map, room, crate::setup::settle_starts);
+        Some(self.slots.iter().take(room).map(|s| s.start.map_or(usize::MAX, |start| usize::from(start.at))).collect())
     }
 
     /// Starts seat `seat` at `start` (and keeps it there): the player starting there, if any,
@@ -110,10 +105,11 @@ impl Menu {
     /// ([`Menu::starts_shown`]).
     pub(super) fn place(&mut self, seat: usize, start: usize, starts: &[usize]) {
         let Some(&from) = starts.get(seat) else { return };
+        let chosen = |at: usize| Some(Start { at: at as u8, chosen: true });
         if let Some(other) = starts.iter().position(|&s| s == start).filter(|&other| other != seat) {
-            self.slots[other].start = Some(from);
+            self.slots[other].start = chosen(from);
         }
-        self.slots[seat].start = Some(start);
+        self.slots[seat].start = chosen(start);
     }
 
     /// The map in `view`, a marker on each start: the player starting there, in their colour,
@@ -211,7 +207,7 @@ impl Menu {
                 (Some(k), Some(_)) => {
                     let slot = &self.slots[k];
                     let alpha = if dragging == Some(i) { 0.35 } else { 1.0 };
-                    marker(&painter, p, team_color(slot.color).gamma_multiply(alpha), &(k + 1).to_string(), lit, slot.start.is_some());
+                    marker(&painter, p, team_color(slot.color).gamma_multiply(alpha), &(k + 1).to_string(), lit, slot.start.is_some_and(|start| start.chosen));
                 }
                 (None, Some(_)) => free_marker(&painter, p, lit || pointed == Some(i)),
                 (_, None) => marker(&painter, p, Color32::from_gray(58), "?", false, false),
@@ -229,11 +225,7 @@ impl Menu {
         }
         // (The one the keys are on: framed, and told of as a pointer's is.)
         if let Some(i) = focused {
-            let frame = Rect::from_center_size(at[i], egui::Vec2::splat(2.0 * MARKER + 9.0));
-            painter.rect_stroke(frame, 0.0, Stroke::new(5.0, Color32::BLACK), StrokeKind::Middle);
-            painter.rect_stroke(frame, 0.0, Stroke::new(2.0, LIVE_BRIGHT), StrokeKind::Middle);
-            let words = self.start_words(occupant[i], me, starts.is_some());
-            egui::Tooltip::always_open(ctx.clone(), ui.layer_id(), Id::new("skirmish_start_words"), Rect::from_center_size(at[i], egui::Vec2::splat(2.0 * MARKER + 20.0))).show(|ui| ui.label(words));
+            framed(ui, at[i], MARKER, Id::new("skirmish_start_words"), self.start_words(occupant[i], me, starts.is_some()));
         }
         // (Where no marker is pointed at, the map says what its starts do.)
         if pointed.is_none() && dragging.is_none() {
@@ -274,7 +266,7 @@ impl Menu {
                     }
                     lines.push(t("Drag it onto another start to move them there.").to_string());
                 }
-                if slot.start.is_some() {
+                if slot.start.is_some_and(|start| start.chosen) {
                     lines.push(t("Right-click to let the game deal it again.").to_string());
                 }
             }
@@ -289,21 +281,26 @@ impl Menu {
         lines.join("\n")
     }
 
-    /// Beside the battlefield's name, in `room`, standing on `foot`: how its starts are dealt, a word to deal them again
-    /// where the player chose some, or to choose them where they are dealt at random. Where its words are.
-    fn starts_word(&mut self, ui: &mut Ui, room: Rect, foot: f32) -> Rect {
+    /// Beside the battlefield's name, in `room`, standing on `foot`: what is to be done about its starts. They are dealt
+    /// again at a word where allies lie apart or the player chose some, and chosen at one where they are dealt at random.
+    /// Where its words are.
+    fn starts_word(&mut self, ui: &mut Ui, assets: &Assets, room: Rect, foot: f32) -> Rect {
+        let map = assets.selectable_maps.get(self.selected_map).map_or("", |m| m.name.as_str());
+        let apart = !self.rules.random_starts
+            && self.with_starts(assets, map, self.seats_room(assets), |seats, available, spots| {
+                crate::setup::settle_starts(seats, available, spots);
+                crate::setup::allies_apart(seats, spots)
+            });
         if self.rules.random_starts {
-            let link = text_link(ui, "CHOOSE STARTS", room.min.x, foot).on_hover_text(t("Starts are dealt at random as the battle begins: turn that off, and choose them on the map"));
+            let link = text_link(ui, CHOOSE_STARTS.0, room.min.x, foot).on_hover_text(t(CHOOSE_STARTS.1));
             if link.clicked() {
                 self.rules.random_starts = false;
             }
             link.rect
-        } else if self.slots.iter().any(|s| s.start.is_some()) {
-            let link = text_link(ui, "DEAL AGAIN", room.min.x, foot).on_hover_text(t("Let the game deal every start again"));
+        } else if let Some((words, about)) = deal_again(apart, self.slots.iter().any(|s| s.start.is_some_and(|start| start.chosen))) {
+            let link = text_link(ui, words, room.min.x, foot).on_hover_text(t(about));
             if link.clicked() {
-                for slot in &mut self.slots {
-                    slot.start = None;
-                }
+                self.slots.iter_mut().for_each(|slot| slot.start = None);
             }
             link.rect
         } else {
@@ -316,6 +313,20 @@ impl Menu {
             screen::lettered(ui, at, words, STEEL);
             response.on_hover_text(t(MAP_HINT)).rect
         }
+    }
+}
+
+/// The word that has the starts chosen on the map, where they are dealt at random, and what it does in full.
+pub(crate) const CHOOSE_STARTS: (&str, &str) = (n("CHOOSE STARTS"), n("Starts are dealt at random as the battle begins: turn that off, and choose them on the map"));
+
+/// The word that deals the starts again, and what it does in full: where allies lie `apart`, or some starts are `chosen`.
+pub(crate) fn deal_again(apart: bool, chosen: bool) -> Option<(&'static str, &'static str)> {
+    if apart {
+        Some((n("ALLIES TOGETHER"), n("Deal the starts again, allies side by side")))
+    } else if chosen {
+        Some((n("DEAL AGAIN"), n("Let the game deal every start again")))
+    } else {
+        None
     }
 }
 
@@ -410,8 +421,16 @@ pub(crate) fn spanning_tree(points: &[Pos2]) -> Vec<(usize, usize)> {
     edges
 }
 
+/// The marker at `p`, half as wide as `half`, has the keys: framed, and told of (`words`) as a pointer's is.
+pub(crate) fn framed(ui: &Ui, p: Pos2, half: f32, id: Id, words: String) {
+    let frame = Rect::from_center_size(p, egui::Vec2::splat(2.0 * half + 9.0));
+    ui.painter().rect_stroke(frame, 0.0, Stroke::new(5.0, Color32::BLACK), StrokeKind::Middle);
+    ui.painter().rect_stroke(frame, 0.0, Stroke::new(2.0, LIVE_BRIGHT), StrokeKind::Middle);
+    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id, frame.expand(5.5)).show(|ui| ui.label(words));
+}
+
 /// The marker nearest `p` of those at `at`, within `reach`.
-fn nearest(at: &[Pos2], p: Pos2, reach: f32) -> Option<usize> {
+pub(crate) fn nearest(at: &[Pos2], p: Pos2, reach: f32) -> Option<usize> {
     at.iter().enumerate().map(|(i, q)| (i, q.distance(p))).filter(|&(_, d)| d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
 }
 
@@ -456,7 +475,7 @@ fn beside_marker(at: &[Pos2], mine: usize, radius: f32, size: egui::Vec2, within
 
 /// Words that do something when clicked, from `left` on, standing on `foot`: cream capitals (translated here), underlined
 /// under the pointer.
-pub(super) fn text_link(ui: &mut Ui, words: &str, left: f32, foot: f32) -> egui::Response {
+pub(crate) fn text_link(ui: &mut Ui, words: &str, left: f32, foot: f32) -> egui::Response {
     let galley = w::galley(ui, RichText::new(t(words)).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)));
     let at = screen::standing_on(&galley, left, foot);
     let rect = Rect::from_min_size(at, galley.size());

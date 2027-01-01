@@ -258,7 +258,7 @@ fn a_peers_hostile_commands_never_stop_or_split_the_battle() {
         peer.is_some() && client.peer.is_some()
     });
     let peer = peer.unwrap();
-    let slot = |kind: SlotKind, side: &str, color: u8| LobbySlot { kind, side: side.into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, side: &str, color: u8| LobbySlot { kind, side: side.into(), color, ready: true, team: color, start: None };
     let start = StartInfo {
         map: MAP.into(),
         seed: 77,

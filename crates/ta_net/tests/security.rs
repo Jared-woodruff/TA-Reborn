@@ -18,7 +18,7 @@ fn joined() -> (Host, Client, u8) {
 }
 
 fn start(peer: u8, spectator: bool) -> StartInfo {
-    let slot = |peer, name: &str, color| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color, team: color, ready: true };
+    let slot = |peer, name: &str, color| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color, team: color, ready: true, start: None };
     let mut slots = vec![slot(0, "Host", 0)];
     if !spectator { slots.push(slot(peer, "Guest", 1)); }
     StartInfo { map: "Test".into(), seed: 1, slots, rules: Default::default(), spectators: if spectator { vec![(peer, "Guest".into())] } else { vec![] } }
@@ -276,7 +276,7 @@ fn ally_chat_and_pings_use_the_connected_player_and_never_reach_enemies() {
         until(|| { transport.poll(); client.poll(); client.peer.is_some() });
         clients.push(client);
     }
-    let slot = |peer, name: &str, team| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color: team, team, ready: true };
+    let slot = |peer, name: &str, team| LobbySlot { kind: SlotKind::Human { peer, name: name.into() }, side: "ARM".into(), color: team, team, ready: true, start: None };
     let start = StartInfo {
         map: "Test".into(), seed: 1, rules: Default::default(),
         slots: vec![slot(0, "Host", 0), slot(clients[0].peer.unwrap(), "AllyA", 0), slot(clients[1].peer.unwrap(), "AllyB", 0), slot(clients[2].peer.unwrap(), "Enemy", 1)],

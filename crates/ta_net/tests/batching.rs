@@ -25,7 +25,7 @@ fn joined(name: &str) -> (Host, u8, Client) {
 }
 
 fn start(peer: u8) -> StartInfo {
-    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, color: u8| LobbySlot { kind, side: "ARM".into(), color, ready: true, team: color, start: None };
     StartInfo {
         map: "Test".into(),
         seed: 1,

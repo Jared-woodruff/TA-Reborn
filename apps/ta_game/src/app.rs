@@ -12024,7 +12024,7 @@ mod tests {
         let info = StartInfo {
             map: "fixture".into(),
             seed: 1,
-            slots: vec![LobbySlot { kind: SlotKind::Human { peer: 0, name: "Host".into() }, side: "ARM".into(), color: 0, ready: true, team: 0 }],
+            slots: vec![LobbySlot { kind: SlotKind::Human { peer: 0, name: "Host".into() }, side: "ARM".into(), color: 0, ready: true, team: 0, start: None }],
             rules: Default::default(),
             spectators: vec![(client.peer.unwrap(), "Watcher".into())],
         };

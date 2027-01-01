@@ -217,6 +217,7 @@ impl NetLobby {
                     let now = Deal::now(&self.state, v.max) == Some(deal);
                     if ui.add_enabled(deal.fits(&self.state, v.max), egui::Button::selectable(now, t(deal.words()))).on_hover_text(t(deal.hint())).clicked() {
                         deal.deal(&mut self.state, v.max);
+                        self.with_starts(crate::setup::bring_allies_together);
                         v.changed = true;
                     }
                 }
@@ -269,7 +270,7 @@ impl NetLobby {
             if place_for_more(ui, Rect::from_min_size(area.min + place(cell), vec2(wide, height))).clicked() {
                 let team = joining_team(&self.state);
                 let color = first_free_color(&self.state);
-                self.state.slots.push(LobbySlot { kind: SlotKind::Open, side: seat_side(&self.sides, self.state.slots.len()), color, ready: false, team });
+                self.state.slots.push(LobbySlot { kind: SlotKind::Open, side: seat_side(&self.sides, self.state.slots.len()), color, ready: false, team, start: None });
                 v.changed = true;
             }
         }
@@ -322,7 +323,7 @@ impl NetLobby {
             // An empty seat: ours for the asking, or a computer player's at a click.
             let mut ui = row(ui, choices, false);
             let ui = &mut ui;
-            if ui.add(ActionButton::secondary("SIT HERE").height(24.0)).on_hover_text(t("Take this seat (and its start position)")).clicked() {
+            if ui.add(ActionButton::secondary("SIT HERE").height(24.0)).on_hover_text(t("Take this seat")).clicked() {
                 v.requests.push(Request::Sit(i));
             }
             if v.host && ui.add(ActionButton::secondary(&format!("+ {}", t("AI"))).height(24.0).min_width(48.0)).on_hover_text(t(crate::setup::REBORN_AI_HINT)).clicked() {
@@ -794,7 +795,7 @@ mod tests {
     use ta_net::MapStatus;
 
     fn seat(kind: SlotKind, team: u8) -> LobbySlot {
-        LobbySlot { kind, side: "ARM".into(), color: team, ready: true, team }
+        LobbySlot { kind, side: "ARM".into(), color: team, ready: true, team, start: None }
     }
     fn person(peer: u8, team: u8) -> LobbySlot {
         seat(SlotKind::Human { peer, name: format!("P{peer}") }, team)

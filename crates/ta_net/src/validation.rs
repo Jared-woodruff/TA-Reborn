@@ -95,7 +95,7 @@ pub(crate) fn valid_history(history: &[(u64, Vec<Command>)], upto: u64, mut prev
 fn valid_slots(slots: &[crate::LobbySlot], spectators: &[(u8, String)]) -> bool {
     let mut peers = std::collections::BTreeSet::new();
     slots.len() <= 10 && spectators.len() <= 32 && slots.iter().all(|s| {
-        s.color < 10 && s.team < 10 && s.side.len() <= 128 && match &s.kind {
+        s.color < 10 && s.team < 10 && s.start.is_none_or(|start| start.at < 10) && s.side.len() <= 128 && match &s.kind {
             crate::SlotKind::Human { peer, name } => name.len() <= 128 && peers.insert(*peer),
             // (Its bonus is one of the four, or the message would not have been read.)
             crate::SlotKind::Ai { difficulty, persona, .. } => *difficulty <= 2 && *persona < crate::PERSONAS,
@@ -171,7 +171,7 @@ mod tests {
     use crate::{ALLY_PREFIX, LobbySlot, PING_PREFIX, SlotKind, StartInfo};
 
     fn slot(kind: SlotKind, team: u8) -> LobbySlot {
-        LobbySlot { kind, side: "ARM".into(), color: team, ready: true, team }
+        LobbySlot { kind, side: "ARM".into(), color: team, ready: true, team, start: None }
     }
     fn human(peer: u8, team: u8) -> LobbySlot {
         slot(SlotKind::Human { peer, name: format!("P{peer}") }, team)
@@ -237,6 +237,8 @@ mod tests {
         assert!(!host_message(&lobby(vec![modded("ta42", "ta42", vec![choice("x", &"c".repeat(crate::MOD_AI_TEXT_MAX + 1))])], vec![])), "a choice too long");
         assert!(!host_message(&lobby(vec![modded("ta42", "ta42", (0..=crate::MOD_AI_OPTIONS_MAX).map(|i| choice(&i.to_string(), "a")).collect())], vec![])), "too many options");
         assert!(!host_message(&lobby(vec![LobbySlot { color: 10, ..human(0, 0) }], vec![])), "colour out of range");
+        let starting = |at| lobby(vec![LobbySlot { start: Some(crate::Start { at, chosen: true }), ..human(0, 0) }], vec![]);
+        assert!(host_message(&starting(9)) && !host_message(&starting(10)), "no start past the tenth");
         assert!(!host_message(&lobby(vec![LobbySlot { side: "X".repeat(129), ..human(0, 0) }], vec![])), "side's name too long");
         assert!(!host_message(&lobby(vec![human(0, 0)], (0..33).map(|p| (p + 1, String::new())).collect())), "thirty-three watching");
         // A player to resume as must be one of those playing.

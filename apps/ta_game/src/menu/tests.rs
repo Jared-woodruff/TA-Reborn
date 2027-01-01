@@ -146,7 +146,8 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     menu.slots[1].kind = SlotKind::AiHard;
     menu.slots[1].persona = ta_ai::Persona::Turtle;
     menu.slots[1].bonus = ta_sim::AiBonus::Plus50;
-    menu.slots[1].start = Some(1);
+    menu.starts_map = "First map".into();
+    menu.slots[1].start = Some(Start { at: 1, chosen: true });
     menu.keep_skirmish(&assets, "First map");
     assert!(store.data_dir(&first.id).unwrap().join(KEPT_SKIRMISH).is_file());
     assert!(!root.join(KEPT_SKIRMISH).exists(), "skirmish preferences must not be shared across profiles");
@@ -166,7 +167,7 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     assert_eq!(menu.slots[1].kind, SlotKind::AiHard);
     assert_eq!(menu.slots[1].persona, ta_ai::Persona::Turtle);
     assert_eq!(menu.slots[1].bonus, ta_sim::AiBonus::Plus50);
-    assert_eq!((menu.slots[0].start, menu.slots[1].start), (None, Some(1)), "the start chosen on the map kept with it");
+    assert_eq!((menu.slots[0].start, menu.slots[1].start), (None, Some(Start { at: 1, chosen: true })), "the start chosen on the map kept with it");
     assert_eq!(menu.starts_map, "First map");
     let setup = menu.build_setup(&assets, "First map", 2);
     assert_eq!((setup.players[0].start, setup.players[1].start), (0, 1), "the chosen start played");

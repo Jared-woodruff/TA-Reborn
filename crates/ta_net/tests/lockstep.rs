@@ -75,7 +75,7 @@ fn two_peers_stay_in_sync() {
     });
 
     let map = "Coast To Coast".to_string();
-    let slot = |kind: SlotKind, side: &str, color: u8| LobbySlot { kind, side: side.into(), color, ready: true, team: color };
+    let slot = |kind: SlotKind, side: &str, color: u8| LobbySlot { kind, side: side.into(), color, ready: true, team: color, start: None };
     let start = StartInfo {
         map: map.clone(),
         seed: 1234,

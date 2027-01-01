@@ -1,5 +1,7 @@
 use super::*;
+use crate::setup::Seated;
 use egui::{Event, Modifiers, PointerButton, Pos2, Shape};
+use ta_net::Start;
 
 fn seat(kind: SlotKind, team: u8) -> Slot {
     Slot { kind, side: 0, color: team, team, persona: Default::default(), bonus: Default::default(), computer: None, start: None }
@@ -42,10 +44,18 @@ impl Shown {
         Shown { ctx, menu, assets, window: Rect::from_min_size(Pos2::ZERO, window), time: 0.0, launcher: ta_config::Launcher { seasonal_effects: false, ..Default::default() } }
     }
 
-    /// The battlefield with room for `starts` players.
+    /// The battlefield with room for `starts` players, who start round it.
     fn with_starts(mut self, starts: usize) -> Shown {
-        self.assets.selectable_maps[0].start_positions = starts;
+        let info = crate::setup::tests::map_with_starts(&crate::setup::tests::circle(starts));
+        for map in [&mut self.assets.maps[0], &mut self.assets.selectable_maps[0]] {
+            (map.start_positions, map.info) = (starts, info.clone());
+        }
         self
+    }
+
+    /// Where everyone starts.
+    fn starts(&self) -> Vec<Option<u8>> {
+        self.menu.slots.iter().map(|s| s.start.map(|start| start.at)).collect()
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Written {
@@ -75,6 +85,12 @@ impl Shown {
             }
         }
         Written { words, cut, letters, said, action, hung, hidden }
+    }
+
+    /// Whether allies start apart.
+    fn apart(&self) -> bool {
+        let seats: Vec<Seated> = self.menu.slots.iter().map(|s| (s.team, s.start)).collect();
+        crate::setup::allies_apart(&seats, &crate::setup::start_spots(&self.assets, &self.assets.selectable_maps[self.menu.selected_map].name))
     }
 
     /// The page at rest.
@@ -137,14 +153,91 @@ fn a_seat_placed_on_anothers_start_swaps_with_it() {
     let assets = super::super::tests::assets();
     let mut menu = Menu::new(&assets);
     menu.slots = vec![seat(SlotKind::Human, 0), seat(SlotKind::AiEasy, 1), seat(SlotKind::AiHard, 1)];
+    let starts = |menu: &Menu| menu.slots.iter().map(|s| s.start.map(|start| (start.at, start.chosen))).collect::<Vec<_>>();
     let dealt = [3, 0, 5];
     menu.place(0, 5, &dealt);
-    assert_eq!(menu.slots.iter().map(|s| s.start).collect::<Vec<_>>(), [Some(5), None, Some(3)], "the seat there took the player's");
+    assert_eq!(starts(&menu), [Some((5, true)), None, Some((3, true))], "the seat there took the player's");
     let dealt = [5, 0, 3];
     menu.place(1, 7, &dealt);
-    assert_eq!(menu.slots.iter().map(|s| s.start).collect::<Vec<_>>(), [Some(5), Some(7), Some(3)], "a free start: nobody else moves");
+    assert_eq!(starts(&menu), [Some((5, true)), Some((7, true)), Some((3, true))], "a free start: nobody else moves");
     menu.place(1, 7, &[5, 7, 3]);
-    assert_eq!(menu.slots[1].start, Some(7), "its own start: kept");
+    assert_eq!(starts(&menu)[1], Some((7, true)), "its own start: kept");
+}
+
+/// Teams are set one after another, and nobody's start moves; a seat added starts beside its allies; another map deals
+/// everyone's. The battle begins as the map showed it.
+#[test]
+fn setting_teams_moves_nobodys_start() {
+    let kinds = [SlotKind::Human, SlotKind::AiHard, SlotKind::AiEasy, SlotKind::AiNormal];
+    let mut page = Shown::new(vec2(1280.0, 720.0), (0..4).map(|k| seat(kinds[k], k as u8)).collect()).with_starts(8);
+    page.settled();
+    let first = page.starts();
+    assert_eq!(first, [Some(0), Some(1), Some(2), Some(3)], "a battle for everyone alone: as the map numbers its starts");
+    for (k, team) in [(2, 0), (3, 1), (1, 2), (0, 1), (3, 0), (1, 1), (2, 3)] {
+        page.menu.slots[k].team = team;
+        page.settled();
+        assert_eq!(page.starts(), first, "seat {k} on team {team}");
+        let setup = page.menu.build_setup(&page.assets, "First map", 8);
+        assert_eq!(setup.players.iter().map(|p| Some(p.start as u8)).collect::<Vec<_>>(), first, "as the battle begins");
+    }
+    page.menu.slots.push(seat(SlotKind::AiEasy, 3));
+    page.settled();
+    assert_eq!(page.starts()[..4], first, "somebody comes: nobody makes way");
+    assert!(matches!(page.starts()[4], Some(4)), "beside start 2, their ally's, where 1 and 3 are taken: {:?}", page.starts());
+    // Random starts leave each their own, for when they are turned off again.
+    page.menu.rules.random_starts = true;
+    page.settled();
+    page.menu.rules.random_starts = false;
+    page.settled();
+    assert_eq!(page.starts()[..4], first);
+    // Another map's starts are its own.
+    page.menu.place(0, 7, &[0, 1, 2, 3, 4]);
+    page.menu.slots.iter_mut().zip([0, 1, 0, 1, 0]).for_each(|(slot, team)| slot.team = team);
+    (page.assets.maps[1], page.assets.selectable_maps[1]) = (crate::setup::MapEntry { name: "Second map".into(), ..page.assets.maps[0].clone() }, crate::setup::MapEntry { name: "Second map".into(), ..page.assets.maps[0].clone() });
+    page.menu.selected_map = 1;
+    page.settled();
+    assert!(page.menu.slots.iter().all(|s| s.start.is_some_and(|start| !start.chosen)), "dealt anew");
+    assert!(!page.apart(), "{:?}", page.starts());
+}
+
+/// A match-up at a click puts allies side by side; teams set by hand that leave them apart are offered it in a word, and
+/// so are starts the player chose.
+#[test]
+fn allies_are_brought_together_at_a_word() {
+    let kinds = [SlotKind::Human, SlotKind::AiHard, SlotKind::AiEasy, SlotKind::AiNormal];
+    let mut page = Shown::new(vec2(1280.0, 720.0), (0..4).map(|k| seat(kinds[k], k as u8)).collect()).with_starts(8);
+    page.ctx.enable_accesskit();
+    let there = page.settled();
+    for word in ["ALLIES TOGETHER", "DEAL AGAIN"] {
+        assert!(there.at(t(word)).is_empty(), "everyone alone: nothing to deal");
+    }
+    for (k, team) in [(2, 0), (3, 1)] {
+        page.menu.slots[k].team = team;
+    }
+    let there = page.settled();
+    assert!(page.apart());
+    assert!(!there.at(t("ALLIES TOGETHER")).is_empty(), "{:?}", there.all());
+    page.press(t("ALLIES TOGETHER"));
+    let there = page.settled();
+    assert!(!page.apart(), "{:?}", page.starts());
+    assert!(there.at(t("ALLIES TOGETHER")).is_empty());
+    // A match-up that leaves allies side by side moves nobody; one that would not, deals them so.
+    let before = page.starts();
+    page.press("2 V 2");
+    page.settled();
+    assert!(!page.apart(), "{:?}", page.starts());
+    page.menu.slots.iter_mut().zip(&before).for_each(|(slot, at)| slot.start = at.map(|at| Start { at, chosen: false }));
+    // The player's own choice of a start stays where it is, and can be taken back.
+    let there = [0, 1, 2, 3].map(|k| usize::from(page.starts()[k].unwrap()));
+    let free = (0..8).find(|at| !there.contains(at)).unwrap();
+    page.menu.place(0, free, &there);
+    page.press("2 V 2");
+    page.settled();
+    assert_eq!(page.starts()[0], Some(free as u8), "the start the player chose");
+    page.press(if page.apart() { t("ALLIES TOGETHER") } else { t("DEAL AGAIN") });
+    let there = page.settled();
+    assert!(!page.apart() && page.menu.slots.iter().all(|s| s.start.is_some_and(|start| !start.chosen)), "{:?}", page.starts());
+    assert!(there.at(t("DEAL AGAIN")).is_empty() && there.at(t("ALLIES TOGETHER")).is_empty());
 }
 
 /// A free-for-all gives each seat a team of its own; YOU VS ALL puts every computer on one.
