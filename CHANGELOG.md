@@ -21,8 +21,40 @@
 - The ground takes less of the graphics card's time: from a battle's height a frame at 4K is done 6 to 14% sooner. Close
   to the ground, among the leaves and the grass, it takes up to 8% longer, and 15% beside water in a wood.
   A battle of 5,000 units runs at 140 frames a second at 4K, where it ran at 128.
+- The launcher's LOAD ORDER is a rack with a drawer for each mod that is on: its picture, its name
+  and its number, stamped into the handle it is dragged by. Two mods stand as high as the library's
+  rows, a dozen as close as before. A drawer says which other mods change the same files and who
+  wins them, and with the pointer on it the lamps of those mods come on in the colour of who wins.
+  The mods that are off stand under them, to be turned on from there.
+- ALL RUNS of the launcher's BENCHMARK shows your runs as a chart, a column of lamps each in the
+  colour of its class. Beside it is the newest with its medal and what it gained or lost against the
+  one before; under it is every run with its own medal.
+- KEYBOARD SHORTCUTS shows keys as keys and a controller's buttons as they look. A key you hold down
+  lights up.
+- WHAT'S NEW begins with what a version is about, under a picture of it. ADDED, CHANGED and FIXED are
+  parts of their own, each with how many entries it has, in lines short enough to read.
+- The launcher's dialogs list folders, mods and mod sets in one way: a lamp for how each stands, its
+  name, its path on one line and what you can do with it at the right.
+- MOD COMPATIBILITY begins with the mod's picture, how its check ended and what it counted. A count
+  leads to its findings.
+- On the launcher's MAPS page, the choices for a QUICK BATTLE stand in a panel of their own over the
+  button.
+- CAMPAIGN on the launcher's PROFILE page tells what each mission is about, in the words of its
+  briefing, and the best of your victories in it.
+- In the settings, how many of a category's settings you changed is on a plate beside it, which says
+  what it counts.
+- The launcher's search (Ctrl+K) is one screen: what you typed over what it found, and the picture
+  of the one chosen beside that.
+- COMMANDERS on the launcher's PROFILE page gives a few commanders higher rows, and their names are
+  never cut short.
+- In the launcher's smallest window, a skin's picture shows the unit: its buttons stand in one row
+  at the foot.
 
 ### Fixed
+- The launcher's BENCHMARK page had a scroll bar where all of it was in the window, and the button that
+  closes a dialog or goes BACK stood higher than the title beside it.
+- In some languages the last words of a medal on the launcher's PROFILE page were out of sight, and the
+  keyboard drawn in the settings' CONTROLS named its keys in English.
 - TA Reborn's own download, dropped on the launcher or picked with INSTALL FROM FILE…, was taken for
   a mod: the computer player that comes with the game was installed out of it a second time. The
   launcher now says that it is the game itself, and installs nothing. (On the MAPS page too.)

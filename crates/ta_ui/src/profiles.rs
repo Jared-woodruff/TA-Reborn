@@ -16,7 +16,7 @@ mod pictures;
 mod record;
 mod toast;
 pub use achievements::{AchievementsView, Sort as AchievementSort, Status as AchievementStatus, moment_text as achievement_moment, progress_text as achievement_progress, shown_text as achievement_words};
-pub use career::{CampaignSummary, CareerAction, CareerData, CareerTab, CareerView, CareerWindow, Finished, campaign_side, duration, match_of, mode_label, replay_of, utc_date};
+pub use career::{Briefing, CampaignSummary, CareerAction, CareerData, CareerTab, CareerView, CareerWindow, Finished, campaign_side, duration, match_of, mode_label, replay_of, utc_date};
 pub use hero::{HeroSize, hero};
 pub use overview::{Table, tables_note, xp_shares};
 pub use pictures::{Picture, known as picture_known, texture as picture};

@@ -10,6 +10,8 @@ use egui::emath::GuiRounding as _;
 use egui::text::LayoutJob;
 use egui::{Color32, Id, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
+use ta_ui::rows::{Row, Rows, Under};
+use ta_ui::steel::Lamp;
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::{metal, motion, steel};
 
@@ -138,6 +140,20 @@ impl LauncherApp {
         shown
     }
 
+    /// A mod that is installed as a row of the dialog about it: its picture, its name and its version, and where it is.
+    pub(crate) fn mod_told(&self, ui: &mut Ui, rows: &Rows, id: &str) {
+        let (Some(item), Some(entry)) = (Item::of(&self.mods, id), self.mods.get(id)) else { return };
+        let (name, version) = (ta_ui::i18n::upper(&item.name), entry.info.manifest.version.trim());
+        let picture = |ui: &Ui, frame: Rect| { self.mod_picture(ui, frame, &item, &Seen { lit: Some(1.0), ..Seen::small(frame, 0) }); };
+        // (Left out where its words would have less than they need.)
+        let size = vec2((ui.available_width() * 0.32).round().min(170.0), 82.0);
+        let on = self.config.mods.enabled.iter().any(|on| on == id);
+        rows.row(ui, &Row {
+            word: getmods::known(version).then_some((version, STEEL)), under: Under::Path(&entry.info.path), picture: (size.x >= 100.0).then_some((size, &picture as &dyn Fn(&Ui, Rect))),
+            ..Row::of(Lamp::Green, on, &name)
+        }, |_| {});
+    }
+
     /// Over a mod's picture in `frame`, seen down to `foot`: what is still to come of it, while an install of
     /// it is under way; and its light as it is in, `fresh` seconds ago.
     pub(super) fn mod_coming(&self, ui: &Ui, frame: Rect, foot: f32, id: &str, fresh: Option<f32>) {
@@ -245,27 +261,31 @@ pub(super) struct Words<'a> {
     /// What is kept clear at the right of its words, for its switch or what it takes to get it.
     pub keep: f32,
     pub turn: usize,
+    /// A button: a press on it does something at once, where it may ([`library::Card::press`]).
+    pub press: Option<bool>,
 }
 
 /// A mod's bay at `rect`, its picture `well` tall over its words: `picture` paints what is in it. Its response, and
 /// where its picture is.
 pub(super) fn card(ui: &mut Ui, id: Id, rect: Rect, well: f32, words: &Words<'_>, picture: impl FnOnce(&Ui, Rect, &Seen)) -> (Response, Rect) {
-    let card = library::Card { title: words.name, detail: words.line, ink: words.ink, selected: words.chosen, dim: words.dim, spoken: words.spoken, keep: words.keep, ..Default::default() };
+    let card = library::Card { title: words.name, detail: words.line, ink: words.ink, selected: words.chosen, dim: words.dim, spoken: words.spoken, keep: words.keep, press: words.press, ..Default::default() };
     let response = library::card_seen(ui, id, rect, well, card, |ui, frame, response, lit| picture(ui, frame, &Seen::looked_at(frame, response, lit, words.turn)));
     (response, rect.with_max_y(rect.min.y + well))
 }
 
 /// How wide a row's picture is, by the row's height.
 const PICTURE: f32 = 1.45;
+/// A row lower than this has one line for its sentence.
+const LOW: f32 = 70.0;
 
 /// A mod's row at `rect`: its picture at the left from bar to bar, then its name, what it is and a sentence on it.
 /// Its response, and where its picture is.
 pub(super) fn row(ui: &mut Ui, id: Id, rect: Rect, words: &Words<'_>, picture: impl FnOnce(&Ui, Rect, &Seen)) -> (Response, Rect) {
     let frame = rect.with_max_x((rect.min.x + rect.height() * PICTURE).min(rect.center().x).round());
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), words.chosen, words.spoken));
+    response.widget_info(|| library::card_info(ui, words.press, words.chosen, words.spoken));
     widgets::reveal_focus(ui, &response);
-    if response.clicked() && !words.chosen { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
+    if response.clicked() && !words.chosen && words.press != Some(false) { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
     if !ui.is_rect_visible(rect) { return (response, frame); }
     let k = weight(ui.ctx());
     let lit = heat(ui, &response);
@@ -284,7 +304,9 @@ pub(super) fn row(ui: &mut Ui, id: Id, rect: Rect, words: &Words<'_>, picture: i
     let beside = if words.caption.is_empty() { 0.0 } else { caption.size().x + 12.0 };
     let name_room = if words.ink.is_some() { (room - beside).max(room * 0.5) } else { room };
     let name = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), by(k, 15.0, 17.0), name_room, 0.8);
-    let line = rect.min.y + tall * 0.25;
+    // (In a low one the name and one line of the sentence stand about its middle, as in the load order's.)
+    let low = tall < LOW;
+    let line = rect.min.y + tall * if low { 0.31 } else { 0.25 };
     let after = left + name.size().x + 12.0;
     let left_over = left + room - after;
     lettered(ui, level_with(&name, left, line), name, library::named(shown, words.dim));
@@ -295,15 +317,15 @@ pub(super) fn row(ui: &mut Ui, id: Id, rect: Rect, words: &Words<'_>, picture: i
     let mut over = false;
     if beside > 0.0 {
         let fitted = if beside - 12.0 <= left_over { caption } else { set(left_over) };
-        over = fitted.elided && words.ink.is_some() && tall >= 58.0;
+        over = fitted.elided && words.ink.is_some() && !low;
         if !fitted.elided || words.ink.is_some() && !over {
             ui.painter().galley_with_override_text_color(level_with(&fitted, after, line), fitted, ink);
         }
     }
     let mut sentence = LayoutJob::simple(words.line.to_string(), body(by(k, 12.6, 14.2)), Color32::PLACEHOLDER, room);
-    sentence.wrap.max_rows = if tall >= 58.0 && !over { 2 } else { 1 };
+    sentence.wrap.max_rows = if !low && !over { 2 } else { 1 };
     let sentence = ui.painter().layout_job(sentence);
-    let mut from = rect.min.y + tall * 0.53;
+    let mut from = rect.min.y + tall * if low { 0.76 } else { 0.53 };
     if over {
         let caption = set(room);
         ui.painter().galley_with_override_text_color(standing_on(&caption, left, from), caption, ink);
@@ -418,7 +440,7 @@ mod tests {
         for step in 0..60 {
             let wide = 300.0 - step as f32 * 4.0;
             let mut output = ctx.run_ui(input(Vec::new()), |ui| {
-                let shown = Words { name: "Frontier", caption: "", line: parts[2], ink: None, spoken: "", chosen: false, dim: false, keep: 0.0, turn: 0 };
+                let shown = Words { name: "Frontier", caption: "", line: parts[2], ink: None, spoken: "", chosen: false, dim: false, keep: 0.0, turn: 0, press: None };
                 card(ui, Id::new("card"), Rect::from_min_size(pos2(10.0, 10.0), vec2(wide, 170.0)), 110.0, &shown, |_, _, _| {});
             });
             output.textures_delta.clear();
@@ -444,7 +466,7 @@ mod tests {
             let keep = 120.0;
             let mut picture = Rect::NOTHING;
             let mut output = ctx.run_ui(input(Vec::new()), |ui| {
-                let shown = Words { name, caption, line: "A few words on it, long enough for a second line of them, and then for some more than that.", ink, spoken: "", chosen: true, dim: false, keep, turn: 0 };
+                let shown = Words { name, caption, line: "A few words on it, long enough for a second line of them, and then for some more than that.", ink, spoken: "", chosen: true, dim: false, keep, turn: 0, press: None };
                 picture = row(ui, Id::new("row"), rect, &shown, |_, _, _| {}).1;
             });
             output.textures_delta.clear();

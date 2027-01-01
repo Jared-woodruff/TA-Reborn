@@ -165,7 +165,8 @@ impl MusicControl {
                     ui.label(egui::RichText::new(t("Volume")).font(body(13.0)).color(TEXT));
                     let mut percent = (*volume * 100.0).round();
                     let slider = egui::Slider::new(&mut percent, 0.0..=100.0).suffix("%").fixed_decimals(0);
-                    if widgets::value_slider(ui, slider, 48.0).changed() {
+                    // (As wide as "100%" needs in a field: narrower, it stood out past the switch over it.)
+                    if widgets::value_slider(ui, slider, 64.0).changed() {
                         *volume = percent / 100.0;
                     }
                 });

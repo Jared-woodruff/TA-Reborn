@@ -562,6 +562,12 @@ impl Lamp {
         if r > 1.8 * g { Lamp::Red } else if r > 1.1 * g && g > 1.3 * b { Lamp::Amber } else { Lamp::Green }
     }
 
+    /// The lamp in just the colour that words are in: one of the lamps' own where it is a state's, else of that colour.
+    pub fn told(colour: Color32) -> Lamp {
+        use crate::theme::{GREEN, LIVE, RED, WARN};
+        if colour == RED { Lamp::Red } else if colour == WARN { Lamp::Amber } else if colour == GREEN || colour == LIVE { Lamp::Green } else { Lamp::Own(colour) }
+    }
+
     /// Its light at its top, a little below its middle and at its foot. (What is on in a theme's HUD is in its accent.)
     fn shades(self) -> [Color32; 3] {
         use crate::theme::{LIVE, pal};
@@ -581,6 +587,15 @@ impl Lamp {
         let of = |rest: u8, light: u8| (f32::from(rest) + f32::from(light) * share).round().min(255.0) as u8;
         Color32::from_rgb(of(rest[0], light.r()), of(rest[1], light.g()), of(rest[2], light.b()))
     }
+}
+
+/// The lamp beside a line of words, about `center`: one upright segment of a gauge, `tall` high, alight so far (0 to 1).
+pub fn lamp(painter: &egui::Painter, center: Pos2, tall: f32, light: Lamp, on: f32) {
+    let rect = Rect::from_center_size(center, vec2((tall * 0.42).round(), tall));
+    let mut works = Works::new(painter.ctx(), 1.0);
+    works.fill(rect.expand(1.5), Color32::from_black_alpha(165));
+    works.one_lamp(rect, on.clamp(0.0, 1.0), light);
+    painter.add(works.done());
 }
 
 /// A direction conduits, rings and arrows go.
@@ -623,6 +638,9 @@ pub(crate) fn coloured(mesh: &Mesh, colour: Color32) -> Option<Rect> {
     let all = mesh.vertices.iter().filter(|v| v.color == colour).fold(Rect::NOTHING, |all, v| all.union(Rect::from_pos(v.pos)));
     all.is_positive().then_some(all)
 }
+
+/// The green light on a plate that is held down, as far as it is `lit`.
+fn live_light(lit: f32) -> Color32 { crate::theme::live_shade(crate::theme::LIVE).gamma_multiply(0.42 * lit.clamp(0.0, 1.0)) }
 
 /// `colour` as it is seen in the light `tint`.
 fn seen_in(colour: Color32, tint: Color32) -> Color32 {
@@ -855,6 +873,14 @@ impl Works {
         for x in [left + self.len(7.0), right - self.len(7.0)] { self.put(Piece::FrameCollarH, pos2(x, y)); }
     }
 
+    /// [`Works::divider_across`] over conduits that are up already, their middles at `left` and `right`: it ends where they
+    /// begin, for it cannot go in under them.
+    pub fn divider_up_to(&mut self, y: f32, left: f32, right: f32) {
+        let half = self.len(CONDUIT / 2.0);
+        self.rib(pos2(left + half, y), pos2(right - half, y));
+        for x in [left + self.len(7.0), right - self.len(7.0)] { self.put(Piece::FrameCollarH, pos2(x, y)); }
+    }
+
     /// The bar of a divider, level or upright from `a` to `b`, without its collars: between two bays. It throws no
     /// shadow on them.
     pub fn rib(&mut self, a: Pos2, b: Pos2) {
@@ -981,6 +1007,70 @@ impl Works {
         self.cut(Piece::PlateBottom, [r.x0, r.y1], Area { x1: right, ..low });
         self.along(Piece::PlateBottom, r.x0 + foot[2], right, r.y1, (edge, foot[2]), low);
         self.cut(Piece::PlateCorner, [r.x1, r.y1], Area { x0: right, ..low });
+    }
+
+    /// A worn plate cut to `outline`: the corners of a shape one after the other, clockwise, each in sight of the shape's
+    /// middle (a controller's round button, its cross). Its shadow under it, and its edge turned away from its face by
+    /// `bevel`: light where that looks up and to the left, dark where it looks down. `lit` (0 to 1) is green light on it.
+    pub fn cut_plate(&mut self, outline: &[Pos2], bevel: f32, lit: f32) {
+        let count = outline.len();
+        if count < 3 { return; }
+        // Each side's way out, and each corner's (as far as both its sides go out by a point).
+        let sides: Vec<Vec2> = (0..count).map(|k| {
+            let along = (outline[(k + 1) % count] - outline[k]).normalized();
+            vec2(along.y, -along.x)
+        }).collect();
+        let corners: Vec<Vec2> = (0..count).map(|k| {
+            let both = sides[(k + count - 1) % count] + sides[k];
+            both * (2.0 / both.length_sq().max(0.8))
+        }).collect();
+        let all = Rect::from_points(outline);
+        let (ppp, [w, h]) = (self.sheet.ppp, self.sheet.size.map(|side| side as f32));
+        let white = { let white = self.white(); pos2(white.x / w, white.y / h) };
+        let pixel = ppp.recip();
+        // Between the outline so far out and so far out again: a colour at each, by the side they are of.
+        let ring = |mesh: &mut Mesh, moved: Vec2, (from, to): (f32, f32), colours: &dyn Fn(Vec2) -> [Color32; 2]| {
+            for k in 0..count {
+                let next = (k + 1) % count;
+                let [inner, outer] = colours(sides[k]);
+                let first = mesh.vertices.len() as u32;
+                for (corner, out, color) in [(k, from, inner), (next, from, inner), (k, to, outer), (next, to, outer)] {
+                    mesh.vertices.push(Vertex { pos: outline[corner] + corners[corner] * out + moved, uv: white, color });
+                }
+                mesh.add_triangle(first, first + 1, first + 2);
+                mesh.add_triangle(first + 1, first + 3, first + 2);
+            }
+        };
+        let fan = |mesh: &mut Mesh, moved: Vec2, out: f32, of: &dyn Fn(Pos2) -> (Pos2, Color32)| {
+            let first = mesh.vertices.len() as u32;
+            for at in std::iter::once(all.center()).chain((0..count).map(|k| outline[k] + corners[k] * out)) {
+                let (uv, color) = of(at);
+                mesh.vertices.push(Vertex { pos: at + moved, uv, color });
+            }
+            for k in 0..count as u32 { mesh.add_triangle(first, first + 1 + k, first + 1 + (k + 1) % count as u32); }
+        };
+        let (drop, shade) = (vec2(1.0, 1.8), Color32::from_black_alpha(150));
+        fan(&mut self.mesh, drop, 0.0, &|_| (white, shade));
+        ring(&mut self.mesh, drop, (0.0, 2.6), &|_| [shade, Color32::TRANSPARENT]);
+        // (The edge dark all round, soft by a pixel.)
+        let edge = seen_in(Color32::from_rgb(9, 11, 9), self.tint);
+        fan(&mut self.mesh, Vec2::ZERO, 0.5, &|_| (white, edge));
+        ring(&mut self.mesh, Vec2::ZERO, (0.5, 0.5 + pixel), &|_| [edge, Color32::TRANSPARENT]);
+        // Its face, out of the plate's own, each from another place of it by where it stands.
+        let cut = self.sheet.cut(Piece::PlateTopLeft);
+        let (from, rim) = ([cut.at[0] + cut.reach[0], cut.at[1] + cut.reach[1]], self.len(3.0) * ppp);
+        let (wide, high) = (cut.reach[2] as f32 - 2.0 * rim, cut.reach[3] as f32 - 2.0 * rim);
+        let scale = (wide / (all.width() * ppp)).min(high / (all.height() * ppp)).min(1.0);
+        let spare = wide - all.width() * ppp * scale;
+        let start = pos2(from[0] as f32 + rim + spare * (all.min.x * 0.0371 + all.min.y * 0.0613).rem_euclid(1.0), from[1] as f32 + rim);
+        let tint = self.tint;
+        fan(&mut self.mesh, Vec2::ZERO, 0.0, &|at| (pos2((start.x + (at.x - all.min.x) * ppp * scale) / w, (start.y + (at.y - all.min.y) * ppp * scale) / h), tint));
+        if lit > 0.0 { fan(&mut self.mesh, Vec2::ZERO, 0.0, &|_| (white, live_light(lit))); }
+        ring(&mut self.mesh, Vec2::ZERO, (0.0, -bevel), &|side| {
+            let light = side.dot(vec2(-0.5, -0.86));
+            let turned = if light > 0.0 { Color32::from_rgb(214, 224, 206).gamma_multiply(0.42 * light) } else { Color32::from_black_alpha((-150.0 * light) as u8) };
+            [turned, turned.gamma_multiply(0.25)]
+        });
     }
 
     /// A thick sleeve on a conduit, over `rect`'s length, along its middle: a scroll bar's grip.

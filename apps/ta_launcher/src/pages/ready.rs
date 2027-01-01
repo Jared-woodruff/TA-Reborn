@@ -194,8 +194,11 @@ impl LauncherApp {
 
         // What the first of the battles is; in a narrow page it says so itself.
         if plan.beside && let (Some(rect), Some(told)) = (plan.ways.first(), first.and_then(|way| self.told_of(way)).filter(|_| !self.debriefs.reading())) {
-            let words = caption(told.caption, rect.width() - 8.0);
-            let place = level_with(&words, at.x + plan.over(*rect).x, middle);
+            // (In line with the switch's name, where that stands under it.)
+            let under = plan.over_switch().and(plan.table).is_some_and(|table| (table.min.x - rect.min.x).abs() < 1.0);
+            let x = if under { rect.min.x + super::experience::named_in(plan.weight) } else { plan.over(*rect).x };
+            let words = caption(told.caption, rect.max.x - x - 4.0);
+            let place = level_with(&words, at.x + x, middle);
             metal::outlined(painter, place, words, CREAM);
         }
     }

@@ -146,9 +146,10 @@ impl Foundry {
         self.under_way.is_empty() && badges::idle(ctx)
     }
 
-    /// The page with pieces on it has been left: some of them are let go of.
+    /// The page with pieces on it has been left: some of them are let go of, and nobody waits for those under the press.
     pub(crate) fn rest(&mut self) {
         self.struck.truncate(KEPT / 2);
+        self.under_way.clear();
     }
 
     fn begin(&mut self, ctx: &Context, piece: Piece, side: usize) {

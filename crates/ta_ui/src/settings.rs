@@ -818,8 +818,8 @@ impl SettingsView {
         self.pictured = wall.picture;
     }
 
-    /// The categories' buttons on the wall, and CHANGED's, with how many settings of each are not as they came over
-    /// its conduit. What the pointer or the keys are on, to be told of.
+    /// The categories' buttons on the wall, and CHANGED's, with how many settings of each are not as they came on a plate
+    /// on its conduit. What the pointer or the keys are on, to be told of.
     fn categories_on_the_wall(&mut self, ui: &mut Ui, wall: &Wall) -> Option<Told> {
         let apart = self.apart();
         let mut pointed = None;
@@ -829,13 +829,11 @@ impl SettingsView {
             let shown = category.map_or(self.only.is_some(), |category| !apart && self.category == category);
             let count = (changed > 0).then(|| tf("{count} changed", &[("count", &changed)]));
             let button = category_button(ui, at, icon, name, wall.named, count.as_deref(), shown);
-            if changed > 0 {
-                let figure = widgets::galley(ui, RichText::new(changed.to_string()).font(value(12.4)));
-                let middle = (at.max.x + wall.list.path.min.x - steel::half(wall.list.weight)) / 2.0;
-                let foot = at.center().y.round() - steel::half(wall.list.weight) - 4.0;
-                let place = screen::standing_on(&figure, (middle - figure.size().x / 2.0).round(), foot);
-                screen::lettered(ui, place, figure, if shown { LIVE_BRIGHT } else { CREAM_DIM });
-            }
+            let counted = changed > 0 && {
+                let between = egui::Rangef::new(at.max.x, wall.list.path.min.x - steel::half(wall.list.weight));
+                let plate = count_plate(ui, button.id.with("count"), at, between, changed);
+                plate.hover_tip(tf("Settings you changed: {count}", &[("count", &changed)])).clicked()
+            };
             if shown {
                 crate::pad::main_control(&button);
             }
@@ -851,7 +849,7 @@ impl SettingsView {
             if if self.by_keys { button.has_focus() } else { button.hovered() } && !shown {
                 pointed = Some(self.told_of(category));
             }
-            if button.clicked() && !shown {
+            if (button.clicked() || counted) && !shown {
                 match category {
                     Some(category) => self.open(category),
                     None => self.show_changed(),
@@ -1394,6 +1392,19 @@ fn category_button(ui: &mut Ui, rect: Rect, icon: NavIcon, name: &'static str, n
     widgets::focus_ring(ui, &response, rect);
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if cut { response.hover_tip(words) } else { response }
+}
+
+/// How many, on a small worn plate that sits on the conduit `between` a category's button (`of`) and the great screen. Part of
+/// that button to the mouse; to the keys and to who hears it the button has it.
+fn count_plate(ui: &mut Ui, id: Id, of: Rect, between: egui::Rangef, count: usize) -> Response {
+    let figure = widgets::galley(ui, RichText::new(count.to_string()).font(strong(12.5)));
+    let size = vec2((figure.size().x + 12.0).max(20.0).min(between.span() - 5.0), (of.height() * 0.6).clamp(15.0, 20.0)).round();
+    let plate = Rect::from_min_size(pos2(between.center() - size.x / 2.0, of.center().y.round() - size.y / 2.0).round(), size);
+    let response = ui.interact(plate, id, Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hot = if response.hovered() { 1.0 } else { 0.0 };
+    ui.painter().add(metal::slab(ui.ctx(), plate, metal::Slab::Plate, hot, false));
+    metal::slab_text(ui.painter(), plate.center(), figure, metal::Slab::Plate.text(hot), false);
+    response
 }
 
 /// What of a category stays as it is when it is put back, in a sentence (nothing: "").

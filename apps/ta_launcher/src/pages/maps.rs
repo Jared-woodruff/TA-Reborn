@@ -6,13 +6,14 @@
 //! QUICK BATTLE (its ▾: the opponents and their difficulty, SURPRISE ME), or what puts right why
 //! it cannot be played. A card's star (or F) marks a favourite; a right-click on a card or a row
 //! (or Shift+F10) opens what can be done with that map.
-use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, TextureHandle, Ui, pos2, vec2};
+use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, TextureHandle, Ui, UiBuilder, Vec2, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
+use ta_ui::steel::{self, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use crate::app::{Action, LauncherApp};
 use crate::library::head::{self, Count, Head, Went};
 use crate::library::menu::{self, Icon, Menu};
-use crate::library::screen::{self, Share, Stand, by};
+use crate::library::screen::{self, Screen, Share, Stand, by};
 use crate::library::{self, Card, Fact, Section};
 use crate::maps::{self, Entry, Filter, Players, Size, Sort, View};
 use crate::theme::*;
@@ -688,13 +689,13 @@ impl LauncherApp {
         let words = |ui: &mut Ui| {
             let this = &mut *this.borrow_mut();
             if let Some((main, rest)) = stand.among(ui) {
-                this.map_actions(ui, &entry, main, rest, alone);
+                this.map_actions(ui, &entry, main, rest, None, alone);
                 ui.add_space(space::XS);
             }
             this.map_words(ui, &entry, cells);
         };
         stand.show(ui, id, offset, land, words);
-        if let Some((main, rest)) = stand.hung { self.map_actions(ui, &entry, main, rest, alone); }
+        if let Some((main, rest)) = stand.hung { self.map_actions(ui, &entry, main, rest, Some(stand.screen), alone); }
     }
 
     /// The map itself in `rect`, a part of its screen's glass: its land on the war room's table, its name on it.
@@ -783,10 +784,10 @@ impl LauncherApp {
     /// What can be done with the map: in `main` QUICK BATTLE (its ▾ joined to it), or in its place what puts right why
     /// the map cannot be played; in `rest` SET UP SKIRMISH (EDIT MAP too, on one of the player's own; alone where no
     /// battle can be had on it), its star, and the menu of all else. Why battles cannot start (no game found, a battle
-    /// under way) is said with the map's facts, not only in their tips.
+    /// under way) is said with the map's facts, not only in their tips. `over`: the screen they hang under, where they do.
     /// `alone`: the map has only just taken the library's place, and the second click of the double click on its
     /// card there starts nothing here.
-    fn map_actions(&mut self, ui: &mut Ui, entry: &Entry, main: Rect, rest: Rect, alone: bool) {
+    fn map_actions(&mut self, ui: &mut Ui, entry: &Entry, main: Rect, rest: Rect, over: Option<Screen>, alone: bool) {
         let options = self.maps.take_quick_battle();
         let fresh = library::clicked_early(ui.ctx(), alone && ta_ui::fresh::just_up(ui.ctx(), Id::new("map_details_alone")));
         let why = self.map_blocked(entry);
@@ -801,7 +802,7 @@ impl LauncherApp {
                 if button.hover_tip(&fix.tip).disabled_tip(blocked.unwrap_or_default()).clicked() { self.push(fix.action.clone()); }
             });
         } else {
-            self.quick_battle_button(ui, entry, why, main, options, to_battle, fresh);
+            self.quick_battle_button(ui, entry, why, main, over, options, to_battle, fresh);
         }
         let weight = screen::weight(ui.ctx());
         let (tall, gap) = (rest.height(), screen::between(weight));
@@ -840,11 +841,12 @@ impl LauncherApp {
     }
 
     /// QUICK BATTLE and its ▾ (the opponents, their difficulty and bonus, SURPRISE ME), joined side by
-    /// side across `at`; its `options` opened now, where they were asked for with the
-    /// map (the Play page's map of the day). `to_battle`: the keys are sent to it; `fresh`: it has only
+    /// side across `at`, under the screen `over` it where there is one; its `options` opened now, where they were asked for
+    /// with the map (the Play page's map of the day). `to_battle`: the keys are sent to it; `fresh`: it has only
     /// just come up under the pointer.
     #[allow(clippy::too_many_arguments)]
-    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, at: Rect, options: bool, to_battle: bool, fresh: bool) {
+    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, at: Rect, over: Option<Screen>, options: bool, to_battle: bool, fresh: bool) {
+        let row = at;
         let places = screen::joined(ui, at, &[(at.height() * 0.76).round().max(32.0)]);
         let (at, side) = (places[0], places[1]);
         let play = screen::placed(ui, Id::new("map_main"), at, |ui| {
@@ -866,9 +868,17 @@ impl LauncherApp {
                 // (With the keys or a pad, Enter or A then fights it.)
                 if crate::pad::keys_in_use(ui.ctx()) { play.request_focus(); }
             }
-            egui::Popup::menu(&more).id(quick_battle_menu_id()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::emath::RectAlign::BOTTOM_END)
-                .width(300.0_f32.min(ui.ctx().content_rect().width() - 24.0))
-                .show(|ui| self.quick_battle_options(ui, entry.players));
+            // They come up on the foot of the screen over the button, conduit on conduit; of a button that hangs under none, by it.
+            let reach = steel::reach(screen::weight(ui.ctx()));
+            let (by_it, most) = match over {
+                Some(screen) => (Rect::from_min_size(pos2(row.min.x - reach, screen.path.max.y + reach), Vec2::ZERO), screen.path.height()),
+                None => (row.expand2(vec2(reach, 3.0)), (ui.ctx().content_rect().height() - 2.0 * reach - 16.0).max(1.0)),
+            };
+            const BELOW: [egui::RectAlign; 1] = [egui::RectAlign::BOTTOM_START];
+            egui::Popup::menu(&more).id(quick_battle_menu_id()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .anchor(egui::PopupAnchor::ParentRect(by_it)).align(egui::RectAlign::TOP_START).align_alternatives(if over.is_some() { &[] } else { &BELOW })
+                .frame(egui::Frame::NONE)
+                .show(|ui| self.quick_battle_panel(ui, row.width(), most, over.is_some(), entry.players));
         });
     }
 
@@ -888,48 +898,92 @@ impl LauncherApp {
         }
     }
 
-    /// The ▾'s options: the opponents (as many as a map of `starts` start positions has room for),
-    /// their difficulty and their bonus, kept for this commander; SURPRISE ME.
-    fn quick_battle_options(&mut self, ui: &mut Ui, starts: usize) {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.with_layout(Layout::top_down(Align::Min), |ui| {
-            let side = t(self.allegiance().label());
-            ui.add(egui::Label::new(RichText::new(tf("You play {side}, your commander's side.", &[("side", &side)])).color(TEXT)).wrap());
-            ui.label(widgets::caption("OPPONENTS"));
-            let most = starts.saturating_sub(1).clamp(1, 9);
-            if most == 1 {
-                // (No choice to make: said, the choice kept for maps with room for more.)
-                ui.add(egui::Label::new(RichText::new(t("One: this map has room for no more.")).color(STEEL)).wrap());
-            } else {
-                let labels: Vec<String> = (1..=most).map(|count| count.to_string()).collect();
-                let options: Vec<(usize, &str)> = labels.iter().enumerate().map(|(at, label)| (at + 1, label.as_str())).collect();
-                let mut opponents = self.config.maps.quick_battle.opponents_on(starts);
-                if widgets::segmented_fill(ui, &mut opponents, &options).hover_tip(t("Computer players, allied against you (as many as this map has room for)")).changed() {
-                    self.config.maps.quick_battle.opponents = opponents as u8;
-                }
-            }
-            ui.label(widgets::caption("DIFFICULTY"));
-            let mut level = self.config.maps.quick_battle.level();
-            if widgets::segmented_fill(ui, &mut level, &[("easy", "EASY"), ("normal", "NORMAL"), ("hard", "HARD")]).changed() {
-                self.config.maps.quick_battle.difficulty = level.to_string();
-            }
-            // (Their bonus, as the skirmish page gives each computer player one: every opponent's.)
-            ui.label(widgets::caption("BONUS"));
-            let mut bonus = self.config.maps.quick_battle.bonus();
-            let options = ta_config::maps::BONUSES.map(|percent| (percent, bonus_name(percent)));
-            if widgets::segmented_fill(ui, &mut bonus, &options).hover_tip(t("Extra income and build power for the computer players, for a harder fight: they make this much more metal and energy, from their buildings and from what they reclaim, and their builders and factories build this much faster, at the same prices. Their storage and their units' health, speed and weapons are unchanged. A bonus is shown with the battle's results and statistics and in its saved games and replays.")).changed() {
-                self.config.maps.quick_battle.bonus = bonus;
-            }
-            ui.add(egui::Label::new(RichText::new(t("Kept for this commander's quick battles.")).small().color(STEEL)).wrap());
-            ui.separator();
-            let why = self.no_start();
-            if ui.add_enabled(why.is_none(), ActionButton::secondary("SURPRISE ME").size(ui.available_width(), 30.0))
+    /// The ▾'s options on a screen of their own, `wide` from conduit to conduit and no taller than `most` (longer, they are
+    /// scrolled); SURPRISE ME in the bay at its foot. Where it lies on another screen (`over`, that tall) it covers that one
+    /// whole rather than leave a strip of it, what it has over shared out between its choices.
+    fn quick_battle_panel(&mut self, ui: &mut Ui, wide: f32, most: f32, over: bool, starts: usize) {
+        let weight = screen::weight(ui.ctx());
+        let (reach, half, bar) = (steel::reach(weight), steel::half(weight), steel::rib_half(weight));
+        let (around, tall) = (by(weight, 8.0, 14.0).round(), by(weight, 30.0, 36.0).round());
+        let from = ui.max_rect().min + Vec2::splat(reach);
+        let behind = ui.painter().add(egui::Shape::Noop);
+        // (Its words stand as far in as those of the screen it lies on.)
+        let across = { let screen = Screen { path: Rect::from_min_size(from, Vec2::splat(wide)), weight }; screen.view().x_range().shrink(screen.inset()) };
+        let top = from.y + half + around;
+        let foot = bar + around + tall + around + half;
+        let room = (most - (top - from.y) - around - bar - foot).max(60.0);
+        let mut own = ui.new_child(UiBuilder::new().id_salt("quick_battle").max_rect(Rect::from_x_y_ranges(across, top..=top + room)).layout(Layout::top_down(Align::Min)));
+        let area = egui::ScrollArea::vertical().id_salt("quick_battle_options").max_height(room).min_scrolled_height(0.0).auto_shrink([false, true]);
+        // (As the last frame found it.)
+        let apart_id = Id::new("quick_battle_apart");
+        let apart = ui.data(|data| data.get_temp::<f32>(apart_id)).unwrap_or(0.0);
+        ta_ui::scroll::show(&mut own, area, ta_ui::scroll::Behind::Sheet, |ui| self.quick_battle_options(ui, starts, apart));
+        let mut split = (own.min_rect().bottom() + around + bar).round();
+        let left = from.y + most - split - foot + 3.0 * apart;
+        let covers = over && left < most * 0.25;
+        let share = if covers { (left / 3.0).floor().max(0.0) } else { 0.0 };
+        if share != apart {
+            ui.data_mut(|data| data.insert_temp(apart_id, share));
+            ui.ctx().request_discard("the quick battle's choices shared out");
+        }
+        if covers { split = split.max(from.y + most - foot); }
+        let path = Rect::from_min_max(from, pos2(from.x + wide, split + foot));
+        let button = Rect::from_x_y_ranges(across, split + bar + around..=split + bar + around + tall);
+        let why = self.no_start();
+        let surprise = screen::placed(ui, Id::new("quick_battle_surprise"), button, |ui| {
+            ui.add_enabled(why.is_none(), ActionButton::secondary("SURPRISE ME").size(button.width(), button.height()))
                 .hover_tip(t("A quick battle on a random map: one of your favourites, if you have any"))
-                .disabled_tip(why.unwrap_or_default()).clicked() {
-                self.push(Action::Maps(maps::Action::Surprise));
-                ui.close();
-            }
+                .disabled_tip(why.unwrap_or_default()).clicked()
         });
+        if surprise {
+            self.push(Action::Maps(maps::Action::Surprise));
+            ui.close();
+        }
+        ui.allocate_rect(path.expand(reach), Sense::hover());
+        let mut glass = Works::new(ui.ctx(), weight);
+        glass.of(path.expand(reach)).pane(path, PANEL);
+        ui.painter().set(behind, glass.done());
+        Screen { path, weight }.bolted(ui, |works| works.divider_across(split, path.min.x, path.max.x));
+    }
+
+    /// The opponents (as many as a map of `starts` start positions has room for), their difficulty and their bonus, kept for
+    /// this commander: each a row of plates across the whole of `ui`, `apart` more than usual over each.
+    fn quick_battle_options(&mut self, ui: &mut Ui, starts: usize, apart: f32) {
+        let weight = screen::weight(ui.ctx());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let caption = |ui: &mut Ui, words: &str| {
+            ui.add_space(by(weight, 6.0, 11.0) + apart);
+            let caption = ui.label(widgets::caption(words));
+            ui.add_space(by(weight, 3.0, 5.0));
+            caption.id
+        };
+        let side = t(self.allegiance().label());
+        widgets::pretty_label(ui, RichText::new(tf("You play {side}, your commander's side.", &[("side", &side)])).color(TEXT));
+        let named = caption(ui, "OPPONENTS");
+        let most = starts.saturating_sub(1).clamp(1, 9);
+        if most == 1 {
+            // (No choice to make: said, the choice kept for maps with room for more.)
+            ui.add(egui::Label::new(RichText::new(t("One: this map has room for no more.")).color(STEEL)).wrap());
+        } else {
+            let mut opponents = self.config.maps.quick_battle.opponents_on(starts);
+            if widgets::segmented_count(ui, &mut opponents, most).labelled_by(named).hover_tip(t("Computer players, allied against you (as many as this map has room for)")).changed() {
+                self.config.maps.quick_battle.opponents = opponents as u8;
+            }
+        }
+        let named = caption(ui, "DIFFICULTY");
+        let mut level = self.config.maps.quick_battle.level();
+        if widgets::segmented_fill(ui, &mut level, &[("easy", "EASY"), ("normal", "NORMAL"), ("hard", "HARD")]).labelled_by(named).changed() {
+            self.config.maps.quick_battle.difficulty = level.to_string();
+        }
+        // (Their bonus, as the skirmish page gives each computer player one: every opponent's.)
+        let named = caption(ui, "BONUS");
+        let mut bonus = self.config.maps.quick_battle.bonus();
+        let options = ta_config::maps::BONUSES.map(|percent| (percent, bonus_name(percent)));
+        if widgets::segmented_fill(ui, &mut bonus, &options).labelled_by(named).hover_tip(t("Extra income and build power for the computer players, for a harder fight: they make this much more metal and energy, from their buildings and from what they reclaim, and their builders and factories build this much faster, at the same prices. Their storage and their units' health, speed and weapons are unchanged. A bonus is shown with the battle's results and statistics and in its saved games and replays.")).changed() {
+            self.config.maps.quick_battle.bonus = bonus;
+        }
+        ui.add_space(by(weight, 4.0, 7.0));
+        widgets::pretty_label(ui, RichText::new(t("Kept for this commander's quick battles.")).small().color(STEEL));
     }
 
     /// Why a map is not simply there to be played, in words, with the way to what keeps it from it.
@@ -1396,6 +1450,61 @@ mod tests {
         assert!(matches!(app.actions.as_slice(), [Action::Maps(maps::Action::Surprise)]), "{:?}", app.actions);
         drop(app);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What a screen reader has of a frame of the page: each control's name, and where it is. (With some wall beside it, as
+    /// in the launcher: what comes up over it is not pushed in from the window's edge.)
+    fn controls(ctx: &egui::Context, app: &mut LauncherApp, size: egui::Vec2, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+        const WALL: f32 = 20.0;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size + vec2(2.0 * WALL, 0.0))), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let room = ui.max_rect().shrink2(vec2(WALL, 0.0));
+            app.maps_page(&mut ui.new_child(UiBuilder::new().max_rect(room)));
+        });
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.expect("accesskit is on");
+        update.nodes.iter().filter_map(|(_, node)| {
+            let at = node.bounds()?;
+            Some((node.label()?.to_string(), Rect::from_min_max(pos2(at.x0 as f32, at.y0 as f32), pos2(at.x1 as f32, at.y1 as f32))))
+        }).collect()
+    }
+
+    /// The ▾'s choices stand in a panel over the button, each row of them as wide as the others and as SURPRISE ME, as far in
+    /// from the button's own two sides, whatever the window and however many opponents there may be.
+    #[test]
+    fn quick_battles_options_are_on_one_measure() {
+        for (size, starts) in [(vec2(1280.0, 1100.0), 4), (vec2(1060.0, 640.0), 2), (vec2(1060.0, 640.0), 10), (vec2(960.0, 560.0), 10), (vec2(700.0, 620.0), 10)] {
+            let (root, ctx, mut app) = launcher_with_game("quick_measure");
+            pack(&root, "map-pack-a", "Valley Pack", &[("coast", "Coast")], "");
+            scan_mods(&mut app, &["map-pack-a"]);
+            app.maps.selected = key_of(&app, "map-pack-a", "coast");
+            app.maps.catalogue.entries.iter_mut().for_each(|entry| entry.players = starts);
+            app.maps.details_open = true;
+            ta_ui::motion::set_reduced(&ctx, true);
+            ctx.enable_accesskit();
+            for _ in 0..3 { controls(&ctx, &mut app, size, Vec::new()); }
+            let named = |all: &[(String, Rect)], name: &str| all.iter().find(|(label, _)| label == name).unwrap_or_else(|| panic!("{size} {starts}: no {name} in {all:?}")).1;
+            let more = named(&controls(&ctx, &mut app, size, Vec::new()), "Quick battle options").center();
+            for pressed in [true, false] {
+                let button = egui::Event::PointerButton { pos: more, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                controls(&ctx, &mut app, size, vec![egui::Event::PointerMoved(more), button]);
+            }
+            for _ in 0..2 { controls(&ctx, &mut app, size, Vec::new()); }
+            let all = controls(&ctx, &mut app, size, Vec::new());
+            let button = named(&all, "QUICK BATTLE").union(named(&all, "Quick battle options"));
+            let surprise = named(&all, "SURPRISE ME");
+            let across = |from: &str, to: &str| named(&all, from).union(named(&all, to));
+            let mut rows = vec![across("EASY", "HARD"), across("OFF", "+100%")];
+            if starts > 2 { rows.push(across("1", &(starts - 1).to_string())); }
+            for row in rows {
+                assert!((row.min.x - surprise.min.x).abs() < 1.0 && (row.max.x - surprise.max.x).abs() < 1.0, "{size} {starts}: {row:?} {surprise:?}");
+                assert!(row.max.y < surprise.min.y && (surprise.max.y < button.min.y || row.min.y > button.max.y), "{size} {starts}: {row:?} {button:?}");
+            }
+            let (left, right) = (surprise.min.x - button.min.x, button.max.x - surprise.max.x);
+            assert!(left > 4.0 && (left - right).abs() < 1.5, "{size} {starts}: {left} {right}");
+            drop(app);
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     /// Nothing matching says what was asked for, CLEAR FILTERS under it (and not beside the count

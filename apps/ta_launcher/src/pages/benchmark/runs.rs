@@ -1,20 +1,23 @@
-//! ALL RUNS: what they came to one after the other, the one on show set against another, and the list of them, each
-//! brought up with a press.
+//! ALL RUNS: the one on show, its medal and what has come of it since the one before; what all of them came to, a column
+//! of lamps each; the one on show set against another; and the list of them, each brought up with a press.
 
 use std::path::PathBuf;
 
-use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::emath::GuiRounding as _;
+use egui::{Align, Align2, Color32, Layout, Rect, RichText, Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2};
 use ta_config::benchmark::{LEVELS, Mode, Report, TARGET_FPS, Tier, pictures_dir};
-use ta_ui::benchmark::{CLASSES, Change, SLOT, battle_words, starts};
+use ta_ui::badges;
+use ta_ui::benchmark::{CLASSES, Change, along, battle_words, cast, starts};
 use ta_ui::i18n::{grouped, n, t, tf};
 use ta_ui::metal;
+use ta_ui::mint::Piece;
 use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
 use super::sheet::Sheet;
-use super::{Figure, figures, gb, known, nice_step, part_name, prose, threads_of};
+use super::{Figure, figures, gb, known, part_name, prose, threads_of};
 use crate::app::{Action, LauncherApp};
-use crate::library::screen::{self, by};
+use crate::library::screen::{self, by, level_with, standing_on};
 use crate::pages::posters::Framed;
 use crate::pages::score::{WORLDS, tier_color};
 use crate::theme::*;
@@ -30,40 +33,138 @@ fn when(report: &Report) -> String {
 }
 
 impl LauncherApp {
-    /// The tab: the run picked in it, to be brought up.
-    pub(super) fn runs_tab(&mut self, ui: &mut Ui) -> Option<usize> {
+    /// The tab, its screen `tall` in all where its parts can have that: the run picked in it, to be brought up.
+    pub(super) fn runs_tab(&mut self, ui: &mut Ui, tall: f32) -> Option<usize> {
+        /// The one on show beside what all of them came to, and how narrow it may be there.
+        const SHARES: ([f32; 2], f32) = ([0.34, 0.66], 168.0);
+        let (ctx, top) = (ui.ctx().clone(), ui.cursor().min.y);
+        let weight = screen::weight(&ctx);
         let mut pick = None;
         let mut sheet = Sheet::on(ui);
+        // (The scores have all the room the rest of the page leaves in sight: as much as it took the frame before.)
+        let took = ui.id().with("the rest of the runs");
+        let rest = ui.data(|data| data.get_temp::<f32>(took));
+        let (least, most) = (by(weight, 150.0, 196.0), by(weight, 250.0, 660.0));
+        let high = rest.map_or(least, |rest| (tall - rest).clamp(least, most)).round();
+        let beside = sheet.beside(&SHARES.0, SHARES.1);
+        sheet.row(ui, &SHARES.0, SHARES.1, |ui, part| if part == 0 {
+            self.run_told(ui, if beside { high } else { by(weight, 118.0, 150.0) });
+        } else {
+            let under = ui.cursor().min.y;
+            widgets::card_title(ui, "THE SCORES OVER TIME");
+            pick = over_time(ui, &self.benchmarks.runs, self.benchmarks.shown, high - (ui.cursor().min.y - under));
+        });
         if self.benchmarks.runs.len() > 1 {
-            sheet.row(ui, &[1.0], 0.0, |ui, _| {
-                widgets::card_title(ui, "THE SCORES OVER TIME");
-                pick = over_time(ui, &self.benchmarks.runs, self.benchmarks.shown);
-            });
             sheet.row(ui, &[1.0], 0.0, |ui, _| self.compared(ui));
         }
         let (picked, rings) = self.runs_list(ui, &mut sheet);
-        let weight = screen::weight(ui.ctx());
+        const FIRST: usize = LauncherApp::RUNS_FIRST;
+        let (count, dir) = (self.benchmarks.runs.len(), self.benchmarks.dir.clone());
+        let (mut more, mut open) = (false, false);
+        sheet.row(ui, &[1.0], 0.0, |ui, _| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(12.0, 6.0);
+                // (The runs past the first ten, a click away.)
+                if count > FIRST {
+                    let label = if self.bench.all { t("SHOW THE LATEST TEN").to_string() } else { tf("SHOW {count} MORE", &[("count", &(count - FIRST))]) };
+                    more = ui.add(widgets::ActionButton::secondary(&label).height(28.0).within(ui.available_width())).clicked();
+                }
+                let folder = widgets::ActionButton::secondary("OPEN THE REPORTS' FOLDER").height(28.0).within(ui.available_width());
+                open = ui.add(folder).hover_tip(dir.display().to_string()).clicked();
+            });
+        });
         sheet.done(ui);
         for (response, rect) in rings {
             widgets::focus_ring(ui, &response, rect.shrink2(vec2(steel::half(weight), 0.0)));
         }
-        const FIRST: usize = LauncherApp::RUNS_FIRST;
-        let (count, dir) = (self.benchmarks.runs.len(), self.benchmarks.dir.clone());
-        let link = |ui: &mut Ui, label: &str| ui.link(RichText::new(label).font(strong(11.5)));
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 24.0;
-            // (The runs past the first ten, a click away.)
-            if count > FIRST {
-                let label = if self.bench.all { t("SHOW THE LATEST TEN").to_string() } else { tf("SHOW {count} MORE", &[("count", &(count - FIRST))]) };
-                if link(ui, &label).clicked() {
-                    self.bench.all = !self.bench.all;
-                }
-            }
-            if link(ui, t("OPEN THE REPORTS' FOLDER")).hover_tip(dir.display().to_string()).clicked() {
-                self.push(Action::OpenFolder(dir));
-            }
-        });
+        if more { self.bench.all = !self.bench.all; }
+        if open { self.push(Action::OpenFolder(dir)); }
+        let now = ui.min_rect().max.y - top - high;
+        if rest.is_none_or(|rest| (rest - now).abs() > 0.5) {
+            ui.data_mut(|data| data.insert_temp(took, now));
+            ctx.request_discard("the scores have the room the rest of the runs leaves");
+        }
         picked.or(pick)
+    }
+
+    // ---- The one on show
+
+    /// The run on show, `high`: its medal, its class and its score, and in words what has come of it since the one before.
+    fn run_told(&self, ui: &mut Ui, high: f32) {
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
+        let Some(report) = self.benchmarks.report() else { return };
+        let (shown, painter) = (self.benchmarks.shown, ui.painter());
+        let weight = screen::weight(ui.ctx());
+        let score = report.scores().overall;
+        let class = Tier::of(score);
+        let caption = widgets::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::upper(&format!("{} · {}", length(report), when(report)))).font(strong(size)), 11.0, rect.width(), 0.75);
+        painter.galley_with_override_text_color(rect.min, caption.clone(), STEEL);
+        // What has come of it since the run before it: one like it, or else whichever that was.
+        let runs = &self.benchmarks.runs;
+        let before = self.benchmarks.before_at(shown).or_else(|| (shown + 1 < runs.len()).then_some(shown + 1)).map(|k| &runs[k].1);
+        let since = before.map(|before| {
+            let (was, share) = (before.scores().overall, score as f32 / before.scores().overall.max(1) as f32 - 1.0);
+            let (change, colour) = changed(share);
+            let change = if share.abs() * 100.0 < 1.0 { crate::pages::sentence(t("much the same")) } else { change };
+            (change, colour, format!("{} ({})", tf("The run before scored {score}", &[("score", &grouped(u64::from(was)))]), when(before)))
+        });
+        let laid = since.as_ref().map(|(change, colour, words)| {
+            let change = widgets::fitted_galley(ui, |size| RichText::new(change).font(strong(size)), by(weight, 15.0, 18.0), rect.width(), 0.7);
+            let words = widgets::wrapped_galley(ui, RichText::new(words).font(body(by(weight, 12.2, 13.6))).color(Color32::PLACEHOLDER), rect.width());
+            (change, *colour, words)
+        });
+        let best = self.benchmarks.best(shown);
+        // All of it about the middle of what is under the caption: its words beside the medal, or in a high bay the medal
+        // as large as there is room for and they under it.
+        const PLATE: f32 = 18.0;
+        let under = laid.as_ref().map_or(0.0, |(change, _, words)| 12.0 + change.size().y.max(PLATE) + 3.0 + words.size().y);
+        let room = Rect::from_min_max(pos2(rect.min.x, rect.min.y + caption.size().y + 6.0), rect.max);
+        let high = room.height() - under >= rect.width() * 0.8;
+        let set = |words: String, size: f32, room: f32, least: f32| widgets::fitted_galley(ui, |size| RichText::new(&words).font(display(size)), size, room, least);
+        let tall = |galley: &egui::Galley| { let (top, foot) = metal::cap_band(galley); foot - top };
+        let about = |wide: f32| if high { rect.center().x - wide * 0.5 } else { rect.min.x };
+        let (cell, foot) = if high {
+            let (name, figure) = (set(class.name().to_string(), by(weight, 18.0, 24.0), rect.width(), 0.6), set(grouped(u64::from(score)), by(weight, 42.0, 62.0), rect.width(), 0.5));
+            let (between, apart) = (by(weight, 12.0, 18.0), by(weight, 8.0, 12.0));
+            let words = between + tall(&name) + apart + tall(&figure) + 6.0;
+            let medal = (rect.width() * 0.72).min(room.height() - under - words).min(by(weight, 160.0, 230.0)).max(44.0).round();
+            let top = (room.center().y - (medal + words + under) * 0.5).max(room.min.y);
+            let cell = Rect::from_min_size(pos2(about(medal), top), vec2(medal, medal)).round_ui();
+            let y = cell.max.y + between + tall(&name);
+            metal::embossed(painter, standing_on(&name, about(name.size().x), y), name.clone(), tier_color(class));
+            metal::embossed(painter, standing_on(&figure, about(figure.size().x), y + apart + tall(&figure)), figure.clone(), TEXT_BRIGHT);
+            (cell, cell.max.y + words)
+        } else {
+            let medal = (rect.width() * 0.40).min(room.height() - under).min(by(weight, 92.0, 128.0)).max(44.0).round();
+            let top = (room.center().y - (medal + under) * 0.5).max(room.min.y);
+            // (A medal leaves a little room round itself in its cell.)
+            let cell = Rect::from_min_size(pos2(rect.min.x - medal * 0.05, top), vec2(medal, medal)).round_ui();
+            let (x, wide) = (cell.max.x + medal * 0.08, (rect.max.x - cell.max.x - medal * 0.08).max(20.0));
+            let (name, figure) = (set(class.name().to_string(), by(weight, 15.0, 20.0), wide, 0.6), set(grouped(u64::from(score)), by(weight, 34.0, 50.0), wide, 0.5));
+            let apart = medal * 0.10;
+            let y = cell.center().y - (tall(&name) + apart + tall(&figure)) * 0.5;
+            metal::embossed(painter, standing_on(&name, x, y + tall(&name)), name.clone(), tier_color(class));
+            metal::embossed(painter, standing_on(&figure, x, y + tall(&name) + apart + tall(&figure)), figure.clone(), TEXT_BRIGHT);
+            (cell, cell.max.y)
+        };
+        badges::paint_piece(ui.ctx(), painter, cell, Piece::Class(class as usize), 1.0, Color32::WHITE);
+        let mut told = vec![class.name().to_string(), grouped(u64::from(score))];
+        if let Some((change, colour, words)) = laid {
+            let line = foot + 12.0 + change.size().y.max(PLATE) * 0.5;
+            let plate = widgets::galley(ui, RichText::new(t("BEST YET")).font(strong(10.5)).color(Color32::PLACEHOLDER));
+            let wide = change.size().x + 10.0 + plate.size().x + 14.0;
+            let best = best && wide <= rect.width();
+            let x = about(if best { wide } else { change.size().x });
+            metal::outlined(painter, level_with(&change, x, line), change.clone(), colour);
+            if best {
+                let place = Rect::from_min_size(pos2(x + change.size().x + 10.0, line - PLATE * 0.5), vec2(plate.size().x + 14.0, PLATE));
+                painter.add(metal::slab(ui.ctx(), place, metal::Slab::Plate, 0.0, false));
+                painter.galley_with_override_text_color(level_with(&plate, place.min.x + 7.0, line), plate, CREAM_BRIGHT);
+            }
+            painter.galley_with_override_text_color(pos2(about(words.size().x), line + change.size().y.max(PLATE) * 0.5 + 3.0), words.clone(), STEEL);
+            told.extend([change.text().to_string(), words.text().to_string()]);
+        }
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, told.join(", ")));
     }
 
     // ---- One against another
@@ -179,11 +280,10 @@ impl LauncherApp {
     /// So many are listed at first.
     const RUNS_FIRST: usize = 10;
 
-    /// The runs there have been, the newest first: a row each with a scene of its own at its left, when it was, what it
-    /// was, and what it came to; a press brings its report up. The latest ten, and the rest kept on asking. The one
-    /// picked; and the rows, whose light goes round them once the steel is there.
+    /// The runs there have been, the newest first: a row each with a scene of its own at its left and the medal of its
+    /// class, when it was, what it was, and what it came to; a press brings its report up. The latest ten, and the rest
+    /// kept on asking. The one picked; and the rows, whose light goes round them once the steel is there.
     fn runs_list(&mut self, ui: &mut Ui, sheet: &mut Sheet) -> (Option<usize>, Vec<(egui::Response, Rect)>) {
-        const HIGH: f32 = 66.0;
         /// The lamps of the one shown, and the room they take in every row.
         const LAMPS: egui::Vec2 = vec2(19.0, 13.0);
         /// No wider is a scene's picture read for it.
@@ -198,15 +298,19 @@ impl LauncherApp {
         };
         let pictures: Vec<(String, PathBuf)> = self.benchmarks.runs.iter().take(listed).filter_map(|(file, report)| Some((file.display().to_string(), pictures_dir(file).join(scene(report)?.1)))).collect();
         self.benchmarks.glimpses.want(&ctx, &dir, SMALL, pictures);
-        if self.benchmarks.runs.iter().take(listed).any(|(_, report)| scene(report).is_none()) {
+        // (Its pictures may be gone from beside a report.)
+        let bare = |own: &crate::benchmarks::Pictures, file: &std::path::Path, report: &Report| scene(report).is_none() || !own.loading() && own.picture(&file.display().to_string()).is_none();
+        if self.benchmarks.runs.iter().take(listed).any(|(file, report)| bare(&self.benchmarks.glimpses, file, report)) {
             self.want_lands(&ctx, [WORLDS[2].to_string()]);
+            self.take_in_pictures(&ctx);
         }
         let (mut pick, mut rings) = (None, Vec::new());
         let weight = screen::weight(&ctx);
+        let tall = by(weight, 50.0, 66.0).round();
         let inset = by(weight, 10.0, 16.0) + steel::half(weight);
-        sheet.flush(ui, listed as f32 * HIGH, |ui, room| {
+        sheet.flush(ui, listed as f32 * tall, |ui, room| {
             for (i, (file, report)) in self.benchmarks.runs.iter().enumerate().take(listed) {
-                let rect = Rect::from_min_size(pos2(room.min.x, room.min.y + i as f32 * HIGH), vec2(room.width(), HIGH));
+                let rect = Rect::from_min_size(pos2(room.min.x, room.min.y + i as f32 * tall), vec2(room.width(), tall));
                 let response = ui.interact(rect.shrink2(vec2(steel::half(weight), 0.0)), ui.id().with(file), Sense::click());
                 widgets::reveal_focus(ui, &response);
                 let shown = i == self.benchmarks.shown;
@@ -228,9 +332,9 @@ impl LauncherApp {
                 let (inside, painter) = (framed.inside, ui.painter());
                 painter.add(screen::wash(rect, if shown { 1.0 } else { framed.hot * 0.7 }));
                 if i > 0 { painter.add(metal::seam(rect.x_range(), rect.min.y)); }
-                let land = Rect::from_min_size(inside.min, vec2((inside.width() * 0.30).min(360.0).floor(), inside.height()));
+                let land = Rect::from_min_size(inside.min, vec2((inside.width() * 0.24).min(320.0).floor(), inside.height()));
                 let picture = self.benchmarks.glimpses.picture(&file.display().to_string()).map(|(picture, since)| (picture, crate::pages::posters::come(ui.ctx(), since)))
-                    .or_else(|| crate::pages::land_of(ui.ctx(), &self.stills, WORLDS[2]).filter(|_| scene(report).is_none()));
+                    .or_else(|| crate::pages::land_of(ui.ctx(), &self.stills, WORLDS[2]).filter(|_| bare(&self.benchmarks.glimpses, file, report)));
                 if let Some((picture, come)) = picture {
                     framed.show_in(ui, picture, land, 0.34, framed.light(come, 0.9));
                 }
@@ -260,7 +364,10 @@ impl LauncherApp {
                         room -= change.size().x + 16.0;
                     }
                 }
-                let left = land.min.x + land.width() * 0.90;
+                // Its class's medal between its picture and its words.
+                let medal = Rect::from_min_size(pos2(land.min.x + land.width() * 0.90, rect.min.y + 4.0), egui::Vec2::splat(tall - 8.0)).round_ui();
+                badges::paint_piece(&ctx, painter, medal, Piece::Class(tier as usize), 1.0, Color32::WHITE);
+                let left = medal.max.x + by(weight, 8.0, 12.0);
                 let line = |words: &str, font: egui::FontId, y: f32, colour: Color32| {
                     let mut job = egui::text::LayoutJob::simple(words.to_string(), font, colour, (room - left).max(1.0));
                     job.wrap.max_rows = 1;
@@ -347,76 +454,92 @@ fn differences(from: &Report, to: &Report) -> Vec<Change> {
 
 // ---- Over time -------------------------------------------------------------------------------
 
-/// What the runs scored, from the oldest to the newest: a point each, those that can be compared joined, over the
-/// classes there; where the game was another version a line says which. The one under a click.
-fn over_time(ui: &mut Ui, runs: &[(PathBuf, Report)], shown: usize) -> Option<usize> {
+/// What the runs scored, from the oldest to the newest, in a chart `high`: a column of lamps each, as many alight as its
+/// score has of the scale, in the colour of its class; over it the score, under it the version, and at the left the
+/// classes, each where it begins. (Columns that are dark are for the runs to come.) The one under a click.
+fn over_time(ui: &mut Ui, runs: &[(PathBuf, Report)], shown: usize, high: f32) -> Option<usize> {
     let count = runs.len();
     let scores: Vec<u32> = runs.iter().map(|(_, run)| run.scores().overall).collect();
     let weight = screen::weight(ui.ctx());
     // (No key stops here: the list under it has the same runs.)
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), by(weight, 124.0, 156.0).round()), Sense::CLICK);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), high.max(90.0)), Sense::CLICK);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, runs.iter().zip(&scores).rev().map(|((_, run), score)| format!("{}: {}", when(run), grouped(u64::from(*score)))).collect::<Vec<_>>().join(", ")));
-    let painter = ui.painter_at(rect.expand(2.0));
-    let area = Rect::from_min_max(pos2(rect.min.x + 46.0, rect.min.y + 4.0), pos2(rect.max.x - 2.0, rect.max.y - 18.0));
-    painter.add(metal::well(area, SLOT));
-    // From a little under the least to a little over the most: no change of a percent or two looks like much.
-    let (least, most) = scores.iter().fold((u32::MAX, 0), |(least, most), &score| (least.min(score), most.max(score)));
-    let (middle, half) = ((least + most) as f32 / 2.0, ((most - least) as f32 * 0.62).max(most as f32 * 0.07).max(50.0));
-    let (foot, top) = ((middle - half).max(0.0), middle + half);
-    let up = |score: f32| area.max.y - ((score - foot) / (top - foot)).clamp(0.0, 1.0) * area.height();
-    let step = nice_step((top - foot) / 3.0);
-    let mut line = (foot / step).ceil() * step;
-    while line <= top {
-        let y = up(line);
-        painter.hline(area.x_range(), y, Stroke::new(1.0, Color32::from_white_alpha(10)));
-        painter.text(pos2(area.min.x - 6.0, y.clamp(area.min.y + 5.0, area.max.y - 5.0)), Align2::RIGHT_CENTER, grouped(line.round() as u64), body(11.0), STEEL_DIM);
-        line += step;
+    let painter = ui.painter();
+    let small = |words: String, colour: Color32, size: f32| widgets::galley(ui, RichText::new(words).font(strong(size)).color(colour));
+    // From nothing to a little over where the next class begins: there is always one to come.
+    let most = scores.iter().copied().max().unwrap_or(0);
+    let scale = Tier::of(most).next_at().map_or(0.0, |next| next as f32 * 1.13).max(most as f32 * 1.06);
+    let classes: Vec<(usize, Tier)> = CLASSES.iter().copied().enumerate().filter(|(k, _)| starts(*k) < scale).collect();
+    let medal = by(weight, 19.0, 26.0).round();
+    let names: Vec<_> = classes.iter().map(|(_, class)| small(class.name().to_string(), tier_color(*class), 10.0)).collect();
+    let named = rect.width() >= 380.0;
+    let axis = medal + 4.0 + if named { names.iter().map(|name| name.size().x).fold(0.0, f32::max) + 13.0 } else { 4.0 };
+    const OVER: f32 = 17.0;
+    const UNDER: f32 = 31.0;
+    let area = Rect::from_min_max(pos2(rect.min.x + axis, rect.min.y + OVER), pos2(rect.max.x, rect.max.y - UNDER)).round_ui();
+    let up = |score: f32| area.max.y - (score / scale).clamp(0.0, 1.0) * area.height();
+    // Where each class begins: its medal and its name on a line that goes on behind the columns. (Of two with no room for
+    // both the higher; the next one to come cast as far as the best run has come.)
+    let mut over = f32::NEG_INFINITY;
+    for (&(k, class), name) in classes.iter().zip(&names).rev() {
+        let y = up(starts(k)).round();
+        let colour = tier_color(class);
+        painter.hline(area.min.x - 4.0..=area.max.x, y, Stroke::new(1.0, colour.gamma_multiply(if k == 0 { 0.5 } else { 0.28 })));
+        if y - medal < over { continue; }
+        over = y + 1.0;
+        let cell = Rect::from_min_size(pos2(rect.min.x, y - medal), vec2(medal, medal));
+        badges::paint_piece(ui.ctx(), painter, cell, Piece::Class(k), cast(k, along(most as f32)), Color32::WHITE);
+        if named { painter.galley(level_with(name, cell.max.x + 4.0, cell.center().y), name.clone(), colour); }
     }
-    // Where a class begins among them.
-    for (k, class) in CLASSES.iter().enumerate().skip(1) {
-        let at = starts(k) as f32;
-        if at > foot && at < top {
-            let (y, colour) = (up(at), tier_color(*class));
-            painter.extend(Shape::dashed_line(&[pos2(area.min.x, y), pos2(area.max.x, y)], Stroke::new(1.0, colour.gamma_multiply(0.6)), 6.0, 4.0));
-            painter.text(pos2(area.min.x + 6.0, y - 2.0), Align2::LEFT_BOTTOM, class.name(), strong(10.0), colour.gamma_multiply(0.85));
-        }
+    // The columns: the oldest at the left, and dark ones past the newest as far as there is room.
+    let wide = by(weight, 40.0, 54.0);
+    let slots = count.max((area.width() / wide) as usize).max(1);
+    let pitch = area.width() / slots as f32;
+    let middle = |k: usize| area.min.x + ((count - 1 - k) as f32 + 0.5) * pitch;
+    let under = response.hover_pos().and_then(|pointer| (0..count).find(|&k| (middle(k) - pointer.x).abs() <= pitch * 0.5));
+    let column = (pitch * 0.58).min(30.0).max(3.0);
+    for (k, light) in [(Some(shown), 1.0), (under, 0.55)] {
+        let Some(k) = k.filter(|&k| k < count) else { continue };
+        // (Behind its words too, where they are no wider than it.)
+        let tall = if pitch >= 44.0 { rect.y_range().expand(2.0) } else { area.y_range().expand(3.0) };
+        let behind = Rect::from_x_y_ranges(middle(k) - pitch * 0.5..=middle(k) + pitch * 0.5, tall).round_ui();
+        painter.add(metal::vgrad(behind, screen::WASH.gamma_multiply(0.06 * light), screen::WASH.gamma_multiply(0.5 * light)));
     }
-    // (The oldest at the left.)
-    let across = |k: usize| area.min.x + ((count - 1 - k) as f32 + 0.5) / count as f32 * area.width();
-    let at = |k: usize| pos2(across(k), up(scores[k] as f32));
-    for k in 0..count.saturating_sub(1) {
-        let (later, earlier) = (&runs[k].1, &runs[k + 1].1);
-        if later.content == earlier.content {
-            painter.line_segment([at(k + 1), at(k)], Stroke::new(1.6, CREAM.gamma_multiply(0.8)));
-        }
-        if later.version != earlier.version {
-            let x = ((across(k) + across(k + 1)) / 2.0).round() + 0.5;
-            painter.vline(x, area.y_range(), Stroke::new(1.0, LINE_HI));
-            painter.text(pos2(x + 5.0, area.min.y + 4.0), Align2::LEFT_TOP, format!("v{}", later.version), strong(10.0), STEEL);
-        }
+    let mut works = Works::new(ui.ctx(), 1.0);
+    for slot in 0..slots {
+        let run = (slot < count).then(|| count - 1 - slot);
+        // (A quick run measured less: its column is slimmer.)
+        let quick = run.is_some_and(|k| runs[k].1.mode == Mode::Quick);
+        let x = area.min.x + (slot as f32 + 0.5) * pitch;
+        let lamps = Rect::from_center_size(pos2(x, area.center().y), vec2(if quick { column * 0.5 } else { column }, area.height())).round_ui();
+        let light = run.map_or(Lamp::Green, |k| Lamp::Own(tier_color(Tier::of(scores[k]))));
+        let share = run.map_or(0.0, |k| scores[k] as f32 / scale);
+        let bright = if run.is_some() && (run == Some(shown) || run == under) { 0.35 } else { 0.0 };
+        works.lights_by(lamps, |lamp, lamps| (light, (share * lamps as f32 - lamp as f32).clamp(0.0, 1.0), bright));
     }
-    let under = response.hover_pos().map(|pointer| (0..count).min_by(|&a, &b| (across(a) - pointer.x).abs().total_cmp(&(across(b) - pointer.x).abs())).unwrap_or(0));
-    for k in 0..count {
-        let quick = runs[k].1.mode == Mode::Quick;
-        let (side, colour) = if k == shown { (9.0, LIVE_BRIGHT) } else if under == Some(k) { (8.0, TEXT_BRIGHT) } else { (6.0, CREAM_BRIGHT) };
-        let point = Rect::from_center_size(at(k), vec2(side, side));
-        // (A quick run is an outline: it measured less.)
-        if quick {
-            painter.rect_filled(point, CornerRadius::ZERO, SLOT);
-            painter.rect_stroke(point, CornerRadius::ZERO, Stroke::new(1.5, colour), StrokeKind::Inside);
-        } else {
-            painter.rect_filled(point, CornerRadius::ZERO, colour);
-        }
-    }
-    // When the first and the last of them were.
-    let ends = [(count - 1, Align2::LEFT_BOTTOM, area.min.x), (0, Align2::RIGHT_BOTTOM, area.max.x)];
-    for (k, align, x) in ends {
-        painter.text(pos2(x, rect.max.y), align, when(&runs[k].1), body(11.0), STEEL_DIM);
+    painter.add(works.done());
+    // Over each its score, and under it its version and when it was: where there is no room for all of them, those of the
+    // one on show and of the one pointed at, and the version where it is another than before.
+    let mut taken: Vec<Rect> = Vec::new();
+    let mut set = |k: usize, words: std::sync::Arc<egui::Galley>, y: f32, colour: Color32| {
+        let x = (middle(k) - words.size().x * 0.5).clamp(area.min.x - 2.0, (area.max.x - words.size().x).max(area.min.x - 2.0));
+        let at = level_with(&words, x, y);
+        let room = Rect::from_min_size(at, words.size());
+        if taken.iter().any(|taken| taken.expand2(vec2(5.0, -3.0)).intersects(room)) { return; }
+        taken.push(room);
+        painter.galley_with_override_text_color(at, words, colour);
+    };
+    let mut order: Vec<usize> = [Some(shown), under, Some(0), Some(count - 1)].into_iter().flatten().filter(|&k| k < count).collect();
+    order.extend((0..count).rev());
+    for k in order {
+        let (run, told) = (&runs[k].1, k == shown || under == Some(k));
+        set(k, small(grouped(u64::from(scores[k])), TEXT, by(weight, 11.0, 12.5)), rect.min.y + 5.0, if told { TEXT_BRIGHT } else { TEXT });
+        set(k, small(run.version.clone(), STEEL, 10.5), area.max.y + 10.0, if told { TEXT_BRIGHT } else { STEEL });
+        set(k, widgets::galley(ui, RichText::new(when(run)).font(body(10.5))), area.max.y + 24.0, if told { TEXT } else { STEEL_DIM });
     }
     let clicked = response.clicked();
     if let Some(k) = under {
         let run = &runs[k].1;
-        painter.vline(across(k), area.y_range(), Stroke::new(1.0, TEXT_BRIGHT.gamma_multiply(0.35)));
         response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip_ui(|ui| {
             ui.label(RichText::new(grouped(u64::from(scores[k]))).font(strong(15.0)).color(TEXT_BRIGHT));
             ui.label(RichText::new(format!("{} · {}", when(run), length(run))).color(TEXT));

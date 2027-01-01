@@ -185,9 +185,16 @@ impl Promises {
 
 // ---- The rows, and who is chosen of them ---------------------------------------------------------
 
-/// How tall a commander's row is, in a small window and in a large one, and how wide it has their XP.
-pub(crate) const ROW: (f32, f32) = (54.0, 62.0);
-const EARNED: f32 = 112.0;
+/// How tall a commander's row is, in a small window and in a large one, and at most, where there are few of them; and how
+/// wide it has their XP.
+const ROW: (f32, f32) = (54.0, 62.0);
+const HIGHEST: (f32, f32) = (76.0, 108.0);
+const EARNED: f32 = 120.0;
+
+/// How tall the rows of so `many` are, `room` high: they take what there is, as far as is good to look at.
+pub(crate) fn row_height(weight: f32, room: f32, many: usize) -> f32 {
+    (room / many.max(1) as f32).clamp(by(weight, ROW.0, ROW.1), by(weight, HIGHEST.0, HIGHEST.1)).floor()
+}
 
 impl Known<'_> {
     /// Their rank in words, and its colour where that is not the row's own.
@@ -413,5 +420,15 @@ mod tests {
         assert_eq!(homeland(&career), None);
         career.map_wins = [("Mossvale".to_string(), 2), ("".to_string(), 9), ("Cinder Basin".to_string(), 4), ("Coast To Coast".to_string(), 4), ("Seven Islands".to_string(), 0)].into();
         assert_eq!(homeland(&career), Some("Cinder Basin"));
+    }
+
+    /// A few commanders stand high, many close together, as far as is good to look at and to read.
+    #[test]
+    fn rows_are_as_high_as_there_is_room_for() {
+        for weight in [0.62, 0.86, 1.0] {
+            let (least, most) = (by(weight, ROW.0, ROW.1).floor(), by(weight, HIGHEST.0, HIGHEST.1).floor());
+            assert_eq!((row_height(weight, 480.0, 1), row_height(weight, 480.0, 40)), (most, least), "{weight}");
+            assert_eq!(row_height(weight, 4.0 * 72.0, 4), 72.0, "{weight}: all there is");
+        }
     }
 }

@@ -1,7 +1,8 @@
 //! Discoverable shortcuts, and the footer's word on how things stand, shared by every launcher page.
 use ta_ui::tooltip::TooltipExt as _;
-use egui::{Align, Color32, Modifiers, Rect, RichText, Ui, pos2, vec2};
+use egui::{Color32, Modifiers, Rect, RichText, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
+use ta_ui::caps::{self, Cap, Pad, Ways, either};
 use ta_ui::panel::{Exit, Panel};
 use super::{Action, LauncherApp, Page, page_label};
 use crate::getmods::Stage;
@@ -17,9 +18,9 @@ pub(super) fn page_shortcut(ctx: &egui::Context, page: Page) -> String {
     keys(ctx, Modifiers::COMMAND, &place.to_string())
 }
 
-/// Two keys' names, one or the other ("Ctrl+Z / Ctrl+Y").
-fn either(one: String, other: String) -> String {
-    format!("{one} / {other}")
+/// `key` with `modifiers` held, as caps of a keyboard.
+fn chord(ctx: &egui::Context, modifiers: Modifiers, key: &str) -> Ways {
+    vec![ta_ui::keys::caps(ctx, modifiers, key).into_iter().map(Cap::Key).collect()]
 }
 
 /// How something stands, for the footer (an update waiting, the game running): the page it is told on,
@@ -92,7 +93,7 @@ impl LauncherApp {
 
     pub(super) fn shortcuts_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_shortcuts { return; }
-        // (Two columns where the window has the room, the keyboard's keys and the controller's
+        // (Two columns under the pages where the window has the room, the keyboard's keys and the controller's buttons
         // side by side: the list then fits a window of the launcher's first size unscrolled.)
         let room = ctx.content_rect().width() - 64.0;
         let two = room >= SHORTCUTS_TWO_COLUMNS;
@@ -101,38 +102,37 @@ impl LauncherApp {
                 .width(room.clamp(1.0, if two { SHORTCUTS_TWO_COLUMNS } else { 460.0 }))
                 .max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             let ctx = ui.ctx().clone();
-            // The keys in groups (a caption over some), in one column as wide as the widest of them.
-            let mut groups: Vec<(Option<&str>, KeyRows)> = vec![
-                (None, super::PAGES.iter().map(|&page| (page_shortcut(&ctx, page), page_label(page))).collect()),
-                (None, vec![
-                    (t("Enter").to_string(), n("Start the game from the Play page")),
-                    ("F5".to_string(), n("Refresh game files, mods, maps or skins on the current page")),
-                    (keys(&ctx, Modifiers::COMMAND, "K"), n("Find anything: a map, a mod, a setting, what to do")),
-                    (keys(&ctx, Modifiers::COMMAND, "F"), n("Search mods, maps, skins or settings")),
-                    (t("Esc").to_string(), n("Clear the focused search or close a dialog")),
-                    (either(t("Tab").to_string(), keys(&ctx, Modifiers::SHIFT, t("Tab"))), n("Move keyboard focus")),
-                    ("F1".to_string(), n("KEYBOARD SHORTCUTS")),
-                ]),
-                (Some(n("CONTROLLER")), controller_rows().to_vec()),
-            ];
+            page_caps(ui, if two { 4 } else { 2 });
+            let mut keyboard: Vec<(&str, KeyRows)> = vec![(n("KEYS"), vec![
+                (caps::key(t("Enter")), n("Start the game from the Play page")),
+                (caps::key("F5"), n("Refresh game files, mods, maps or skins on the current page")),
+                (chord(&ctx, Modifiers::COMMAND, "K"), n("Find anything: a map, a mod, a setting, what to do")),
+                (chord(&ctx, Modifiers::COMMAND, "F"), n("Search mods, maps, skins or settings")),
+                (caps::key(t("Esc")), n("Clear the focused search or close a dialog")),
+                (either(caps::key(t("Tab")), chord(&ctx, Modifiers::SHIFT, t("Tab"))), n("Move keyboard focus")),
+                (caps::key("F1"), n("Open this list")),
+            ])];
             let here = self.page_keys(&ctx);
             if !here.is_empty() {
-                groups.push((Some(n("ON THIS PAGE")), here));
+                keyboard.push((n("ON THIS PAGE"), here));
             }
+            let controller = [(n("CONTROLLER"), controller_rows())];
+            ta_ui::panel::rule(ui);
             if two {
-                // The keyboard's at the left, the controller's and the page's at the right, a gutter
-                // between them.
-                let (left, right) = groups.split_at(2);
+                // The keyboard's at the left, the controller's at the right, a hairline down the gutter between them.
+                let (top, middle) = (ui.cursor().min.y, ui.available_rect_before_wrap().center().x);
                 ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XL;
+                    ui.spacing_mut().item_spacing.x = space::XXL;
                     ui.columns(2, |columns| {
-                        for (ui, groups) in columns.iter_mut().zip([left, right]) {
-                            shortcut_groups(ui, groups);
-                        }
+                        shortcut_groups(&mut columns[0], &keyboard);
+                        shortcut_groups(&mut columns[1], &controller);
                     });
                 });
+                ui.painter().add(ta_ui::metal::seam_down(middle, egui::Rangef::new(top + 4.0, ui.min_rect().max.y)));
             } else {
-                shortcut_groups(ui, &groups);
+                shortcut_groups(ui, &keyboard);
+                ta_ui::panel::rule(ui);
+                shortcut_groups(ui, &controller);
             }
         });
         if response.exit { self.show_shortcuts = false; }
@@ -140,31 +140,31 @@ impl LauncherApp {
 
     /// The keys of the page shown (its library, the load order, the skin editor), named as this
     /// computer's keyboard has them.
-    fn page_keys(&self, ctx: &egui::Context) -> Vec<(String, &'static str)> {
-        let menu = keys(ctx, Modifiers::SHIFT, "F10");
+    fn page_keys(&self, ctx: &egui::Context) -> KeyRows {
+        let menu = chord(ctx, Modifiers::SHIFT, "F10");
         let library = |favourite: bool| {
             let mut keys = vec![
-                ("← ↑ → ↓".to_string(), n("Move from one to the next")),
-                (t("Enter").to_string(), n("Open the chosen one's details")),
+                (vec![["←", "↑", "→", "↓"].map(|arrow| Cap::Key(arrow.to_string())).to_vec()], n("Move from one to the next")),
+                (caps::key(t("Enter")), n("Open the chosen one's details")),
                 (menu.clone(), n("Open its menu, as a right-click does (the Menu key too)")),
-                (t("Esc").to_string(), n("Back to the library")),
+                (caps::key(t("Esc")), n("Back to the library")),
             ];
             if favourite {
-                keys.push(("F".to_string(), n("Mark the chosen map a favourite, or not")));
+                keys.push((caps::key("F"), n("Mark the chosen map a favourite, or not")));
             }
             keys
         };
         match self.page {
             Page::Mods if self.mods_tab == super::ModsTab::LoadOrder => vec![
-                (either(keys(ctx, Modifiers::ALT, "↑"), keys(ctx, Modifiers::ALT, "↓")), n("Move the chosen mod up or down the load order")),
-                (either(keys(ctx, Modifiers::ALT, t("Home")), keys(ctx, Modifiers::ALT, t("End"))), n("Move it to the top or the bottom")),
-                (either(keys(ctx, Modifiers::COMMAND, "Z"), keys(ctx, Modifiers::COMMAND, "Y")), n("Undo, redo")),
+                (either(chord(ctx, Modifiers::ALT, "↑"), chord(ctx, Modifiers::ALT, "↓")), n("Move the chosen mod up or down the load order")),
+                (either(chord(ctx, Modifiers::ALT, t("Home")), chord(ctx, Modifiers::ALT, t("End"))), n("Move it to the top or the bottom")),
+                (either(chord(ctx, Modifiers::COMMAND, "Z"), chord(ctx, Modifiers::COMMAND, "Y")), n("Undo, redo")),
                 (menu.clone(), n("Open its menu, as a right-click does (the Menu key too)")),
             ],
             Page::Skins if self.skins.editor.is_some() => vec![
-                (either(keys(ctx, Modifiers::COMMAND, "Z"), keys(ctx, Modifiers::COMMAND, "Y")), n("Undo, redo")),
-                (keys(ctx, Modifiers::COMMAND, "S"), n("Save the skin")),
-                (t("Esc").to_string(), n("Leave the editor")),
+                (either(chord(ctx, Modifiers::COMMAND, "Z"), chord(ctx, Modifiers::COMMAND, "Y")), n("Undo, redo")),
+                (chord(ctx, Modifiers::COMMAND, "S"), n("Save the skin")),
+                (caps::key(t("Esc")), n("Leave the editor")),
             ],
             Page::Mods | Page::Skins => library(false),
             Page::Maps => library(true),
@@ -373,17 +373,18 @@ fn keycap(ui: &mut Ui, key: &str) -> egui::Response {
 }
 
 /// A gamepad's buttons in the launcher, as the shortcuts list shows them (`crate::pad`).
-fn controller_rows() -> [(String, &'static str); 9] {
-    [
-        (format!("{} / {}", t("D-pad"), t("Left stick")), n("Move between controls")),
-        ("A".into(), n("Use the control with the focus")),
-        ("B / Start".into(), n("Go back, or close a dialog")),
-        ("LB / RB".into(), n("The previous or next page")),
-        (t("Right stick").to_string(), n("Move the pointer (A then clicks)")),
-        ("LT / RT".into(), n("Scroll")),
-        ("X".into(), n("Open the chosen one's menu")),
-        ("Y".into(), n("Search mods, maps, skins or settings")),
-        ("View".into(), n("Open this list")),
+fn controller_rows() -> KeyRows {
+    use caps::pad;
+    vec![
+        (either(pad(Pad::Cross), pad(Pad::LeftStick)), n("Move between controls")),
+        (pad(Pad::Face('A')), n("Use the control with the focus")),
+        (either(pad(Pad::Face('B')), pad(Pad::Start)), n("Go back, or close a dialog")),
+        (either(pad(Pad::Bumper("LB")), pad(Pad::Bumper("RB"))), n("The previous or next page")),
+        (pad(Pad::RightStick), n("Move the pointer (A then clicks)")),
+        (either(pad(Pad::Trigger("LT")), pad(Pad::Trigger("RT"))), n("Scroll")),
+        (pad(Pad::Face('X')), n("Open the chosen one's menu")),
+        (pad(Pad::Face('Y')), n("Search mods, maps, skins or settings")),
+        (pad(Pad::View), n("Open this list")),
     ]
 }
 
@@ -391,50 +392,40 @@ fn controller_rows() -> [(String, &'static str); 9] {
 /// the room round a dialog shows it so).
 const SHORTCUTS_TWO_COLUMNS: f32 = 860.0;
 
-/// Groups of the shortcuts' list down a column, a caption over some and a seam between them, the
-/// keys in a column as wide as the widest of them.
-fn shortcut_groups(ui: &mut Ui, groups: &[(Option<&str>, KeyRows)]) {
-    let column = key_column(ui, groups.iter().flat_map(|(_, rows)| rows.iter().map(|(key, _)| key.as_str())));
-    for (i, (caption, rows)) in groups.iter().enumerate() {
-        if i > 0 {
-            ui.separator();
-        }
-        if let Some(caption) = caption {
-            ui.label(widgets::caption(caption));
-        }
-        for (key, what) in rows {
-            shortcut_row(ui, key, what, column);
-        }
+/// Rows of the shortcuts' list: what is pressed and what it does (translated as shown).
+type KeyRows = Vec<(Ways, &'static str)>;
+
+/// The pages' keys over the rest of the shortcuts' list, so many `across`: each page's, and its name after it.
+fn page_caps(ui: &mut Ui, across: usize) {
+    const HIGH: f32 = caps::HIGH + 8.0;
+    widgets::card_title(ui, "PAGES");
+    let ctx = ui.ctx().clone();
+    let pages: Vec<(Ways, &str)> = super::PAGES.iter().enumerate().map(|(at, &page)| (chord(&ctx, Modifiers::COMMAND, &(at + 1).to_string()), t(page_label(page)))).collect();
+    let keys = pages.iter().map(|(ways, _)| caps::width(ui, ways)).fold(0.0, f32::max) + 10.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), pages.len().div_ceil(across) as f32 * HIGH), egui::Sense::hover());
+    let wide = rect.width() / across as f32;
+    for (at, (ways, name)) in pages.iter().enumerate() {
+        let cell = Rect::from_min_size(rect.min + vec2((at % across) as f32 * wide, (at / across) as f32 * HIGH), vec2(wide, HIGH));
+        let response = ui.interact(cell, ui.id().with(("page", at)), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}: {name}", caps::said(ways))));
+        caps::paint(ui, ways, cell.min.x, cell.center().y);
+        let words = widgets::fitted_galley(ui, |size| RichText::new(*name).font(strong(size)), 13.5, wide - keys - 8.0, 0.7);
+        ta_ui::metal::embossed(ui.painter(), crate::library::screen::level_with(&words, cell.min.x + keys, cell.center().y), words, CREAM);
     }
 }
 
-/// The keys' column of the shortcuts' list: as wide as the widest of `keys` and a gap (each on one
-/// line: "D-pad / Left stick" whole), 112 points at least and at most 45% of the room.
-fn key_column<'a>(ui: &Ui, keys: impl Iterator<Item = &'a str>) -> f32 {
-    let widest = keys.map(|key| widgets::galley(ui, RichText::new(key).font(mono(11.5))).size().x + 12.0).fold(112.0, f32::max);
-    widest.min((ui.available_width() * 0.45).max(112.0)).ceil()
-}
-
-/// Rows of the shortcuts' list: a key as shown ([`keys`]) and what it does (translated as shown).
-type KeyRows = Vec<(String, &'static str)>;
-
-/// A key (as shown: [`keys`]) in a column `column` wide, and what it does (`label`, translated
-/// here).
-fn shortcut_row(ui: &mut Ui, key: &str, label: &str, column: f32) {
-    // (The key's smaller lettering centred on the first line of what it does.)
-    let line = |font: Option<egui::FontId>| {
-        let text = RichText::new("Ag");
-        widgets::galley(ui, match font { Some(font) => text.font(font), None => text }).size().y
-    };
-    let drop = ((line(None) - line(Some(mono(11.5)))) / 2.0).max(0.0).round();
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(vec2(column, 18.0), egui::Layout::top_down(Align::Min), |ui| {
-            ui.set_width(column);
-            ui.add_space(drop);
-            ui.add(egui::Label::new(RichText::new(key).font(mono(11.5)).color(CREAM)).wrap());
-        });
-        ui.add(egui::Label::new(RichText::new(t(label)).color(TEXT)).wrap());
-    });
+/// Groups of the shortcuts' list down a column, each under its caption, a seam between two: what is pressed in a column
+/// as wide as the widest of it.
+fn shortcut_groups(ui: &mut Ui, groups: &[(&str, KeyRows)]) {
+    let column = groups.iter().flat_map(|(_, rows)| rows.iter().map(|(ways, _)| caps::width(ui, ways))).fold(64.0, f32::max).ceil() + 14.0;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for (at, (caption, rows)) in groups.iter().enumerate() {
+        if at > 0 { ta_ui::panel::rule(ui); }
+        ui.add_space(2.0);
+        widgets::card_title(ui, caption);
+        for (ways, does) in rows { caps::row(ui, ways, t(does), column); }
+        ui.add_space(6.0);
+    }
 }
 
 #[cfg(test)]
@@ -553,10 +544,12 @@ mod tests {
         painted(&mut app);
         assert_eq!(page_shortcut(&ctx, Page::Mods), "Ctrl+2");
         assert_eq!(keys(&ctx, Modifiers::SHIFT, "F10"), "Shift+F10");
+        // (Each key a cap of its own.)
         let texts = painted(&mut app);
-        for row in ["Ctrl+1", "Ctrl+8", "Ctrl+F", "Tab / Shift+Tab", "Enter", "Esc"] {
-            assert!(texts.iter().any(|text| text == row), "{row}: {texts:?}");
+        for cap in ["Ctrl", "1", "8", "F", "Tab", "Shift", "Enter", "Esc", "F5"] {
+            assert!(texts.iter().any(|text| text == cap), "{cap}: {texts:?}");
         }
+        assert_eq!(ta_ui::keys::caps(&ctx, Modifiers::COMMAND, "F"), ["Ctrl", "F"]);
         ctx.set_os(OperatingSystem::Mac);
         let mods = page_shortcut(&ctx, Page::Mods);
         assert!(mods == "Cmd+2" || mods == "⌘2", "{mods}");
@@ -564,7 +557,8 @@ mod tests {
         assert!(option == "Option+↑" || option == "⌥↑", "{option}");
         let texts = painted(&mut app);
         assert!(!texts.iter().any(|text| text.contains("Ctrl")), "no Ctrl on a Mac: {texts:?}");
-        assert!(texts.iter().any(|text| text == &keys(&ctx, Modifiers::COMMAND, "F")), "{texts:?}");
+        let held = &ta_ui::keys::caps(&ctx, Modifiers::COMMAND, "F")[0];
+        assert!((held == "Cmd" || held == "⌘") && texts.contains(held), "{held}: {texts:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -700,43 +694,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The shortcuts' keys have a column as wide as the widest of them: "D-pad / Left stick" on
-    /// one line, what each does after it. A window of the launcher's first size shows the keyboard's
-    /// keys and the controller's side by side, each list with its own column of keys; a narrow one
-    /// a single list, one column of keys for all.
+    /// What the keys do starts at one place down each column, clear of the widest of them. A window of the launcher's
+    /// first size shows the pages four across, and under them the keyboard's keys and the controller's buttons side by
+    /// side; a narrow one the pages two across, and a single list.
     #[test]
-    fn the_shortcuts_keys_each_keep_to_one_line() {
+    fn the_shortcuts_stand_in_columns() {
         let (ctx, mut app, root) = scratch("shortcuts_column");
         app.show_shortcuts = true;
-        for (size, two) in [(vec2(1120.0, 720.0), true), (vec2(880.0, 720.0), false)] {
-            painted_at(&ctx, &mut app, size, Vec::new());
+        for (size, two) in [(vec2(1120.0, 720.0), true), (vec2(880.0, 1500.0), false)] {
+            // (High enough for the single list to be seen whole.)
+            for _ in 0..3 { painted_at(&ctx, &mut app, size, Vec::new()); }
             let texts = painted_at(&ctx, &mut app, size, Vec::new());
-            let find = |wanted: &str| texts.iter().find(|(text, _)| text == wanted).unwrap_or_else(|| panic!("{size:?}: {wanted:?} shown"));
-            let (pad, page, start) = (find("D-pad / Left stick"), find("Ctrl+1"), find("B / Start"));
-            assert!(pad.1.height() < 20.0, "{size:?}: on one line: {pad:?}");
-            assert!((pad.1.left() - start.1.left()).abs() < 0.5, "{size:?}: the controller's keys in one column: {pad:?} {start:?}");
-            assert_eq!((pad.1.left() - page.1.left()).abs() < 0.5, !two, "{size:?}: the keyboard's keys in the same column, or one of their own: {pad:?} {page:?}");
-            if two {
-                assert!(pad.1.left() > page.1.right() + 200.0 && (pad.1.top() - page.1.top()).abs() < 40.0, "{size:?}: side by side: {pad:?} {page:?}");
-            }
-            // What each does starts after the widest key of its column (the lines from that key
-            // down which start where it does: not the dialog's title over them).
-            let column = |key: &(String, Rect)| -> f32 {
-                texts.iter().filter(|(_, rect)| (rect.left() - key.1.left()).abs() < 0.5 && rect.top() >= key.1.top() - 0.5 && rect.height() < 20.0)
-                    .map(|(_, rect)| rect.right()).fold(0.0, f32::max)
+            let find = |wanted: &str| texts.iter().find(|(text, _)| text == wanted).unwrap_or_else(|| panic!("{size:?}: {wanted:?} shown")).1;
+            // (A key's cap is at the left of what it does, on its line.)
+            let clear = |does: &str| {
+                let words = find(does);
+                let caps = texts.iter().filter(|(text, rect)| text.chars().count() <= 5 && (rect.center().y - words.center().y).abs() < 6.0 && rect.right() < words.left());
+                assert!(caps.clone().all(|(_, rect)| rect.right() + 6.0 < words.left()), "{size:?}: {does}: {words:?}");
+                assert!(caps.count() > 0, "{size:?}: a cap before {does}");
+                words.left()
             };
-            let play = text_row(&texts, "PLAY", page.1);
-            assert!(play.is_some_and(|(_, rect)| rect.left() > column(page)), "{size:?}: what the keyboard's keys do after the widest: {play:?}");
-            let moves = text_row(&texts, "Move between controls", pad.1);
-            assert!(moves.is_some_and(|(_, rect)| rect.left() > column(pad)), "{size:?}: what the controller's do after the widest: {moves:?}");
+            let keyboard = [clear("Search mods, maps, skins or settings"), clear("Move keyboard focus"), clear("Start the game from the Play page")];
+            assert!(keyboard.iter().all(|left| (left - keyboard[0]).abs() < 0.5), "{size:?}: {keyboard:?}");
+            let (scroll, back) = (clear("Scroll"), clear("Go back, or close a dialog"));
+            assert!((scroll - back).abs() < 0.5, "{size:?}: {scroll} {back}");
+            let (focus, first) = (find("Start the game from the Play page"), find("Move between controls"));
+            assert_eq!(first.left() > focus.right(), two, "{size:?}: side by side, or one under the other: {focus:?} {first:?}");
+            assert_eq!((first.center().y - focus.center().y).abs() < 6.0, two, "{size:?}: {focus:?} {first:?}");
+            let (play, skins) = (find("Ctrl"), texts.iter().filter(|(text, _)| text == "4").map(|(_, rect)| *rect).next_back().expect("the fourth page's key"));
+            assert_eq!((play.center().y - skins.center().y).abs() < 6.0, two, "{size:?}: the first four pages in a line");
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// A text of `texts` level with `beside` (on its row).
-    fn text_row<'a>(texts: &'a [(String, Rect)], text: &str, beside: Rect) -> Option<&'a (String, Rect)> {
-        texts.iter().find(|(t, rect)| t == text && (rect.center().y - beside.center().y).abs() < 6.0)
     }
 
     /// Ctrl+F (a pad's Y) on a page with no search of its own opens the box for everything, the

@@ -244,6 +244,16 @@ impl LauncherApp {
     fn told_medal(&mut self, ui: &mut Ui, medal: &Medal, profile: &Profile, data: &CareerData, since: f64, stand: &Stand) -> Option<Asked> {
         let (career, weight) = (&data.career, stand.screen.weight);
         let picture: Option<PathBuf> = data.picture_folder.as_ref().filter(|_| medal.earned && data.pictures.contains(medal.a.id)).map(|dir| dir.join(format!("{}.jpg", medal.a.id)));
+        // (Words longer than the room kept for them have it from the medal, as the frame before measured them: a medal a
+        // little smaller is better than a bar for a line.)
+        let measured = Id::new(("medal_words_tall", medal.index));
+        let tall = ui.data(|data| data.get_temp::<f32>(measured));
+        let mut stand = *stand;
+        if let Some(tall) = tall.filter(|_| !stand.beside) {
+            let (over, under) = library::clear(weight);
+            let left = stand.screen.view().height() - over - under - tall;
+            stand.picture = stand.picture.min(left.max(stand.picture * 0.7)).floor();
+        }
         let asked = RefCell::new(None);
         let this = RefCell::new(&mut *self);
         let stage = |ui: &mut Ui, rect: Rect| {
@@ -256,6 +266,11 @@ impl LauncherApp {
                 *asked.borrow_mut() = Some(wear);
             }
             medal_words(ui, medal, career, weight);
+            let now = ui.min_rect().height();
+            if tall.is_none_or(|tall| (tall - now).abs() > 0.5) {
+                ui.data_mut(|data| data.insert_temp(measured, now));
+                ui.ctx().request_discard("a medal as large as its words leave it");
+            }
         };
         stand.show(ui, Id::new(("medal_told", medal.index)), None, stage, words);
         let mut asked = asked.into_inner();
@@ -668,6 +683,34 @@ mod tests {
         // Asked for from elsewhere, one is found whatever the case was showing.
         case.choose(achievements::find("career_kills_1000").unwrap().index());
         assert!(ids(&case).len() == all.len() && case.reach);
+    }
+
+    /// The medals with the most to say are told of without a bar, in a small window and in a middling one: the medal is
+    /// smaller for it.
+    #[test]
+    fn the_longest_words_are_all_in_sight() {
+        crate::app::driven::in_languages("pages::medals::tests::the_longest_words_are_all_in_sight", &["en", "de", "ru"], || {
+            use crate::app::driven::Driven;
+            let mut longest: Vec<usize> = (0..achievements::ALL.len()).filter(|index| !achievements::ALL[*index].hidden).collect();
+            longest.sort_by_key(|index| std::cmp::Reverse(achievement_words(&achievements::ALL[*index], false).1.chars().count()));
+            for pixels in [vec2(960.0, 600.0), vec2(1280.0, 800.0)] {
+                let (mut driven, _store, _) = Driven::new(&format!("medal_words_{}", pixels.x), &["Kestrel"], pixels);
+                driven.app.open_page(crate::app::Page::Profile);
+                driven.app.show("achievements");
+                driven.until(|driven| driven.app.case.drawn > 0);
+                driven.settle();
+                let side = pixels.x * 0.6;
+                for index in &longest[..8] {
+                    driven.app.case.chosen = Some(*index);
+                    for _ in 0..3 { driven.frame(Vec::new()); }
+                    let name = achievement_words(&achievements::ALL[*index], false).0;
+                    assert!(driven.spoken.iter().any(|one| one.name.contains(&name) && one.rect.min.x > side), "{name} is told of at the side at {pixels:?}");
+                    let bars: Vec<Rect> = driven.spoken.iter().filter(|one| one.name == t("Scroll content (arrow keys, Page Up/Down, Home/End)")).map(|one| one.rect).filter(|rect| rect.min.x > side).collect();
+                    assert!(bars.is_empty(), "{name} at {pixels:?}: {bars:?}");
+                }
+                driven.done();
+            }
+        });
     }
 
     /// Before any is chosen there is told of the last earned in battle; for who has none, the nearest.

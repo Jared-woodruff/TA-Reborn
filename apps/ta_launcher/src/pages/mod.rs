@@ -19,6 +19,7 @@ mod mods;
 mod mod_computers;
 pub(crate) use mod_computers::player_name;
 mod mod_order;
+mod mod_rack;
 mod mod_report;
 mod mod_wall;
 mod maps;
@@ -30,7 +31,7 @@ mod play;
 mod ready;
 mod ready_plan;
 mod posters;
-pub(crate) use posters::Posters;
+pub(crate) use posters::{Posters, hang, release_picture};
 mod tray;
 pub(crate) use tray::Tray;
 mod reels;
@@ -70,7 +71,7 @@ mod update;
 use egui::{Align, Color32, Layout, Response, RichText, Ui, vec2};
 
 use crate::theme::*;
-use ta_ui::i18n::t;
+use ta_ui::i18n::{t, tf};
 use crate::widgets::{self, caption};
 
 /// Width of the caption column in [`field`] rows.
@@ -82,6 +83,11 @@ pub(crate) fn listed<S: AsRef<str>>(names: &[S]) -> String {
     use ta_data::words::{Fill, Words};
     let names = Fill::List(names.iter().map(|name| Fill::name(name.as_ref())).collect());
     Words { text: "{names}".into(), fills: vec![("names".into(), names)], raw: true }.render(&|text| t(text).to_string())
+}
+
+/// "9 mods".
+pub(crate) fn mods_counted(count: usize) -> String {
+    match count { 0 => t("No mods").to_string(), 1 => t("1 mod").to_string(), many => tf("{n} mods", &[("n", &many)]) }
 }
 
 /// A mod's version as it is told: "Unknown" where its manifest gives none (a package that was not
@@ -213,8 +219,9 @@ fn note_words(ui: &Ui, words: &str, room: f32) -> std::sync::Arc<egui::Galley> {
     ui.painter().layout_job(job)
 }
 
-/// Upper-cases the first letter of an error message from a library.
-fn sentence(text: &str) -> String {
+/// Words that stand by themselves, from elsewhere in a sentence (or an error message from a library): their first letter
+/// a capital.
+pub(crate) fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),

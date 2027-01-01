@@ -16,6 +16,7 @@ use ta_config::keys::{Action, Chord};
 use super::plaque::{Said, Told};
 use crate::i18n::t;
 use crate::metal::{self, Slab};
+use crate::steel::{self, Lamp};
 use crate::theme::*;
 use crate::widgets;
 
@@ -86,6 +87,11 @@ fn caps() -> &'static [Cap] {
         place("Mouse4", 18.85, 4.3, 0.55, 0.95);
         caps
     })
+}
+
+/// What is on a key in the player's own language, of those that have a name there (Strg, Umschalt, Pos1).
+fn own_name(legend: &'static str) -> Option<&'static str> {
+    ["Esc", "Tab", "Enter", "Shift", "Ctrl", "Home", "End"].contains(&legend).then(|| t(legend))
 }
 
 /// How large a key is on a board in `rect`.
@@ -281,7 +287,8 @@ impl Board {
                 painter.add(arrow(middle + vec2(0.0, 1.0), Color32::from_black_alpha(170)));
                 painter.add(arrow(middle, ink));
             } else if !cap.legend.is_empty() {
-                let text = painter.layout_no_wrap(cap.legend.to_string(), strong(letters(cap)), ink);
+                let set = |words: &str| painter.layout_no_wrap(words.to_string(), strong(letters(cap)), ink);
+                let text = own_name(cap.legend).map(set).filter(|text| text.size().x <= at.width() - 3.0).unwrap_or_else(|| set(cap.legend));
                 let corner = (middle - text.size() / 2.0).round();
                 painter.galley_with_override_text_color(corner + vec2(0.0, 1.0), text.clone(), Color32::from_black_alpha(190));
                 painter.galley(corner, text, ink);
@@ -298,7 +305,7 @@ impl Board {
                 }
             }
             if modifies.is_some_and(|i| self.latched[i]) {
-                painter.add(metal::lamp(pos2(at.max.x - 6.0, at.min.y + 6.0), 2.2, GREEN, 1.0));
+                steel::lamp(&painter, pos2(at.max.x - 7.0, at.min.y + 8.0), 8.0, Lamp::Green, 1.0);
             }
         }
         if let Some(p) = pointer {

@@ -337,24 +337,6 @@ fn recommended_rows(ui: &mut Ui, rec: &Recommendation, limit: u32) {
     }
 }
 
-/// A round step for an axis about `raw` long.
-fn nice_step(raw: f32) -> f32 {
-    let power = 10f32.powf(raw.max(1e-3).log10().floor());
-    let m = raw / power;
-    let step = if m <= 1.0 {
-        1.0
-    } else if m <= 2.0 {
-        2.0
-    } else if m <= 2.5 {
-        2.5
-    } else if m <= 5.0 {
-        5.0
-    } else {
-        10.0
-    };
-    step * power
-}
-
 /// A scale by doublings, from one value to another: as far from 30 to 60 on it as from 240 to 480.
 #[derive(Clone, Copy, Debug)]
 struct Doublings {
@@ -456,7 +438,7 @@ impl LauncherApp {
             }
             Tab::Runs => {
                 // (A run picked comes up on the plate, at the top of the page.)
-                if let Some(run) = self.runs_tab(ui) {
+                if let Some(run) = self.runs_tab(ui, view - (ui.cursor().min.y - top.y)) {
                     self.benchmarks.shown = run;
                     self.bench.tab = Tab::Score;
                     ui.scroll_to_rect(Rect::from_min_size(top, vec2(1.0, 1.0)), Some(Align::Min));
@@ -893,7 +875,6 @@ mod tests {
         assert!((fps.share(60.0) - fps.share(30.0) - (fps.share(480.0) - fps.share(240.0))).abs() < 1e-5);
         assert_eq!((fps.share(5.0), fps.share(11.0), fps.share(2000.0), fps.share(0.0)), (0.0, 0.0, 1.0, 0.0));
         assert_eq!(clock(65.4), "1:05");
-        assert_eq!((nice_step(25.0), nice_step(53.0), nice_step(2.3)), (25.0, 100.0, 2.5));
     }
 
     /// Before a first run, with an install: the eight worlds in a row (or two rows) inside the
@@ -1396,6 +1377,28 @@ mod tests {
         assert!(!has(&texts, "128 → 160") && texts.iter().any(|(text, _)| text.starts_with("One of the two is of an earlier benchmark")));
         drop(app);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A run's score, and a few runs told over time, fill the window to where the page fades at its foot: with
+    /// nothing under them there is no bar beside them.
+    #[test]
+    fn what_fits_the_window_has_no_bar() {
+        use crate::app::driven::Driven;
+        for pixels in [vec2(1120.0, 720.0), vec2(1283.0, 801.0), vec2(1920.0, 1080.0)] {
+            let (mut driven, _store, _) = Driven::new(&format!("no_bar_{}", pixels.x), &["Kestrel"], pixels);
+            let mut before = run(Mode::Full, "");
+            before.when -= 86_400 * 3;
+            driven.app.benchmarks.runs = vec![(driven.root.join("now.json"), run(Mode::Full, "")), (driven.root.join("before.json"), before)];
+            driven.app.open_page(crate::app::Page::Benchmark);
+            for (tab, runs) in [(Tab::Score, 2), (Tab::Runs, 1)] {
+                driven.app.benchmarks.runs.truncate(runs);
+                driven.app.bench.tab = tab;
+                driven.settle();
+                let bars: Vec<Rect> = driven.spoken.iter().filter(|one| one.name.starts_with("Scroll content")).map(|one| one.rect).collect();
+                assert!(bars.is_empty(), "{tab:?} at {pixels:?}: {bars:?}");
+            }
+            driven.done();
+        }
     }
 
     /// A run made while other programs had the processor busy says so where its settings would be offered, with the way

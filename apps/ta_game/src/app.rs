@@ -9856,7 +9856,7 @@ impl State {
     fn open_career(&mut self, achievements: bool) {
         let Some(profile) = &self.profile else { return };
         let campaigns = self.assets.campaigns.iter().map(|c| ta_ui::profiles::CampaignSummary {
-            id: c.id.clone(), title: c.title.clone(), missions: c.missions.iter().map(|m| m.name.clone()).collect(), maps: Vec::new(),
+            id: c.id.clone(), title: c.title.clone(), missions: c.missions.iter().map(|m| m.name.clone()).collect(), ..Default::default()
         }).collect();
         self.career_window.open(&self.egui.ctx, profile, campaigns, achievements);
     }
