@@ -17,8 +17,8 @@ use ta_formats::tnt::TILE_SIZE;
 /// is less than a texel.)
 const OWN: std::ops::Range<u32> = 2..5;
 
-/// The most texels a side of the painting at a quarter of its size (64 MB of them): a larger map's starts at an
-/// eighth.
+/// The most texels a side of the painting put together (64 MB of them): a larger map's starts at an eighth of its
+/// size, or a sixteenth.
 const MOST: u32 = 4096;
 
 /// A tile's texels at the mips [`OWN`], one mip after another (sRGB, and the alpha: 255, or how high plating stands).
@@ -51,6 +51,14 @@ pub(crate) fn texel_of(tile: &SmallTile, l: u32, i: usize) -> [u8; 3] {
     [tile[at], tile[at + 1], tile[at + 2]]
 }
 
+/// The art's mip that the painting of a map `tiles` tiles along its longer side begins with, on a graphics card whose
+/// textures have at most `limit` texels a side: the finest with no more than [`MOST`], or the coarsest of the tiles'
+/// [`OWN`], two texels a tile. That is a texel a cell, as the heightmap has: where the map fits, so does its painting
+/// (`TerrainGpu::fits`).
+fn begins_at(tiles: u32, limit: u32) -> u32 {
+    OWN.clone().find(|&l| tiles * (TILE_SIZE as u32 >> l) <= MOST.min(limit)).unwrap_or(OWN.end - 1)
+}
+
 /// The painting of a map put together.
 pub(crate) struct Painting {
     pub texture: wgpu::Texture,
@@ -67,7 +75,7 @@ impl Painting {
     /// tiles' mean colours are the terrain's to write: `averages` is their first level.)
     pub fn new(device: &wgpu::Device, tiles: [u32; 2], small: Vec<SmallTile>) -> Painting {
         let largest = tiles[0].max(tiles[1]).max(1);
-        let from = if largest * (TILE_SIZE as u32 >> OWN.start) > MOST { OWN.start + 1 } else { OWN.start };
+        let from = begins_at(largest, device.limits().max_texture_dimension_2d);
         let side = TILE_SIZE as u32 >> from;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("painting"),
@@ -124,6 +132,19 @@ fn laid(small: &[SmallTile], shown: &[u16], across: u32, [x0, z0, x1, z1]: [u32;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every map whose ground a graphics card takes has a painting it takes too, and the usual maps theirs at a quarter.
+    #[test]
+    fn a_painting_is_no_larger_than_the_card_takes() {
+        for limit in [2048, 4096, 8192, 16384] {
+            // (As many cells a side as the card's textures have texels, at most.)
+            for tiles in (1..=limit / 2).step_by(7).chain([limit / 2]) {
+                let from = begins_at(tiles, limit);
+                assert!(OWN.contains(&from) && tiles * (TILE_SIZE as u32 >> from) <= limit, "{tiles} tiles, at most {limit} texels: from mip {from}");
+            }
+        }
+        assert_eq!([512, 513, 1024, 1025, 4096, 8192].map(|tiles| begins_at(tiles, 16384)), [2, 3, 3, 4, 4, 4]);
+    }
 
     #[test]
     fn the_tiles_lie_side_by_side() {

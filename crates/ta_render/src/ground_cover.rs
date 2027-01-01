@@ -31,8 +31,9 @@ const CELL: f32 = 16.0;
 /// texels sixteen cells wide.
 pub(crate) const REACH: u32 = 32;
 
-/// How far (cells) stones roll from the foot of a cliff.
-const ROLL: i32 = 5;
+/// How far (cells) stones roll from the foot of a cliff: round ground that changed, what lies there changes as far
+/// ([`lies`]).
+pub(crate) const ROLL: i32 = 5;
 
 /// What stands on a map and marks the ground round it: where (world x and z), and how far its crown or its
 /// foot reaches (world units).
@@ -95,36 +96,56 @@ pub(crate) struct Cover {
 }
 
 /// The ground at large over the vertices `[x0, z0, x1, z1)`.
-pub(crate) fn cover(land: &Land, [x0, z0, x1, z1]: [u32; 4]) -> Cover {
-    use rayon::prelude::*;
-    let wide = x1.saturating_sub(x0) as usize;
-    let rows: Vec<Vec<([u8; 4], [u8; 4])>> = (z0..z1).into_par_iter().map(|z| (0..wide as u32).map(|k| land.at(x0 + k, z)).collect()).collect();
-    let (mut looks, mut lies) = (Vec::with_capacity(wide * rows.len()), Vec::with_capacity(wide * rows.len()));
-    for (look, lie) in rows.into_iter().flatten() {
-        looks.push(look);
-        lies.push(lie);
-    }
+pub(crate) fn cover(land: &Land, rect: [u32; 4]) -> Cover {
+    let (looks, lies) = over(rect, |x, z| {
+        let cliffs = land.cliffs(x, z);
+        (land.look_at(x, z, &cliffs), land.lies_at(x, z, &cliffs))
+    })
+    .into_iter()
+    .unzip();
     Cover { looks, lies }
 }
 
+/// What lies on the ground alone, for the vertices of `rect` (as [`Cover::lies`]): where a building levelled it. Its look at
+/// large stays as the land had it, as do its strands: worked out from the level ground, the meadow would change its
+/// tint twenty cells round each building put down.
+pub(crate) fn lies(land: &Land, rect: [u32; 4]) -> Vec<[u8; 4]> {
+    over(rect, |x, z| land.lies_at(x, z, &land.cliffs(x, z)))
+}
+
+/// What `at` has for each vertex of `[x0, z0, x1, z1)`, row by row: of a small area on this thread alone, which is done
+/// before the others are awake.
+fn over<T: Send>([x0, z0, x1, z1]: [u32; 4], at: impl Fn(u32, u32) -> T + Sync) -> Vec<T> {
+    use rayon::prelude::*;
+    if x1.saturating_sub(x0) * z1.saturating_sub(z0) < 1_000 {
+        return (z0..z1).flat_map(|z| (x0..x1).map(move |x| (x, z))).map(|(x, z)| at(x, z)).collect();
+    }
+    let rows: Vec<Vec<T>> = (z0..z1).into_par_iter().map(|z| (x0..x1).map(|x| at(x, z)).collect()).collect();
+    rows.into_iter().flatten().collect()
+}
+
 impl Land<'_> {
-    fn at(&self, x: u32, z: u32) -> ([u8; 4], [u8; 4]) {
-        let i = (z * self.width + x) as usize;
-        let h = self.heights[i];
+    /// The look at large of the vertex (`x`, `z`), with these cliffs round it.
+    fn look_at(&self, x: u32, z: u32, round: &Cliffs) -> [u8; 4] {
         let (wx, wz) = (x as f32 * CELL, z as f32 * CELL);
-        // Its look at large.
         let (u, v) = ((x as f32 + 0.5) / self.width as f32, (z as f32 + 0.5) / self.height as f32);
         let fine = level_at(self.mips, 1, u, v);
         let (third, fourth) = (level_at(self.mips, 3, u, v), level_at(self.mips, 4, u, v));
         let hollow = ((fourth[0] - fine[0]) * 25.5).clamp(-1.0, 1.0);
         let by_water = smoothstep(0.02, 0.35, (third[1] + fourth[1]) * 0.5) * (1.0 - fine[1]).clamp(0.0, 1.0);
-        let round = self.cliffs(x as i32, z as i32, h);
         let look = broad_look(self.look, wx, wz, hollow);
         let dry = (look[0] + 0.7 * round.lip).min(1.0);
         let shore = by_water * (1.0 - 0.5 * look[1]);
-        let looks = [byte(dry), byte(look[1]), byte(shore), byte(look[2] / VALUE_SPAN + 0.5)];
-        // What it lies in. (The art of ground `h` high shows h / 2 further up the map; what would lie north
-        // of the picture is its mirror image, as the shaders have it.)
+        [byte(dry), byte(look[1]), byte(shore), byte(look[2] / VALUE_SPAN + 0.5)]
+    }
+
+    /// What lies on the ground at the vertex (`x`, `z`), with these cliffs round it.
+    fn lies_at(&self, x: u32, z: u32, round: &Cliffs) -> [u8; 4] {
+        let i = (z * self.width + x) as usize;
+        let h = self.heights[i];
+        let (wx, wz) = (x as f32 * CELL, z as f32 * CELL);
+        // (The art of ground `h` high shows h / 2 further up the map; what would lie north of the picture is
+        // its mirror image, as the shaders have it.)
         let (px, py) = (wx, (wz - 0.5 * h).abs());
         let tiles = [self.width / 2, self.height / 2];
         let mean = bilinear(px / 32.0, py / 32.0, tiles, |x, y| self.means[(y * tiles[0] + x) as usize]);
@@ -147,12 +168,13 @@ impl Land<'_> {
         // (Neither the leaves nor the stones lie evenly.)
         let woods = self.woods.get(i).copied().unwrap_or(0.0) * (1.0 + 0.7 * noise(wx / 58.0 + 2.6, wz / 58.0 - 7.1));
         let rubble = round.rubble.max(self.stones.get(i).copied().unwrap_or(0.0)) * (0.95 + 0.9 * noise(wx / 43.0 - 4.4, wz / 43.0 + 9.2));
-        let lies = [byte(self.plain.share(root(mean))), byte(rock), byte(woods * dry_land), byte(rubble * dry_land)];
-        (looks, lies)
+        [byte(self.plain.share(root(mean))), byte(rock), byte(woods * dry_land), byte(rubble * dry_land)]
     }
 
-    /// The cliffs round the vertex (`x`, `z`), `h` high.
-    fn cliffs(&self, x: i32, z: i32, h: f32) -> Cliffs {
+    /// The cliffs round the vertex (`x`, `z`).
+    fn cliffs(&self, x: u32, z: u32) -> Cliffs {
+        let h = self.heights[(z * self.width + x) as usize];
+        let (x, z) = (x as i32, z as i32);
         let at = |dx: i32, dz: i32| {
             let (x, z) = ((x + dx).clamp(0, self.width as i32 - 1), (z + dz).clamp(0, self.height as i32 - 1));
             self.heights[(z * self.width as i32 + x) as usize]
@@ -432,6 +454,34 @@ mod tests {
         assert_ne!(was.whole(&look).lies, want.lies, "the hill changed something");
     }
 
+    /// A building's levelled ground changes what lies there, and no further round it than stones roll.
+    #[test]
+    fn what_lies_on_a_pad_is_laid_anew() {
+        let look = crate::terrain_detail::world_look("Green");
+        // (Tables with cliffs round them.)
+        let height = |x: u32, z: u32| if noise(x as f32 / 13.0, z as f32 / 13.0) > 0.0 { 110.0 } else { 60.0 };
+        let was = Map::new(128, 128, height, &Standing::default());
+        let before = was.whole(&look).lies;
+        let mut changed = 0;
+        for i in 0..12 {
+            let ([x, z], size) = ([20 + i * 37 % 70, 20 + i * 53 % 70], 3 + i % 6);
+            let mut pads = crate::terrain_pads::Pads::new(128, 128, 20.0);
+            let pad = crate::GroundPad { cells: [x, z, x + size, z + size], height: height(x as u32, z as u32), tick: 0 };
+            let Some(rect) = pads.add(&was.heights, pad) else { continue };
+            let mut heights = was.heights.clone();
+            pads.apply(rect, &mut heights);
+            let now = Map::new(128, 128, |x, z| heights[(z * 128 + x) as usize], &Standing::default());
+            let (rect, mut got) = ([rect[0] - ROLL, rect[1] - ROLL, rect[2] + ROLL, rect[3] + ROLL].map(|v| v.clamp(0, 128) as u32), before.clone());
+            for (k, lie) in lies(&now.land(&look), rect).into_iter().enumerate() {
+                let wide = (rect[2] - rect[0]) as usize;
+                got[(rect[1] as usize + k / wide) * 128 + rect[0] as usize + k % wide] = lie;
+            }
+            assert!(got == now.whole(&look).lies, "round a pad of {size} x {size} at {x}, {z}");
+            changed += usize::from(got != before);
+        }
+        assert!(changed > 3, "{changed} pads changed something");
+    }
+
     #[test]
     fn stones_lie_at_the_foot_of_a_cliff_and_nowhere_else() {
         // A plain, and from x = 32 on a table sixty units higher.
@@ -442,7 +492,7 @@ mod tests {
         assert!((10..120).contains(&rubble(29)), "thinning out: {}", rubble(29));
         assert_eq!([10, 24, 40, 60].map(rubble), [0; 4], "none on the plain nor on the table");
         // (Along the table's brink the soil is thin and dry.)
-        let lip = |x: i32| map.land(&WorldLook::NONE).cliffs(x, 30, map.heights[30 * 64 + x as usize]).lip;
+        let lip = |x: u32| map.land(&WorldLook::NONE).cliffs(x, 30).lip;
         assert!(lip(33) > 0.4 && [10, 31, 35, 50].map(lip) == [0.0; 4], "{:?}", [31, 32, 33, 34, 35].map(lip));
         // A gentle rise of the same height has none.
         let slope = Map::new(64, 64, |x, _| 50.0 + x as f32, &Standing::default()).whole(&WorldLook::NONE);

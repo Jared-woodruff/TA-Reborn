@@ -292,8 +292,10 @@ struct GroundCover {
     /// The floor of the woods and the stones round the rocks, at each vertex.
     woods: Vec<f32>,
     stones: Vec<f32>,
-    /// The vertices it is out of date for, `[x0, z0, x1, z1)`.
-    stale: Option<[u32; 4]>,
+    /// The vertices it is out of date for, area by area (`[x0, z0, x1, z1)`), and those a building levelled, where
+    /// only what lies on the ground changes (`ground_cover::lies`).
+    stale: Vec<[u32; 4]>,
+    levelled: Vec<[u32; 4]>,
 }
 
 /// What laying or taking up pads changed (see [`TerrainGpu::add_pads`]): the ground's area
@@ -1347,7 +1349,7 @@ impl TerrainGpu {
             cells: (map.width, map.height),
             edit,
             pads: crate::terrain_pads::Pads::new(map.width, map.height, sea),
-            cover: GroundCover { plain: plain_tiles, look: WorldLook::NONE, grass: 0.0, snow: 0.0, woods: Vec::new(), stones: Vec::new(), stale: Some([0, 0, map.width, map.height]) },
+            cover: GroundCover { plain: plain_tiles, look: WorldLook::NONE, grass: 0.0, snow: 0.0, woods: Vec::new(), stones: Vec::new(), stale: vec![[0, 0, map.width, map.height]], levelled: Vec::new() },
         }
     }
 
@@ -1369,15 +1371,19 @@ impl TerrainGpu {
 
     /// The ground at large is to be worked out again for the vertices of `rect` (`[x0, z0, x1, z1)`).
     fn cover_changed(&mut self, rect: [u32; 4]) {
-        let was = self.cover.stale.unwrap_or(rect);
-        self.cover.stale = Some([was[0].min(rect[0]), was[1].min(rect[1]), was[2].max(rect[2]), was[3].max(rect[3])]);
+        self.cover.stale.push(rect);
     }
 
     /// Works out the ground at large where the land, its painting, its world or what stands on it changed since
     /// the last frame.
     pub(crate) fn lay_cover(&mut self, queue: &wgpu::Queue) {
-        let Some(rect) = self.cover.stale.take() else { return };
+        let c = &mut self.cover;
+        if c.stale.is_empty() && c.levelled.is_empty() {
+            return;
+        }
         let started = std::time::Instant::now();
+        let (stale, mut levelled) = (merged_rects(std::mem::take(&mut c.stale)), merged_rects(std::mem::take(&mut c.levelled)));
+        levelled.retain(|l| !stale.iter().any(|s| s[0] <= l[0] && s[1] <= l[1] && s[2] >= l[2] && s[3] >= l[3]));
         let (e, c) = (&self.edit, &self.cover);
         let land = crate::ground_cover::Land {
             width: self.field.width,
@@ -1395,10 +1401,16 @@ impl TerrainGpu {
             grass: c.grass,
             snow: c.snow,
         };
-        let cover = crate::ground_cover::cover(&land, rect);
-        write_packed_layer(queue, &e.occlusion, 0, 2, rect, cover.looks.as_flattened(), 4);
-        write_packed_layer(queue, &e.occlusion, 0, 3, rect, cover.lies.as_flattened(), 4);
-        log::debug!("the ground at large over {} x {} vertices in {:.1} ms", rect[2] - rect[0], rect[3] - rect[1], started.elapsed().as_secs_f64() * 1000.0);
+        for &rect in &stale {
+            let cover = crate::ground_cover::cover(&land, rect);
+            write_packed_layer(queue, &e.occlusion, 0, 2, rect, cover.looks.as_flattened(), 4);
+            write_packed_layer(queue, &e.occlusion, 0, 3, rect, cover.lies.as_flattened(), 4);
+        }
+        for &rect in &levelled {
+            write_packed_layer(queue, &e.occlusion, 0, 3, rect, crate::ground_cover::lies(&land, rect).as_flattened(), 4);
+        }
+        let vertices: u32 = stale.iter().chain(&levelled).map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
+        log::debug!("the ground at large over {vertices} vertices ({} areas and {} levelled) in {:.2} ms", stale.len(), levelled.len(), started.elapsed().as_secs_f64() * 1000.0);
     }
 
     /// Uploads a map overlay: one RGBA colour (straight alpha) per heightmap cell, row by row
@@ -1783,8 +1795,8 @@ impl TerrainGpu {
     }
 
     /// Pushes the drawn heights of the vertices of `rect` (`[x0, z0, x1, z1)`, changed in the
-    /// height field) to the heightmap and its levels, the shores round them, the chunk bounds and
-    /// what stands on the ground.
+    /// height field) to the heightmap and its levels, the shores round them, what lies on the
+    /// ground (stones, by the slopes), the chunk bounds and what stands on it.
     fn push_drawn(&mut self, queue: &wgpu::Queue, rect: [u32; 4]) {
         let w = self.field.width;
         let [x0, z0, x1, z1] = rect;
@@ -1797,6 +1809,7 @@ impl TerrainGpu {
             write_float_region(queue, &e.heightmap, level as u32, e.height_mips[level].0, &e.height_mips[level].2, 2, r);
         }
         self.push_shores(queue, self.round(rect, crate::water::SHORE_SPREAD), false);
+        self.cover.levelled.push(self.round(rect, crate::ground_cover::ROLL as u32));
         self.bound_chunks(rect);
         update_drawn(&self.field, rect);
     }
@@ -1954,9 +1967,9 @@ impl TerrainGpu {
 /// made one (their bounding rectangle) until none do: each is drawn and pushed to the GPU on
 /// its own, a pad or a few at a time. Many at once (a game loaded, caught up, gone back in) are
 /// the one rectangle round them all.
-fn merged_rects(mut rects: Vec<[i32; 4]>) -> Vec<[i32; 4]> {
+fn merged_rects<T: Copy + Ord + Default>(mut rects: Vec<[T; 4]>) -> Vec<[T; 4]> {
     const MANY: usize = 32;
-    let union = |a: [i32; 4], b: [i32; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+    let union = |a: [T; 4], b: [T; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
     if rects.len() <= MANY {
         let mut merging = true;
         while merging {

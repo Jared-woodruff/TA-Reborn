@@ -1280,15 +1280,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * **Terrain**: chunked heightmap mesh; fragment shader resolves the virtual map image
   through a tile-index texture and a deduplicated tile atlas with per-tile box mips
   (exact for 32 px tiles). From a quarter of its size down the painting is put together in one
-  texture with mips (`terrain_painting.rs`, `painting`; from an eighth on maps whose quarter would be
-  more than 4096 texels a side), which the card filters by itself: the ground looks at its painting smoothed in a dozen
+  texture with mips (`terrain_painting.rs`, `painting`; from an eighth or a sixteenth on maps whose quarter
+  would be more than 4096 texels a side), which the card filters by itself: the ground looks at its painting smoothed in a dozen
   places (the material goes by the paint averaged round a place, the walls by the hill's, the sea by the
   coast's), sixteen texels each, and over tiles every one of them was looked up by hand, and its tile before
   it. That was a fifth of the card's time on the ground. Dynamic relighting
   is relative to the painted lighting; sun shadows from a 4096² map fitted to the view.
   * **The ground at large** (`ground_cover.rs`; the third and fourth layers of `terrain_ao`, a texel a
     vertex): worked out once as the map loads, on every core (and again round whatever changes of it: the
-    editor's strokes, a building's levelled ground), not at every pixel. How it *looks* (`ground_looks`): where the
+    editor's strokes; where a building levels the ground, what lies on it alone), not at every pixel. How it *looks* (`ground_looks`): where the
     world's broad look (below) has drier and darker ground and a band by the water, how its value swings, and
     dry soil along the brinks of cliffs. What it *lies* in (`ground_lies`): how much of it is the
     map's plain ground, where TA painted a hillside of stone, the floor of its woods, and the rubble at

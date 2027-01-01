@@ -20,7 +20,7 @@ struct TerrainParams {
     chunk_cells: u32,       // cells per chunk edge
     detail: f32,            // strength of zoomed-in detail enhancement
     plated: f32,            // 1: the tiles are plating, their alpha its height (terrain_plating.rs)
-    painting_from: u32,     // the art's mip that `painting` begins with (2; 3 on the largest maps)
+    painting_from: u32,     // the art's mip that `painting` begins with (2; 3 or 4 on the largest maps)
     // (Whole sixteens of bytes: what some devices ask of a uniform.)
     pad0: u32,
     pad1: u32,
