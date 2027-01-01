@@ -3,7 +3,7 @@
   <sub><a href="battlefield.md">1&nbsp;The&nbsp;Battlefield</a> · <a href="construction.md">2&nbsp;Construction</a> · <a href="perspective.md">3&nbsp;Perspective</a> · <b>4&nbsp;Command</b> · <a href="ways-to-play.md">5&nbsp;Ways&nbsp;to&nbsp;Play</a> · <a href="computer-players.md">6&nbsp;Someone&nbsp;to&nbsp;Fight</a> · <a href="launcher.md">7&nbsp;The&nbsp;Launcher</a> · <a href="worlds.md">8&nbsp;New&nbsp;Worlds</a> · <a href="mods.md">9&nbsp;Mods&nbsp;and&nbsp;Making</a> · <a href="archives.md">10&nbsp;The&nbsp;Archives</a></sub>
 </p>
 
-# Command
+# Command: formations, orders and every key TA had
 
 **Give the order; armies move as armies.** A group sent somewhere forms up, the short-ranged in
 front, and marches at the pace of its slowest unit. A right-click on a unit rings its orders round

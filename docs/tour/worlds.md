@@ -3,7 +3,7 @@
   <sub><a href="battlefield.md">1&nbsp;The&nbsp;Battlefield</a> · <a href="construction.md">2&nbsp;Construction</a> · <a href="perspective.md">3&nbsp;Perspective</a> · <a href="command.md">4&nbsp;Command</a> · <a href="ways-to-play.md">5&nbsp;Ways&nbsp;to&nbsp;Play</a> · <a href="computer-players.md">6&nbsp;Someone&nbsp;to&nbsp;Fight</a> · <a href="launcher.md">7&nbsp;The&nbsp;Launcher</a> · <b>8&nbsp;New&nbsp;Worlds</b> · <a href="mods.md">9&nbsp;Mods&nbsp;and&nbsp;Making</a> · <a href="archives.md">10&nbsp;The&nbsp;Archives</a></sub>
 </p>
 
-# New Worlds
+# New Worlds: 29 new maps for Total Annihilation
 
 **Twenty-nine maps of its own**, grown by TA Reborn's map generator and shipped with the game, beside
 every map of your install. The duels and team maps are point-symmetric, every base has level ground and

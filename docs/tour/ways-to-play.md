@@ -3,7 +3,7 @@
   <sub><a href="battlefield.md">1&nbsp;The&nbsp;Battlefield</a> · <a href="construction.md">2&nbsp;Construction</a> · <a href="perspective.md">3&nbsp;Perspective</a> · <a href="command.md">4&nbsp;Command</a> · <b>5&nbsp;Ways&nbsp;to&nbsp;Play</b> · <a href="computer-players.md">6&nbsp;Someone&nbsp;to&nbsp;Fight</a> · <a href="launcher.md">7&nbsp;The&nbsp;Launcher</a> · <a href="worlds.md">8&nbsp;New&nbsp;Worlds</a> · <a href="mods.md">9&nbsp;Mods&nbsp;and&nbsp;Making</a> · <a href="archives.md">10&nbsp;The&nbsp;Archives</a></sub>
 </p>
 
-# Ways to Play
+# Ways to Play: campaigns, skirmish, Conquest and multiplayer
 
 **Pick your war.** Every campaign of your install, briefed as TA gave them. Skirmish for ten. A galaxy
 to conquer system by system. Thirteen scenarios with goals of their own. Multiplayer that stays in
