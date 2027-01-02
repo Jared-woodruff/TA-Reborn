@@ -7430,6 +7430,8 @@ impl Sim {
             mix(p.dead as i64);
             mix(p.own_way as i64);
             mix(p.by_hand as i64);
+            // (Only of one fired from inside something: battles without any keep their numbers.)
+            if let Some(feature) = p.within { mix(-1 - i64::from(feature)); }
             mix(p.hits.len() as i64);
             for id in &p.hits { mix(id.slot as i64); mix(id.generation as i64); }
         }

@@ -270,7 +270,7 @@ fn checksums_detect_missile_inventory_production_reload_and_flight_divergence() 
     sim.projectiles.push(crate::Projectile { id: 100, weapon: 0, owner: silo, owner_player: 0, pos: at, prev_pos: at, vel: FxVec3::from_ints(1, 2, 3), target: Some(Target::Ground(at)), target_pos: at, age: 5, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false });
     let expected = sim.checksum();
     assert_eq!(sim.clone().checksum(), expected, "snapshot/replay clones preserve the checksum");
-    for field in 0..12 {
+    for field in 0..13 {
         let mut changed = sim.clone();
         match field {
             0 => changed.unit_mut(silo).unwrap().stockpile = 1,
@@ -285,10 +285,18 @@ fn checksums_detect_missile_inventory_production_reload_and_flight_divergence() 
             9 => changed.projectiles[0].age += 1,
             10 => changed.projectiles[0].ttl += 1,
             11 => changed.projectiles[0].id += 1,
+            12 => changed.projectiles[0].within = Some(0),
             _ => unreachable!(),
         }
         assert_ne!(changed.checksum(), expected, "nuclear state divergence must not pass a lockstep check (field {field})");
     }
+    // (And which one of two buildings a shot was fired from inside of.)
+    let from = |feature: u32| {
+        let mut inside = sim.clone();
+        inside.projectiles[0].within = Some(feature);
+        inside.checksum()
+    };
+    assert_ne!(from(3), from(4));
     // A way out of a factory counts too.
     let mut leaving = sim.clone();
     let way = crate::unit::Way { from: FxVec3::from_ints(100, 76, 100), to: FxVec3::from_ints(196, 60, 100), ramp: (Fx::from_int(24), Fx::from_int(40)) };
@@ -4688,6 +4696,37 @@ fn a_shot_fired_from_inside_a_building_gets_out() {
         }
         assert_eq!(sim.unit(target).unwrap().health < whole, !next, "another building in the way: {next}");
         assert!(sim.features[house].health == Fx::from_int(3000), "the one it was fired from takes no harm");
+    }
+}
+
+/// A shot fast enough to be past a building in its first tick, fired from right before it, goes off on its wall all
+/// the same: what stands behind it takes no harm.
+#[test]
+fn a_fast_shot_from_close_up_meets_the_wall() {
+    let data = data_of(&[
+        unit("GUNNER", "FootprintX=2; FootprintZ=2;"),
+        unit("TARGET", "FootprintX=2; FootprintZ=2; MaxDamage=100000;"),
+        weapon_file("RAIL", "lineofsight=1; weaponvelocity=6000; range=600; reloadtime=5; turret=1;"),
+        ("features/urban/buildings.tdf".into(), "[Building10] { footprintx=7; footprintz=11; height=105; blocking=1; hitdensity=100; category=buildings; damage=3000; }".into()),
+    ]);
+    for (south, stopped) in [(496, true), (624, false)] {
+        let mut sim = sim_of(data.clone(), 2);
+        sim.los_enabled = false;
+        let house = sim.place_feature("Building10", FxVec3::from_ints(400, 60, 500), 0).unwrap();
+        let gunner = sim.spawn_unit(sim.types.id("GUNNER").unwrap(), 0, FxVec3::from_ints(304, 60, south), 0, true).unwrap();
+        let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(496, 60, south), 0, true).unwrap();
+        sim.step(&[]);
+        // (Its barrel's end four pixels from the wall: 200 px a tick take it past the house, and the target too.)
+        let pos = FxVec3::from_ints(340, 70, south);
+        assert_eq!(sim.spires.around(&sim.features, pos), None);
+        let weapon = sim.weapon_types.by_name("RAIL").unwrap().id;
+        sim.projectiles.push(crate::Projectile { id: 7, weapon, owner: gunner, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(200, 0, 0), target: None, target_pos: pos, age: 0, ttl: 30, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false });
+        let whole = sim.unit(target).unwrap().health;
+        for _ in 0..4 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.unit(target).unwrap().health == whole, stopped, "{south}");
+        assert_eq!(sim.features[house].health < Fx::from_int(3000), stopped, "{south}");
     }
 }
 

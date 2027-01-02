@@ -44,6 +44,12 @@ impl Walls {
     }
 }
 
+/// The ground TA's building `building` (`07`, as a wreck `07b`, as what is left of that `07c`) covers, in cells: where
+/// its walls stand. A mod's feature on other ground is another building.
+pub fn city_building_cells(building: &str) -> Option<(u32, u32)> {
+    all().iter().find(|w| w.name.strip_prefix("building").is_some_and(|n| n.eq_ignore_ascii_case(building))).map(|w| w.cells)
+}
+
 fn all() -> &'static [Walls] {
     static ALL: OnceLock<Vec<Walls>> = OnceLock::new();
     ALL.get_or_init(|| read(include_bytes!("walls.bin")).expect("walls.bin is whole"))
@@ -119,5 +125,6 @@ mod tests {
         assert!(Walls::of(&def("MetalTower07", (4, 4))).is_none());
         assert!(Walls::of(&FeatureDef { category: "trees".into(), ..def("Building10", (7, 11)) }).is_none());
         assert!(Walls::of(&FeatureDef { hit_density: 0.0, ..def("Building10", (7, 11)) }).is_none());
+        assert_eq!(["10", "10b", "10C", "16", ""].map(city_building_cells), [Some((7, 11)), Some((7, 11)), Some((7, 11)), None, None]);
     }
 }

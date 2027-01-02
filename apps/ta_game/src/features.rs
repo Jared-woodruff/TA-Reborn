@@ -1510,8 +1510,8 @@ fn own_stand_in(library: &FoliageLibrary, name: &str) -> Option<StandIn> {
 
 /// A city's building's stand-in (`building`; `p` its painting): the model as it was made, which fills the
 /// feature's footprint and has its painting's colours (see `ta_render`'s city.rs), square to the map as
-/// painted. None for another painting under a building's name (a mod's): it covers other ground, or
-/// shows a house of another width.
+/// painted. None for another building under its name (a mod's): it covers other ground, where its walls stop
+/// no shots either (`ta_sim::city_building_cells`), or its painting shows a house of another width.
 fn city_stand_in(library: &FoliageLibrary, def: &FeatureDef, p: &Painting) -> Option<StandIn> {
     let name = building(def)?;
     let m = library.id(&name)?;
@@ -1519,7 +1519,8 @@ fn city_stand_in(library: &FoliageLibrary, def: &FeatureDef, p: &Painting) -> Op
     let built = model.built?;
     let plan = [def.footprint_x, def.footprint_z].map(|cells| cells as f32 * 8.0);
     let whole = name.len() == "city_00".len();
-    if (model.width - plan[0] * 2.0).abs() > plan[0] * 0.4 || (whole && (model.width - p.width).abs() > model.width * 0.06) {
+    let its_ground = name.strip_prefix("city_").and_then(ta_sim::city_building_cells) == Some((def.footprint_x, def.footprint_z));
+    if !its_ground || (whole && (model.width - p.width).abs() > model.width * 0.06) {
         return None;
     }
     Some(StandIn {
@@ -2286,7 +2287,12 @@ mod tests {
                     assert!((tall - p.above - p.below).abs() < 0.13 * (p.above + p.below), "{name}: {tall} tall in the picture, painted {}", p.above + p.below);
                 }
                 assert!(city_stand_in(&plain, &def, &p).is_none(), "on a map without a city there are none");
-                assert!(city_stand_in(&library, &FeatureDef { footprint_x: def.footprint_x * 2, ..def.clone() }, &p).is_none(), "{name}: a house on other ground");
+                // (A house on other ground, by a cell or by as much again, across or down the map.)
+                for (wider, deeper) in [(def.footprint_x, 0), (0, def.footprint_z), (1, 0), (0, 1)] {
+                    let other = FeatureDef { footprint_x: def.footprint_x + wider, footprint_z: def.footprint_z + deeper, ..def.clone() };
+                    assert!(city_stand_in(&library, &other, &p).is_none(), "{name}: {wider} cells wider, {deeper} deeper");
+                }
+                assert!((model.width - plan[0] * 2.0).abs() <= plan[0] * 0.4, "{name} is as wide as its ground");
                 assert!(city_stand_in(&library, &FeatureDef { filename: "mybuildings".into(), ..def.clone() }, &p).is_none());
             }
             // (The scar it leaves is painted on the ground.)
