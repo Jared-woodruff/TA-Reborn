@@ -269,15 +269,7 @@ impl Sim {
         } else if let Some(p) = self.units.get_mut(product.slot as usize).and_then(|u| u.as_mut()) {
             Self::settle(p, pt, &self.world);
         }
-        if let Some(f) = self.unit_mut(id) {
-            f.build = None;
-            // (Its entry, first in the queue: one taken off it as it was done is gone already, and
-            // the next one stays.)
-            let done = if f.factory_queue.front() == Some(&made) { f.factory_queue.pop_front() } else { None };
-            if let (true, Some(t)) = (f.factory_repeat, done) {
-                f.factory_queue.push_back(t);
-            }
-        }
+        self.order_made(id, made);
         self.start_script(id, "StopBuilding", &[]);
     }
 }

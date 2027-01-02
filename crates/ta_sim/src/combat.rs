@@ -2751,8 +2751,9 @@ impl Sim {
                 // A plane shot down in the air: its blast is a ground unit's (TA gives aircraft
                 // the same SMALL_UNITEX and BIG_UNITEX as tanks: shells, which never engage
                 // aircraft) and spares the planes flying beside it (a fighter group's losses
-                // used to chain through it).
+                // used to chain through it). A flying bomb that goes off is meant for what flies as well.
                 let in_flight = t.locomotion == Locomotion::Air && !u.landed;
+                let spares_flyers = in_flight && !(t.def.kamikaze && self_destructed);
                 // Experience: a kill is worth the victim's cost relative to the killer's.
                 let value = |t: &crate::defs::UnitType| (t.cost_metal + t.cost_energy / 60).max(Fx::ONE);
                 let victim_value = value(t);
@@ -2794,7 +2795,7 @@ impl Sim {
                 };
                 if let Some(w) = weapons.by_name(boom) {
                     let at = self.events.len();
-                    self.explode(w, pos + FxVec3::new(Fx::ZERO, Fx::from_int(4), Fx::ZERO), id, None, false, in_flight, None);
+                    self.explode(w, pos + FxVec3::new(Fx::ZERO, Fx::from_int(4), Fx::ZERO), id, None, false, spares_flyers, None);
                     // (Whose death it is, for its own death sound: display only.)
                     if let Some(SimEvent::Explosion { death_of, .. }) = self.events.get_mut(at) {
                         *death_of = Some(t.id);
@@ -3527,14 +3528,19 @@ impl Sim {
         // that flies itself), the order ends.
         if t.walking_bomb() {
             let reach = t.kamikaze_reach();
-            let over_it = flying && t.locomotion != Locomotion::Air;
+            let wide = match target {
+                Target::Unit(tid) => Some(self.unit(tid).map_or(Fx::ZERO, |tu| types.get(tu.type_id).radius)),
+                _ => None,
+            };
+            if t.locomotion == Locomotion::Air {
+                self.dive_at(id, t, tp, wide.map_or(Fx::from_int(CELL), |wide| reach + wide));
+                return;
+            }
+            let over_it = flying;
             let ended = u.path_goal.is_none() && u.move_request == Some(tp);
-            let (there, lost) = match target {
-                Target::Unit(tid) => {
-                    let wide = self.unit(tid).map_or(Fx::ZERO, |tu| types.get(tu.type_id).radius);
-                    (u.pos.within_xz(tp, reach + wide), ended)
-                }
-                _ => (u.pos.within_xz(tp, Fx::from_int(CELL)) || ended && u.pos.within_xz(tp, reach), ended),
+            let (there, lost) = match wide {
+                Some(wide) => (u.pos.within_xz(tp, reach + wide), ended),
+                None => (u.pos.within_xz(tp, Fx::from_int(CELL)) || ended && u.pos.within_xz(tp, reach), ended),
             };
             if there && !over_it {
                 self.go_off(id);
@@ -3580,6 +3586,28 @@ impl Sim {
             }
         } else if u.path_goal.is_some() {
             self.halt(id);
+        }
+    }
+
+    /// A flying bomb sent at `tp`: it flies there at its own height, comes down on it (or up to it) in
+    /// time to be level with it as it arrives, and goes off `near` it, as the crow flies.
+    fn dive_at(&mut self, id: UnitId, t: &crate::defs::UnitType, tp: FxVec3, near: Fx) {
+        // (What is under water it meets at the surface.)
+        let at = FxVec3::new(tp.x, tp.y.max(self.world.sea_level), tp.z);
+        let Some(u) = self.unit(id) else { return };
+        if u.pos.distance(at) <= near {
+            self.go_off(id);
+            return;
+        }
+        // (Two pixels a tick, up or down: `Sim::update_air`.)
+        let levels_in = (u.pos.y - at.y).abs() / 2;
+        let dives = u.pos.distance_xz(at) <= t.max_speed * levels_in + near;
+        let onwards = u.path_goal.is_none() || self.tick % 30 == id.slot as u64 % 30;
+        if let Some(u) = self.unit_mut(id) {
+            u.hover_alt = dives.then_some(at.y);
+        }
+        if onwards {
+            self.move_to_point(id, tp);
         }
     }
 

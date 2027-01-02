@@ -5913,15 +5913,7 @@ impl Sim {
                         queue_order(&mut nu.orders, o, true, out);
                     }
                 }
-                if let Some(f) = self.unit_mut(id) {
-                    f.build = None;
-                    // (Its entry, first in the queue: one taken off it as it was done is gone
-                    // already, and the next one stays.)
-                    let done = if f.factory_queue.front() == Some(&made) { f.factory_queue.pop_front() } else { None };
-                    if let (true, Some(t)) = (f.factory_repeat, done) {
-                        f.factory_queue.push_back(t);
-                    }
-                }
+                self.order_made(id, made);
                 self.start_script(id, "StopBuilding", &[]);
                 return;
             }
@@ -5999,6 +5991,23 @@ impl Sim {
                 f.yard.push(new);
             }
             self.events.push(SimEvent::NanoSpray { builder: id, target: new });
+        }
+    }
+
+    /// A factory has finished a unit of `type_id` and is free for the next. The order it was made for,
+    /// first in the queue, is done with: one taken off the queue as its unit was done is gone already,
+    /// and the next one stays. Where the factory repeats its orders it goes to the back of the queue
+    /// again, but not what its owner may not build: a factory that changed sides finishes the unit that
+    /// it was making for its old one, and makes no more of it.
+    pub(crate) fn order_made(&mut self, factory: UnitId, type_id: usize) {
+        let again = self.unit(factory).is_some_and(|f| f.factory_repeat && self.may_build(f.owner, type_id));
+        let Some(f) = self.unit_mut(factory) else { return };
+        f.build = None;
+        if f.factory_queue.front() == Some(&type_id) {
+            f.factory_queue.pop_front();
+            if again {
+                f.factory_queue.push_back(type_id);
+            }
         }
     }
 

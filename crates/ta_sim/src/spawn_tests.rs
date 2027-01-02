@@ -14,11 +14,13 @@ fn field() -> Sim {
         unit("LIFTER", "CanFly=1; CanMove=1; MaxVelocity=4; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=90; TransportCapacity=1; TransportSize=3; FootprintX=2; FootprintZ=2;"),
         unit("BOMB", "CanMove=1; CanAttack=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; Kamikaze=1; KamikazeDistance=40; SelfDestructAs=CHARGE; FootprintX=1; FootprintZ=1;"),
         unit("DART", "CanFly=1; CanMove=1; CanAttack=1; MaxVelocity=4; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=40; Kamikaze=1; KamikazeDistance=40; SelfDestructAs=CHARGE; FootprintX=1; FootprintZ=1;"),
+        unit("DIVER", "CanFly=1; CanMove=1; CanAttack=1; MaxVelocity=8; Acceleration=1; BrakeRate=1; TurnRate=4096; CruiseAlt=250; Kamikaze=1; KamikazeDistance=40; SelfDestructAs=CHARGE; FootprintX=1; FootprintZ=1;"),
         unit("POST", "FootprintX=1; FootprintZ=1;"),
         unit("SAFE", "Capturable=0; FootprintX=1; FootprintZ=1;"),
         unit("TAKER", "CanMove=1; CanCapture=1; BuildDistance=100; WorkerTime=100; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=2048; FootprintX=1; FootprintZ=1;"),
         unit("LAB", "Builder=1; WorkerTime=1000; FootprintX=3; FootprintZ=3;"),
         unit("OWN", "OnlySide=nova; CanMove=1; MaxVelocity=1; BuildTime=100; FootprintX=1; FootprintZ=1;"),
+        unit("KIT", "CanMove=1; MaxVelocity=1; BuildTime=100; FootprintX=1; FootprintZ=1;"),
         weapon_file("BIG", "areaofeffect=600;"),
         weapon_file("CHARGE", "areaofeffect=120;"),
     ]);
@@ -26,7 +28,7 @@ fn field() -> Sim {
         let w = data.weapon_id(name).unwrap();
         data.weapons[w].default_damage = 600.0;
     }
-    let mut sim = sim_of(with_menu(data, "LAB", &["OWN"]), 2);
+    let mut sim = sim_of(with_menu(data, "LAB", &["OWN", "KIT"]), 2);
     for p in &mut sim.players {
         p.endless = true;
     }
@@ -190,6 +192,33 @@ fn a_side_builds_what_is_its_own_alone() {
     assert_eq!(all(&sim, "OWN").iter().filter_map(|&id| sim.unit(id)).map(|u| u.owner).collect::<Vec<_>>(), [1]);
 }
 
+/// A factory taken while it makes its old side's own units over and over: the one under way is
+/// finished, for its new owner, and no more of them are made; what is anybody's goes on.
+#[test]
+fn a_factory_taken_makes_no_more_of_its_old_sides_own() {
+    for (name, made) in [("OWN", 1), ("KIT", 3)] {
+        let mut sim = field();
+        sim.players[1].side = "NOVA".into();
+        let (lab, kind) = (put(&mut sim, "LAB", 1, 500, 500), sim.types.id(name).unwrap());
+        sim.unit_mut(lab).unwrap().in_build_stance = true;
+        sim.step(&[Command::Produce { player: 1, factory: lab, type_id: kind, count: 1 }, Command::SetRepeat { player: 1, factories: vec![lab], on: true }]);
+        while sim.unit(lab).unwrap().build.is_none() {
+            sim.step(&[]);
+        }
+        assert!(sim.can_be_taken(lab));
+        sim.transfer_unit(lab, 0);
+        for _ in 0..600 {
+            sim.step(&[]);
+            if all(&sim, name).len() >= 3 {
+                break;
+            }
+        }
+        let out = all(&sim, name);
+        assert!(out.len() == made && out.iter().all(|&id| sim.unit(id).is_some_and(|u| u.owner == 0)), "{name}: {}", out.len());
+        assert_eq!(sim.unit(lab).unwrap().factory_queue.is_empty(), name == "OWN");
+    }
+}
+
 #[test]
 fn what_nobody_may_take_is_not_taken() {
     let mut sim = field();
@@ -254,26 +283,53 @@ fn a_walking_bomb_lets_go_of_what_it_cannot_reach() {
     assert!(sim.unit(bomb).is_some_and(|u| u.orders.is_empty() && !u.dead), "nothing of it reaches the air");
 }
 
-/// One that flies gets at what flies too, and at what stands on the ground.
+/// One that flies gets at what flies too, still in the air as it is hit, and at what stands on the
+/// ground: from high over them or low under them, it goes off level with them, near enough to hurt them.
 #[test]
 fn a_flying_bomb_gets_at_what_flies() {
-    for target in ["KITE", "POST"] {
-        let mut sim = field();
-        let dart = put(&mut sim, "DART", 0, 200, 500);
-        let target = put(&mut sim, target, 1, 700, 500);
-        sim.put_in_flight(dart, None);
-        if sim.unit_type(sim.unit(target).unwrap()).locomotion == Locomotion::Air {
-            sim.put_in_flight(target, None);
-        }
-        sim.step(&[]);
-        sim.step(&[Command::Order { player: 0, units: vec![dart], order: Order::Attack(Target::Unit(target)), queue: false }]);
-        for _ in 0..600 {
-            if sim.unit(dart).is_none() {
-                break;
+    for bomb in ["DART", "DIVER"] {
+        for target in ["KITE", "POST"] {
+            let mut sim = field();
+            let bomb = put(&mut sim, bomb, 0, 200, 500);
+            let target = put(&mut sim, target, 1, 700, 500);
+            sim.put_in_flight(bomb, None);
+            let flies = sim.unit_type(sim.unit(target).unwrap()).locomotion == Locomotion::Air;
+            if flies {
+                // (Round and round over the same ground, never landing.)
+                sim.put_in_flight(target, None);
+                for (x, z) in [(700, 560), (760, 500), (700, 500)] {
+                    sim.step(&[Command::Order { player: 1, units: vec![target], order: Order::Patrol(FxVec3::from_ints(x, 60, z)), queue: true }]);
+                }
             }
-            sim.step(&[]);
+            sim.step(&[Command::Order { player: 0, units: vec![bomb], order: Order::Attack(Target::Unit(target)), queue: false }]);
+            let mut hit = false;
+            for _ in 0..900 {
+                assert!(!flies || sim.unit(target).is_some_and(|u| !u.landed), "in the air all the while");
+                sim.step(&[]);
+                hit = sim.unit(target).is_none_or(|u| u.health < sim.unit_type(u).max_health);
+                if hit || sim.unit(bomb).is_none() {
+                    break;
+                }
+            }
+            assert!(hit, "hurt what it was sent at");
+            assert!(sim.unit(bomb).is_none_or(|u| u.dead), "by going off");
         }
-        assert!(sim.unit(dart).is_none(), "went off");
-        assert!(sim.unit(target).is_none_or(|u| u.health < sim.unit_type(u).max_health), "at what it was sent at");
     }
+}
+
+/// Sent at a place, it comes down there.
+#[test]
+fn a_flying_bomb_comes_down_on_a_place() {
+    let mut sim = field();
+    let (bomb, post) = (put(&mut sim, "DIVER", 0, 200, 500), put(&mut sim, "POST", 1, 740, 500));
+    sim.put_in_flight(bomb, None);
+    sim.step(&[Command::Order { player: 0, units: vec![bomb], order: Order::Attack(Target::Ground(FxVec3::from_ints(700, 60, 500))), queue: false }]);
+    let mut last = FxVec3::ZERO;
+    for _ in 0..900 {
+        let Some(u) = sim.unit(bomb) else { break };
+        last = u.pos;
+        sim.step(&[]);
+    }
+    assert!(sim.unit(bomb).is_none() && last.distance(FxVec3::from_ints(700, 60, 500)) <= Fx::from_int(24), "went off at {:?}", last.to_f32());
+    assert!(sim.unit(post).is_some_and(|u| u.health < sim.unit_type(u).max_health), "its blast reaches what stands beside it");
 }

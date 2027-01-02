@@ -2912,8 +2912,10 @@ and capturing in an area passes it by. (A Commander never can be captured, whate
 that key, a little more than its own size). One that moves, has no weapon and gives `CanAttack=1` (TA's
 Invader and Roach) is also sent at a target as an armed unit is, with ATTACK or a click: it goes past
 whatever it meets, and goes off at that one, within `KamikazeDistance` of its side, or right at
-the place it was sent to. What is in the air is out of its reach, unless it flies itself (`CanFly=1`).
-Where it can get no nearer, it gives the order up. The computer players do not build such units.
+the place it was sent to. What is in the air is out of its reach. Where it can get no nearer, it
+gives the order up. One that flies itself (`CanFly=1`) gets at what flies as well: it goes there at its
+own height, comes down on its target, or up to it, and goes off within that distance of it as the crow
+flies; its blast harms aircraft too. The computer players do not build such units.
 
 The information page (F1) shows the first three. The mod check looks for the units that come out and
 for the sides, and tells a `[DEATHSPAWN]` that gives no unit, or the unit itself.
