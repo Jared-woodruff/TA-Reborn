@@ -51,10 +51,12 @@ over.
   <img src="../media/new-land.webp" alt="Three flights over the land: along the banded cliffs of a red mesa, low over a beach where waves run up the sand, and over the armoured decks of a metal world with lit windows" width="66%">
 </p>
 
-Broken crags with moss or snow on their ledges, a canyon's jointed beds, columns of basalt on the lava
-worlds, and plates, pipes and ribs down the walls of a metal one. Metal deposits are metal: silver that
-breaks through the ground in the shape TA painted it. Geothermal vents steam, so you see where a plant
-can stand. Battles leave scorches, tank tracks and footprints on the ground, and time wears them away.
+Cliffs are made of rock: broken crags with moss or snow on their ledges, a canyon's jointed beds, columns
+of basalt on the lava worlds, and plates, pipes and ribs down the walls of a metal one. Close to the ground
+grass grows, straw on dry soil, ferns under the trees and flowers here and there. It bends in the wind,
+burns where shells land and grows back. Metal deposits are metal: silver that breaks through the ground in
+the shape TA painted it. Geothermal vents steam, so you see where a plant can stand. Battles leave
+scorches, tank tracks and footprints on the ground, and time wears them away.
 
 ## Where the map ends
 
@@ -115,7 +117,7 @@ graphics. [ARCHITECTURE.md](../ARCHITECTURE.md) and [VISUAL_QUALITY.md](../VISUA
 
 <p align="center">
   <a href="construction.md"><img src="../media/card-construction.webp" alt="Next: 2, Construction" width="66%"></a><br>
-  <sub>Next: <a href="construction.md"><b>2, Construction</b></a>. A green lattice rises out of streams of light, fills in and unfolds.</sub>
+  <sub>Next: <a href="construction.md"><b>2, Construction</b></a>. A green lattice rises out of the nanolathes' spray, fills in and unfolds.</sub>
 </p>
 
 <p align="center"><sub><a href="../../README.md#get-started"><b>Get TA Reborn</b></a>: free, for Windows, macOS and Linux</sub></p>

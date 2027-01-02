@@ -1150,11 +1150,11 @@ mod tests {
     /// A run of this version that recommends settings: every level measured, Medium the highest
     /// holding 60 frames a second (`mode`: how long a run), on the graphics card `gpu`.
     fn run(mode: Mode, gpu: &str) -> Report {
-        use ta_config::benchmark::{CONTENT, FORMAT, LevelRun, Part, System, WAR, WarStep};
+        use ta_config::benchmark::{CONTENT, FORMAT, LevelRun, Part, SCORED_BY, System, WAR, WarStep};
         let stats = |fps: f32| Stats { frames: 1000, fps, low1: fps * 0.8, frame_ms: 1000.0 / fps, frame_p90: 1100.0 / fps, cpu_ms: 4.0, gpu_ms: 900.0 / fps, ..Default::default() };
         let part = |id: &str, stats: Stats| Part { id: id.into(), stats, ..Default::default() };
         Report {
-            format: FORMAT, content: CONTENT, mode, version: env!("CARGO_PKG_VERSION").into(), when: 1_790_000_000, tested_msaa: 4, width: 1920, height: 1080, gpu_timed: true,
+            format: FORMAT, content: CONTENT, scored_by: SCORED_BY, mode, version: env!("CARGO_PKG_VERSION").into(), when: 1_790_000_000, tested_msaa: 4, width: 1920, height: 1080, gpu_timed: true,
             system: System { gpu: gpu.into(), ..Default::default() },
             parts: vec![part("highland", stats(160.0)), part("war", Stats { units: 20_000, tick_ms: 9.0, ..stats(90.0) })],
             levels: LEVELS.iter().zip([200.0, 90.0, 60.0, 50.0]).map(|(&level, fps)| LevelRun { level, stats: stats(fps) }).collect(),

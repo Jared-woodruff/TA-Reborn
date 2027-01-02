@@ -585,9 +585,10 @@ mod tests {
             }).count()
         };
         assert!(Tier::of(report.scores().overall) == Tier::Commander || Tier::of(report.scores().overall) == Tier::Goliath, "{}", report.scores().overall);
-        // (Eight in a hundred of its square's pixels at the least: it is as large as the words beside it are tall.)
+        // (Six in a hundred of its square's pixels at the least, a Goliath's seven and a half, a Commander's more: it is
+        // as large as the words beside it are tall.)
         let square = plan.medal.area() * SHARP * SHARP;
-        assert!(gold(&card, plan.medal) as f32 > square * 0.08, "a gold medal: {} of {square}", gold(&card, plan.medal));
+        assert!(gold(&card, plan.medal) as f32 > square * 0.06, "a gold medal: {} of {square}", gold(&card, plan.medal));
 
         let card = drawn(&bare, &file, 5).expect("a card");
         let screen = Plan::card(false, 4).screen;

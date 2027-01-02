@@ -722,6 +722,7 @@ impl Benchmark {
         Report {
             format: report::FORMAT,
             content: report::CONTENT,
+            scored_by: report::SCORED_BY,
             mode: self.mode,
             version: env!("CARGO_PKG_VERSION").to_string(),
             when: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),

@@ -40,7 +40,8 @@ made.
 **How large a battle can your computer take?** The whole benchmark plays eight staged scenes, one of them
 a war that grows from 1,250 units to 20,000, and SMOOTH BATTLES is the size that still runs at 60 frames a
 second. It scores your graphics card, processor and memory against an RTX 4080 with a Ryzen 9 5950X
-(10,000 each). A **stress test** shows whether the computer keeps its pace as it gets warm.
+(10,000 each), and keeps your runs side by side, in columns of lamps. A **stress test** shows whether the
+computer keeps its pace as it gets warm.
 
 ## Mods
 
@@ -50,10 +51,14 @@ second. It scores your graphics card, processor and memory against an RTX 4080 w
 
 The catalogue's community conversions (TA: Escalation, Total Mayhem, Talon, Total Battletech, The Final
 Frontier and more) and your own in one library. Install in a click, update all, see what each mod
-changes, drag the load order into place (each mod says whom it would win over) and save it as a **mod
-set**. A mod's dependencies come on with
-it, and an update keeps the version it replaced, to roll back to. Every mod is checked in the background
-against the game without it, so what it breaks counts and what was broken before does not.
+changes. LOAD ORDER is a rack with a drawer for each mod that is on: drag them into place, and lamps show
+which others change the same files and who wins. Save it all as a **mod set**. A mod's dependencies come on
+with it, and an update keeps the version it replaced, to roll back to. Every mod is checked in the
+background against the game without it, so what it breaks counts and what was broken before does not.
+
+<p align="center">
+  <img src="../media/launcher-order.jpg" alt="LOAD ORDER: a rack with the base game at the top and a numbered drawer under it for each of TA42 AI, TA: Escalation and Total Mayhem, their units standing in them; Escalation gives way to Total Mayhem in 1,531 files, and Total Mayhem wins them" width="100%">
+</p>
 
 ## Maps and skins
 

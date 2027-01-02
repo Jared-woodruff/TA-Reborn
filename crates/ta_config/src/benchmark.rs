@@ -40,6 +40,11 @@ pub const FORMAT: u32 = 3;
 /// where the war grows now).
 pub const CONTENT: u32 = 3;
 
+/// The reference a report's scores go by: what the reference computer came to with the game that wrote it. It is measured
+/// anew when what a frame draws costs the card much more or less, and every report keeps the scores it had. (A report from
+/// before this was kept goes by its content: the first three.)
+pub const SCORED_BY: u32 = 4;
+
 /// A full run's parts, in the order they play (`settings` and `effects` are the tests).
 pub const FULL_PARTS: [&str; 10] = ["sapphire", "cockpit", "highland", "settings", "effects", "space", "build", "war", "cinder", "winter"];
 
@@ -191,11 +196,12 @@ pub const REFERENCE_BATTLE: u32 = 15_600;
 
 /// The reference computer's results: what scores 10,000 (this content's: the storm's seconds,
 /// the growing war). Measured in quick runs at 1080p, 1440p and 4K and at each antialiasing
-/// level (`tools/benchmark/calibrate.sh`, `fit.py`); the processor's figures are their average.
+/// level (`tools/benchmark/calibrate.sh`, `fit.py`): the graphics card's with 1.2.1, the
+/// processor's with 1.2.0, averages of an idle computer (what it does for a frame is the same).
 mod reference {
     /// The graphics card's time on a frame of the reference pass, at 1080p with 4x
     /// antialiasing.
-    pub const GPU_MS: f32 = 5.39;
+    pub const GPU_MS: f32 = 4.07;
     /// The pixels the reference pass draws (1080p's).
     pub const PIXELS: f32 = 1920.0 * 1080.0;
     /// A simulation tick of a battle of ten thousand units ([`super::COMPARED_AT`]).
@@ -207,6 +213,26 @@ mod reference {
     pub const BANDWIDTH_GBS: f32 = 39.6;
     /// A read the processor cannot foresee.
     pub const LATENCY_NS: f32 = 96.0;
+}
+
+/// The third's: the same scenes with 1.2.0, its ground every cell of it two triangles.
+mod third {
+    pub const GPU_MS: f32 = 5.39;
+    pub const TICK_MS: f32 = 13.8;
+    pub const PREP_MS: f32 = 2.25;
+
+    pub fn pass_cost(drawn: f32, shown: f32) -> f32 {
+        2.68 + 1.09 * drawn + 0.228 * shown
+    }
+
+    pub fn msaa_cost(samples: u32) -> f32 {
+        match samples {
+            0 | 1 => 0.81,
+            2 => 0.952,
+            3..=4 => 1.0,
+            _ => 1.116,
+        }
+    }
 }
 
 /// The second benchmark's (its reports keep their scores): eight scenes as now, the war's twenty
@@ -266,17 +292,18 @@ struct Reference {
 }
 
 const REFERENCE: Reference = Reference { gpu_ms: reference::GPU_MS, tick_ms: reference::TICK_MS, prep_ms: reference::PREP_MS, pass_cost, msaa_cost };
+const THIRD_REFERENCE: Reference = Reference { gpu_ms: third::GPU_MS, tick_ms: third::TICK_MS, prep_ms: third::PREP_MS, pass_cost: third::pass_cost, msaa_cost: third::msaa_cost };
 const SECOND_REFERENCE: Reference = Reference { gpu_ms: second::GPU_MS, tick_ms: second::TICK_MS, prep_ms: second::PREP_MS, pass_cost: second::pass_cost, msaa_cost: second::msaa_cost };
 const FIRST_REFERENCE: Reference = Reference { gpu_ms: first::GPU_MS, tick_ms: first::TICK_MS, prep_ms: first::PREP_MS, pass_cost: first::pass_cost, msaa_cost: first::msaa_cost };
 
 /// What the reference pass costs the graphics card at a size: a part whatever the size (the
 /// shadows, the world's geometry), a part for each megapixel drawn and one for each shown (what
 /// is drawn over the scene at the screen's size). Measured on the reference computer (at
-/// 1080p, 1440p and 4K, within 1.5%; the part a megapixel drawn as the first benchmark
-/// measured it: the pass draws about 1080p's pixels on all of them); `drawn` and `shown` in
-/// megapixels.
+/// 1080p, 1440p and 4K, within 2%; the pass draws about 1080p's pixels on all of them, and the
+/// part a megapixel drawn is from the settings test, which draws the same at the screen's full
+/// size); `drawn` and `shown` in megapixels.
 fn pass_cost(drawn: f32, shown: f32) -> f32 {
-    2.68 + 1.09 * drawn + 0.228 * shown
+    2.04 + 0.70 * drawn + 0.285 * shown
 }
 
 /// The render scale of the reference pass in a picture of `width` x `height`: about 1080p's
@@ -290,10 +317,10 @@ pub fn reference_scale(width: u32, height: u32) -> f32 {
 /// the reference computer; other cards differ a little).
 pub fn msaa_cost(samples: u32) -> f32 {
     match samples {
-        0 | 1 => 0.81,
-        2 => 0.952,
+        0 | 1 => 0.84,
+        2 => 0.92,
         3..=4 => 1.0,
-        _ => 1.116,
+        _ => 1.14,
     }
 }
 
@@ -303,6 +330,8 @@ pub struct Report {
     pub format: u32,
     /// What it played ([`CONTENT`]; 0 for the first benchmark's reports), and how long a run.
     pub content: u32,
+    /// What its scores go by ([`SCORED_BY`]; 0 in the reports from before it was kept: what their content had).
+    pub scored_by: u32,
     pub mode: Mode,
     /// The game's version ("2.2.0").
     pub version: String,
@@ -1054,10 +1083,11 @@ impl Report {
         let shown = (self.width as f32 * self.height as f32 / 1e6).max(0.01);
         let drawn = shown * self.reference_scale * self.reference_scale;
         let at_1080p = reference::PIXELS / 1e6;
-        // (The reports of the benchmarks before this one by their own references.)
-        let Reference { gpu_ms: gpu_ref, tick_ms: tick_ref, prep_ms: prep_ref, pass_cost: cost, msaa_cost: msaa } = match self.content {
-            0 | 1 => FIRST_REFERENCE,
-            2 => SECOND_REFERENCE,
+        // (Earlier reports by the references they were written with.)
+        let Reference { gpu_ms: gpu_ref, tick_ms: tick_ref, prep_ms: prep_ref, pass_cost: cost, msaa_cost: msaa } = match (self.scored_by, self.content) {
+            (0, 0 | 1) => FIRST_REFERENCE,
+            (0, 2) => SECOND_REFERENCE,
+            (0, _) => THIRD_REFERENCE,
             _ => REFERENCE,
         };
         let gpu = score(gpu_ref / (gpu_ms * cost(at_1080p, at_1080p) / cost(drawn, shown) / msaa(self.tested_msaa)));
@@ -1263,6 +1293,7 @@ mod tests {
         let stats = |gpu: f32| Stats { frames: 300, fps: 1000.0 / gpu.max(4.0), low1: 1000.0 / (gpu.max(4.0) * 1.3), frame_ms: gpu.max(4.0), cpu_ms: 4.0, gpu_ms: gpu, tick_ms: 3.0, ticks_per_second: 30.0, units: 600, ..Default::default() };
         Report {
             content: CONTENT,
+            scored_by: SCORED_BY,
             width: 1920,
             height: 1080,
             refresh_hz: refresh,
@@ -1528,11 +1559,28 @@ mod tests {
         assert_eq!(Report::default().steadiness(), None);
     }
 
+    /// A report of 1.2.0, whose ground cost the card more, keeps its scores, though its scenes are this version's.
+    #[test]
+    fn a_report_keeps_the_scores_it_was_written_with() {
+        let mut r = report([2.0, 3.0, third::GPU_MS, 6.0], 144.0);
+        r.war = war([0.12, 0.25, 0.5, 1.0, 2.0], third::TICK_MS);
+        r.reference.cpu_ms = third::PREP_MS + 3.0 * 30.0 / r.reference.fps;
+        let now = r.scores();
+        r.scored_by = 0;
+        assert_eq!((r.scores().gpu, r.scores().cpu), (10_000, 10_000));
+        assert_eq!(r.scores().ram, now.ram);
+        assert!(now.gpu < 9_500, "the same time for a frame is less of a feat now: {}", now.gpu);
+        // As a 1.2.0 wrote it: without a word of what it goes by.
+        let written = toml::to_string(&r).unwrap().replace("scored_by = 0\n", "");
+        assert!(!written.contains("scored_by"), "{written}");
+        assert_eq!(toml::from_str::<Report>(&written).unwrap().scores(), r.scores());
+    }
+
     /// A report of the second benchmark (the twenty thousand at once) keeps its scores and its battle.
     #[test]
     fn the_second_benchmarks_reports_keep_their_scores() {
         let mut r = report([2.0, 3.0, second::GPU_MS, 6.0], 144.0);
-        (r.content, r.war) = (2, Vec::new());
+        (r.content, r.scored_by, r.war) = (2, 0, Vec::new());
         r.reference.cpu_ms = second::PREP_MS + 3.0 * 30.0 / r.reference.fps;
         r.parts = vec![Part { id: "swarm".into(), stats: Stats { tick_ms: second::TICK_MS, units: 20_000, frames: 100, ..Default::default() }, ..Default::default() }];
         assert_eq!((r.scores().gpu, r.scores().cpu), (10_000, 10_000));

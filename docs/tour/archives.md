@@ -57,8 +57,10 @@ rebuilt on the beat, on six worlds from first light to high noon. The armies hav
 
 **A jukebox** plays TA's soundtrack by its parts with your own music beside it.
 
-**Fourteen languages**: English, German, French, Spanish, Italian, Brazilian Portuguese, Polish,
-Russian, Ukrainian, Turkish, Japanese, Korean, and Simplified and Traditional Chinese.
+**Twenty-six languages**: English, German, Dutch, French, Spanish, Italian, Brazilian Portuguese, Swedish,
+Danish, Norwegian, Finnish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian, Bulgarian, Greek, Russian,
+Ukrainian, Turkish, Japanese, Korean, and Simplified and Traditional Chinese. Units, weapons, maps and the
+kinds of world have their names in them too.
 
 <br>
 

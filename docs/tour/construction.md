@@ -5,10 +5,10 @@
 
 # Construction: nanolathes, factories and building plans
 
-**Everything is built in front of you**, the way TA built it: a constructor plays its nano-lathe on
-the ground, a green lattice rises out of the beams and fills in, and the finished building unfolds.
-Here the beams are streams of light that arc and splash, wrecks are reclaimed into metal, and a
-destroyed building sags into its rubble.
+**Everything is built in front of you**, the way TA built it: small green squares spray out of a
+constructor's nozzle in a cone, a green lattice rises where they land and fills in, and the finished
+building unfolds. What a constructor takes apart flies back into it as metal, and a destroyed building
+sags into its rubble.
 
 ## Dawn to nightfall in nine seconds
 
@@ -26,7 +26,7 @@ destroyed building sags into its rubble.
   </tr>
   <tr>
     <td align="center" valign="top"><img src="../media/lab.webp" alt="At dusk on a snowfield, an Arm kbot lab has opened its yard: a Peewee's green lattice fills in, the finished kbot walks out past the camera, and the next one begins" width="100%"><br><sub><b>Factories at work</b>: Peewees walk out of a kbot lab in the snow</sub></td>
-    <td align="center" valign="top"><img src="../media/sunset-base.webp" alt="At sunset on Highland Rift the Arm Commander, seen from behind, streams nano-beams into the green lattice of a fusion plant among turning wind generators" width="100%"><br><sub><b>Building at sunset</b>: the Commander raises a fusion plant on Highland Rift</sub></td>
+    <td align="center" valign="top"><img src="../media/sunset-base.webp" alt="At sunset on Highland Rift the Arm Commander, seen from behind, sprays small green squares over the lattice of a fusion plant among turning wind generators" width="100%"><br><sub><b>Building at sunset</b>: the Commander raises a fusion plant on Highland Rift</sub></td>
   </tr>
 </table>
 
