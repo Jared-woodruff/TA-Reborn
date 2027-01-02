@@ -360,6 +360,8 @@ pub struct UnitType {
     pub teleport: Option<crate::sim::teleport::Teleport>,
     /// Its drones (`[DRONES]`, compiled: `sim/drones.rs`); an enhancement may give more.
     pub drones: Vec<crate::sim::drones::DroneSpec>,
+    /// What comes out of it as it is destroyed (`[DEATHSPAWN]`, compiled: `sim/spawns.rs`).
+    pub death_spawn: Vec<crate::sim::spawns::SpawnSpec>,
     /// A factory that moves (`MobileFactory=1`: `sim/mobile_factory.rs`), and the piece of its model
     /// it builds at (`BuildPiece`; its first piece where none is given or its model has not that).
     pub mobile_factory: bool,
@@ -982,6 +984,18 @@ impl UnitType {
         self.locomotion == Locomotion::Air && !self.hover_attack && !self.loads_by_fire_orders && (self.weapons.iter().any(|w| w.is_some()) || !self.unaimed.is_empty())
     }
 
+    /// A bomb that walks (or swims, hovers, flies) to its target: TA's Invader and Roach. Told to
+    /// attack, it goes up to what it was sent at and goes off there (`Sim::update_attack_order`).
+    pub fn walking_bomb(&self) -> bool {
+        self.def.kamikaze && self.locomotion != Locomotion::Static && self.weapons.iter().all(|w| w.is_none())
+    }
+
+    /// How near an enemy sets a mine or a walking bomb off: its `KamikazeDistance`, or where its file
+    /// gives none (TA's mines) a little more than its own size.
+    pub fn kamikaze_reach(&self) -> Fx {
+        if self.def.kamikaze_distance > 0.0 { Fx::from_f64(self.def.kamikaze_distance) } else { self.radius + Fx::from_int(24) }
+    }
+
     /// A construction aircraft: it hovers over its work, and flies to it as a plane does, along its
     /// nose, coming round in a turn (`Sim::update_air`).
     pub fn is_air_constructor(&self) -> bool {
@@ -1219,6 +1233,7 @@ impl UnitTypes {
                 transport_class: u.transport_class.max(1),
                 teleport: u.teleport.as_ref().map(crate::sim::teleport::Teleport::of),
                 drones,
+                death_spawn: crate::sim::spawns::compile_spawns(&u.death_spawn, &u.name, data),
                 mobile_factory,
                 build_piece,
                 launch_directions,

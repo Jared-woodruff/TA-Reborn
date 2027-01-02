@@ -20,6 +20,7 @@ use crate::words::{en, enf, Fill, Words};
 mod abilities;
 pub mod computers;
 mod content;
+mod fates;
 mod logistics;
 mod looks;
 pub mod translations;
@@ -87,8 +88,11 @@ pub mod translations;
 /// lettering held to its picture behind the bars as well as the column's, and to the etched wall
 /// where it gives one of them none (`theme.contrast`); 37: a weapon its unit's script never aims told as
 /// one that never fires (`script.weapon`); 38: a scenario's sides checked one by one (`scenario.choice`,
-/// `scenario.counterpart`), and its waves out of units that are never there (`scenario.wave`).
-pub const SCHEMA_VERSION: u32 = 38;
+/// `scenario.counterpart`), and its waves out of units that are never there (`scenario.wave`); 39: a
+/// unit's making and its end, what comes out of it as it is destroyed (`unit.death_spawn`, those units
+/// references) and the sides that alone may build it (references), told among how it plays the mod
+/// (`engine.fates`).
+pub const SCHEMA_VERSION: u32 = 39;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -1160,6 +1164,8 @@ struct EngineFacts {
     abilities: abilities::AbilityUses,
     /// What its units use of TA Reborn's logistics (`validation/logistics.rs`).
     logistics: logistics::LogisticsUses,
+    /// What its units use of TA Reborn's keys for their making and their end (`validation/fates.rs`).
+    fates: fates::FateUses,
     /// Its scenarios, soundtracks and mutator presets (`validation/content.rs`).
     content: content::ContentUses,
 }
@@ -1648,6 +1654,9 @@ impl<'a> Scan<'a> {
             if self.halted { return; }
             // (Its logistics: slots, a teleport, drones, a factory that moves.)
             self.unit_logistics(path, s, &unit, &mut refs);
+            if self.halted { return; }
+            // (Its making and its end: what comes out of it, whose it is to build.)
+            self.unit_fates(path, s, &unit, &mut refs);
             if self.halted { return; }
             for (name, what) in [(&unit.explode_as, en("{name} death explosion")), (&unit.self_destruct_as, en("{name} self-destruct explosion"))] { optional(&mut refs, "weapon", name, part(what, &unit.name), Severity::Warning); }
             optional(&mut refs, "feature", &unit.corpse, part(en("{name} wreckage"), &unit.name), Severity::Warning);
@@ -2182,6 +2191,9 @@ impl<'a> Scan<'a> {
         if let Some((words, how)) = Self::logistics_uses(&facts.logistics) {
             add("engine.logistics", Support::Played, words, how);
         }
+        if let Some((words, how)) = Self::fate_uses(&facts.fates) {
+            add("engine.fates", Support::Played, words, how);
+        }
         if !facts.sides.is_empty() {
             add("engine.sides", Support::Played,
                 enf("Sides of its own: {names}.", [("names", named(&facts.sides))]),
@@ -2455,7 +2467,7 @@ mod tests {
     /// A finding's words: their English is its message, and every text in them, and what to do,
     /// is one the languages' files collect (marked `en`, or `enf`'s first argument, here).
     fn assert_words(report: &Report) {
-        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("words.rs")].concat();
+        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/fates.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("words.rs")].concat();
         let marked = |text: &str| sources.contains(&format!("en(\"{text}\")")) || sources.contains(&format!("enf(\"{text}\""));
         for issue in &report.issues {
             assert_eq!(issue.words.english(), issue.message, "{}", issue.code);
@@ -2787,6 +2799,29 @@ mod tests {
         assert!(mobile.iter().any(|m| m.0 == "units/stander.fbi" && m.1.contains("BuildStanding")), "{mobile:?}");
         let uses = report.engine.iter().find(|u| u.code == "engine.logistics").expect("told how it plays");
         assert!(uses.message.contains("Air transports with slots: 1; units that teleport: 2; units with drones: 2; factories that move: 1"), "{}", uses.message);
+        assert_words(&report);
+    }
+
+    /// What comes out of a unit and the sides that may build it are looked for, and a
+    /// `[DEATHSPAWN]` that gives nothing, or the unit itself, is told.
+    #[test]
+    fn a_units_making_and_its_end_are_checked() {
+        let f = Fixture::new(); f.valid("base");
+        f.put("mod", "units/nest.fbi", b"[UNITINFO]{UnitName=NEST;ObjectName=example;Side=ARM;[DEATHSPAWN]{[A]{Unit=EXAMPLE;Count=3;}[B]{Unit=NOSUCHCRAWLER;}}}");
+        f.put("mod", "units/empty.fbi", b"[UNITINFO]{UnitName=EMPTY;ObjectName=example;Side=ARM;[DEATHSPAWN]{Count=3;}}");
+        f.put("mod", "units/hydra.fbi", b"[UNITINFO]{UnitName=HYDRA;ObjectName=example;Side=ARM;[DEATHSPAWN]{Unit=hydra;Count=2;}}");
+        f.put("mod", "units/own.fbi", b"[UNITINFO]{UnitName=OWN;ObjectName=example;Side=ARM;OnlySide=arm, NOWHERE;Capturable=0;}");
+        let options = Options { target_layer: Some("mod".into()), ..Default::default() };
+        let report = validate(&f.vfs(&["base", "mod"]), &options, |_| true);
+        let text = report.to_text();
+        let missing: Vec<&str> = report.issues.iter().filter(|i| i.code == "reference.missing").map(|i| i.message.as_str()).collect();
+        assert!(missing.iter().any(|m| m.contains("NEST destroyed, what comes out") && m.contains("unit NOSUCHCRAWLER")), "{text}");
+        assert!(missing.iter().any(|m| m.contains("OWN side that builds it") && m.contains("faction NOWHERE")), "{text}");
+        assert!(!missing.iter().any(|m| m.contains("faction ARM") || m.contains("unit EXAMPLE")), "{text}");
+        let told: Vec<(&str, bool)> = report.issues.iter().filter(|i| i.code == "unit.death_spawn").map(|i| (i.path.as_str(), i.message.contains("lets itself out"))).collect();
+        assert_eq!(told, [("units/empty.fbi", false), ("units/hydra.fbi", true)], "{text}");
+        let uses = report.engine.iter().find(|u| u.code == "engine.fates").expect("told how it plays");
+        assert!(uses.message.contains("as they are destroyed: 1; that some sides alone may build: 1; that nobody can capture: 1"), "{}", uses.message);
         assert_words(&report);
     }
 

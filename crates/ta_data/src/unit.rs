@@ -292,6 +292,15 @@ pub struct UnitDef {
     pub teleport: Option<crate::TeleportDef>,
     /// Its drones (`[DRONES]` within its `[UNITINFO]`: [`crate::DroneDef`]). None of TA's.
     pub drones: Vec<crate::DroneDef>,
+    /// The units that come out of it as it is destroyed (`[DEATHSPAWN]` within its `[UNITINFO]`:
+    /// [`crate::SpawnDef`]). None of TA's.
+    pub death_spawn: Vec<crate::SpawnDef>,
+    /// The sides whose players alone build it (`OnlySide`, their names, upper case; none: any).
+    /// None of TA's.
+    pub only_side: Vec<String>,
+    /// Whether it can be taken over (`Capturable=0`: not; Spring's name). All of TA's can, but its
+    /// Commanders.
+    pub capturable: bool,
     /// A factory that moves (`MobileFactory=1`): it builds the units of its menu from its queue as a
     /// factory does, each on itself at its `BuildPiece` (a piece of its model; none: its middle)
     /// while it goes, and sets each down beside it once it is done (an aircraft takes off). None of
@@ -513,6 +522,9 @@ impl UnitDef {
             transport_class: crate::transport::transport_class(s),
             teleport: crate::TeleportDef::of(s),
             drones: crate::DroneDef::of(s),
+            death_spawn: crate::SpawnDef::of(s, "DEATHSPAWN"),
+            only_side: st("OnlySide").split(|c: char| c.is_whitespace() || c == ',').filter(|n| !n.is_empty()).map(str::to_ascii_uppercase).collect(),
+            capturable: b("Capturable", true),
             mobile_factory: b("MobileFactory", false),
             build_piece: st("BuildPiece"),
             launch_directions: crate::LaunchDirectionDef::of_unit(s),
@@ -759,6 +771,11 @@ mod tests {
         let carrier = read("[UNITINFO]{UnitName=CARRIER; MobileFactory=1; BuildPiece=Deck; [DRONES]{ Unit=POD; Count=2; } }").unwrap();
         assert!(carrier.mobile_factory && carrier.build_piece == "Deck" && carrier.drones.len() == 1);
         assert!(!plain.mobile_factory && plain.build_piece.is_empty() && plain.drones.is_empty());
+        // What comes out of one destroyed, the sides that build it, whether it can be taken over;
+        // TA's let nothing out, are anybody's and can.
+        let nest = read("[UNITINFO]{UnitName=NEST; OnlySide=swarm, Nova; Capturable=0; [DEATHSPAWN]{ Unit=CRAWLER; Count=5; } }").unwrap();
+        assert_eq!((nest.only_side.as_slice(), nest.capturable, nest.death_spawn.len()), (["SWARM".to_string(), "NOVA".to_string()].as_slice(), false, 1));
+        assert!(plain.only_side.is_empty() && plain.capturable && plain.death_spawn.is_empty());
         // One that builds standing; speed's shares on land and in the water; none on TA's.
         let fatboy = read("[UNITINFO]{UnitName=FATBOY; MobileFactory=1; BuildStanding=1; LandSpeedMultiplier=0.5; WaterSpeedMultiplier=1.25;}").unwrap();
         assert!(fatboy.build_standing && fatboy.land_speed == Some(0.5) && fatboy.water_speed == Some(1.25));

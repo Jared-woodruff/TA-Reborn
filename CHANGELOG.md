@@ -23,6 +23,11 @@
   - A wave, a kind of unit in it and a transmission can be for some difficulties only, and each force can be given its team
     colour.
   - The mod check looks at each side a scenario offers, and tells of units nothing stands for and of waves that would never come.
+- For mod makers, three new keys for units ([docs/MODDING.md](docs/MODDING.md), "A unit's making and its end"):
+  `[DEATHSPAWN]` lets other units out of one as it is destroyed, the crew of a carrier, say, or the brood of a nest;
+  `OnlySide` keeps a unit to the sides it names, in factories that others have too; and `Capturable=0` lets nobody take it.
+- The Invader and the Roach can be sent at a target. Tell one to attack and it walks past whatever it meets on the way,
+  up to that unit or place, and blows up there. On any other order they still go off at the first enemy they come near.
 
 ### Changed
 - The buildings of the city maps stop shots, as in the original: shells, lasers and missiles go off on their walls, knocking

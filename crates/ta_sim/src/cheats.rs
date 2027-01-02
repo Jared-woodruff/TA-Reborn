@@ -288,7 +288,7 @@ fn ring_of(k: i32) -> i32 {
 
 /// The `k`th spot on rings around `centre`: the centre, then six on the first ring, twelve on
 /// the second and so on, `spacing` apart.
-fn ring_spot(centre: FxVec3, spacing: Fx, k: i32) -> FxVec3 {
+pub(crate) fn ring_spot(centre: FxVec3, spacing: Fx, k: i32) -> FxVec3 {
     if k == 0 {
         return centre;
     }

@@ -167,7 +167,7 @@ pub fn made<'a>(sim: &'a Sim, selection: &[UnitId]) -> Option<Made<'a>> {
     if factories.is_empty() || !factories.iter().all(|u| u.made.fire.is_some() && u.made.movement.is_some()) {
         return None;
     }
-    let makes = |is: &dyn Fn(&ta_sim::UnitType) -> bool| factories.iter().any(|u| u.build_options(sim.unit_type(u)).iter().any(|&o| is(sim.types.get(o))));
+    let makes = |is: &dyn Fn(&ta_sim::UnitType) -> bool| factories.iter().any(|u| u.build_options(sim.unit_type(u)).iter().any(|&o| sim.sides_own(u.owner, o) && is(sim.types.get(o))));
     let armed = makes(&|t| t.locomotion != Locomotion::Static && t.weapons.iter().any(|w| w.is_some()));
     let marching = makes(&|t| matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Naval));
     Some(Made { factories, armed, marching })

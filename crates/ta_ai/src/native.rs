@@ -825,8 +825,9 @@ impl Queries for SimQueries<'_> {
         self.our_side(player) && self.sim.explored(player, pos)
     }
 
+    /// (By its own side too: `OnlySide`.)
     fn is_allowed(&self, type_id: usize) -> bool {
-        self.sim.is_allowed(type_id)
+        self.eyes.map_or_else(|| self.sim.is_allowed(type_id), |me| self.sim.may_build(me, type_id))
     }
 
     fn ai_ignores(&self, unit: UnitId) -> bool {

@@ -571,7 +571,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   time at 60 per second, extended per hit up to a minute. Stunned units freeze entirely.
   Aircraft and `ImmuneToParalyzer` units are unaffected.
 * **Kamikaze** units (mines, the Invader) blow up as `SelfDestructAs` when an enemy ground
-  or sea unit comes within `KamikazeDistance`; weaponless ones walk to attack targets.
+  or sea unit comes within `KamikazeDistance` (`Sim::check_kamikaze`). Those that move and carry no weapon
+  (`UnitType::walking_bomb`) take attack orders: on one they go past whatever they meet
+  (`check_kamikaze` leaves them alone) and go off at their target (`update_attack_order`): within
+  their reach of a unit's side, within a cell of a place or as near as the way goes. What flies only
+  a bomb that flies gets at; with no way nearer, the order ends.
 * **Stockpiles and interception**: `stockpile` weapons (nuclear missiles, anti-nukes) build
   one missile per reload time, paying metal/energy per tick like construction (up to 10 in
   stock); launches draw from the stock. Sent at a unit, a guided missile that does not say
@@ -782,6 +786,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   go by; aircraft keep their type's.
   `Unit::carry_slot`, `Unit::teleport`, the drones' links, `drone_work` and `build_hold` are in the
   checksum where set; TA's games sum as before.
+* **A unit's making and its end, for mods** (docs/MODDING.md, "A unit's making and its end"). **What comes
+  out of the destroyed** (`sim/spawns.rs`; `[DEATHSPAWN]`, `ta_data::SpawnDef`): `process_deaths`
+  notes each as it dies (`coming_out`: finished, not carried, not taken off the map; its moves,
+  attack-moves and patrol points), and lets all of them out once its rounds of blasts are over
+  (`let_out`), in the order they died: finished units on `spots_round` the place, clear of every unit
+  standing and all on the ground of the first, within the unit limit (the dead's places counted free),
+  before `check_defeat` asks who has nothing left. **Sides' own units**: `Sim::may_build` is the
+  battle's restrictions (`is_allowed`) and the type's `OnlySide` (`sides_own`); orders, factories,
+  upgrades, every build menu and the computer players' `is_allowed` go by it. **Who can be taken**:
+  `Sim::can_be_taken` (`Capturable`, no Commander nor one carrying one).
 * **Standing orders** (`Command::SetStates`, never touching the queue): fire (hold, return,
   at will) and movement. Idle armed units hit from beyond their reach answer by movement
   state: Maneuver advances on the attacker within a 420 px leash and walks back afterwards,

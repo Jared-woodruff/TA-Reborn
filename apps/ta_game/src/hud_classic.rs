@@ -309,7 +309,7 @@ fn builder(game: &Game) -> Option<usize> {
     let u = game.sim.unit(*game.selection.first()?)?;
     let t = game.sim.unit_type(u);
     let same = game.selection.iter().all(|&id| game.sim.unit(id).is_some_and(|o| o.type_id == u.type_id));
-    (same && !t.build_options.is_empty()).then_some(u.type_id)
+    (same && t.build_options.iter().any(|&o| game.sim.sides_own(u.owner, o))).then_some(u.type_id)
 }
 
 /// The selection's first unit, where it is ours and has enhancements (the ENHANCE button's).
@@ -752,8 +752,9 @@ impl ClassicHud {
         let menu = builder(game).filter(|_| self.building);
         let (gui_name, menu_at, page) = match menu {
             Some(b) => {
-                // (Its own menu: what the first one's enhancements add to it too.)
-                let own: Vec<usize> = game.selection.first().and_then(|&id| game.sim.unit(id)).map(|u| u.build_options(game.sim.unit_type(u)).to_vec()).unwrap_or_default();
+                // (Its own menu: what the first one's enhancements add to it too, without what is for
+                // other sides to build.)
+                let own: Vec<usize> = game.selection.first().and_then(|&id| game.sim.unit(id)).map(|u| u.build_options(game.sim.unit_type(u)).iter().copied().filter(|&o| game.sim.sides_own(u.owner, o)).collect()).unwrap_or_default();
                 let pages = self.art.own_menu(env.vfs, &game.sim.types, b, &own, &env.st.template);
                 let p = self.build_page.get(&b).copied().unwrap_or(0).min(pages.len().saturating_sub(1));
                 self.anchors.pages(pages.iter().enumerate().flat_map(|(k, pg)| pg.units().map(move |o| (o, k))), p);

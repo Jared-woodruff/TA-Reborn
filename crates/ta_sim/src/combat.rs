@@ -2720,6 +2720,8 @@ impl Sim {
         let weapons = self.weapon_types.clone();
         let mut rounds = 0;
         let (mut dying, mut jobs) = (Vec::new(), Vec::new());
+        // (What comes out of the destroyed, once every blast is over: `sim/spawns.rs`.)
+        let mut coming_out = Vec::new();
         loop {
             // A look at every unit a round: who is dying; and where somebody is, who is building or
             // mending what (the builders of the dying stop). Nothing a death sets off starts or ends
@@ -2735,6 +2737,7 @@ impl Sim {
             // By target; each target's builders still in slot order.
             jobs.sort_by_key(|&(target, _)| target);
             for &id in &dying {
+                coming_out.extend(self.coming_out(id));
                 let Some(u) = self.unit_mut(id) else { continue };
                 u.death_processed = true;
                 let type_id = u.type_id;
@@ -2819,6 +2822,7 @@ impl Sim {
                 }
             }
         }
+        self.let_out(coming_out);
     }
 
     /// The unit being built or repaired died: its builders stop (`jobs`: (target, builder)
@@ -3517,9 +3521,36 @@ impl Sim {
         // (Its guns under water, it goes on to where they can fire.)
         let along = along.filter(|_| !(submerged_guns && armed_for_it));
         let range = firing.or(along).or_else(|| available.map(|(_, w)| w.range).max()).unwrap_or(Fx::ZERO);
+        // A walking bomb goes up to what it was sent at, past whatever else it meets, and goes off
+        // there: within its reach of a unit's side; right at a place, or as near it as its way ends,
+        // if that is within its reach. Where neither can be, nor anything in the air got at (but by one
+        // that flies itself), the order ends.
+        if t.walking_bomb() {
+            let reach = t.kamikaze_reach();
+            let over_it = flying && t.locomotion != Locomotion::Air;
+            let ended = u.path_goal.is_none() && u.move_request == Some(tp);
+            let (there, lost) = match target {
+                Target::Unit(tid) => {
+                    let wide = self.unit(tid).map_or(Fx::ZERO, |tu| types.get(tu.type_id).radius);
+                    (u.pos.within_xz(tp, reach + wide), ended)
+                }
+                _ => (u.pos.within_xz(tp, Fx::from_int(CELL)) || ended && u.pos.within_xz(tp, reach), ended),
+            };
+            if there && !over_it {
+                self.go_off(id);
+            } else if lost || over_it {
+                self.halt(id);
+                if let Some(u) = self.unit_mut(id) {
+                    u.orders.pop_front();
+                }
+            } else if u.path_goal.is_none() || u.stuck_ticks > 30 || self.tick % 30 == id.slot as u64 % 30 {
+                self.move_to_point(id, tp);
+            }
+            return;
+        }
         if range.is_zero() && (t.def.kamikaze || submerged_guns) && t.locomotion != Locomotion::Static {
-            // Crawling bombs approach for their proximity check. A submerged tank keeps
-            // approaching too: it must reach the shore before its surface gun can fire.
+            // A submerged tank keeps approaching too: it must reach the shore before its surface gun
+            // can fire.
             if u.path_goal.is_none() || u.stuck_ticks > 30 || self.tick % 30 == id.slot as u64 % 30 {
                 self.move_to_point(id, tp);
             }

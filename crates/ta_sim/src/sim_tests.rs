@@ -230,6 +230,8 @@ mod adjacency;
 mod bonus;
 #[path = "contact_tests.rs"]
 mod contact;
+#[path = "spawn_tests.rs"]
+mod spawns;
 
 /// Game data from TDF files (path, text), loaded as a mod's folder is.
 fn data_of(files: &[(String, String)]) -> GameData {

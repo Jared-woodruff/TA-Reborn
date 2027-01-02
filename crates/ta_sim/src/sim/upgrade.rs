@@ -27,13 +27,13 @@ impl Sim {
     /// Whether a unit may be ordered to upgrade into `to`: the next step of its type's upgrades,
     /// or one further along them (queued after the steps before it), and allowed in this battle.
     pub fn can_upgrade_into(&self, u: &Unit, to: usize) -> bool {
-        self.is_allowed(to) && self.types.upgrade_chain(u.type_id).contains(&to)
+        self.may_build(u.owner, to) && self.types.upgrade_chain(u.type_id).contains(&to)
     }
 
     /// The type a unit's next upgrade makes of it (its type's `UpgradesTo`), if it has one this
     /// battle allows.
     pub fn next_upgrade(&self, u: &Unit) -> Option<usize> {
-        self.types.get(u.type_id).upgrades_to.filter(|&to| self.is_allowed(to))
+        self.types.get(u.type_id).upgrades_to.filter(|&to| self.may_build(u.owner, to))
     }
 
     /// What a unit builds on itself, and how far along (0 to 1).
@@ -63,7 +63,7 @@ impl Sim {
     pub(super) fn update_upgrade_order(&mut self, id: UnitId, t: &crate::defs::UnitType, to: usize) {
         let Some(u) = self.unit(id) else { return };
         let work_rate = u.work_rate(t);
-        if t.upgrades_to != Some(to) || !self.is_allowed(to) || work_rate == 0 {
+        if t.upgrades_to != Some(to) || !self.may_build(u.owner, to) || work_rate == 0 {
             let reason = if work_rate == 0 { "it has no build power" } else { "cannot upgrade into that" };
             self.events.push(SimEvent::OrderFailed { unit: id, reason });
             self.cancel_self_work(id, true);

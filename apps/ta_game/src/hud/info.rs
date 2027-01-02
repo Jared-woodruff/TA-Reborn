@@ -568,6 +568,7 @@ fn abilities(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim
     can.extend(super::abilities::toggle_line(ty));
     // (Logistics: a transport's slots, a teleport, `logistics`.)
     can.extend(super::logistics::lines(&game.sim, ty, unit));
+    can.extend(super::logistics::fate_lines(&game.sim, ty));
     if d.on_offable {
         can.push(t("Switches on and off").to_string());
     }

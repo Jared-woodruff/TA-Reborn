@@ -418,6 +418,7 @@ pub(super) struct BuildMenu {
     /// The builders' type, and the first of them.
     pub builder: usize,
     unit: UnitId,
+    owner: u8,
     factory: bool,
     /// A factory whose finished units go back on the end of its queue.
     repeat: bool,
@@ -473,13 +474,13 @@ impl BuildMenu {
 
     /// The place `o` shares with others the player may build, if it does.
     fn place_of(&self, game: &Game, o: usize) -> Option<&SharedPlace> {
-        shared_place(&self.shared, game, o)
+        shared_place(&self.shared, game, self.owner, o)
     }
 }
 
-/// The place of a builder's own pages that `o` shares with other units the player may build.
-fn shared_place<'a>(shared: &'a [SharedPlace], game: &Game, o: usize) -> Option<&'a SharedPlace> {
-    shared.iter().find(|place| place.iter().any(|&(u, _)| u == o)).filter(|place| place.iter().filter(|&&(u, _)| game.sim.is_allowed(u)).count() > 1)
+/// The place of a builder's own pages that `o` shares with other units `player` may build.
+fn shared_place<'a>(shared: &'a [SharedPlace], game: &Game, player: u8, o: usize) -> Option<&'a SharedPlace> {
+    shared.iter().find(|place| place.iter().any(|&(u, _)| u == o)).filter(|place| place.iter().filter(|&&(u, _)| game.sim.may_build(player, u)).count() > 1)
 }
 
 /// What a builder has in hand of its menu: how many of each it is still to make, and the one it is
@@ -897,7 +898,7 @@ impl Hud {
         let u = game.selection.iter().find_map(|&id| game.sim.unit(id))?;
         let types = &game.sim.types;
         let builder = types.get(u.type_id);
-        let allowed = |o: usize| game.sim.is_allowed(o);
+        let allowed = |o: usize| game.sim.may_build(u.owner, o);
         // The units of a place several share on the builder's own page (Total Mayhem's long-range
         // guns, a variant for each way they face round one picture; its plants' halves, land and
         // sea) go as one picture, the plain one's, with the place's zones (`build_tile`).
@@ -907,7 +908,7 @@ impl Hud {
             .build_options(builder)
             .iter()
             .copied()
-            .filter(|&o| allowed(o) && shared_place(&shared, game, o).is_none_or(|place| crate::hud_classic_art::plain_of(types, place, allowed) == Some(o)))
+            .filter(|&o| allowed(o) && shared_place(&shared, game, u.owner, o).is_none_or(|place| crate::hud_classic_art::plain_of(types, place, allowed) == Some(o)))
             .collect();
         let enhancements = builder.enhancements.len();
         if options.is_empty() && enhancements == 0 {
@@ -936,7 +937,7 @@ impl Hud {
         // Alliance's build menus do (`upgrade_tile`).
         let upgrade = if builder.is_factory { game.upgrade_offer().map(|(to, _)| to) } else { None };
         let fullest = (groups.iter().map(|(_, list)| list.len()).max().unwrap_or(0) + usize::from(upgrade.is_some())).max(enhancements);
-        Some(BuildMenu { builder: builder.id, unit: u.id, factory: builder.is_factory, repeat: u.factory_repeat, groups, shared, upgrade, enhancements, enhancing, shown, placing, fullest })
+        Some(BuildMenu { builder: builder.id, unit: u.id, owner: u.owner, factory: builder.is_factory, repeat: u.factory_repeat, groups, shared, upgrade, enhancements, enhancing, shown, placing, fullest })
     }
 
     /// The plates over the build menu's pictures, in rows down `room` ([`BuildMenu::turns`]): a click turns the menu to
@@ -1187,7 +1188,7 @@ impl Hud {
         let resp = tile_button(ui, rect, ("build", o), picture, ground(o), &crate::chat::unit_label(&game.sim, o));
         let zones = place.map(Vec::as_slice).unwrap_or_default();
         let share = |p: Pos2| Pos2::new((p.x - rect.min.x) / rect.width(), (p.y - rect.min.y) / rect.height());
-        let pointed = resp.hover_pos().and_then(|p| crate::hud_classic_art::zone_at(zones, share(p))).filter(|&k| game.sim.is_allowed(zones[k].0));
+        let pointed = resp.hover_pos().and_then(|p| crate::hud_classic_art::zone_at(zones, share(p))).filter(|&k| game.sim.may_build(u.owner, zones[k].0));
         let o = pointed.map_or(o, |k| zones[k].0);
         for &(unit, _) in zones {
             self.anchors.picture(unit, rect);

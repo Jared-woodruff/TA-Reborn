@@ -3842,7 +3842,7 @@ impl Game {
             .flat_map(|u| u.build_options(self.sim.unit_type(u)).iter().copied())
             .filter(|&o| {
                 let t = self.sim.types.get(o);
-                t.extracts_metal > Fx::ZERO && !t.needs_geo && self.sim.is_allowed(o)
+                t.extracts_metal > Fx::ZERO && !t.needs_geo && self.sim.may_build(self.local_player, o)
             })
             .max_by_key(|&o| (self.sim.types.get(o).extracts_metal.0, std::cmp::Reverse(o)))
     }
@@ -4001,7 +4001,7 @@ impl Game {
             .copied()
             .filter(|&o| {
                 let t = self.sim.types.get(o);
-                t.extracts_metal > Fx::ZERO && !t.needs_geo && self.sim.is_allowed(o)
+                t.extracts_metal > Fx::ZERO && !t.needs_geo && self.sim.may_build(self.local_player, o)
             })
             .max_by_key(|&o| (self.sim.types.get(o).extracts_metal.0, std::cmp::Reverse(o)))?;
         self.extractor_sites(extractor, at, 1200.0, 40).into_iter().min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at)))
@@ -4547,7 +4547,7 @@ impl Game {
         }
         let last = if queue { u.orders.iter().rev().find_map(|o| if let Order::Upgrade(t) = o { Some(*t) } else { None }) } else { None };
         match last {
-            Some(t) => self.sim.types.get(t).upgrades_to.filter(|&to| self.sim.is_allowed(to)),
+            Some(t) => self.sim.types.get(t).upgrades_to.filter(|&to| self.sim.may_build(u.owner, to)),
             None => self.sim.next_upgrade(u),
         }
     }
@@ -4699,6 +4699,9 @@ impl Game {
             CommandMode::Attack | CommandMode::Capture => {
                 for u in self.sim.units() {
                     if !self.sim.is_enemy(me, u.owner) || !inside(u.pos.to_f32()) || self.seen(u) != Seen::Visible || u.carried_by.is_some() {
+                        continue;
+                    }
+                    if mode == CommandMode::Capture && !self.sim.can_be_taken(u.id) {
                         continue;
                     }
                     let order = if mode == CommandMode::Capture { Order::Capture(u.id) } else { Order::Attack(ta_sim::Target::Unit(u.id)) };
@@ -5846,7 +5849,7 @@ pub(crate) fn enhancement_orders(sim: &Sim, units: &[UnitId], player: u8, type_i
 /// Why the simulation refused an order (`SimEvent::OrderFailed`), for the translations: shown
 /// through `t`.
 #[allow(dead_code)]
-const ORDER_FAILURES: [&str; 14] = [
+const ORDER_FAILURES: [&str; 15] = [
     ta_ui::i18n::n("cannot carry that"),
     ta_ui::i18n::n("out of reach"),
     ta_ui::i18n::n("no room to unload"),
@@ -5855,6 +5858,7 @@ const ORDER_FAILURES: [&str; 14] = [
     ta_ui::i18n::n("build site blocked"),
     ta_ui::i18n::n("too near an enemy base in the ceasefire"),
     ta_ui::i18n::n("no captures in the ceasefire"),
+    ta_ui::i18n::n("that cannot be captured"),
     ta_ui::i18n::n("enemy units are off limits in the ceasefire"),
     ta_ui::i18n::n("it has no build power"),
     ta_ui::i18n::n("cannot upgrade into that"),
@@ -5958,8 +5962,9 @@ fn takes_attack(sim: &Sim, me: u8, t: &ta_sim::UnitType, target: ta_sim::Target)
 fn fires_on_attack(sim: &Sim, t: &ta_sim::UnitType) -> bool {
     // (A gate's: the order is a command to its script. A transport's that loads by its fire orders fires at
     // nobody: it is there for its button alone. One with a weapon that never fires, a mod's scout, radar or
-    // jammer, is sent along: `UnitType::unaimed`.)
-    t.script_weapon || !t.loads_by_fire_orders && (t.def.can_attack && !t.unaimed.is_empty() || t.weapons.iter().flatten().any(|&w| {
+    // jammer, is sent along: `UnitType::unaimed`. TA's walking bombs go up to what they are sent at and go
+    // off there: `UnitType::walking_bomb`.)
+    t.script_weapon || t.walking_bomb() && t.def.can_attack || !t.loads_by_fire_orders && (t.def.can_attack && !t.unaimed.is_empty() || t.weapons.iter().flatten().any(|&w| {
         let w = sim.weapon_types.get(w);
         !w.def.interceptor && (!t.is_factory || !w.command_fire || w.def.stockpile)
     }))
