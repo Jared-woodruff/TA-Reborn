@@ -738,7 +738,8 @@ pub(crate) struct Sight {
     kept: u32,
     /// Game seconds.
     now: f32,
-    unused: [f32; 3],
+    close_built: f32,
+    unused: [f32; 2],
 }
 
 /// `Sight::kept` for the marks on the ground.
@@ -1063,7 +1064,7 @@ impl SpriteRenderer {
     /// The kept features' pictures as this frame draws them: seen from `view`, `time` game seconds
     /// in.
     pub(crate) fn sight_kept(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, kept: &KeptFeatures, view: &FoliageView, time: f32) {
-        let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths: (time * 10.0) as u32, kept: 1, ..Default::default() };
+        let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, close_built: view.close_built, tenths: (time * 10.0) as u32, kept: 1, ..Default::default() };
         queue.write_buffer(&self.sights[1], 0, bytemuck::bytes_of(&sight));
         if self.kept_group.as_ref().is_none_or(|(serial, _)| *serial != kept.serial) {
             let group = Self::make_bind_group(device, &self.layout, [&self.frame_buffer, &kept.pictures, &self.sights[1], &kept.overs], &self.texture, &self.sampler, &self.ground.0);
@@ -1567,7 +1568,7 @@ fn check() {{
     #[ignore = "requires a graphics adapter"]
     fn gpu_kept_paintings_hand_over_as_their_models_do() {
         use crate::gpu::CheckedBufferInit;
-        use crate::kept::tests::Dice;
+        use crate::kept::{Stands, tests::Dice};
         const COUNT: usize = 4096;
         let source = include_str!("shaders/sprite.wgsl");
         let section = |start: &str, end: &str| {
@@ -1618,7 +1619,7 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
         let all: Vec<(HandOver, u32, u32)> = (0..COUNT)
             .map(|i| {
                 let middle = glam::Vec3::new(dice.within(-900.0, 900.0), dice.within(0.0, 150.0), dice.within(-900.0, 900.0));
-                let over = if i % 9 == 0 { HandOver::default() } else { HandOver::new(middle, dice.within(4.0, 120.0), dice.roll().is_multiple_of(4), dice.roll() << 8) };
+                let over = if i % 9 == 0 { HandOver::default() } else { HandOver::new(middle, dice.within(4.0, 120.0), [Stands::Scenery, Stands::Scenery, Stands::Plant, Stands::Building][(dice.roll() % 4) as usize], dice.roll() << 8) };
                 let count = [0, 0, 2, 5, 12][i % 5];
                 (over, count, if count == 0 { 0 } else { dice.roll() % count })
             })
@@ -1633,9 +1634,9 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
         let results = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let (mut same, mut partly, mut gone) = (0, 0, 0);
         for (round, (kept, close, up)) in [(1, 1.0, 60.0), (1, 0.62, 300.0), (1, 0.3, 700.0), (1, 1.0, 2500.0), (0, 1.0, 60.0), (MARKS, 1.0, 60.0)].into_iter().enumerate() {
-            let view = FoliageView { eye: glam::Vec3::new(40.0, up, 90.0), close, close_flat: close * 0.9, scale: 1500.0, ..Default::default() };
+            let view = FoliageView { eye: glam::Vec3::new(40.0, up, 90.0), close, close_flat: close * 0.9, close_built: 1.0 - close * 0.5, scale: 1500.0, ..Default::default() };
             let tenths = 1234 + round as u32 * 7;
-            let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, tenths, kept, now: 123.4, ..Default::default() };
+            let sight = Sight { eye: view.eye.to_array(), scale: view.scale, close: view.close, close_low: view.close_flat, close_built: view.close_built, tenths, kept, now: 123.4, ..Default::default() };
             let sight = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&sight), usage: wgpu::BufferUsages::UNIFORM });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,

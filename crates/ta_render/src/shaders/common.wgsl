@@ -454,13 +454,18 @@ fn sky_in_shadow(ndl: f32, shadow: f32) -> f32 {
 // of the plain ground term `plain_ground` (by a factor kept within 0.6..1.4), so units on dark
 // and bright worlds stay readable while taking the ground's hue.
 fn sky_and_ground_light(n: vec3<f32>, plain_ground: vec3<f32>) -> vec3<f32> {
+    return sky_and_light_off(n, plain_ground, frame.ground_bounce.rgb);
+}
+
+// The same over ground that sends up `bounce`: a building's own street, not the map at large (half of
+// which may be sea).
+fn sky_and_light_off(n: vec3<f32>, plain_ground: vec3<f32>, bounce: vec3<f32>) -> vec3<f32> {
     let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
     var sky = frame.ambient.rgb;
     if (frame.sky.w > 0.5) {
         let dome = mix(frame.fog.rgb, frame.sky_zenith.rgb, 0.5);
         sky = dome * (dot(frame.ambient.rgb, lum) / max(dot(dome, lum), 1e-3));
     }
-    let bounce = frame.ground_bounce.rgb;
     let ground = bounce * clamp(dot(plain_ground, lum) / max(dot(bounce, lum), 1e-3), 0.6, 1.4);
     return mix(ground, sky, n.y * 0.5 + 0.5);
 }

@@ -10,10 +10,10 @@ use rustc_hash::FxHashMap;
 use ta_data::feature::FeatureDef;
 use ta_formats::gaf::{Gaf, GafFrame};
 use ta_formats::image::Palette;
-use ta_relief::looks::{Kind, kind_of};
+use ta_relief::looks::{Kind, building, kind_of};
 pub(crate) use ta_relief::looks::{Painting, painted_lying};
 use ta_render::foliage::{FoliageInstance, FoliageLibrary, FoliageModelId};
-use ta_render::kept::{Features, HandOver, Kept, Painted, foliage_detail};
+use ta_render::kept::{Features, HandOver, Kept, Painted, Stands};
 pub(crate) use ta_render::kept::{FoliageView, clip_planes};
 
 use crate::feature_strokes::{Junction, Stroke, Strokes, dist};
@@ -185,15 +185,18 @@ struct StandIn {
     /// (for its size on the screen).
     heights: Vec<f32>,
     sizes: Vec<f32>,
-    /// A plant on the ground (a bush, a fern): taken over only as close as with medium effects
-    /// (`FoliageView::close_flat`): from further its few leaves would be flat green squares.
-    flat: bool,
+    /// What it stands in for, which says how close it takes over: a plant on the ground (a bush, a
+    /// fern) only as close as with medium effects (from further its few leaves would be flat green
+    /// squares), a city's building from anywhere.
+    stands: Stands,
     /// Lying on the ground, following its slope (a Mars plant's tendrils).
     lies: bool,
     /// Rock of some kind: set on the slope it stands on (each model's reach round its foot, see
     /// `rock_seat`).
     seated: bool,
     reaches: Vec<f32>,
+    /// A building: how much ground it covers from its middle, east and south (see `building_seat`).
+    plan: Option<[f32; 2]>,
     /// A plant: each one a little different (see `Variety`).
     varied: bool,
     /// A crystal's light within (linear), see `FoliageInstance::light`.
@@ -531,6 +534,8 @@ impl FeatureView {
                 burns_from.insert(burnt, k);
             }
         }
+        // (A city's buildings are in the library on the maps that have any.)
+        renderer.raise_city(paintings.keys().any(|&id| building(&sim.data.features[id]).is_some()));
         if let Some(library) = renderer.foliage.as_ref().map(|f| &f.library) {
             for (&id, p) in &paintings {
                 // TA Reborn's own: its own model, as it was made.
@@ -540,6 +545,11 @@ impl FeatureView {
                         v.stand_in = own_stand_in(library, &def.reborn_model);
                         stand_ins += v.stand_in.is_some() as usize;
                     }
+                    continue;
+                }
+                if let (Some(city), Some(v)) = (city_stand_in(library, def, p), visuals.get_mut(&id)) {
+                    v.stand_in = Some(city);
+                    stand_ins += 1;
                     continue;
                 }
                 let kind = kind_of(&sim.data.features[id], p, burns_from.get(&id).copied());
@@ -832,7 +842,7 @@ impl FeatureView {
                     } else {
                         (0.0, 0.0)
                     };
-                    let detail = foliage_detail(pixels);
+                    let detail = grown.over.detail(pixels);
                     grown.models(p, look.ground, |model, mut instance| {
                         instance.fade = shown3d;
                         instance.leaf[3] = char;
@@ -1126,7 +1136,7 @@ fn stand_in(library: &FoliageLibrary, kind: Kind, p: &Painting, upright: bool, w
     // desert's spires in their row east to west.)
     let yaw = matches!(kind, Kind::Optimizer | Kind::Hoodoos).then_some(0.0);
     let seated = kind.rock() || matches!(kind, Kind::Dome | Kind::Optimizer);
-    Some(StandIn { models, leaf, bark, heights, sizes, flat: kind.flat(), lies: kind == Kind::Tendrils, seated, reaches, varied: !kind.whole(), light, dark: kind == Kind::Node, yaw, offset: [0.0; 2], parts: Vec::new(), snow: 0.0 })
+    Some(StandIn { models, leaf, bark, heights, sizes, stands: if kind.flat() { Stands::Plant } else { Stands::Scenery }, lies: kind == Kind::Tendrils, seated, reaches, plan: None, varied: !kind.whole(), light, dark: kind == Kind::Node, yaw, offset: [0.0; 2], parts: Vec::new(), snow: 0.0 })
 }
 
 /// A vehicle standing in for its painting `p`: as long and as broad as painted, as tall as its
@@ -1174,10 +1184,11 @@ fn vehicle(library: &FoliageLibrary, kind: Kind, p: &Painting) -> Option<StandIn
         bark: p.body,
         heights,
         sizes,
-        flat: false,
+        stands: Stands::Scenery,
         lies: false,
         seated: true,
         reaches,
+        plan: None,
         varied: false,
         light,
         dark: false,
@@ -1253,10 +1264,11 @@ fn relay(library: &FoliageLibrary, p: &Painting) -> Option<StandIn> {
         bark,
         heights: vec![tall],
         sizes: vec![model.width * s],
-        flat: false,
+        stands: Stands::Scenery,
         lies: false,
         seated: true,
         reaches: vec![model.width * s * 0.42],
+        plan: None,
         varied: false,
         light: [0.0; 3],
         dark: false,
@@ -1434,10 +1446,11 @@ fn laid(first: FoliageModelId, parts: Vec<Part>, p: &Painting, paint: [f32; 3], 
         bark: paint,
         heights: vec![tall],
         sizes: vec![size],
-        flat: false,
+        stands: Stands::Scenery,
         lies: false,
         seated: false,
         reaches: vec![size * 0.5],
+        plan: None,
         varied: false,
         light: [0.0; 3],
         dark: false,
@@ -1462,11 +1475,12 @@ fn own_stand_in(library: &FoliageLibrary, name: &str) -> Option<StandIn> {
         bark,
         heights: vec![model.height],
         sizes: vec![model.height.max(model.width)],
-        flat: false,
+        stands: Stands::Scenery,
         lies: false,
         // (A boulder set on the slope it stands on.)
         seated: own.bark.is_some(),
         reaches: vec![model.width * 0.42],
+        plan: None,
         varied: false,
         light: own.light,
         dark: true,
@@ -1476,6 +1490,54 @@ fn own_stand_in(library: &FoliageLibrary, name: &str) -> Option<StandIn> {
         snow: own.snow,
     })
 }
+
+/// A city's building's stand-in (`building`; `p` its painting): the model as it was made, which fills the
+/// feature's footprint and has its painting's colours (see `ta_render`'s city.rs), square to the map as
+/// painted. None for another painting under a building's name (a mod's): it covers other ground, or
+/// shows a house of another width.
+fn city_stand_in(library: &FoliageLibrary, def: &FeatureDef, p: &Painting) -> Option<StandIn> {
+    let name = building(def)?;
+    let m = library.id(&name)?;
+    let model = library.get(m);
+    let built = model.built?;
+    let plan = [def.footprint_x, def.footprint_z].map(|cells| cells as f32 * 8.0);
+    let whole = name.len() == "city_00".len();
+    if (model.width - plan[0] * 2.0).abs() > plan[0] * 0.4 || (whole && (model.width - p.width).abs() > model.width * 0.06) {
+        return None;
+    }
+    Some(StandIn {
+        models: vec![(m, [1.0; 3])],
+        leaf: built.paint,
+        bark: built.stone,
+        heights: vec![model.height],
+        sizes: vec![model.height.max(model.width)],
+        stands: Stands::Building,
+        lies: false,
+        seated: false,
+        reaches: vec![model.width * 0.5],
+        plan: Some(plan),
+        varied: false,
+        light: [0.0; 3],
+        dark: true,
+        yaw: Some(0.0),
+        offset: [0.0; 2],
+        parts: Vec::new(),
+        snow: 0.0,
+    })
+}
+
+/// How high the foot of a building is that covers the ground `plan` (half its width, half its depth) round
+/// `at`, where the ground is as high as `drawn` says: as high as at its middle, or so low that nothing of
+/// its foot, which goes on for [`CITY_FOOT`] under it, hangs over ground that falls away.
+fn building_seat(at: [f32; 3], plan: [f32; 2], drawn: impl Fn(f32, f32) -> f32) -> f32 {
+    let along = [-1.0f32, -0.5, 0.0, 0.5, 1.0];
+    let places = along.iter().flat_map(|&x| along.iter().map(move |&z| [x, z]));
+    let lowest = places.map(|[x, z]| drawn(at[0] + x * plan[0], at[2] + z * plan[1])).fold(f32::INFINITY, f32::min);
+    at[1].min(lowest + CITY_FOOT)
+}
+
+/// How far the walls of every one of the city's buildings go on under its foot.
+const CITY_FOOT: f32 = 4.0;
 
 /// Where a part of a stand-in laid along its painting's lines (see `Part`) lies, at the feature's
 /// place `at` (east, south): its foot's height (between the ground's at its ends, or the ground's
@@ -1573,7 +1635,7 @@ impl<'a> Grown<'a> {
         // Include plant variety and wind at the edge of the view as well as the
         // static shape. The model's nominal width omits its few farthest twigs.
         let radius = si.sizes[pick] * variety.map_or(0.9, |v| 0.9 * v.across.max(v.up)) + height * 0.1;
-        Some(Grown { stand_in: si, pick, place, variety, height, radius, over: HandOver::new(middle, si.sizes[pick], si.flat, place) })
+        Some(Grown { stand_in: si, pick, place, variety, height, radius, over: HandOver::new(middle, si.sizes[pick], si.stands, place) })
     }
 
     fn model(&self) -> FoliageModelId {
@@ -1606,6 +1668,8 @@ impl<'a> Grown<'a> {
             let (mut foot, mut slope) = ([p[0] + si.offset[0], p[1], p[2] + si.offset[1]], [0.0; 2]);
             if si.seated {
                 (foot[1], slope) = rock_seat(ground, foot, si.reaches[self.pick]);
+            } else if let Some(plan) = si.plan {
+                foot[1] = building_seat(foot, plan, |x, z| ground.drawn(x, z));
             }
             each(
                 self.model(),
@@ -2171,6 +2235,62 @@ mod tests {
             let lum = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
             assert!((lum(si.leaf) - lum(p.crown_lit)).abs() < 1e-4, "{name}: leaves {:?}, painted {:?}", si.leaf, p.crown_lit);
         }
+    }
+
+    /// The fifteen buildings of TA's cities, each whole, wrecked and as a bare frame, have their models: as broad as
+    /// the ground they cover and, seen as their painters' camera had it (sixty degrees up), as tall as painted. What a
+    /// mod paints under one of their names is not taken for one. (Skipped without a TA install.)
+    #[test]
+    fn a_citys_buildings_are_their_models() {
+        let Some(vfs) = install() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let data = ta_data::GameData::load(&vfs);
+        let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
+        let (plain, library) = (FoliageLibrary::load().unwrap(), FoliageLibrary::load_with_city().unwrap());
+        let mut models = std::collections::BTreeSet::new();
+        for n in 1..=15 {
+            for state in ["", "b", "c"] {
+                let name = format!("Building{n:02}{state}");
+                let (def, p) = painted(&vfs, &data, &palette, &name);
+                let si = city_stand_in(&library, &def, &p).unwrap_or_else(|| panic!("{name} has no model: {} cells by {}, painted {} wide", def.footprint_x, def.footprint_z, p.width));
+                let model = library.get(si.models[0].0);
+                assert_eq!(model.name, format!("city_{n:02}{state}"));
+                models.insert(model.name.clone());
+                assert_eq!((si.models[0].1, si.yaw, si.offset, si.stands), ([1.0; 3], Some(0.0), [0.0; 2], Stands::Building));
+                assert_eq!(si.plan, Some([def.footprint_x as f32 * 8.0, def.footprint_z as f32 * 8.0]));
+                // (Its points are every third of its corners: the top of the roof is among them, or close.)
+                let plan = si.plan.unwrap();
+                assert!(model.points.iter().all(|q| q.x.abs() < plan[0] + 20.0 && q.z.abs() < plan[1] + 24.0), "{name} stands within its footprint");
+                if state.is_empty() {
+                    let front = model.points.iter().map(|q| q.z * 0.866 - q.y.max(0.0) * 0.5).fold(f32::MIN, f32::max);
+                    let tall = model.points.iter().map(|q| q.y * 0.5 - q.z * 0.866).fold(f32::MIN, f32::max) + front;
+                    assert!((tall - p.above - p.below).abs() < 0.13 * (p.above + p.below), "{name}: {tall} tall in the picture, painted {}", p.above + p.below);
+                }
+                assert!(city_stand_in(&plain, &def, &p).is_none(), "on a map without a city there are none");
+                assert!(city_stand_in(&library, &FeatureDef { footprint_x: def.footprint_x * 2, ..def.clone() }, &p).is_none(), "{name}: a house on other ground");
+                assert!(city_stand_in(&library, &FeatureDef { filename: "mybuildings".into(), ..def.clone() }, &p).is_none());
+            }
+            // (The scar it leaves is painted on the ground.)
+            let (scar, p) = painted(&vfs, &data, &palette, &format!("Buildingscar{n:02}"));
+            assert!(city_stand_in(&library, &scar, &p).is_none());
+        }
+        assert_eq!(models.len(), 45);
+    }
+
+    /// A house stands on the ground at its middle; where the ground falls away under a side or a corner of it, so much
+    /// lower that its walls still reach it there.
+    #[test]
+    fn no_house_hangs_over_falling_ground() {
+        let (at, plan) = ([500.0, 60.0, 700.0], [88.0, 80.0]);
+        assert_eq!(building_seat(at, plan, |_, _| 60.0), 60.0);
+        assert_eq!(building_seat(at, plan, |x, _| 60.0 + (x - 500.0) * 0.02), 60.0, "a little: its walls go on under its foot");
+        let slope = building_seat(at, plan, |x, _| 60.0 + (x - 500.0) * 0.1);
+        assert!((slope - (60.0 - 8.8 + CITY_FOOT)).abs() < 1e-3, "{slope}");
+        let corner = building_seat(at, plan, |x, z| if x > 580.0 && z > 770.0 { 48.0 } else { 60.0 });
+        assert_eq!(corner, 48.0 + CITY_FOOT, "the lowest corner");
+        assert_eq!(building_seat(at, plan, |x, z| if (x - 500.0).hypot(z - 700.0) < 30.0 { 60.0 } else { 75.0 }), 60.0, "nor is it lifted by what rises round it");
     }
 
     /// Lists the features still painted lying (no 3D stand-in) on the install's maps, the most

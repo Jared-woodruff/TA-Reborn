@@ -54,6 +54,7 @@ pub mod compiling;
 mod cutout_tests;
 pub mod terrain_detail;
 pub mod daylight;
+pub(crate) mod city;
 pub mod foliage;
 pub mod glb;
 pub mod gpu;
@@ -1994,6 +1995,18 @@ impl Renderer {
         }
     }
 
+    /// Has a city's buildings among the 3D trees' and rocks' models ([`foliage`]), or no more of them:
+    /// told before the features of a map that has them are looked at, and of one that has not. Then
+    /// nothing is kept of the last map's.
+    pub fn raise_city(&mut self, wanted: bool) {
+        if self.foliage.as_ref().is_some_and(|f| f.has_city() != wanted) {
+            self.forget_features();
+            if let Some(f) = &mut self.foliage {
+                f.raise_city(&self.gpu.device, &self.gpu.queue, wanted);
+            }
+        }
+    }
+
     /// No features are kept on the card any more.
     pub fn forget_features(&mut self) {
         (self.kept, self.kept_view) = (None, None);
@@ -3886,12 +3899,13 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn sample_masks_are_arrays_in_spirv() {
-        let (unit, sprites) = (model::unit_source(), sprites::shader_source());
+        let (unit, sprites, city) = (model::unit_source(), sprites::shader_source(), city::shader_source());
         let shaders = [
             ("sprites", sprites.as_str(), "fs_cutout"),
             ("units", unit.as_str(), "fs_main"),
             ("foliage", include_str!("shaders/foliage.wgsl"), "fs_cutout"),
             ("foliage", include_str!("shaders/foliage.wgsl"), "fs_opaque"),
+            ("city", city.as_str(), "fs_city"),
         ];
         for (label, source, entry) in shaders {
             let module = validated(label, source);
@@ -4122,6 +4136,7 @@ mod tests {
         validated("unit", &model::unit_source());
         validated("sprites", &sprites::shader_source());
         validated("foliage", include_str!("shaders/foliage.wgsl"));
+        validated("city", &city::shader_source());
         validated("undergrowth grows", &undergrowth::grow_source());
         validated("undergrowth", &undergrowth::draw_source());
         validated("beams", include_str!("shaders/beam.wgsl"));
@@ -4158,6 +4173,7 @@ mod tests {
         validated_for("unit (ray traced)", &model::unit_source(), true);
         validated_for("sprites (ray traced)", &sprites::shader_source(), true);
         validated_for("foliage (ray traced)", include_str!("shaders/foliage.wgsl"), true);
+        validated_for("city (ray traced)", &city::shader_source(), true);
         validated_for("undergrowth grows (ray traced)", &undergrowth::grow_source(), true);
         validated_for("undergrowth (ray traced)", &undergrowth::draw_source(), true);
         validated_for("ore (ray traced)", &ore::shader_source(), true);
@@ -4193,6 +4209,10 @@ mod tests {
         let foliage = validated("foliage", include_str!("shaders/foliage.wgsl"));
         for name in ["vs_main", "vs_shadow", "fs_cutout", "fs_opaque", "fs_shadow_cutout", "fs_cutout_reflection", "fs_opaque_reflection"] {
             assert!(has(&foliage, name), "foliage: {name}");
+        }
+        let city = validated("city", &city::shader_source());
+        for name in ["vs_city", "fs_city", "fs_city_reflection", "vs_shadow", "fs_shadow_opaque"] {
+            assert!(has(&city, name), "city: {name}");
         }
         assert!(has(&validated("undergrowth grows", &undergrowth::grow_source()), "cs_grow"));
         let undergrowth = validated("undergrowth", &undergrowth::draw_source());

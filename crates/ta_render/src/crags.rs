@@ -219,7 +219,7 @@ pub fn models() -> anyhow::Result<Vec<CragModel>> {
 }
 
 fn read() -> anyhow::Result<(Vec<CragModel>, Vec<crate::foliage::Vertex>, Vec<u32>)> {
-    let (models, vertices, indices) = crate::foliage::parse(&crate::foliage::feature_file("crags.glb", include_bytes!("../features/crags.glb")))?;
+    let (models, vertices, indices) = crate::foliage::parse(&crate::foliage::feature_file("crags.glb", include_bytes!("../features/crags.glb")), &crate::foliage::SCENERY)?;
     let models = models.into_iter().map(|m| CragModel { lods: std::array::from_fn(|k| m.opaque(k)), name: m.name, width: m.width, height: m.height, points: m.points }).collect();
     Ok((models, vertices, indices))
 }

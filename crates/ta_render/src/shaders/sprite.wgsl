@@ -87,8 +87,8 @@ struct HandOver {
     // Its own point of the camera's way down and of its size on the screen (pixels).
     at: f32,
     size_at: f32,
-    // 1 for a plant on the ground.
-    low: f32,
+    // What stands there (`Stands` in kept.rs): 0 a tree or a rock, 1 a plant on the ground, 2 a building.
+    stands: f32,
     // Pictures shown in turn: how many (the low 16 bits) and which comes first (the high ones).
     frames: u32,
 };
@@ -98,7 +98,8 @@ struct Sight {
     // unit is one unit away from it.
     eye: vec3<f32>,
     scale: f32,
-    // How close the camera is to show the models at all, and the plants on the ground among them.
+    // How close the camera is to show the models at all, and the plants on the ground among them (and
+    // last, the buildings).
     close: f32,
     close_low: f32,
     // The game's clock, in tenths of a second.
@@ -107,6 +108,7 @@ struct Sight {
     kept: u32,
     // The game's clock, in seconds.
     now: f32,
+    close_built: f32,
 };
 
 @group(1) @binding(5) var<uniform> sight: Sight;
@@ -122,7 +124,7 @@ fn handed_over(o: HandOver) -> f32 {
         return 0.0;
     }
     let pixels = o.size * sight.scale / max(distance(o.middle, sight.eye), 1.0);
-    let close = select(sight.close, sight.close_low, o.low > 0.0);
+    let close = select(select(sight.close, sight.close_low, o.stands > 0.5), sight.close_built, o.stands > 1.5);
     let t = smoothstep(o.at - HANDOVER_SPAN * 0.5, o.at + HANDOVER_SPAN * 0.5, close) * smoothstep(o.size_at - 1.0, o.size_at + 1.0, pixels);
     return round(t * 256.0) / 256.0;
 }

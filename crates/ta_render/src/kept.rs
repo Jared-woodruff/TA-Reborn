@@ -47,6 +47,8 @@ const NONE: u32 = u32::MAX;
 const LOD0_PIXELS: f32 = 240.0;
 const LOD1_PIXELS: f32 = 70.0;
 const MODEL_PIXELS: (f32, f32) = (10.0, 16.0);
+/// So many times as tall as it is does a building count for its level of detail.
+const BUILDINGS_FINER: f32 = 1.6;
 /// Each model takes over from its painting at its own point of the camera's way down
 /// ([`FoliageView::close`]) and of its size on the screen, over this much of the way: the forest
 /// turns over tree by tree, never all of it half drawn at once. (The shader's too: sprite.wgsl.)
@@ -74,6 +76,8 @@ pub struct FoliageView {
     /// As `close`, for the plants on the ground: taken over only as close as with medium effects
     /// (from further their few leaves would be flat green squares).
     pub close_flat: f32,
+    /// As `close`, for a city's buildings, which are their models from any height.
+    pub close_built: f32,
     pub scale: f32,
     /// The view's clip planes (x, y, z, w: inside where `xyz . p + w >= 0`), to skip the models
     /// out of sight.
@@ -92,6 +96,11 @@ pub(crate) const IN_WATER: u8 = 2;
 pub(crate) const IN_SHADOW: u8 = 4;
 
 impl FoliageView {
+    /// How close the camera is to show the models of each of [`Stands`].
+    fn closes(&self) -> [f32; 3] {
+        [self.close, self.close_flat, self.close_built]
+    }
+
     /// Whether a sphere (`centre`, `radius`) may be in sight.
     pub fn sees(&self, centre: Vec3, radius: f32) -> bool {
         self.planes.iter().all(|p| p.truncate().dot(centre) + p.w >= -radius)
@@ -146,6 +155,18 @@ pub fn clip_planes(m: glam::Mat4) -> [Vec4; 6] {
     [r[3] + r[0], r[3] - r[0], r[3] + r[1], r[3] - r[1], r[2], r[3] - r[2]].map(|p| p / p.truncate().length().max(1e-9))
 }
 
+/// What a model stands in for, by how close the camera has to be for it to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stands {
+    /// A tree, a rock, a machine ([`FoliageView::close`]).
+    #[default]
+    Scenery,
+    /// A plant on the ground ([`FoliageView::close_flat`]).
+    Plant,
+    /// A city's building ([`FoliageView::close_built`]).
+    Building,
+}
+
 /// How a feature's painting hands over to the 3D model standing in for it as the camera comes
 /// close (`HandOver` in sprite.wgsl): from both, the eye's distance to the same point.
 #[repr(C)]
@@ -159,23 +180,23 @@ pub struct HandOver {
     /// screen (pixels), round which it takes over.
     at: f32,
     size_at: f32,
-    /// 1 for a plant on the ground ([`FoliageView::close_flat`]).
-    low: f32,
+    /// Which of [`Stands`] it is: 0, 1, 2.
+    stands: f32,
     /// The painting's pictures shown in turn, ten a second: how many (the low 16 bits; 0: the one
     /// it has), and which of them comes first (the high ones).
     frames: u32,
 }
 
 impl HandOver {
-    /// That to a model `size` big whose middle is at `middle`, on a place whose hash is `place`
-    /// (it says when: every tree at its own moment); `low`: a plant on the ground.
-    pub fn new(middle: Vec3, size: f32, low: bool, place: u32) -> HandOver {
+    /// That to a model `size` big whose middle is at `middle`, standing in for what `stands` there, on a
+    /// place whose hash is `place` (it says when: every tree at its own moment).
+    pub fn new(middle: Vec3, size: f32, stands: Stands, place: u32) -> HandOver {
         HandOver {
             middle: middle.to_array(),
             size,
             at: 0.05 + 0.9 * ((place >> 16) & 255) as f32 / 255.0,
             size_at: MODEL_PIXELS.0 + (MODEL_PIXELS.1 - MODEL_PIXELS.0) * ((place >> 24) & 255) as f32 / 255.0,
-            low: if low { 1.0 } else { 0.0 },
+            stands: stands as u8 as f32,
             frames: 0,
         }
     }
@@ -197,11 +218,17 @@ impl HandOver {
         self.size * view.scale / Vec3::from(self.middle).distance(view.eye).max(1.0)
     }
 
+    /// The level of detail of the model so many `pixels` tall ([`foliage_detail`]): a building's windows
+    /// and ledges are small for its size, and wanted from further.
+    pub fn detail(&self, pixels: f32) -> f32 {
+        foliage_detail(if self.stands as usize == Stands::Building as usize { pixels * BUILDINGS_FINER } else { pixels })
+    }
+
     /// How much of the feature the model has taken over (0..1), so many `pixels` tall. In 256ths:
     /// the painting's share, 1 - this, then gives back exactly this, and the two take
     /// complementary samples (see `handover_mask` in common.wgsl).
     pub fn shown(&self, view: &FoliageView, pixels: f32) -> f32 {
-        let close = if self.low > 0.0 { view.close_flat } else { view.close };
+        let close = view.closes()[self.stands as usize];
         let t = smoothstep(self.at - HANDOVER_SPAN * 0.5, self.at + HANDOVER_SPAN * 0.5, close) * smoothstep(self.size_at - 1.0, self.size_at + 1.0, pixels);
         (t * 256.0).round() / 256.0
     }
@@ -305,9 +332,8 @@ impl Reach {
 /// is told without looking at each.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
-    /// `HandOver::at`, of the trees and rocks and of the plants on the ground: the least and the
-    /// greatest.
-    at: [[f32; 2]; 2],
+    /// `HandOver::at`, of each of [`Stands`]: the least and the greatest.
+    at: [[f32; 2]; 3],
     size: [f32; 2],
     size_at: [f32; 2],
 }
@@ -315,26 +341,26 @@ struct Bounds {
 impl Bounds {
     const NOTHING: Bounds = {
         let none = [f32::INFINITY, f32::NEG_INFINITY];
-        Bounds { at: [none; 2], size: none, size_at: none }
+        Bounds { at: [none; 3], size: none, size_at: none }
     };
 
     fn add(&mut self, over: &HandOver) {
         let widen = |b: &mut [f32; 2], v: f32| *b = [b[0].min(v), b[1].max(v)];
-        widen(&mut self.at[(over.low > 0.0) as usize], over.at);
+        widen(&mut self.at[over.stands as usize], over.at);
         widen(&mut self.size, over.size);
         widen(&mut self.size_at, over.size_at);
     }
 
     /// Whether every one of them is over, none of them further than `far` from the eye.
     fn all_over(&self, view: &FoliageView, far: f32) -> bool {
-        let close = [view.close, view.close_flat];
-        (0..2).all(|k| close[k] >= self.at[k][1] + HANDOVER_SPAN * 0.5) && self.size[0] * view.scale / far >= self.size_at[1] + 1.0
+        let close = view.closes();
+        (0..3).all(|k| close[k] >= self.at[k][1] + HANDOVER_SPAN * 0.5) && self.size[0] * view.scale / far >= self.size_at[1] + 1.0
     }
 
     /// Whether none of them has begun, none of them nearer than `near`.
     fn none_begun(&self, view: &FoliageView, near: f32) -> bool {
-        let close = [view.close, view.close_flat];
-        (0..2).all(|k| close[k] <= self.at[k][0] - HANDOVER_SPAN * 0.5) || self.size[1] * view.scale / near <= self.size_at[0] - 1.0
+        let close = view.closes();
+        (0..3).all(|k| close[k] <= self.at[k][0] - HANDOVER_SPAN * 0.5) || self.size[1] * view.scale / near <= self.size_at[0] - 1.0
     }
 }
 
@@ -701,7 +727,7 @@ impl Table {
 
     /// The models seen from `view`.
     fn see(&self, view: &FoliageView) -> Vec<Seen> {
-        if view.close <= 0.0 && view.close_flat <= 0.0 {
+        if view.closes().iter().all(|&c| c <= 0.0) {
             return Vec::new();
         }
         let squares: Vec<&Square> = self
@@ -721,7 +747,7 @@ impl Table {
                 if ways == 0 {
                     continue;
                 }
-                let detail = foliage_detail(pixels);
+                let detail = look.over.detail(pixels);
                 seen.extend((look.first..look.first + look.count).map(|slot| Seen { slot, model: self.models[slot as usize].0, ways, detail, fade }));
             }
             seen
@@ -926,7 +952,8 @@ pub(crate) mod tests {
             let (shadow, painting) = (picture(3), picture(n % 6));
             let height = dice.within(6.0, 90.0);
             let size = height * dice.within(1.0, 1.6);
-            let over = (n % 7 != 0).then(|| HandOver::new(Vec3::new(pos[0], pos[1] + height * 0.5, pos[2]), size, how != Painted::Standing, dice.roll() << 8));
+            let stands = if how != Painted::Standing { Stands::Plant } else if n % 5 == 0 { Stands::Building } else { Stands::Scenery };
+            let over = (n % 7 != 0).then(|| HandOver::new(Vec3::new(pos[0], pos[1] + height * 0.5, pos[2]), size, stands, dice.roll() << 8));
             let first = features.models.len() as u32;
             for part in 0..if over.is_some() { 1 + dice.roll() % 3 } else { 0 } {
                 features.models.push(((dice.roll() % 9) as FoliageModelId, FoliageInstance { pos, scale: [1.0; 3], fade: 1.0, leaf: [n as f32, part as f32, 0.0, 0.0], ..Default::default() }));
@@ -1077,6 +1104,7 @@ pub(crate) mod tests {
             eye,
             close,
             close_flat: if dice.roll().is_multiple_of(2) { close } else { 0.0 },
+            close_built: if dice.roll().is_multiple_of(3) { 0.0 } else { 1.0 },
             scale: 540.0 / (fov * 0.5).tan(),
             planes: clip_planes(view_proj),
             mirror: dice.roll().is_multiple_of(2).then_some(30.0),
@@ -1103,7 +1131,7 @@ pub(crate) mod tests {
                 let (fade, ways) = (over.shown(&view, pixels), view.ways(Vec3::from(over.middle), kept.radius, kept.height));
                 if fade > 0.0 && ways != 0 {
                     let first = table.looks[slots(kept).look as usize].first;
-                    want.extend(kept.models.clone().enumerate().map(|(i, m)| (first + i as u32, features.models[m as usize].0, ways, foliage_detail(pixels), fade)));
+                    want.extend(kept.models.clone().enumerate().map(|(i, m)| (first + i as u32, features.models[m as usize].0, ways, over.detail(pixels), fade)));
                 }
             }
             let mut found: Vec<_> = table.see(&view).iter().map(|s| (s.slot, s.model, s.ways, s.detail, s.fade)).collect();
@@ -1158,7 +1186,7 @@ pub(crate) mod tests {
     /// 16 bits and the high ones).
     #[test]
     fn pictures_in_turn_are_told_by_how_many_and_the_first() {
-        let over = HandOver::new(Vec3::new(1.0, 2.0, 3.0), 40.0, true, 0x1234_5678);
+        let over = HandOver::new(Vec3::new(1.0, 2.0, 3.0), 40.0, Stands::Plant, 0x1234_5678);
         for (count, first, bits) in [(0u16, 0u16, 0u32), (3, 0, 3), (3, 2, 0x0002_0003), (u16::MAX, u16::MAX - 1, 0xfffe_ffff)] {
             let turned = over.in_turn(count, first);
             assert_eq!(turned.frames, bits);
@@ -1191,7 +1219,7 @@ pub(crate) mod tests {
             let (turn, down) = (dice.within(0.0, std::f32::consts::TAU), dice.within(0.5, 0.65));
             let way = Vec3::new(turn.cos() * down.cos(), -down.sin(), turn.sin() * down.cos());
             let view_proj = glam::camera::rh::proj::directx::perspective(0.7, 16.0 / 9.0, 1.0, 20000.0) * glam::camera::rh::view::look_at_mat4(eye, eye + way, Vec3::Y);
-            let view = FoliageView { eye, close: 1.0, close_flat: 1.0, scale: 540.0 / 0.35f32.tan(), planes: clip_planes(view_proj), mirror: Some(10.0), light: None };
+            let view = FoliageView { eye, close: 1.0, close_flat: 1.0, close_built: 1.0, scale: 540.0 / 0.35f32.tan(), planes: clip_planes(view_proj), mirror: Some(10.0), light: None };
             let mut want = HashMap::new();
             for kept in features.list.iter().filter(|k| !k.models.is_empty()) {
                 let over = kept.over.unwrap();
@@ -1267,7 +1295,7 @@ pub(crate) mod tests {
         let (mut table, _) = lay_out(&features, ground(&frames, true), &shades(&frames));
         // From the middle of the map, all of it close and in sight.
         let everywhere = [Vec4::new(0.0, 0.0, 0.0, 1.0); 6];
-        let view = FoliageView { eye: Vec3::new(MAP * 0.5, 100.0, MAP * 0.5), close: 1.0, close_flat: 1.0, scale: 40_000.0, planes: everywhere, ..Default::default() };
+        let view = FoliageView { eye: Vec3::new(MAP * 0.5, 100.0, MAP * 0.5), close: 1.0, close_flat: 1.0, close_built: 1.0, scale: 40_000.0, planes: everywhere, ..Default::default() };
         let all: HashSet<u32> = table.see(&view).iter().map(|s| s.slot).collect();
         assert_eq!(all.len(), features.models.len());
         // (Every model has taken over: no painting is drawn but those of what has none.)
@@ -1276,7 +1304,7 @@ pub(crate) mod tests {
         let draws = table.draws(&view, &everywhere, Some(&everywhere), None, true);
         assert_eq!((count(&draws.standing), count(&draws.mirrored)), (without(Painted::Standing), without(Painted::Standing)));
         // And from TA's height, none has: every painting is.
-        let above = FoliageView { close: 0.0, close_flat: 0.0, ..view };
+        let above = FoliageView { close: 0.0, close_flat: 0.0, close_built: 0.0, ..view };
         assert!(table.see(&above).is_empty());
         assert_eq!(count(&table.draws(&above, &everywhere, None, None, true).standing), features.list.iter().filter(|k| k.painting.is_some_and(|p| p.1 == Painted::Standing)).count());
         let struck = features.list.iter().find(|k| k.models.len() == 2).unwrap();
@@ -1330,13 +1358,14 @@ pub(crate) mod tests {
     /// one to the other comes a little at a time as the camera comes closer.
     #[test]
     fn a_painting_hands_over_little_by_little_and_whole() {
-        for (low, place) in [(false, 0u32), (true, 0xffff_ffff), (false, 0x7a31_0000)] {
-            let over = HandOver::new(Vec3::new(100.0, 20.0, 50.0), 40.0, low, place);
+        for (stands, place) in [(Stands::Scenery, 0u32), (Stands::Plant, 0xffff_ffff), (Stands::Building, 0x3300_ffff), (Stands::Scenery, 0x7a31_0000)] {
+            let over = HandOver::new(Vec3::new(100.0, 20.0, 50.0), 40.0, stands, place);
             let mut last = 0.0;
             for step in 0..=1000 {
                 let close = step as f32 / 1000.0;
-                // (The plants on the ground go by their own closeness.)
-                let view = FoliageView { eye: Vec3::new(100.0, 400.0, 50.0), close: if low { 0.0 } else { close }, close_flat: if low { close } else { 0.0 }, scale: 1500.0, ..Default::default() };
+                // (Each goes by its own closeness.)
+                let [trees, plants, buildings] = [Stands::Scenery, Stands::Plant, Stands::Building].map(|s| if s == stands { close } else { 0.0 });
+                let view = FoliageView { eye: Vec3::new(100.0, 400.0, 50.0), close: trees, close_flat: plants, close_built: buildings, scale: 1500.0, ..Default::default() };
                 let pixels = over.pixels(&view);
                 assert!((pixels - 40.0 * 1500.0 / 380.0).abs() < 1e-3);
                 let shown = over.shown(&view, pixels);
@@ -1347,7 +1376,7 @@ pub(crate) mod tests {
             }
             assert_eq!(last, 1.0);
             // Too small on the screen for a model, however close the camera is let come.
-            let far = FoliageView { eye: Vec3::new(100.0, 40_000.0, 50.0), close: 1.0, close_flat: 1.0, scale: 1500.0, ..Default::default() };
+            let far = FoliageView { eye: Vec3::new(100.0, 40_000.0, 50.0), close: 1.0, close_flat: 1.0, close_built: 1.0, scale: 1500.0, ..Default::default() };
             assert_eq!(over.shown(&far, over.pixels(&far)), 0.0);
         }
     }
