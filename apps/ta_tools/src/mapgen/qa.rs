@@ -105,7 +105,7 @@ fn fleet_maps_connect_submarines_in_generated_and_shipped_terrain() {
         for generated in [false, true] {
             let (map, starts) = if generated {
                 let mut laid = super::lay(&recipe).unwrap();
-                laid.to_the_sea();
+                laid.finish(&recipe);
                 let land = laid.land;
                 let map = TntMap {
                     width: land.w as u32, height: land.h as u32, sea_level: land.sea as i32,

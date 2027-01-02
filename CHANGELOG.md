@@ -18,6 +18,9 @@
   Christmas came back on 2 January for five days more.
 
 ### Fixed
+- Metal deposits on TA Reborn's own maps lie apart, on level ground. Many lay side by side or on slopes and cliffs, where
+  one extractor took the room of two or none fitted. Half of them have moved, most by a few steps, and nearly all have
+  room for a Moho mine now; twelve on shoals and islets had no such ground near them and are gone.
 - Assault on Suburbia, Town & Country, Eastside Westside and Steel Jungle are cities: their files name no world, and they
   were drawn as green ones, with grass and earth over their paving. Crater Islands, Crystal Treasure Island, Mounds of
   Mars and Polyp Fields, which name none either, are drawn as what they are too, and so is any map of a mod that leaves
