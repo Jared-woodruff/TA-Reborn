@@ -152,7 +152,38 @@ fn bits(g: &Goes, foot: Vec3) -> Vec<Burst> {
     }
 }
 
+/// What a shot that goes off on a wall of `colour` at `p` knocks out of it, `out` the way the wall faces, `radius` how
+/// far the blast reaches: chips of it and its dust, thrown back off it.
+fn chips(p: Vec3, out: Vec3, colour: [f32; 3], radius: f32) -> [Burst; 2] {
+    let (at, r) = ((p + out * 3.0).to_array(), radius.clamp(8.0, 160.0));
+    [
+        Burst::new(Kind::Dirt, at, (5.0 + 0.3 * r) as u32).color(colour).radius(3.0 + 0.06 * r).toward((out + Vec3::Y * 0.4).normalize().to_array(), 1.0).speed(25.0, 80.0 + 1.1 * r).life(0.6, 1.7).size(1.7 + 0.018 * r, 1.6 + 0.015 * r),
+        Burst::new(Kind::Dust, at, (3.0 + 0.07 * r) as u32).color(colour.map(|c| c + (0.55 - c) * 0.35)).radius(4.0 + 0.1 * r).toward(out.to_array(), 0.9).speed(6.0, 24.0 + 0.4 * r).life(1.1, 2.8).size(7.0 + 0.22 * r, 18.0 + 0.6 * r).gravity(14.0).intensity(0.5),
+    ]
+}
+
+/// The way a building's wall faces at `off` from its middle, its footprint reaching `half` of it from there.
+fn faces(off: Vec3, half: (f32, f32)) -> Vec3 {
+    if off.x.abs() * half.1 > off.z.abs() * half.0 { Vec3::X * off.x.signum() } else { Vec3::Z * off.z.signum() }
+}
+
 impl Effects {
+    /// A shot went off (`e`, an `Explosion`) on a wall of feature `index`, a building that goes to pieces as `g`.
+    pub(crate) fn strikes_a_wall(&mut self, e: &SimEvent, index: usize, g: &Goes, sim: &Sim) {
+        let (SimEvent::Explosion { pos, weapon, when, .. }, Some(f)) = (e, sim.features.get(index)) else { return };
+        let p = Vec3::from_array(pos.to_f32());
+        let w = &sim.weapon_types.types[*weapon];
+        // (An EMP breaks nothing.)
+        if w.def.paralyzer || !self.in_view(p, BURST_MARGIN) || how_shown(e, sim, self.viewer) == Shown::Not {
+            return;
+        }
+        let def = &sim.data.features[f.def];
+        let half = (def.footprint_x as f32 * 8.0, def.footprint_z as f32 * 8.0);
+        for b in chips(p, faces(p - Vec3::from_array(f.pos.to_f32()), half), g.colour, w.aoe_radius.to_f32()) {
+            self.burst(b.after(when.to_f32() / 30.0));
+        }
+    }
+
     /// A feature shot to pieces (`e`, a `FeatureDestroyed`) goes up as `g` has it, `now` its moment.
     pub(crate) fn goes_to_pieces(&mut self, e: &SimEvent, g: &Goes, sim: &Sim, now: f32) {
         let SimEvent::FeatureDestroyed { pos, shot: true, .. } = *e else { return };
@@ -272,6 +303,18 @@ mod tests {
             assert!(b.iter().all(|b| b.at.x.abs() + b.radius < wide && b.at.y < tall && b.radius > 0.2 * wide.min(tall)), "{b:?}");
         }
         assert!(of(176.0, 341.0, Bits::Masonry).len() >= 2);
+    }
+
+    /// A wall throws its chips back off itself, the way it faces: the side a shot came from, whichever of the four.
+    #[test]
+    fn a_wall_throws_its_chips_off_itself() {
+        for (off, out) in [((-50.0, 10.0), -Vec3::X), ((52.0, -30.0), Vec3::X), ((20.0, 85.0), Vec3::Z), ((-30.0, -80.0), -Vec3::Z)] {
+            assert_eq!(faces(Vec3::new(off.0, 40.0, off.1), (56.0, 88.0)), out);
+        }
+        for radius in [0.0, 16.0, 64.0, 900.0] {
+            let [stones, dust] = chips(Vec3::ZERO, Vec3::X, [0.1; 3], radius);
+            assert!(stones.position[0] > 0.0 && (5..=60).contains(&stones.count) && (3..=16).contains(&dust.count));
+        }
     }
 
     /// Nothing of it flies for long or in thousands, however big it is: a mod's house may be.

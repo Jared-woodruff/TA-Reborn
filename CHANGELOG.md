@@ -16,6 +16,10 @@
   still goes quietly.
 
 ### Changed
+- The buildings of the city maps stop shots, as in the original: shells, lasers and missiles go off on their walls, knocking
+  chips out of them, and no longer fly through. A house is cover. Units left to themselves hold their fire at what it hides;
+  ordered to attack, they shoot it down first, then its ruin. Its walls take a hit anywhere, no longer at the
+  middle of the house alone.
 - A unit that is hit from out of the fog fires back at what hit it, if that is within its guns' reach. It sat still until
   something of yours saw the attacker. Units told to hold their fire hold it.
 - Guns stay on a target that slips back into the fog while it is within their reach: for as long as it stands still or

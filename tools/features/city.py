@@ -18,6 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 import citykit as K
+import city_walls
 from citykit import INF, UP, inset, moved, ngon, rect, scaled, turned
 
 SLOT = dict(cols=1, rows=1, w=0.34, h=0.94, lo=0.06, hi=0.9, deep=3.0, kind=2, lit=0.0)
@@ -778,6 +779,9 @@ def main():
     path = os.path.join(args.out, "city.glb")
     corners, triangles = write_glb(path, models)
     print(f"{path}: {len(models)} models, {corners} corners, {triangles} triangles, {os.path.getsize(path) / 1e6:.1f} MB")
+    if os.path.samefile(path, city_walls.MODEL):
+        # (The walls shots meet are those of the models.)
+        city_walls.write(path, city_walls.WALLS)
 
 
 if __name__ == "__main__":

@@ -60,7 +60,7 @@ fn a_wide_building_is_hit_at_its_far_ends() {
     for (off, hit) in [(290, true), (-290, true), (150, true), (310, false), (-310, false)] {
         let full = sim.unit(wall).unwrap().health;
         let (pos, vel) = (middle + FxVec3::from_ints(-80, 20, off), FxVec3::from_ints(13, 0, 0));
-        sim.projectiles = vec![Projectile { id: 1, weapon: laser, owner: gun, owner_player: 0, pos, prev_pos: pos, vel, target: None, target_pos: pos, age: 3, ttl: 30, hits: Vec::new(), dead: false, own_way: false, by_hand: false }];
+        sim.projectiles = vec![Projectile { id: 1, weapon: laser, owner: gun, owner_player: 0, pos, prev_pos: pos, vel, target: None, target_pos: pos, age: 3, ttl: 30, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false }];
         for _ in 0..12 { sim.step(&[]); }
         assert_eq!(sim.unit(wall).unwrap().health < full, hit, "{off} px from its middle");
     }

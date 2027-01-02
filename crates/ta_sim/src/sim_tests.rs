@@ -267,7 +267,7 @@ fn checksums_detect_missile_inventory_production_reload_and_flight_divergence() 
     let mut sim = sim_of(data, 2);
     let silo = sim.spawn_unit(0, 0, FxVec3::from_ints(100, 60, 100), 0, true).unwrap();
     let at = FxVec3::from_ints(300, 500, 300);
-    sim.projectiles.push(crate::Projectile { id: 100, weapon: 0, owner: silo, owner_player: 0, pos: at, prev_pos: at, vel: FxVec3::from_ints(1, 2, 3), target: Some(Target::Ground(at)), target_pos: at, age: 5, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, by_hand: false });
+    sim.projectiles.push(crate::Projectile { id: 100, weapon: 0, owner: silo, owner_player: 0, pos: at, prev_pos: at, vel: FxVec3::from_ints(1, 2, 3), target: Some(Target::Ground(at)), target_pos: at, age: 5, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false });
     let expected = sim.checksum();
     assert_eq!(sim.clone().checksum(), expected, "snapshot/replay clones preserve the checksum");
     for field in 0..12 {
@@ -959,7 +959,7 @@ fn piercing_shots_sweep_their_damage_area_and_hit_each_unit_once() {
     let pos = FxVec3::new(Fx::from_int(200), y, Fx::from_int(255));
     sim.projectiles.push(crate::Projectile {
         id: 1, weapon, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(80, 0, 0),
-        target: None, target_pos: pos, age: 0, ttl: 8, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        target: None, target_pos: pos, age: 0, ttl: 8, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     for _ in 0..8 { sim.step(&[]); }
     for id in [friendly, enemy] {
@@ -992,7 +992,7 @@ fn dgun_sweeps_hit_trees_and_rocks_as_its_blast_would_without_stopping_the_shot(
         let pos = FxVec3::from_ints(200, 70, 300);
         sim.projectiles.push(crate::Projectile {
             id: 1, weapon, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(200, 0, 0),
-            target: None, target_pos: pos, age: 0, ttl: 5, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+            target: None, target_pos: pos, age: 0, ttl: 5, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
         });
         sim.step(&[]);
         assert!(!sim.features[rock].alive && sim.features[rock].burn_until == 0, "a rock in the way is destroyed");
@@ -1067,7 +1067,7 @@ fn piercing_shots_run_along_the_ground_or_the_water_they_meet() {
     let pos = FxVec3::from_ints(200, 80, 255);
     sim.projectiles.push(crate::Projectile {
         id: 1, weapon, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(40, -10, 0),
-        target: None, target_pos: pos, age: 0, ttl: 10, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        target: None, target_pos: pos, age: 0, ttl: 10, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     for _ in 0..3 { sim.step(&[]); }
     assert_eq!(sim.projectiles[0].pos.y, Fx::from_int(60), "it runs on along the ground");
@@ -1081,7 +1081,7 @@ fn piercing_shots_run_along_the_ground_or_the_water_they_meet() {
     let pos = FxVec3::from_ints(200, 80, 255);
     sim.projectiles.push(crate::Projectile {
         id: 1, weapon, owner: UnitId { slot: 1000, generation: 0 }, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(40, -10, 0),
-        target: None, target_pos: pos, age: 0, ttl: 10, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        target: None, target_pos: pos, age: 0, ttl: 10, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     for _ in 0..4 { sim.step(&[]); }
     assert_eq!(sim.projectiles[0].pos.y, Fx::from_int(60), "it runs on along the water");
@@ -1110,7 +1110,7 @@ fn a_piercing_shots_area_never_reaches_back_over_those_beside_the_gun() {
     let pos = FxVec3::new(Fx::from_int(200), y, Fx::from_int(255));
     sim.projectiles.push(crate::Projectile {
         id: 1, weapon, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(10, 0, 0),
-        target: None, target_pos: pos, age: 0, ttl: 20, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        target: None, target_pos: pos, age: 0, ttl: 20, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     for _ in 0..20 { sim.step(&[]); }
     assert_eq!(sim.unit(builder).unwrap().health, full, "beside the gun as it fires");
@@ -1136,7 +1136,7 @@ fn ceasefire_protects_against_projectiles_after_the_attacker_is_removed() {
             sim.projectiles.push(crate::combat::Projectile {
                 id: 1, weapon, owner: shooter, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(4, 0, 0),
                 target: Some(Target::Unit(target)), target_pos: sim.unit(target).unwrap().pos,
-                age: 0, ttl: 180, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+                age: 0, ttl: 180, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
             });
             sim.remove_unit(shooter);
             let mut stunned = false;
@@ -1978,7 +1978,7 @@ fn interceptors_take_only_the_missiles_of_their_classes() {
         sim.projectiles.push(crate::combat::Projectile {
             id: 100, weapon: sim.types.get(silo_type).weapons[0].unwrap(), owner: silo, owner_player: 1,
             pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300),
-            age: 0, ttl: 1800, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+            age: 0, ttl: 1800, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
         });
         sim.take_events();
         let (mut fired, mut intercepted) = (false, false);
@@ -2018,7 +2018,7 @@ fn a_tactical_defence_takes_a_missile_once_it_is_within_its_range() {
     sim.projectiles.push(crate::combat::Projectile {
         id: 100, weapon: sim.types.get(silo_type).weapons[0].unwrap(), owner: silo, owner_player: 1,
         pos, prev_pos: pos, vel: FxVec3::from_ints(-6, 0, 0), target: None, target_pos: home,
-        age: 3, ttl: 1800, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        age: 3, ttl: 1800, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     sim.take_events();
     let (mut fired, mut intercepted) = (None, false);
@@ -2055,7 +2055,7 @@ fn interceptor_waits_for_emp_to_expire() {
     sim.projectiles.push(crate::combat::Projectile {
         id: 100, weapon: sim.types.get(silo_type).weapons[0].unwrap(), owner: silo, owner_player: 1,
         pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300),
-        age: 0, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        age: 0, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     sim.paralyze_unit(defender, Fx::from_int(60), silo, None); // 30 ticks of EMP.
     for _ in 0..29 { sim.step(&[]); }
@@ -2084,7 +2084,7 @@ fn interceptors_wait_for_their_scripts_launch_readiness_and_respect_a_refusal() 
         let silo = sim.spawn_unit(silo_type, 1, FxVec3::from_ints(900, 60, 900), 0, true).unwrap();
         sim.grant_stockpile(defender, 1);
         let pos = FxVec3::from_ints(600, 500, 300);
-        sim.projectiles.push(crate::Projectile { id: 100, weapon: sim.types.get(silo_type).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 0, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, by_hand: false });
+        sim.projectiles.push(crate::Projectile { id: 100, weapon: sim.types.get(silo_type).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::ZERO, target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 0, ttl: 1000, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false });
         for _ in 0..30 { sim.step(&[]); }
         assert_eq!(sim.unit(defender).unwrap().stockpile, 1, "the script's preparation delay must complete before launch");
         for _ in 0..15 { sim.step(&[]); }
@@ -4604,6 +4604,90 @@ fn a_stone_spire_stops_shots() {
             }
             assert!(sim.features[rock].alive, "{what}");
         }
+    }
+}
+
+/// A city's building stops what is shot at a unit behind it, as in TA (`hitdensity`): left to itself a unit
+/// holds its fire at what it hides; told to attack, it fires, and its shots go off on the wall before them. They
+/// bring it down, its ruin after it and what is left of that, each going to pieces (`shot`), and then they hit.
+#[test]
+fn a_citys_building_stops_shots_until_it_is_down() {
+    for (gun, keys) in [("BOLT", "lineofsight=1; weaponvelocity=500;"), ("SHELL", "ballistic=1; weaponvelocity=300;")] {
+        for attack in [false, true] {
+            let building = |name: &str, next: &str, damage: i32| format!("[{name}] {{ footprintx=7; footprintz=11; height=105; blocking=1; hitdensity=100; category=buildings; damage={damage}; featuredead={next}; }} ");
+            let data = data_of(&[
+                unit("SHOOTER", "Weapon1=GUN; FootprintX=2; FootprintZ=2;"),
+                unit("TARGET", "FootprintX=2; FootprintZ=2; MaxDamage=100000;"),
+                weapon_file("GUN", &format!("{keys} range=600; reloadtime=0.5; turret=1;")),
+                ("features/urban/buildings.tdf".into(), building("Building10", "Building10b", 9) + &building("Building10b", "Building10c", 6) + &building("Building10c", "", 4)),
+            ]);
+            let mut sim = sim_of(data, 2);
+            sim.los_enabled = false;
+            let shooter = sim.spawn_unit(sim.types.id("SHOOTER").unwrap(), 0, FxVec3::from_ints(200, 60, 500), 0, true).unwrap();
+            let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(600, 60, 500), 0, true).unwrap();
+            let house = sim.place_feature("Building10", FxVec3::from_ints(400, 60, 500), 0).unwrap();
+            if attack {
+                sim.step(&[Command::Order { player: 0, units: vec![shooter], order: Order::Attack(Target::Unit(target)), queue: false }]);
+            }
+            let whole = sim.unit(target).unwrap().health;
+            let (mut shots, mut on_walls, mut fell, mut hurt_at) = (0, Vec::new(), Vec::new(), None);
+            for _ in 0..900 {
+                let standing = sim.features.iter().any(|f| f.alive);
+                sim.step(&[]);
+                for e in sim.take_events() {
+                    match e {
+                        SimEvent::WeaponFired { .. } => shots += 1,
+                        SimEvent::Explosion { pos, .. } if standing => on_walls.push(pos.x.to_int()),
+                        SimEvent::FeatureDestroyed { index, shot, .. } => fell.push((index, shot)),
+                        _ => {}
+                    }
+                }
+                if hurt_at.is_none() && sim.unit(target).unwrap().health < whole {
+                    hurt_at = Some(fell.len());
+                }
+            }
+            let what = format!("{gun}, attack {attack}: {shots} shots, {fell:?}, blasts at {on_walls:?}");
+            if attack {
+                // (The ruin stands in its place, and what is left of that in the ruin's.)
+                assert_eq!(fell, [(house, true), (house + 1, true), (house + 2, true)], "{what}");
+                assert!(on_walls.len() >= 19 && on_walls.iter().all(|x| (340..=460).contains(x)), "{what}");
+                assert_eq!(hurt_at, Some(3), "{what}: not before it is all down");
+            } else {
+                assert!(shots == 0 && hurt_at.is_none() && sim.features[house].alive, "{what}");
+            }
+        }
+    }
+}
+
+/// A plane flies between a tall building's walls: what it fires from in there gets out, and hits. The next building
+/// stops it as it does any other's.
+#[test]
+fn a_shot_fired_from_inside_a_building_gets_out() {
+    for next in [false, true] {
+        let data = data_of(&[
+            unit("PLANE", "Weapon1=GUN; FootprintX=2; FootprintZ=2; canfly=1; cruisealt=100; maxvelocity=1; brakerate=1; acceleration=1;"),
+            unit("TARGET", "FootprintX=2; FootprintZ=2; MaxDamage=100000;"),
+            weapon_file("GUN", "lineofsight=1; weaponvelocity=300; range=600; reloadtime=0.5; turret=1;"),
+            ("features/urban/buildings.tdf".into(), "[Building05] { footprintx=9; footprintz=7; height=420; blocking=1; hitdensity=100; category=buildings; damage=3000; }".into()),
+        ]);
+        let mut sim = sim_of(data, 2);
+        sim.los_enabled = false;
+        let house = sim.place_feature("Building05", FxVec3::from_ints(300, 60, 500), 0).unwrap();
+        if next {
+            sim.place_feature("Building05", FxVec3::from_ints(520, 60, 500), 0).unwrap();
+        }
+        let (gun, muzzle, at) = (sim.types.get(sim.types.id("PLANE").unwrap()).weapons[0].unwrap(), FxVec3::from_ints(300, 160, 500), FxVec3::from_ints(660, 60, 500));
+        assert_eq!(sim.spires.around(&sim.features, muzzle), Some(house as u32));
+        let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, at, 0, true).unwrap();
+        let way = at - muzzle;
+        let within = sim.spires.around(&sim.features, muzzle);
+        sim.projectiles.push(crate::Projectile { id: 7, weapon: gun, owner: target, owner_player: 0, pos: muzzle, prev_pos: muzzle, vel: way.scale(Fx::from_int(10) / way.length()), target: None, target_pos: at, age: 0, ttl: 90, hits: Vec::new(), dead: false, own_way: false, within, by_hand: false });
+        let whole = sim.unit(target).unwrap().health;
+        for _ in 0..90 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.unit(target).unwrap().health < whole, !next, "another building in the way: {next}");
+        assert!(sim.features[house].health == Fx::from_int(3000), "the one it was fired from takes no harm");
     }
 }
 

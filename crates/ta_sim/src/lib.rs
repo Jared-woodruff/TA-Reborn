@@ -28,6 +28,7 @@ pub mod perks;
 pub mod serde_limits;
 pub mod signal;
 pub(crate) mod spires;
+pub(crate) mod walls;
 pub mod sim;
 pub mod unit;
 pub mod vision;

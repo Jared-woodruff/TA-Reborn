@@ -1827,6 +1827,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     drawn in the same passes from the same lists.
   * Where the ground falls away under a house it is set down until its walls, which go on for four units under its foot, reach
     the ground at its lowest corner (`building_seat`).
+  * **Shots go off on their walls** (`ta_sim`'s `walls.rs`), as TA's files have it: on the wall one sees. `walls.bin` holds each
+    building's footprint in columns 8 px square, with a bit for every 8 px up that is solid, taken from these very models by
+    `tools/features/city_walls.py` (which `city.py` runs; a test holds the one to the other). Left to themselves units hold
+    their fire at what a house hides, as behind a hill; under an attack order they shoot the house down first. A hit knocks
+    chips and dust out of the wall (`Effects::strikes_a_wall`).
 * **What stands on the land dies as TA paints it** (`effects_gone.rs`): shot to pieces (`SimEvent::FeatureDestroyed`'s `shot`), a
   feature whose file names a death goes up in fire, as wide as it is, and its bits fly in its own colours: masonry and rolling
   dust, scraps and sparks, stones, leaves. Our own fireballs and particles do it in perspective, TA's painted blasts with its own
