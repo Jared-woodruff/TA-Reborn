@@ -750,8 +750,9 @@ pub struct Art {
     sides: Option<Vec<(String, Arc<SideLayout>)>>,
     downloads: Option<Vec<MenuEntry>>,
     menus: HashMap<usize, Arc<Vec<MenuPage>>>,
-    /// Menus with what a unit's enhancements add (`own_menu`), by builder type and those.
-    own_menus: HashMap<(usize, Vec<usize>), Arc<Vec<MenuPage>>>,
+    /// Menus with what a unit's enhancements add, and without what is for other sides to build
+    /// (`own_menu`), by builder type and those two.
+    own_menus: HashMap<(usize, Vec<usize>, Vec<usize>), Arc<Vec<MenuPage>>>,
     plates: HashMap<(u32, u32), Arc<Sprite>>,
 }
 
@@ -999,19 +1000,35 @@ impl Art {
     }
 
     /// The pages of a unit's own build menu (`options`: its type's, with what its enhancements
-    /// add): its type's ([`Art::menu`]), the rest in the free places from its last page on, on
-    /// pages of `template`'s layout where those run out.
+    /// add and without what is for other sides to build): its type's ([`Art::menu`]), the places of
+    /// those left out empty and a page of nothing else gone, the rest in the free places from its last
+    /// page on, on pages of `template`'s layout where those run out.
     pub fn own_menu(&mut self, vfs: &Vfs, types: &ta_sim::UnitTypes, builder: usize, options: &[usize], template: &str) -> Arc<Vec<MenuPage>> {
         let base = self.menu(vfs, types, builder, template);
         let extra: Vec<usize> = options.iter().copied().filter(|o| !types.get(builder).build_options.contains(o)).collect();
-        if extra.is_empty() {
+        let without: Vec<usize> = types.get(builder).build_options.iter().copied().filter(|o| !options.contains(o)).collect();
+        if extra.is_empty() && without.is_empty() {
             return base;
         }
-        let key = (builder, extra);
+        let key = (builder, extra, without);
         if let Some(m) = self.own_menus.get(&key) {
             return m.clone();
         }
         let mut pages: Vec<MenuPage> = (*base).clone();
+        for page in &mut pages {
+            page.odd.retain(|(_, o)| !key.2.contains(o));
+            for slot in &mut page.slots {
+                *slot = slot.filter(|o| !key.2.contains(o));
+            }
+        }
+        if !key.2.is_empty() {
+            let bare = |p: &MenuPage| p.odd.is_empty() && p.slots.iter().all(Option::is_none);
+            let first = pages[0].clone();
+            pages.retain(|p| !bare(p));
+            if pages.is_empty() {
+                pages.push(first);
+            }
+        }
         let layout_shown = self.gui(vfs, template).map_or_else(|| vec![true; Grid::TA.places()], |g| g.shown_places());
         let mut at = pages.len().saturating_sub(1);
         for &id in &key.1 {

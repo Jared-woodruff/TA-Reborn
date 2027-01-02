@@ -2720,6 +2720,8 @@ impl Sim {
         let weapons = self.weapon_types.clone();
         let mut rounds = 0;
         let (mut dying, mut jobs) = (Vec::new(), Vec::new());
+        // (What comes out of the destroyed, once every blast is over: `sim/spawns.rs`.)
+        let mut coming_out = Vec::new();
         loop {
             // A look at every unit a round: who is dying; and where somebody is, who is building or
             // mending what (the builders of the dying stop). Nothing a death sets off starts or ends
@@ -2735,6 +2737,7 @@ impl Sim {
             // By target; each target's builders still in slot order.
             jobs.sort_by_key(|&(target, _)| target);
             for &id in &dying {
+                coming_out.extend(self.coming_out(id));
                 let Some(u) = self.unit_mut(id) else { continue };
                 u.death_processed = true;
                 let type_id = u.type_id;
@@ -2748,8 +2751,9 @@ impl Sim {
                 // A plane shot down in the air: its blast is a ground unit's (TA gives aircraft
                 // the same SMALL_UNITEX and BIG_UNITEX as tanks: shells, which never engage
                 // aircraft) and spares the planes flying beside it (a fighter group's losses
-                // used to chain through it).
+                // used to chain through it). A flying bomb that goes off is meant for what flies as well.
                 let in_flight = t.locomotion == Locomotion::Air && !u.landed;
+                let spares_flyers = in_flight && !(t.def.kamikaze && self_destructed);
                 // Experience: a kill is worth the victim's cost relative to the killer's.
                 let value = |t: &crate::defs::UnitType| (t.cost_metal + t.cost_energy / 60).max(Fx::ONE);
                 let victim_value = value(t);
@@ -2791,7 +2795,7 @@ impl Sim {
                 };
                 if let Some(w) = weapons.by_name(boom) {
                     let at = self.events.len();
-                    self.explode(w, pos + FxVec3::new(Fx::ZERO, Fx::from_int(4), Fx::ZERO), id, None, false, in_flight, None);
+                    self.explode(w, pos + FxVec3::new(Fx::ZERO, Fx::from_int(4), Fx::ZERO), id, None, false, spares_flyers, None);
                     // (Whose death it is, for its own death sound: display only.)
                     if let Some(SimEvent::Explosion { death_of, .. }) = self.events.get_mut(at) {
                         *death_of = Some(t.id);
@@ -2819,6 +2823,7 @@ impl Sim {
                 }
             }
         }
+        self.let_out(coming_out);
     }
 
     /// The unit being built or repaired died: its builders stop (`jobs`: (target, builder)
@@ -3517,9 +3522,41 @@ impl Sim {
         // (Its guns under water, it goes on to where they can fire.)
         let along = along.filter(|_| !(submerged_guns && armed_for_it));
         let range = firing.or(along).or_else(|| available.map(|(_, w)| w.range).max()).unwrap_or(Fx::ZERO);
+        // A walking bomb goes up to what it was sent at, past whatever else it meets, and goes off
+        // there: within its reach of a unit's side; right at a place, or as near it as its way ends,
+        // if that is within its reach. Where neither can be, nor anything in the air got at (but by one
+        // that flies itself), the order ends.
+        if t.walking_bomb() {
+            let reach = t.kamikaze_reach();
+            let wide = match target {
+                Target::Unit(tid) => Some(self.unit(tid).map_or(Fx::ZERO, |tu| types.get(tu.type_id).radius)),
+                _ => None,
+            };
+            if t.locomotion == Locomotion::Air {
+                self.dive_at(id, t, tp, wide.map_or(Fx::from_int(CELL), |wide| reach + wide));
+                return;
+            }
+            let over_it = flying;
+            let ended = u.path_goal.is_none() && u.move_request == Some(tp);
+            let (there, lost) = match wide {
+                Some(wide) => (u.pos.within_xz(tp, reach + wide), ended),
+                None => (u.pos.within_xz(tp, Fx::from_int(CELL)) || ended && u.pos.within_xz(tp, reach), ended),
+            };
+            if there && !over_it {
+                self.go_off(id);
+            } else if lost || over_it {
+                self.halt(id);
+                if let Some(u) = self.unit_mut(id) {
+                    u.orders.pop_front();
+                }
+            } else if u.path_goal.is_none() || u.stuck_ticks > 30 || self.tick % 30 == id.slot as u64 % 30 {
+                self.move_to_point(id, tp);
+            }
+            return;
+        }
         if range.is_zero() && (t.def.kamikaze || submerged_guns) && t.locomotion != Locomotion::Static {
-            // Crawling bombs approach for their proximity check. A submerged tank keeps
-            // approaching too: it must reach the shore before its surface gun can fire.
+            // A submerged tank keeps approaching too: it must reach the shore before its surface gun
+            // can fire.
             if u.path_goal.is_none() || u.stuck_ticks > 30 || self.tick % 30 == id.slot as u64 % 30 {
                 self.move_to_point(id, tp);
             }
@@ -3549,6 +3586,28 @@ impl Sim {
             }
         } else if u.path_goal.is_some() {
             self.halt(id);
+        }
+    }
+
+    /// A flying bomb sent at `tp`: it flies there at its own height, comes down on it (or up to it) in
+    /// time to be level with it as it arrives, and goes off `near` it, as the crow flies.
+    fn dive_at(&mut self, id: UnitId, t: &crate::defs::UnitType, tp: FxVec3, near: Fx) {
+        // (What is under water it meets at the surface.)
+        let at = FxVec3::new(tp.x, tp.y.max(self.world.sea_level), tp.z);
+        let Some(u) = self.unit(id) else { return };
+        if u.pos.distance(at) <= near {
+            self.go_off(id);
+            return;
+        }
+        // (Two pixels a tick, up or down: `Sim::update_air`.)
+        let levels_in = (u.pos.y - at.y).abs() / 2;
+        let dives = u.pos.distance_xz(at) <= t.max_speed * levels_in + near;
+        let onwards = u.path_goal.is_none() || self.tick % 30 == id.slot as u64 % 30;
+        if let Some(u) = self.unit_mut(id) {
+            u.hover_alt = dives.then_some(at.y);
+        }
+        if onwards {
+            self.move_to_point(id, tp);
         }
     }
 

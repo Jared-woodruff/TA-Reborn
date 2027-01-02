@@ -1281,6 +1281,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `CanTeleport`, `TeleportEnergy`, `TeleportTime` | A unit, or an enhancement | [Logistics](#logistics) |
 | `[DRONES]` (`Unit`, `Count`, `RebuildTime`, `RebuildCostMetal`, `RebuildCostEnergy`, `Piece`, `Leash`) | A unit, or an enhancement | [Logistics](#logistics) |
 | `MobileFactory`, `BuildPiece`, `BuildStanding` | A unit | [Logistics](#logistics) |
+| `[DEATHSPAWN]` (`Unit`, `Count`, `Scatter`), `OnlySide`, `Capturable` | A unit | [A unit's making and its end](#a-units-making-and-its-end) |
 | `LandSpeedMultiplier`, `WaterSpeedMultiplier` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `BuildLineOfSight` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
@@ -1296,8 +1297,9 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `mutators/*.toml` (`name`, `description`, `[mutators]`) | The mod's files | [Mutator presets](#mutator-presets) |
 
 The mod check (MOD INFO, `ta-tools validate-mod`) reads all of them as the game does, and its report
-("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields and the
-logistics, and the scenarios, soundtracks and mutator presets it brings.
+("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields, the
+logistics and the keys for a unit's making and its end, and the scenarios, soundtracks and mutator
+presets it brings.
 
 #### Units, weapons and features
 
@@ -2850,6 +2852,74 @@ and a drone's unit nobody defines, a factory that moves standing or with no buil
 `BuildStanding` on a unit that is no factory that moves, and pieces these keys name that the model
 has not, and its report lists what the mod uses of them.
 
+#### A unit's making and its end
+
+Who may build a unit, what comes out of it when it is destroyed, whether an enemy can take it over,
+and bombs that go to their target. A unit that gives none of the first three plays as before (TA's
+own give none); TA itself ignores them.
+
+**Units that come out of it.** A `[DEATHSPAWN]` section within the unit's `[UNITINFO]` lets units of
+other types out as it is destroyed: the crew of a carrier, the brood of a nest, the small ones a
+large one falls apart into.
+
+```text
+[UNITINFO]
+	{
+	UnitName=MYCARRIER;
+	...
+	[DEATHSPAWN]
+		{
+		[Crew]
+			{
+			Unit=MYTROOPER;
+			Count=5;
+			Scatter=200;
+			}
+		}
+	}
+```
+
+- A section a kind of unit (any name), or the keys straight in `[DEATHSPAWN]` for one kind: 16 kinds
+  at most.
+- **`Unit`** (needed: the mod check tells one nobody defines; not the unit itself) and **`Count`** (1
+  where none is given, 64 at most).
+- They come out finished, its side's, round where it fell, each on free ground of its own that is one
+  with the nearest: none across a cliff. An aircraft is in flight, a building goes on the nearest
+  site that takes it (one of a kind). Fewer come where there is no room for all.
+- They come once every blast of that moment is over, so what it goes up in does them no harm.
+- **Where they go**: on with its orders, if it was on its way (moves, attack-moves, patrols).
+  Otherwise each goes **`Scatter`** pixels outwards, attack-moving, and stays there; without `Scatter`
+  they stay where they came out. Those of a unit of a scenario's wave go for the player, as it did.
+- Its side never gets more than the unit limit allows; its own place is free for the first of them.
+- It makes no difference who destroyed it: blown up by its own player, it lets them out too. Nothing
+  comes out of a unit that was unfinished, being carried, reclaimed or taken off the map, out of one
+  that became another (an upgrade in place), or once its side is beaten. A side whose last unit
+  lets others out is not beaten yet.
+
+**Units of some sides alone.** `OnlySide=` names the sides that may build the unit, apart by blanks
+or commas, as their side data names them (`OnlySide=NOVA;`). The side is the player's whose builder
+it is: in a factory that several sides have, each finds its own units, and one that captures
+another's factory builds no more in it than its own side may. To the others it is on no build
+menu and refused if ordered, and their computer players leave it out. They may still capture one, or
+raise it from its wreck. (`Side=` is what it was in TA: where the encyclopaedia files the unit. It
+keeps nobody from building it.)
+
+**What nobody can capture.** `Capturable=0`: an order to capture it is refused, its player told so,
+and capturing in an area passes it by. (A Commander never can be captured, whatever its file says.)
+
+**Bombs that go to their target.** As in TA, a unit with `Kamikaze=1` blows up, as its
+`SelfDestructAs`, when an enemy ground or sea unit comes within `KamikazeDistance` pixels (without
+that key, a little more than its own size). One that moves, has no weapon and gives `CanAttack=1` (TA's
+Invader and Roach) is also sent at a target as an armed unit is, with ATTACK or a click: it goes past
+whatever it meets, and goes off at that one, within `KamikazeDistance` of its side, or right at
+the place it was sent to. What is in the air is out of its reach. Where it can get no nearer, it
+gives the order up. One that flies itself (`CanFly=1`) gets at what flies as well: it goes there at its
+own height, comes down on its target, or up to it, and goes off within that distance of it as the crow
+flies; its blast harms aircraft too. The computer players do not build such units.
+
+The information page (F1) shows the first three. The mod check looks for the units that come out and
+for the sides, and tells a `[DEATHSPAWN]` that gives no unit, or the unit itself.
+
 #### What TA Reborn does not run
 
 TA Reborn runs no code from a mod: patched executables (`TotalA.exe` and the like), DLLs and
@@ -3095,6 +3165,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | Strategic icons (`IconType`, icon types), a map's time of day, weather and world, their check | `crates/ta_data/src/icon.rs`, `crates/ta_data/src/map.rs` (`Atmosphere`), `crates/ta_data/src/validation/looks.rs`, `apps/ta_game/src/strategic.rs`, `crates/ta_render/src/shaders/icon.wgsl`, `apps/ta_game/src/minimap/marks.rs`, `apps/ta_game/src/effects_ambient.rs` (`map_weather`), `apps/ta_game/src/app.rs` (`time_of_day`) |
 | Shields | `crates/ta_data/src/shield.rs`, `crates/ta_sim/src/defs.rs` (`Shield`), `crates/ta_sim/src/sim/shield.rs`, `crates/ta_ai/src/shields.rs`, `crates/ta_render/src/shields.rs`, `apps/ta_game/src/shields.rs`, `apps/ta_game/src/hud/shield.rs` |
 | Logistics: air transports with slots, teleporting, drones, factories that move | `crates/ta_data/src/transport.rs`, `teleport.rs`, `drones.rs`, `crates/ta_sim/src/sim/transport.rs`, `teleport.rs`, `drones.rs`, `mobile_factory.rs`, `speed.rs`, `crates/ta_data/src/validation/logistics.rs`, `crates/ta_ai/src/mobile.rs`, `apps/ta_game/src/effects_teleport.rs`, `apps/ta_game/src/hud/logistics.rs` |
+| A unit's making and its end: what comes out of it, sides' own units, what cannot be captured, bombs that go to their target | `crates/ta_data/src/spawn.rs`, `crates/ta_data/src/unit.rs`, `crates/ta_sim/src/sim/spawns.rs`, `crates/ta_sim/src/mission.rs` (`may_build`), `crates/ta_sim/src/combat.rs` (`update_attack_order`), `crates/ta_data/src/validation/fates.rs`, `apps/ta_game/src/hud/logistics.rs` (`fate_lines`) |
 | Models' surfaces and clips (walks, deaths, buildings at work) | `crates/ta_formats/src/surface.rs`, `crates/ta_formats/src/anims.rs`, `apps/ta_game/src/scene/walk.rs`, `apps/ta_game/src/scene/work.rs`, `apps/ta_game/src/effects_remains.rs` |
 | The classic build pages, 768-pixel layouts, shared places | `apps/ta_game/src/hud_classic_art.rs` |
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_rack.rs`, `pages/mod_report.rs` |

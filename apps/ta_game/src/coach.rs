@@ -133,7 +133,7 @@ impl Advice {
 pub(crate) fn can_build(sim: &ta_sim::Sim, player: u8, wanted: impl Fn(&ta_sim::UnitType) -> bool) -> bool {
     sim.units()
         .filter(|u| u.owner == player && !u.dead && u.is_complete())
-        .any(|u| sim.unit_type(u).build_options.iter().any(|&b| sim.is_allowed(b) && wanted(sim.types.get(b))))
+        .any(|u| u.build_options(sim.unit_type(u)).iter().any(|&b| sim.may_build(player, b) && wanted(sim.types.get(b))))
 }
 
 #[derive(Default)]

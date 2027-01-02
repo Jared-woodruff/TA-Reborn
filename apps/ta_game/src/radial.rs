@@ -668,7 +668,8 @@ impl<'a> Choices<'a> {
 
     /// A constructor's buildings, by purpose.
     fn build(&self) -> Option<Entry> {
-        (!self.unit.build_options(self.game.sim.unit_type(self.unit)).is_empty()).then(|| build_entry(Menu::Purposes))
+        let sim = &self.game.sim;
+        self.unit.build_options(sim.unit_type(self.unit)).iter().any(|&o| sim.sides_own(self.unit.owner, o)).then(|| build_entry(Menu::Purposes))
     }
 
     /// A factory's units.
@@ -853,7 +854,7 @@ fn type_entry(game: &Game, id: Id, ty: usize, builder: &ta_sim::UnitType) -> Ent
 /// its enhancements add to it too), in its build menu's order: land first, then what goes on both,
 /// then the sea's, then aircraft (`domain::menu_order`).
 fn offered(game: &Game, u: &Unit, builder: &ta_sim::UnitType) -> Vec<usize> {
-    let mut options: Vec<usize> = u.build_options(builder).iter().copied().filter(|&o| game.sim.is_allowed(o)).collect();
+    let mut options: Vec<usize> = u.build_options(builder).iter().copied().filter(|&o| game.sim.may_build(u.owner, o)).collect();
     domain::menu_order(&game.sim.types, &game.sim.data.move_classes, &mut options);
     options
 }
@@ -967,10 +968,10 @@ pub fn paging(game: &Game, radial: &Radial) -> Option<(usize, usize)> {
     let (len, at) = match radial.ring() {
         Menu::Main => (all(game, u).len(), 0),
         Menu::More(k) => (all(game, u).len(), k),
-        Menu::Units(k) => (u.build_options(game.sim.unit_type(u)).iter().filter(|&&o| game.sim.is_allowed(o)).count(), k),
+        Menu::Units(k) => (u.build_options(game.sim.unit_type(u)).iter().filter(|&&o| game.sim.may_build(u.owner, o)).count(), k),
         Menu::Buildings(p, k) => {
             let kind = *Purpose::ALL.get(p)?;
-            (u.build_options(game.sim.unit_type(u)).iter().filter(|&&o| game.sim.is_allowed(o) && Purpose::of(&game.sim.types, game.sim.types.get(o)) == kind).count(), k)
+            (u.build_options(game.sim.unit_type(u)).iter().filter(|&&o| game.sim.may_build(u.owner, o) && Purpose::of(&game.sim.types, game.sim.types.get(o)) == kind).count(), k)
         }
         _ => return None,
     };

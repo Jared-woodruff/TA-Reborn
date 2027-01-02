@@ -154,6 +154,7 @@ against the mod. A report kept before the check told them has none: CHECK AGAIN.
 | `engine.weapon_ids` | Weapon IDs past 255, the highest TA's own engine numbered | Played: TA Reborn finds a weapon by its name and never reads its ID |
 | `engine.weapon_ids_shared` | Weapons sharing an ID with another weapon | Played, as above |
 | `engine.sides` | Sides of its own, beside TA's Arm and Core | Played: offered when a skirmish or a multiplayer battle is set up |
+| `engine.fates` | TA Reborn's keys for a unit's making and its end: units that let others out as they are destroyed (`[DEATHSPAWN]`), units of some sides alone (`OnlySide`), units nobody can capture (`Capturable=0`) | Played as [MODDING.md](MODDING.md#a-units-making-and-its-end) tells them |
 | `engine.campaigns` | Campaigns of its own (`camps/*.tdf`) | Played from the campaign screen |
 | `engine.scenarios` | Scenarios of its own (`scenarios/*.toml`), by their titles | Played: listed on the Scenarios page under the mod's name, each known by the mod's id and its own |
 | `engine.soundtracks` | Soundtracks of its own (`music/<folder>/soundtrack.toml`), by their names | Played: offered by SOUNDTRACK, or in TA's place (`replaces_ta`); the jukebox lists each under its name |
@@ -283,7 +284,9 @@ original game's).
 - **Units' own keys that would do nothing:** an adjacency bonus (`[ADJACENCY]`) whose `Affects`
   names nothing TA Reborn plays, or that adds nothing (`unit.adjacency`), and a building set to work
   round it by itself (`DefaultMissionType=AssistPatrol`) with no build power (`unit.assist_patrol`):
-  warnings ([MODDING.md](MODDING.md#adjacency)).
+  warnings ([MODDING.md](MODDING.md#adjacency)). And a `[DEATHSPAWN]` that gives no unit, or the
+  unit itself (`unit.death_spawn`, a warning; [MODDING.md](MODDING.md#a-units-making-and-its-end)):
+  the units it names are references, as a weapon is, and so are the sides of `OnlySide`.
 - **Looks and effects** ([MODDING.md](MODDING.md#how-weapons-look-and-effects-of-a-mods-own)),
   read as the game reads them, warnings (the game plays what reads): an effect's burst of no kind
   TA Reborn draws, left out (`effect.kind`), a key whose value does not read, its kind's own taken

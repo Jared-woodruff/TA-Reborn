@@ -948,17 +948,29 @@ impl Sim {
         type_id < self.types.types.len() && self.allowed.as_ref().is_none_or(|a| a.get(type_id).copied().unwrap_or(false))
     }
 
+    /// Whether `player` may build units of a type: allowed in this battle, and its side's to build.
+    pub fn may_build(&self, player: u8, type_id: usize) -> bool {
+        self.is_allowed(type_id) && self.sides_own(player, type_id)
+    }
+
+    /// Whether units of a type are for `player`'s side to build: every side's, where its file names none
+    /// (`OnlySide`: a mod's; none of TA's gives it).
+    pub fn sides_own(&self, player: u8, type_id: usize) -> bool {
+        let only = &self.types.get(type_id).def.only_side;
+        only.is_empty() || self.players.get(player as usize).is_some_and(|p| only.iter().any(|side| side.eq_ignore_ascii_case(&p.side)))
+    }
+
     /// Whether `player` may yet have a unit of a type `wanted` takes: one of its own, one its units can
     /// build (or what they build can), or one it can capture, or build with what it captures, from its
-    /// enemies: what they have now and what that can build. By the battle's restrictions
-    /// ([`Sim::is_allowed`]), and with what is to arrive on the player's side.
+    /// enemies: what they have now and what that can build. By the battle's restrictions and its side
+    /// ([`Sim::may_build`]), and with what is to arrive on the player's side.
     pub fn may_come_by(&self, player: u8, wanted: impl Fn(&crate::UnitType) -> bool) -> bool {
         // (All that units of some types can come to build, themselves among them.)
         let reach = |from: Vec<usize>, menu: fn(&crate::UnitType) -> &[usize]| {
             let (mut reached, mut open) = (vec![false; self.types.types.len()], from);
             while let Some(k) = open.pop() {
                 if !std::mem::replace(&mut reached[k], true) {
-                    open.extend(menu(self.types.get(k)).iter().copied().filter(|&b| self.is_allowed(b)));
+                    open.extend(menu(self.types.get(k)).iter().copied().filter(|&b| self.may_build(player, b)));
                 }
             }
             reached

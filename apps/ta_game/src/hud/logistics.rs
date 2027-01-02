@@ -1,8 +1,10 @@
 //! TA Reborn's logistics in words (docs/MODDING.md: air transports with slots, teleporting, drones,
-//! factories that move), for the information page (F1) and the enhancements' lists.
+//! factories that move; and what comes out of a unit as it is destroyed, whose it is to build and
+//! whether it can be taken), for the information page (F1) and the enhancements' lists.
 
 use ta_sim::defs::Enhancement;
 use ta_sim::sim::drones::DroneSpec;
+use ta_sim::sim::spawns::SpawnSpec;
 use ta_sim::sim::teleport::Teleport;
 use ta_sim::{Fx, Sim, Unit, UnitType};
 use ta_ui::i18n::{t, tf};
@@ -55,6 +57,28 @@ pub(crate) fn lines(sim: &Sim, ty: &UnitType, unit: Option<&Unit>) -> Vec<String
         out.push(t("A factory that moves: builds its units on itself, standing still").to_string());
     } else if ty.mobile_factory {
         out.push(t("A factory that moves: builds its units on itself as it goes").to_string());
+    }
+    out
+}
+
+/// Units that come out of another, in words: "5 × Crawler, 1 × Trooper".
+fn come_out(sim: &Sim, kinds: &[SpawnSpec]) -> String {
+    kinds.iter().map(|k| format!("{} × {}", k.count, crate::chat::unit_label(sim, k.unit_type))).collect::<Vec<_>>().join(", ")
+}
+
+/// What a mod says of a type's making and its end: whose it is to build, what comes out of it once it
+/// is destroyed, that nobody captures it.
+pub(crate) fn fate_lines(sim: &Sim, ty: &UnitType) -> Vec<String> {
+    let mut out = Vec::new();
+    if !ty.def.only_side.is_empty() {
+        let sides: Vec<String> = ty.def.only_side.iter().map(|s| ta_ui::i18n::td(s).to_string()).collect();
+        out.push(tf("Built only by {sides}", &[("sides", &sides.join(", "))]));
+    }
+    if !ty.death_spawn.is_empty() {
+        out.push(tf("Destroyed, it lets out {units}", &[("units", &come_out(sim, &ty.death_spawn))]));
+    }
+    if !ty.def.capturable {
+        out.push(t("Cannot be captured").to_string());
     }
     out
 }

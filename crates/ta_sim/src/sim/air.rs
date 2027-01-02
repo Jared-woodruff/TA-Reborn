@@ -519,7 +519,9 @@ impl Sim {
         let landing = !external && can_land && (pad.is_some() || !busy && !taking_in && u.idle_ticks > IDLE_BEFORE_LANDING);
         // Horizontal flight only once clear of the ground (take-off climbs first; on its way to
         // land, clear of all the ground on the way).
-        let airborne = u.pos.y >= under + Self::clear_height(cruise_alt);
+        // (A flying bomb goes on as it comes down on what it was sent at: `Sim::dive_at`.)
+        let dive = u.hover_alt.filter(|_| t.walking_bomb() && matches!(u.orders.front(), Some(Order::Attack(_))));
+        let airborne = dive.is_some() || u.pos.y >= under + Self::clear_height(cruise_alt);
         // Going to its place to land (on the ground or a deck), a plane moves as it hovers when
         // idle: a place nearer than its turning circle it would circle for ever.
         // (Come back from past the map's edge, it flies as ever.) A construction aircraft flies as one
@@ -688,7 +690,7 @@ impl Sim {
         u.pos.z += step.z;
         // (A transport's height to pick up or set down at holds while it does so: one whose
         // order was replaced first flew on at it, through the hills.)
-        let hover_alt = u.hover_alt.filter(|_| matches!(u.orders.front(), Some(Order::Load(_) | Order::Unload(_))));
+        let hover_alt = dive.or(u.hover_alt.filter(|_| matches!(u.orders.front(), Some(Order::Load(_) | Order::Unload(_)))));
         let over_pad = pad.is_none_or(|p| u.pos.within_xz(p, Fx::from_int(4)));
         let target_y = if u.landed || landing && over_pad { landing_height.unwrap_or(ground_h) } else { hover_alt.unwrap_or(cruise) };
         // Climbing at 2 px a tick, it rises with the ground at the least: a transport off a

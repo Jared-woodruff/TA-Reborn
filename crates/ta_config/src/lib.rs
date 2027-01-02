@@ -440,7 +440,10 @@ pub const RECORD_VERSION: u32 = 51;
 /// 174: a unit hit from out of sight fires back at what hit it, and weapons stay on a target that
 /// goes out of sight in their reach (`Sim::keeps_contact`).
 /// 175: a city's buildings stop shots, and come down where they are hit (`ta_sim`'s `walls.rs`).
-pub const SIMULATION_VERSION: u32 = 175;
+/// 176: bombs that walk go past what they meet to what they were sent at, and off there
+/// (`Sim::update_attack_order`); units that come out of a destroyed one, sides' own units and units
+/// nobody takes (a mod's: `sim/spawns.rs`, `Sim::may_build`, `Sim::can_be_taken`).
+pub const SIMULATION_VERSION: u32 = 176;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

@@ -34,6 +34,7 @@ pub mod presentation;
 pub mod scenario;
 pub mod shield;
 pub mod soundtrack;
+pub mod spawn;
 pub mod words;
 mod skin_catalogue;
 pub use skin_catalogue::skin_catalogue;
@@ -46,6 +47,7 @@ use ta_vfs::Vfs;
 
 pub use adjacency::{AdjacencyAffect, AdjacencyDef};
 pub use drones::DroneDef;
+pub use spawn::SpawnDef;
 pub use effect::{BurstDef, BurstDirection, BurstKind, EffectDef};
 pub use enhancement::EnhancementDef;
 pub use feature::FeatureDef;

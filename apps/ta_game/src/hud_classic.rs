@@ -306,10 +306,15 @@ pub struct ClassicHud {
 
 /// The selection's build menu: all of one type that builds something.
 fn builder(game: &Game) -> Option<usize> {
-    let u = game.sim.unit(*game.selection.first()?)?;
-    let t = game.sim.unit_type(u);
-    let same = game.selection.iter().all(|&id| game.sim.unit(id).is_some_and(|o| o.type_id == u.type_id));
-    (same && !t.build_options.is_empty()).then_some(u.type_id)
+    builds(&game.sim, &game.selection)
+}
+
+/// The type of these units if all are of one and the first has something to build: what its own
+/// enhancements add to its menu too, without what is for other sides to build.
+fn builds(sim: &ta_sim::Sim, units: &[ta_sim::UnitId]) -> Option<usize> {
+    let u = sim.unit(*units.first()?)?;
+    let same = units.iter().all(|&id| sim.unit(id).is_some_and(|o| o.type_id == u.type_id));
+    (same && u.build_options(sim.unit_type(u)).iter().any(|&o| sim.sides_own(u.owner, o))).then_some(u.type_id)
 }
 
 /// The selection's first unit, where it is ours and has enhancements (the ENHANCE button's).
@@ -752,8 +757,9 @@ impl ClassicHud {
         let menu = builder(game).filter(|_| self.building);
         let (gui_name, menu_at, page) = match menu {
             Some(b) => {
-                // (Its own menu: what the first one's enhancements add to it too.)
-                let own: Vec<usize> = game.selection.first().and_then(|&id| game.sim.unit(id)).map(|u| u.build_options(game.sim.unit_type(u)).to_vec()).unwrap_or_default();
+                // (Its own menu: what the first one's enhancements add to it too, without what is for
+                // other sides to build.)
+                let own: Vec<usize> = game.selection.first().and_then(|&id| game.sim.unit(id)).map(|u| u.build_options(game.sim.unit_type(u)).iter().copied().filter(|&o| game.sim.sides_own(u.owner, o)).collect()).unwrap_or_default();
                 let pages = self.art.own_menu(env.vfs, &game.sim.types, b, &own, &env.st.template);
                 let p = self.build_page.get(&b).copied().unwrap_or(0).min(pages.len().saturating_sub(1));
                 self.anchors.pages(pages.iter().enumerate().flat_map(|(k, pg)| pg.units().map(move |o| (o, k))), p);
@@ -1733,6 +1739,42 @@ mod tests {
         assert_eq!(pages_of(3), ("corcom1".to_string(), "cor".to_string()), "the Cybran in Core's");
         assert_eq!(pages_of(4), ("mdcom1".to_string(), "md".to_string()), "a mod's side with pages of its own");
         assert_eq!(pages_of(5), ("armcom1".to_string(), "arm".to_string()), "in panels nobody else's: the first side's");
+    }
+
+    /// A builder's menu has what its enhancements add to it, and not what is for other sides to build: with
+    /// nothing else, it has none (no BUILD tab).
+    #[test]
+    fn a_builders_menu_is_of_what_its_owner_may_build() {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("ta-classic-menu-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let unit = |name: &str, keys: &str| (format!("units/{}.fbi", name.to_ascii_lowercase()), format!("[UNITINFO]\n{{\nUnitName={name};\nObjectname={name};\nMaxDamage=100;\nFootprintX=1;\nFootprintZ=1;\n{keys}\n}}\n"));
+        let files = [
+            unit("YARD", "Builder=1; WorkerTime=10; CanMove=1; MaxVelocity=1; BuildDistance=100; [ENHANCEMENTS]{ [Tools]{ Slot=Back; BuildTime=10; BuildOptions=SHED; } }"),
+            unit("HALL", "OnlySide=NOVA;"),
+            unit("SHED", ""),
+            ("gamedata/sidedata.tdf".to_string(), "[SIDE0]{name=ARM;nameprefix=ARM;commander=ARMCOM;}[SIDE1]{name=NOVA;nameprefix=NV;commander=NVCOM;}[CANBUILD]{[YARD]{canbuild1=HALL;}}".to_string()),
+        ];
+        for (path, text) in files {
+            std::fs::create_dir_all(dir.join(&path).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&dir, "test").unwrap();
+        let mut data = ta_data::GameData::load(&vfs);
+        std::fs::remove_dir_all(&dir).ok();
+        let yard = data.unit_id("YARD").unwrap();
+        data.units[yard].build_options = vec!["HALL".into()];
+        let data = std::sync::Arc::new(data);
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 32, height: 32, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; 1024], features: vec![ta_formats::tnt::FEATURE_NONE; 1024], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let player = |side: &str, color: u8| ta_sim::PlayerSetup { side: side.into(), color, start: ta_sim::FxVec3::ZERO, metal: ta_sim::Fx::ZERO, energy: ta_sim::Fx::ZERO, ai: false };
+        let mut sim = ta_sim::Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &[player("ARM", 0), player("NOVA", 1)], 7);
+        let mut put = |owner: u8, x: i64| sim.spawn_unit(yard, owner, ta_sim::FxVec3::from_ints(x, 60, 200), 0, true).unwrap();
+        let (ours, theirs) = (put(0, 100), put(1, 300));
+        assert_eq!((builds(&sim, &[ours]), builds(&sim, &[theirs])), (None, Some(yard)), "the hall is for the other side alone");
+        sim.install_enhancement(ours, 0);
+        assert_eq!(builds(&sim, &[ours]), Some(yard), "the shed its tools add to its menu");
+        assert_eq!(builds(&sim, &[]), None);
     }
 
     /// A side's emblem: the GAF and entry its side data names (a mod's side add-on: the Supreme

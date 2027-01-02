@@ -26,6 +26,7 @@ pub(crate) use air::{BEYOND_EDGES, within_flight};
 mod auto_switch;
 pub mod aura;
 pub mod drones;
+pub mod spawns;
 pub mod ferry;
 pub mod made_orders;
 mod mobile_factory;
@@ -2147,7 +2148,7 @@ impl Sim {
         if let Order::Build { type_id: product, pos } = order {
             let t = self.types.get(type_id);
             // (Its menu as its enhancements have it.)
-            if !t.is_builder || !self.is_allowed(*product) || !self.unit(id).is_some_and(|u| u.ai_build_options(t).contains(product)) {
+            if !t.is_builder || !self.may_build(player, *product) || !self.unit(id).is_some_and(|u| u.ai_build_options(t).contains(product)) {
                 return;
             }
             // (A factory that moves makes its units from its queue, not in the field.)
@@ -2373,7 +2374,7 @@ impl Sim {
         match c {
             Command::DirectControl { player, unit, input } => self.set_direct_control(*player, *unit, *input),
             Command::Order { player, units, order, queue } => {
-                if let Order::Build { type_id, .. } = order && !self.is_allowed(*type_id) {
+                if let Order::Build { type_id, .. } = order && !self.may_build(*player, *type_id) {
                     return;
                 }
                 for &id in units {
@@ -2423,7 +2424,7 @@ impl Sim {
                 if f.owner != *player || f.dead || !types.get(f.type_id).is_factory || !f.ai_build_options(types.get(f.type_id)).contains(type_id) {
                     return;
                 }
-                if !self.is_allowed(*type_id) {
+                if !self.may_build(*player, *type_id) {
                     return;
                 }
                 let Some(f) = self.unit_mut(*factory) else { return };
@@ -3063,11 +3064,12 @@ impl Sim {
     /// own size plus a little).
     fn check_kamikaze(&mut self, id: UnitId, t: &UnitType) {
         let Some(u) = self.unit(id) else { return };
-        if u.self_destruct_at.is_some() {
+        // (Sent at something, it goes past others to that: `Sim::update_attack_order`.)
+        if u.self_destruct_at.is_some() || t.walking_bomb() && matches!(u.orders.front(), Some(Order::Attack(_))) {
             return;
         }
         let (pos, owner) = (u.pos, u.owner);
-        let reach = if t.def.kamikaze_distance > 0.0 { Fx::from_f64(t.def.kamikaze_distance) } else { t.radius + Fx::from_int(24) };
+        let reach = t.kamikaze_reach();
         let mut near = std::mem::take(&mut self.scratch);
         self.grid.query(pos, reach + Fx::from_int(48), &mut near);
         let triggered = near.iter().any(|&slot| {
@@ -3078,11 +3080,16 @@ impl Sim {
         });
         self.scratch = near;
         if triggered {
-            let tick = self.tick;
-            if let Some(u) = self.unit_mut(id) {
-                u.self_destruct_manual = true;
-                u.self_destruct_at = Some(tick);
-            }
+            self.go_off(id);
+        }
+    }
+
+    /// A mine, or a walking bomb where it was sent, blows itself up, this very tick.
+    pub(crate) fn go_off(&mut self, id: UnitId) {
+        let tick = self.tick;
+        if let Some(u) = self.unit_mut(id) {
+            u.self_destruct_manual = true;
+            u.self_destruct_at = Some(tick);
         }
     }
 
@@ -3321,7 +3328,10 @@ impl Sim {
             return;
         };
         let tt = types.get(tu.type_id);
-        if !t.def.can_capture || tt.def.is_commander || self.carries_commander(target) {
+        if !t.def.can_capture || !self.can_be_taken(target) {
+            if t.def.can_capture {
+                self.events.push(SimEvent::OrderFailed { unit: id, reason: "that cannot be captured" });
+            }
             done(self);
             return;
         }
@@ -3524,6 +3534,15 @@ impl Sim {
             // (Its drones with it: `sim/drones.rs`.)
             pending.extend(self.drones_following(id, from));
         }
+    }
+
+    /// Whether `id` can change sides by force: no Commander, nor one carrying one, nor a unit its mod
+    /// lets nobody take (`Capturable=0`).
+    pub fn can_be_taken(&self, id: UnitId) -> bool {
+        self.unit(id).is_some_and(|u| {
+            let def = &self.types.get(u.type_id).def;
+            def.capturable && !def.is_commander
+        }) && !self.carries_commander(id)
     }
 
     /// Whether a Commander rides in `id` (or in what it carries).
@@ -4638,7 +4657,7 @@ impl Sim {
 
     fn update_build_order(&mut self, id: UnitId, t: &UnitType, type_id: usize, pos: FxVec3) {
         // Orders may also come from mission scripts or a previously queued job.
-        if !t.is_builder || !self.is_allowed(type_id) || !self.unit(id).is_some_and(|u| u.ai_build_options(t).contains(&type_id)) {
+        if !t.is_builder || !self.unit(id).is_some_and(|u| self.may_build(u.owner, type_id) && u.ai_build_options(t).contains(&type_id)) {
             self.finish_build_job(id);
             self.stop(id);
             if let Some(u) = self.unit_mut(id) {
@@ -5894,15 +5913,7 @@ impl Sim {
                         queue_order(&mut nu.orders, o, true, out);
                     }
                 }
-                if let Some(f) = self.unit_mut(id) {
-                    f.build = None;
-                    // (Its entry, first in the queue: one taken off it as it was done is gone
-                    // already, and the next one stays.)
-                    let done = if f.factory_queue.front() == Some(&made) { f.factory_queue.pop_front() } else { None };
-                    if let (true, Some(t)) = (f.factory_repeat, done) {
-                        f.factory_queue.push_back(t);
-                    }
-                }
+                self.order_made(id, made);
                 self.start_script(id, "StopBuilding", &[]);
                 return;
             }
@@ -5980,6 +5991,23 @@ impl Sim {
                 f.yard.push(new);
             }
             self.events.push(SimEvent::NanoSpray { builder: id, target: new });
+        }
+    }
+
+    /// A factory has finished a unit of `type_id` and is free for the next. The order it was made for,
+    /// first in the queue, is done with: one taken off the queue as its unit was done is gone already,
+    /// and the next one stays. Where the factory repeats its orders it goes to the back of the queue
+    /// again, but not what its owner may not build: a factory that changed sides finishes the unit that
+    /// it was making for its old one, and makes no more of it.
+    pub(crate) fn order_made(&mut self, factory: UnitId, type_id: usize) {
+        let again = self.unit(factory).is_some_and(|f| f.factory_repeat && self.may_build(f.owner, type_id));
+        let Some(f) = self.unit_mut(factory) else { return };
+        f.build = None;
+        if f.factory_queue.front() == Some(&type_id) {
+            f.factory_queue.pop_front();
+            if again {
+                f.factory_queue.push_back(type_id);
+            }
         }
     }
 
