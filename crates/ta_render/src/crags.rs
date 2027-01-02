@@ -20,7 +20,7 @@ use crate::camera::shadow_caster_offset;
 use crate::foliage::LODS;
 use crate::gpu::CheckedBufferInit;
 use crate::kept::clip_planes;
-use crate::terrain::GroundKind;
+use crate::terrain::{GroundKind, Sea};
 use crate::util::Later;
 
 /// The side (world units) of a square of the map whose crags are looked at together.
@@ -139,6 +139,8 @@ struct Look {
     large: f32,
     tall: f32,
     model: u16,
+    /// Whether it stands on dry land, with no water near ([`Crags::tell`]).
+    dry: bool,
 }
 
 /// The crags of a square of the map: theirs in the list, and the box round them.
@@ -156,10 +158,16 @@ struct Batch {
     slots: Range<u32>,
 }
 
+/// The kinds of ground they are drawn as: on dry land, and by the sea without and with its shores drawn.
+const KINDS: [Sea; 3] = [Sea::None, Sea::Any, Sea::Drawn];
+
+/// The frame's: those in the picture on dry land and by the sea, and those out of it whose shadows may fall into it.
+type Order = [Vec<(u32, u32)>; 3];
+
 struct Made {
-    /// Their depth in the scene; and all of them, without and with the shores drawn.
+    /// Their depth in the scene; and all of them, of [`KINDS`].
     depth: wgpu::RenderPipeline,
-    scene: [wgpu::RenderPipeline; 2],
+    scene: [wgpu::RenderPipeline; KINDS.len()],
     prepass: Option<wgpu::RenderPipeline>,
     shadow: wgpu::RenderPipeline,
 }
@@ -179,11 +187,12 @@ pub struct Crags {
     places: Vec<u32>,
     /// The places of those drawn this frame in the list, mesh by mesh.
     slots: wgpu::Buffer,
-    /// Those in the picture, and those out of it whose shadows may fall into it.
-    batches: [Vec<Batch>; 2],
-    order: [Vec<(u32, u32)>; 2],
+    batches: [Vec<Batch>; 3],
+    order: Order,
     /// The lowest their shadows fall.
     lowest: f32,
+    /// What they were told by, where they stand ([`Crags::tell`]).
+    told: Option<u32>,
 }
 
 const VERTICES: [wgpu::VertexBufferLayout<'static>; 2] = [
@@ -254,6 +263,7 @@ impl Crags {
             batches: Default::default(),
             order: Default::default(),
             lowest: 0.0,
+            told: None,
         })
     }
 
@@ -268,6 +278,7 @@ impl Crags {
         self.places = vec![u32::MAX; crags.len()];
         self.batches = Default::default();
         self.lowest = lowest;
+        self.told = None;
         self.group = None;
         if crags.is_empty() {
             return;
@@ -281,7 +292,7 @@ impl Crags {
             self.places[i] = sets.len() as u32;
             let model = &self.models[c.model as usize];
             let size = Vec3::new(model.width * c.scale.x, c.tall, 46.0 * c.scale.z);
-            let look = Look { there: true, middle: c.at + Vec3::Y * (0.5 * size.y), radius: 0.5 * size.length() + 4.0, large: c.scale.element_sum() / 3.0, tall: size.y, model: c.model };
+            let look = Look { there: true, middle: c.at + Vec3::Y * (0.5 * size.y), radius: 0.5 * size.length() + 4.0, large: c.scale.element_sum() / 3.0, tall: size.y, model: c.model, dry: false };
             if last != Some(square(c)) {
                 last = Some(square(c));
                 self.squares.push(Square { crags: self.looks.len() as u32..self.looks.len() as u32, low: Vec3::INFINITY, high: Vec3::NEG_INFINITY });
@@ -322,6 +333,17 @@ impl Crags {
         }
     }
 
+    /// Tells which stand on dry land, by whether all of it within so far of a place is; `told`, how often that changed
+    /// before ([`crate::terrain::TerrainGpu::told`]).
+    pub(crate) fn tell(&mut self, told: u32, dry: impl Fn(Vec2, f32) -> bool) {
+        if self.told != Some(told) {
+            self.told = Some(told);
+            for look in &mut self.looks {
+                look.dry = dry(Vec2::new(look.middle.x, look.middle.z), look.radius);
+            }
+        }
+    }
+
     /// Whether the map has any.
     pub(crate) fn any(&self) -> bool {
         self.group.is_some()
@@ -350,7 +372,7 @@ impl Crags {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&Uniform { eye: [eye.x, eye.y, eye.z, pixel], comes: [out, COMES.0, COMES.1, 0.0] }));
         see(&self.squares, &self.looks, view, self.lowest, &mut self.order);
         let meshes = self.models.len() * LODS;
-        let mut slots = vec![0u32; self.order[0].len() + self.order[1].len()];
+        let mut slots = vec![0u32; self.order.iter().map(Vec::len).sum()];
         let mut first = 0;
         for (order, batches) in self.order.iter().zip(&mut self.batches) {
             batch(order, meshes, first, batches);
@@ -374,7 +396,7 @@ impl Crags {
     }
 
     fn draw_with<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, [terrain, detail]: [&'a wgpu::BindGroup; 2], batches: &[Batch], coarser: usize) {
-        let Some(group) = &self.group else { return };
+        let Some(group) = self.group.as_ref().filter(|_| !batches.is_empty()) else { return };
         pass.set_pipeline(pipeline);
         for (k, group) in [terrain, detail, group].into_iter().enumerate() {
             pass.set_bind_group(k as u32 + 1, group, &[]);
@@ -390,7 +412,7 @@ impl Crags {
     }
 
     fn drawn(&self) -> Option<&Made> {
-        LazyLock::get(&*self.made).filter(|_| !self.batches[0].is_empty())
+        LazyLock::get(&*self.made).filter(|_| self.batches[..2].iter().any(|b| !b.is_empty()))
     }
 
     /// Their depth in the scene, before anything else of it: the ground behind them is then not shaded, and once the
@@ -398,20 +420,26 @@ impl Crags {
     /// (Shading is what they cost.)
     pub(crate) fn draw_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, groups: [&'a wgpu::BindGroup; 2]) {
         if let Some(made) = self.drawn() {
-            self.draw_with(pass, &made.depth, groups, &self.batches[0], 0);
+            for batches in &self.batches[..2] {
+                self.draw_with(pass, &made.depth, groups, batches, 0);
+            }
         }
     }
 
+    /// Draws them; with `shores`, those by the sea with its shores drawn.
     pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, groups: [&'a wgpu::BindGroup; 2], shores: bool) {
         if let Some(made) = self.drawn() {
-            self.draw_with(pass, &made.scene[shores as usize], groups, &self.batches[0], 0);
+            self.draw_with(pass, &made.scene[0], groups, &self.batches[0], 0);
+            self.draw_with(pass, &made.scene[1 + shores as usize], groups, &self.batches[1], 0);
         }
     }
 
     /// Their depth, for ray tracing.
     pub(crate) fn draw_prepass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, groups: [&'a wgpu::BindGroup; 2]) {
         if let Some(prepass) = self.drawn().and_then(|made| made.prepass.as_ref()) {
-            self.draw_with(pass, prepass, groups, &self.batches[0], 0);
+            for batches in &self.batches[..2] {
+                self.draw_with(pass, prepass, groups, batches, 0);
+            }
         }
     }
 
@@ -427,10 +455,9 @@ impl Crags {
 
 /// The crags seen from `view`, the nearest squares' first, and those out of its sight whose shadows may fall into it, down to
 /// the `lowest` ground: the mesh each is drawn with, and its place in the list.
-fn see(squares: &[Square], looks: &[Look], view: &CragView, lowest: f32, order: &mut [Vec<(u32, u32)>; 2]) {
-    let [seen, shade] = order;
-    seen.clear();
-    shade.clear();
+fn see(squares: &[Square], looks: &[Look], view: &CragView, lowest: f32, order: &mut Order) {
+    order.iter_mut().for_each(Vec::clear);
+    let [dry, wet, shade] = order;
     let planes = clip_planes(view.view_proj);
     let (eye, pixel) = (view.seen.eye, view.seen.pixel);
     // (Whether what is `round` about `at` is in sight, somewhere on its `way`.)
@@ -457,7 +484,7 @@ fn see(squares: &[Square], looks: &[Look], view: &CragView, lowest: f32, order: 
             }
             let round = |_: Vec3| look.radius;
             let list = if there && inside(look.middle, Vec3::ZERO, &round) {
-                &mut *seen
+                if look.dry { &mut *dry } else { &mut *wet }
             } else if shadow(look.middle.y + 0.5 * look.tall).is_some_and(|way| inside(look.middle, way, &round)) {
                 &mut *shade
             } else {
@@ -484,8 +511,7 @@ fn batch(order: &[(u32, u32)], meshes: usize, mut first: u32, batches: &mut Vec<
 
 impl Made {
     fn new(device: &wgpu::Device, layout: &wgpu::PipelineLayout, hdr: wgpu::TextureFormat, samples: u32) -> Made {
-        let kind = |shores| GroundKind { beyond: false, shores, plated: false, space: false };
-        let modules = [false, true].map(|shores| crate::util::shader(device, &format!("{} (crags)", kind(shores).name()), &source(kind(shores))));
+        let modules = KINDS.map(|sea| GroundKind { sea, ..GroundKind::PLAIN }).map(|kind| crate::util::shader(device, &format!("{} (crags)", kind.name()), &source(kind)));
         let writes = |write_mask| [Some(wgpu::ColorTargetState { format: hdr, blend: None, write_mask })];
         let (all, none) = (writes(wgpu::ColorWrites::ALL), writes(wgpu::ColorWrites::empty()));
         let buffers = VERTICES.map(Some);
@@ -504,10 +530,19 @@ impl Made {
             })
         };
         let front = Some(wgpu::Face::Back);
+        // (Side by side where the driver makes them so: these are what takes long. Where each is waited for, that of dry
+        // land is done without: the next draws the same, though not as fast.)
+        let scene = |k: usize| pipeline("crags", &modules[k], "vs_crag", Some("fs_main"), front, Default::default());
+        let scene = if crate::util::builds_side_by_side() {
+            crate::util::side_by_side([&|| scene(0), &|| scene(1), &|| scene(2)])
+        } else {
+            let any = scene(1);
+            [any.clone(), any, scene(2)]
+        };
         Made {
             // (A hair behind where they are: what is drawn there after them is never just behind their own depth.)
             depth: pipeline("crags' depth", &modules[0], "vs_crag_depth", Some("fs_crag_depth"), front, wgpu::DepthBiasState { constant: 4, slope_scale: 1.0, clamp: 0.0 }),
-            scene: [0, 1].map(|k| pipeline("crags", &modules[k], "vs_crag", Some("fs_main"), front, Default::default())),
+            scene,
             prepass: crate::util::ray_traced().then(|| pipeline("crags' depth for ray tracing", &modules[0], "vs_crag_depth", None, front, Default::default())),
             // (From behind, the light sees a hill's crags by the faces that are there: their backs are left out.)
             shadow: pipeline("crags' shadow", &modules[0], "vs_crag_shadow", None, None, wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 }),
@@ -539,7 +574,8 @@ mod tests {
 
     /// A row of crags along x, each 40 units from the next (the fiftieth gave way), looked at from before its middle.
     fn row(n: usize, view: &CragView) -> [Vec<(u32, u32)>; 2] {
-        let looks: Vec<Look> = (0..n).map(|i| Look { there: i != 50, middle: Vec3::new(40.0 * i as f32, 15.0, 0.0), radius: 40.0, large: 1.0, tall: 30.0, model: (i % 3) as u16 }).collect();
+        // (The first half of them by the sea.)
+        let looks: Vec<Look> = (0..n).map(|i| Look { there: i != 50, middle: Vec3::new(40.0 * i as f32, 15.0, 0.0), radius: 40.0, large: 1.0, tall: 30.0, model: (i % 3) as u16, dry: 2 * i >= n }).collect();
         let squares: Vec<Square> = (0..n)
             .step_by(6)
             .map(|i| {
@@ -550,12 +586,14 @@ mod tests {
             .collect();
         let mut order = Default::default();
         see(&squares, &looks, view, 0.0, &mut order);
-        order
+        let [dry, wet, shade] = order;
+        assert!(dry.iter().all(|&(_, i)| 2 * i as usize >= n) && wet.iter().all(|&(_, i)| 2 * (i as usize) < n), "each where it stands");
+        [[dry, wet].concat(), shade]
     }
 
     fn from(eye: Vec3, at: Vec3) -> CragView {
         let fov = 40f32.to_radians();
-        let view_proj = Mat4::perspective_rh(fov, 16.0 / 9.0, 1.0, 20_000.0) * Mat4::look_at_rh(eye, at, Vec3::Y);
+        let view_proj = glam::camera::rh::proj::directx::perspective(fov, 16.0 / 9.0, 1.0, 20_000.0) * glam::camera::rh::view::look_at_mat4(eye, at, Vec3::Y);
         CragView { seen: CragsSeen { eye, pixel: 2.0 * (0.5 * fov).tan() / 1080.0, out: 1.0 }, view_proj, light: None }
     }
 

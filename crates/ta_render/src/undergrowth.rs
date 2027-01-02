@@ -422,7 +422,6 @@ fn distances() -> String {
 
 /// The compute pass's shader: the ground's own, plain as it lies on the map, and what grows on it.
 pub(crate) fn grow_source() -> String {
-    let kind = crate::terrain::GroundKind { beyond: false, shores: false, plated: false, space: false };
     let list = |of: [u32; KINDS]| of.map(|n| format!("{n}u")).join(", ");
     let mut first = [0; KINDS];
     for k in 1..KINDS {
@@ -430,7 +429,7 @@ pub(crate) fn grow_source() -> String {
     }
     format!(
         "{}\n{}const PATCH: f32 = {PATCH:?};\nconst THINGS: f32 = {:?};\nconst NEAR: f32 = {NEAR:?};\nvar<private> ROOM: array<u32, {KINDS}> = array<u32, {KINDS}>({});\nvar<private> FIRST: array<u32, {KINDS}> = array<u32, {KINDS}>({});\n{}",
-        crate::terrain::shader_source_for(kind),
+        crate::terrain::shader_source_for(crate::terrain::GroundKind::PLAIN),
         distances(),
         THINGS as f32,
         list(ROOM),

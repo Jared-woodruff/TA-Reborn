@@ -459,16 +459,26 @@ fn sky_and_ground_light(n: vec3<f32>, plain_ground: vec3<f32>) -> vec3<f32> {
 const GUST_SIZE: f32 = 420.0;
 const GUST_CARRY: f32 = 200.0;
 
-// Smooth value noise, 0..1, over a lattice of whole numbers (the gusts'; the other shaders' noise
-// is noise.wgsl's).
+// Smooth value noise, 0..1, over a lattice of whole numbers (the other shaders' noise is
+// noise.wgsl's).
 fn gust_noise(p: vec2<f32>) -> f32 {
+    return lattice_noise(p, 0xffffffffu);
+}
+
+// The same over a lattice that begins again after sixty-four of its cells: the gusts', worked out here for the trees
+// and looked up for the ground (`slow_field` in terrain.wgsl).
+fn gusts(p: vec2<f32>) -> f32 {
+    return lattice_noise(p, 63u);
+}
+
+fn lattice_noise(p: vec2<f32>, wrap: u32) -> f32 {
     let i = vec2<i32>(floor(p));
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
     // (The four corners' `gust_hash`es in one pass, lane by lane: the same bits in a quarter of
     // the code, which every call inlines; see noise.wgsl's `noise_d`.)
-    let x = bitcast<vec4<u32>>(vec4<i32>(i.x, i.x + 1, i.x, i.x + 1));
-    let y = bitcast<vec4<u32>>(vec4<i32>(i.y, i.y, i.y + 1, i.y + 1));
+    let x = bitcast<vec4<u32>>(vec4<i32>(i.x, i.x + 1, i.x, i.x + 1)) & vec4<u32>(wrap);
+    let y = bitcast<vec4<u32>>(vec4<i32>(i.y, i.y, i.y + 1, i.y + 1)) & vec4<u32>(wrap);
     var h = (x * 73856093u) ^ (y * 19349663u);
     h = (h ^ (h >> vec4<u32>(16u))) * 0x45d9f3bu;
     h = h ^ (h >> vec4<u32>(16u));
@@ -496,7 +506,7 @@ fn wind_bend(root: vec3<f32>, top: f32, up: f32) -> vec3<f32> {
     // (Carried by how far the wind has blown, not laid out along its heading: bands along it
     // swung through a forest far from the map's corner as fast as the wind turned, and every
     // tree leaned anew each frame.)
-    let gust = smoothstep(0.2, 0.8, gust_noise((root.xz - frame.drift.xy * GUST_CARRY) / GUST_SIZE));
+    let gust = smoothstep(0.2, 0.8, gusts((root.xz - frame.drift.xy * GUST_CARRY) / GUST_SIZE));
     let flutter = sin(t * (1.9 + phase * 0.08) + phase) * 0.6 + sin(t * 4.7 + phase * 2.3) * 0.25;
     let lean = strength * (0.35 + 0.75 * gust);
     let shake = flutter * (0.2 + 0.5 * strength);

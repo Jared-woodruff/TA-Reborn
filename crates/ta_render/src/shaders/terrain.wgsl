@@ -10,7 +10,8 @@ struct VsOut {
     @location(2) normal: vec3<f32>,
     // Horizontal distance beyond the map edge (0 on the map itself).
     @location(3) beyond: f32,
-    // The slow fields of the ground in the wind (see `life_fields`; zero when the ground is still).
+    // Of a crag (`ROCKWORK`, crags.wgsl) where the light falls on it and how deep in a cleft that is, and how it is shaped
+    // and turned there; of the ground nothing.
     @location(4) life_a: vec4<f32>,
     @location(5) life_b: vec4<f32>,
 };
@@ -19,48 +20,57 @@ struct VsOut {
 // rocks, up to 1 at the void's nearest vertices, down to this where something is built across it.
 const BUILT: f32 = -1.0;
 
-// Whether heightmap vertex `c` of a world in space is void: 2, else 0.
-fn ground_mark(c: vec2<i32>) -> f32 {
-    let mark = textureLoad(heightmap, clamp(c, vec2<i32>(0), vec2<i32>(params.cells) - 1), 0).g;
-    return select(mark, mark - 4.0, mark > 3.5);
+// How high a corner of the ground's triangles is drawn where the ground is `h` high, seen from a distance (`level`): let down
+// a little, so that what lies between it and the next, as even as a board, is nowhere over the ground. Not by the
+// water's edge. (`Level::sunk` in ground_mesh.rs.)
+fn drawn_height(h: f32, level: u32) -> f32 {
+    let sink = LEVEL_SINKS[level];
+    return h - select(sink, min(sink, 0.25 * abs(h - params.sea)), params.sea > 0.0);
 }
 
-// Six vertices a cell, its two triangles (see `mesh_corner`).
+// The corners of the ground's triangles, as ground_mesh.rs names them: the chunk from the fifteenth bit on, which of the
+// levels, and which of the chunk's vertices, row by row, those at the foot of its hem after them (`HEM`). What is void in
+// space is in no triangle then.
 @vertex
-fn vs_main(@builtin(vertex_index) vi: u32, @location(0) chunk: vec2<u32>) -> VsOut {
-    let q = vi / 6u;
-    let origin = vec2<i32>(chunk * params.chunk_cells + vec2<u32>(q % params.chunk_cells, q / params.chunk_cells));
-    let cell = mesh_corner(origin, vi % 6u);
-    let h = height_at(cell);
-    let world = vec3<f32>(f32(cell.x) * 16.0, h, f32(cell.y) * 16.0);
+fn vs_main(@builtin(vertex_index) named: u32) -> VsOut {
+    let chunk = named >> 14u;
+    let level = (named >> 12u) & 3u;
+    let hangs = (named & 4095u) >= HEM;
+    let k = select(named & 4095u, (named & 4095u) - HEM, hangs);
+    let side = params.chunk_cells + 1u;
+    let across = (params.cells.x + params.chunk_cells - 1u) / params.chunk_cells;
+    let cell = min(vec2<u32>(chunk % across, chunk / across) * params.chunk_cells + vec2<u32>(k % side, k / side), params.cells);
+    let here = textureLoad(heightmap, min(cell, params.cells - 1u), 0);
+    let h = here.r * 255.0;
+    // (The land beyond begins at the map's own edges: nothing is let down there.)
+    let edge = any(cell == vec2<u32>(0u)) || any(cell == params.cells);
+    let drawn = select(drawn_height(h, level), h, edge);
 
+    // (The light goes by the ground as it is, the painting by where it is drawn: TA's camera sees each of its pixels in
+    // its own place then, whatever the height.)
     var out: VsOut;
-    out.clip = frame.view_proj * vec4<f32>(world, 1.0);
-    out.world = world;
-    out.art_px = vec2<f32>(world.x, world.z - h * 0.5);
-    out.normal = vertex_normal(cell);
+    out.world = vec3<f32>(f32(cell.x) * 16.0, h, f32(cell.y) * 16.0);
+    out.clip = frame.view_proj * vec4<f32>(out.world.x, drawn - select(0.0, LEVEL_HEMS[level], hangs), out.world.z, 1.0);
+    out.art_px = vec2<f32>(out.world.x, out.world.z - drawn * 0.5);
+    out.normal = vec3<f32>(0.0, 1.0, 0.0);
     out.beyond = 0.0;
-    // In space a triangle whose three corners are void (marked in the heightmap's second channel,
-    // terrain.rs's VOID_MARK) is nothing: it falls outside the view, and the sky shows through.
-    // (What is built across the void between rocks is marked too: BUILT_MARK.)
-    if (frame.liquid.y > 0.5) {
-        let first = vi % 6u / 3u * 3u;
-        if (min(ground_mark(mesh_corner(origin, first)), min(ground_mark(mesh_corner(origin, first + 1u)), ground_mark(mesh_corner(origin, first + 2u)))) > 1.5) {
-            out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
-        }
-        if (SPACE) {
-            let mark = textureLoad(heightmap, clamp(cell, vec2<i32>(0), vec2<i32>(params.cells) - 1), 0).g;
-            out.beyond = select(select(0.0, 1.0, mark > 1.5), BUILT, mark > 3.5);
-        }
+    // (Marked in the heightmap's second channel: terrain.rs's VOID_MARK, and where something is built across the void
+    // BUILT_MARK.)
+    if (SPACE && frame.liquid.y > 0.5) {
+        out.beyond = select(select(0.0, 1.0, here.g > 1.5), BUILT, here.g > 3.5);
     }
     out.life_a = vec4<f32>(0.0);
     out.life_b = vec4<f32>(0.0);
-    if (frame.rain.z > 0.0) {
-        let fields = life_fields(world.xz);
-        out.life_a = fields.a;
-        out.life_b = fields.b;
-    }
     return out;
+}
+
+// The ground's normal at a fragment: the map's own ground's is read from a picture (its triangles are as large as it is
+// even), that of the land beyond and of the crags is their mesh's.
+fn own_normal(in: VsOut) -> vec3<f32> {
+    if (FAR_LAND || ROCKWORK) {
+        return normalize(in.normal);
+    }
+    return ground_normal(in.world.xz);
 }
 
 // Extended ground: one vertex per skirt mesh point (world xz, see sky.rs); height and normal
@@ -196,7 +206,7 @@ fn wall_surface(n: vec3<f32>, base: vec3<f32>, face: Face, ground: vec3<f32>, co
 
 // How much of the ledges of a crag at `p` the ground lies on: snow and sand all over them, turf in patches.
 fn crag_cover(p: vec3<f32>) -> f32 {
-    let turf = smoothstep(-0.05, 0.3, noise(p.xz / 15.0 + vec2<f32>(2.7, 9.1)) + 0.5 * noise(p.xz / 5.3));
+    let turf = smoothstep(-0.05, 0.3, noise_seen(p.xz / 15.0 + vec2<f32>(2.7, 9.1)) + 0.5 * noise_seen(p.xz / 5.3));
     return mix(1.0, turf, min(detail_weight(2u), 1.0));
 }
 
@@ -207,7 +217,7 @@ fn crag_face(p: vec3<f32>, m: vec3<f32>, open: f32, yaw: f32, dx: vec3<f32>, dy:
     let out = vec2<f32>(sin(yaw), cos(yaw));
     let side = vec2<f32>(out.y, -out.x);
     // (No two stones quite alike.)
-    let tone = 1.0 + 0.26 * noise(vec2<f32>(p.x + 0.6 * p.y, p.z - 0.5 * p.y) / 19.0);
+    let tone = 1.0 + 0.26 * noise_seen(vec2<f32>(p.x + 0.6 * p.y, p.z - 0.5 * p.y) / 19.0);
     let lies = mix(0.58, 1.3, open) * tone;
     if (m.y > 0.72) {
         let turf = detail_weight(2u) >= 1.0 && crag_cover(p) > 0.5;
@@ -265,7 +275,7 @@ fn luminance(c: vec3<f32>) -> f32 {
 fn sea_about(px: vec2<f32>) -> bool {
     let land = normalize(frame.shore_land.rgb + vec3<f32>(1e-5));
     let axis = normalize(frame.shore_water.rgb + vec3<f32>(1e-5)) - land;
-    let own = normalize(sqrt(art_sample(px, 5.0, 0.0)) + vec3<f32>(1e-4));
+    let own = normalize(sqrt(art_broad(px, 5.0)) + vec3<f32>(1e-4));
     return dot(own - land, axis) > 0.012 * dot(axis, axis);
 }
 
@@ -679,6 +689,18 @@ struct DetailWorld {
 };
 @group(2) @binding(2) var<uniform> detail_world: DetailWorld;
 
+// The layer of noise, and how many cells of its lattice lie across it (`noise_texels` in terrain_detail.rs): `gusts` in
+// its red and `noise` in its green, on a lattice that begins again there. One look where working it out takes some
+// hundred steps.
+const NOISE_LAYER: u32 = 15u;
+const NOISE_CELLS: f32 = 64.0;
+fn gusts_seen(p: vec2<f32>) -> f32 {
+    return textureSampleLevel(detail_maps, detail_sampler, p / NOISE_CELLS, NOISE_LAYER, 0.0).r;
+}
+fn noise_seen(p: vec2<f32>) -> f32 {
+    return textureSampleLevel(detail_maps, detail_sampler, p / NOISE_CELLS, NOISE_LAYER, 0.0).g * 2.0 - 1.0;
+}
+
 // Each material's tile (world units), how much its grain lightens and darkens the painted colour,
 // and its relief (world units of height over its range). The last of them is no ground's own: the litter
 // under trees, which lies where `ground_lies` has a wood's floor.
@@ -923,12 +945,12 @@ fn material_detail(m: u32, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<
     let slope3 = ((t2.gb * 255.0 - 128.0) / 127.0) * steepness;
     var slope = mix(slope1, slope3 * rot, 0.7 * off);
     var height = mix(t.a, t2.a, 0.7 * off);
-    // (The sand's noise, or the turf's, in one loop: see `noise_sum`.)
-    var points = array<vec2<f32>, 4>(xz / 26.0, vec2<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
+    var wild = vec4<f32>(0.0);
     if (sand) {
-        points = array<vec2<f32>, 4>(xz / 47.0, xz / 19.0 + vec2<f32>(3.1, 7.3), xz / 130.0 + vec2<f32>(5.3, 1.7), xz / 53.0 + vec2<f32>(7.7, 1.9));
+        wild = vec4<f32>(noise_seen(xz / 47.0), noise_seen(xz / 19.0 + vec2<f32>(3.1, 7.3)), noise_seen(xz / 130.0 + vec2<f32>(5.3, 1.7)), noise_seen(xz / 53.0 + vec2<f32>(7.7, 1.9)));
+    } else if (m == 2u) {
+        wild.x = noise_seen(xz / 26.0);
     }
-    let wild = noise_at(points, select(select(0u, 1u, m == 2u), 4u, sand));
     let fines = is_fine(m);
     var grit = 0.0;
     if (fines && rho > 0.2) {
@@ -1169,34 +1191,13 @@ fn low_view(p: vec3<f32>) -> f32 {
 // of sixteen fixed headings, the two nearest the wind's, and a turn of the wind rolls through the
 // map as a front, place by place, from the one to the next.
 //
-// The slow part of it (gusts, the packets of cat's paws, dust: hundreds of units across) is found
-// at the mesh's vertices (`life_fields`, sixteen units apart) and interpolated; only what is fine,
-// the strands and the paws themselves, is found for each pixel.
+// What blows over a place goes by slow fields, hundreds of units across (gusts, the packets of cat's paws, dust), and
+// what is fine, the strands and the paws themselves.
 
-// The slow fields at a point of the ground: a = the grass's swell (the trees' gusts), the packets
-// of its cat's paws, (free) and where the wind's turn has got to; b = the sand's gusts and dust,
-// the snow's gusts and drifts. Each 0..1, as `gust_noise`.
-struct LifeFields {
-    a: vec4<f32>,
-    b: vec4<f32>,
-};
-
-fn life_fields(xz: vec2<f32>) -> LifeFields {
-    let d = frame.drift.xy;
-    var f: LifeFields;
-    f.a = vec4<f32>(
-        gust_noise((xz - d * GUST_CARRY) / GUST_SIZE),
-        gust_noise((xz - d * (0.6 * GUST_CARRY)) / 190.0 + vec2<f32>(8.2, 1.4)),
-        0.0,
-        gust_noise(xz / 260.0 + vec2<f32>(6.1, 2.3)),
-    );
-    f.b = vec4<f32>(
-        gust_noise((xz - d * GUST_CARRY) / (0.6 * GUST_SIZE) + vec2<f32>(11.0, 3.0)),
-        gust_noise((xz - d * (0.35 * GUST_CARRY)) / 170.0 + vec2<f32>(5.0, 9.0)),
-        gust_noise((xz - d * GUST_CARRY) / (0.7 * GUST_SIZE) + vec2<f32>(4.0, 13.0)),
-        gust_noise((xz - d * (0.4 * GUST_CARRY)) / 210.0 + vec2<f32>(2.0, 6.0)),
-    );
-    return f;
+// A slow field at `xz`, 0..1 (`gusts`): patches `size` units across carried `carry` times as far as the wind has
+// blown, `seed` apart from the others.
+fn slow_field(xz: vec2<f32>, carry: f32, size: f32, seed: vec2<f32>) -> f32 {
+    return gusts_seen((xz - frame.drift.xy * carry) / size + seed);
 }
 
 struct Life {
@@ -1237,19 +1238,18 @@ const HEADINGS = array<vec2<f32>, 16>(
 
 // The two fixed headings the wind lies between, and how far its turn from the first to the second
 // has rolled through a place (0 not at all, 1 through): each place turns when the turn passes its
-// own mark (`mark_noise`: the fields' fourth), marks scattered over the map in patches a few
-// hundred units across.
+// own mark, marks scattered over the map in patches a few hundred units across.
 struct Heading {
     a: vec2<f32>,
     b: vec2<f32>,
     turned: f32,
 };
 
-fn wind_heading(mark_noise: f32) -> Heading {
+fn wind_heading(xz: vec2<f32>) -> Heading {
     let turns = atan2(frame.wind.y, frame.wind.x) * (16.0 / TAU);
     let base = floor(turns);
     let k = u32(i32(base) & 15);
-    let mark = 0.12 + 0.76 * smoothstep(0.15, 0.85, mark_noise);
+    let mark = 0.12 + 0.76 * smoothstep(0.15, 0.85, slow_field(xz, 0.0, 260.0, vec2<f32>(6.1, 2.3)));
     return Heading(HEADINGS[k], HEADINGS[(k + 1u) & 15u], smoothstep(mark - 0.1, mark + 0.1, turns - base));
 }
 
@@ -1281,23 +1281,23 @@ fn strands(xz: vec2<f32>, h: Heading, width: f32, length: f32, carry: f32, seed:
 const PAW_SIZE: f32 = 110.0;
 const PAW_CARRY: f32 = 70.0;
 
-// Grass: in the gusts (the trees' own, `f.a.x`: the swell crossing a field is the gust bending the
+// Grass: in the gusts (the trees' own, `wind_bend`: the swell crossing a field is the gust bending the
 // trees standing in it) cat's paws run downwind, soft patches some hundred units across where the
-// blades bend over and show their paler, yellower undersides, in packets with calm between
-// (`f.a.y`). No rows of waves, and nothing laid out along the wind's heading: crests in rows over
-// a whole field read as a fault of the screen, and two sets of them crossing while the wind turned
-// (the more often, the faster the game runs) as moiré. Gentle: a few hundredths of the paint's
+// blades bend over and show their paler, yellower undersides, in packets with calm between. No rows
+// of waves, and nothing laid out along the wind's heading: crests in rows over a whole field read as
+// a fault of the screen, and two sets of them crossing while the wind turned (the more often, the
+// faster the game runs) as moiré. Gentle: a few hundredths of the paint's
 // light at the most, and no tilt (the sun catching rows of leaning blades drew bands of light and
 // shade across the field).
-fn grass_life(xz: vec2<f32>, f: LifeFields, footprint: f32, wind: f32) -> Life {
-    let swell = smoothstep(0.25, 0.85, f.a.x);
-    let packets = 0.3 + 0.7 * smoothstep(0.3, 0.75, f.a.y);
+fn grass_life(xz: vec2<f32>, footprint: f32, wind: f32) -> Life {
+    let swell = smoothstep(0.25, 0.85, slow_field(xz, GUST_CARRY, GUST_SIZE, vec2<f32>(0.0)));
+    let packets = 0.3 + 0.7 * smoothstep(0.3, 0.75, slow_field(xz, 0.6 * GUST_CARRY, 190.0, vec2<f32>(8.2, 1.4)));
     // (Two octaves of gradient noise, round where the gusts' value noise drew squares, each turned
     // off the map's axes so that no lattice shows, the finer carried a little faster than the
     // broader, so the patches change shape as they go; a fifth or so of the ground in them.)
     let broad = mat2x2<f32>(0.878, 0.479, -0.479, 0.878) * (xz - frame.drift.xy * PAW_CARRY) / PAW_SIZE;
     let fine = mat2x2<f32>(0.358, -0.934, 0.934, 0.358) * (xz - frame.drift.xy * (1.35 * PAW_CARRY)) / (0.45 * PAW_SIZE);
-    let n = 0.65 * noise(broad) + 0.35 * noise(fine + vec2<f32>(7.3, 2.9));
+    let n = 0.65 * noise_seen(broad) + 0.35 * noise_seen(fine + vec2<f32>(7.3, 2.9));
     let paw = smoothstep(0.08, 0.3, n) * packets * (1.0 - smoothstep(12.0, 24.0, footprint));
     let k = 0.5 + 0.5 * min(wind, 1.0);
     var l = still_ground();
@@ -1308,8 +1308,8 @@ fn grass_life(xz: vec2<f32>, f: LifeFields, footprint: f32, wind: f32) -> Life {
 }
 
 // Sand: strands of blown grains in the gusts, and veils of dust now and then.
-fn sand_life(xz: vec2<f32>, h: Heading, f: LifeFields, footprint: f32, wind: f32) -> Life {
-    let gust = smoothstep(0.25, 0.7, f.b.x);
+fn sand_life(xz: vec2<f32>, h: Heading, footprint: f32, wind: f32) -> Life {
+    let gust = smoothstep(0.25, 0.7, slow_field(xz, GUST_CARRY, 0.6 * GUST_SIZE, vec2<f32>(11.0, 3.0)));
     var l = still_ground();
     if (gust <= 0.0) {
         return l;
@@ -1326,7 +1326,7 @@ fn sand_life(xz: vec2<f32>, h: Heading, f: LifeFields, footprint: f32, wind: f32
     let long_strands = both.x;
     let short_strands = both.y;
     let strand = max(long_strands, 0.6 * short_strands) * gust * thin * (0.6 + 0.4 * wind);
-    let veil = smoothstep(0.45, 0.85, f.b.y) * gust * (1.0 - smoothstep(30.0, 60.0, footprint)) * wind;
+    let veil = smoothstep(0.45, 0.85, slow_field(xz, 0.35 * GUST_CARRY, 170.0, vec2<f32>(5.0, 9.0))) * gust * (1.0 - smoothstep(30.0, 60.0, footprint)) * wind;
     l.tone = vec3<f32>(1.6, 1.48, 1.2);
     // Blown sand stays a faint veil over the painted ground, even in the strongest gusts.
     l.cover = 0.15 * saturate(strand * 1.5 + veil * 0.45) * dry;
@@ -1334,8 +1334,8 @@ fn sand_life(xz: vec2<f32>, h: Heading, f: LifeFields, footprint: f32, wind: f32
 }
 
 // Snow: powder blown along the surface, finer and longer than sand, and drifts of it in the gusts.
-fn snow_life(xz: vec2<f32>, h: Heading, f: LifeFields, footprint: f32, wind: f32) -> Life {
-    let gust = smoothstep(0.25, 0.7, f.b.z);
+fn snow_life(xz: vec2<f32>, h: Heading, footprint: f32, wind: f32) -> Life {
+    let gust = smoothstep(0.25, 0.7, slow_field(xz, GUST_CARRY, 0.7 * GUST_SIZE, vec2<f32>(4.0, 13.0)));
     var l = still_ground();
     if (gust <= 0.0) {
         return l;
@@ -1351,7 +1351,7 @@ fn snow_life(xz: vec2<f32>, h: Heading, f: LifeFields, footprint: f32, wind: f32
     let long_strands = both.x;
     let short_strands = both.y;
     let strand = max(long_strands, 0.6 * short_strands) * gust * thin * (0.6 + 0.4 * wind);
-    let veil = smoothstep(0.4, 0.85, f.b.w) * gust * (1.0 - smoothstep(30.0, 60.0, footprint)) * wind;
+    let veil = smoothstep(0.4, 0.85, slow_field(xz, 0.4 * GUST_CARRY, 210.0, vec2<f32>(2.0, 6.0))) * gust * (1.0 - smoothstep(30.0, 60.0, footprint)) * wind;
     l.shade = 1.0 - 0.06 * gust * min(wind, 1.0) * dry;
     l.tone = vec3<f32>(1.35, 1.4, 1.5);
     l.cover = saturate(strand * 1.7 + veil * 0.5) * dry;
@@ -1388,9 +1388,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // art); the water bends it with the waves (see `refracted` in water.wgsl).
     let t = frame.world.x;
     let depth = frame.world.y - in.world.y;
-    let water_on = frame.water.w > 0.5;
+    // (None of it, nor of anything else that comes of the sea, in the shader of ground that has none near: `WATER`.)
+    let water_on = WATER && frame.water.w > 0.5;
     // (The extended ground's sea bed only gets them right next to the map.)
-    let water_fx = frame.water.w * frame.water_extra.x * (1.0 - smoothstep(16.0, 64.0, in_beyond));
+    let water_fx = select(0.0, frame.water.w * frame.water_extra.x * (1.0 - smoothstep(16.0, 64.0, in_beyond)), WATER);
     let art_px = in.art_px;
     // The art shown: beyond the map, the mirrored ground's (see `shown_art`), with its detail
     // (materials, HD surfaces, rock, occlusion) as on the map near it, gone where it blurs or the
@@ -1435,7 +1436,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         // (Each of all this is worked out only where it tells: the end of the strand about where it
         // ends, and where the sea painted inland of it does; the coves as far up as waves run.)
         if (abs(shore.out + 10.0) < 28.0 || (sea_near && abs(shore.out + 69.0) < 32.0)) {
-            edge = noise_sum(array<vec2<f32>, 4>(in.world.xz / 41.0 + vec2<f32>(6.3, 2.2), in.world.xz / 11.0, in.world.xz / 3.7, vec2<f32>(0.0)), vec4<f32>(26.0, 11.0, 5.0, 0.0), 3u, 9.0);
+            edge = 9.0 + 26.0 * noise_seen(in.world.xz / 41.0 + vec2<f32>(6.3, 2.2)) + 11.0 * noise_seen(in.world.xz / 11.0) + 5.0 * noise_seen(in.world.xz / 3.7);
         }
         drawn_here = shore_measured(shore);
         tide.still = shore.out;
@@ -1459,9 +1460,13 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // its shallows over beds the heights put tens of units down, and blurred by two mip levels
     // on top of the pixels' at every zoom, Gods of War's painted lilac shallows were pink smoke
     // lying on the water rather than a sea floor seen through it.)
-    var murk = 0.0;
-    if (water_fx > 0.0 && depth > 0.0) {
-        murk = smoothstep(0.0, 14.0, depth) * water_fx;
+    // (All there is of it from 14 units down on: that deep, `DEEP`, nothing of what the bed is made of shows, neither
+    // the HD surfaces nor the materials nor its rock.)
+    var murk = select(0.0, 1.0, DEEP);
+    if (WATER && water_fx > 0.0 && depth > 0.0) {
+        if (!DEEP) {
+            murk = smoothstep(0.0, 14.0, depth) * water_fx;
+        }
         let blur = min(log2(max(depth / 16.0, 1e-3)), lod + select(0.6, 1.2, beyond_on()));
         lod = max(lod, mix(lod, blur, water_fx));
         sharp *= 1.0 - murk;
@@ -1492,9 +1497,9 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // the waterline and the slope of the ground they read, each worked out once, for whichever of
     // them asks: see `beyond_ground_from` in terrain_common.wgsl.)
     // (None of it where the shores are drawn.)
-    let swash_here = !shores && water_on && frame.water.y > 0.0 && depth <= seam && depth > -13.0 && in_beyond < 64.0 && !mirror;
-    let bank_here = !shores && water_on && !molten() && frame.shore_land.a > 0.0 && in_beyond < 64.0 && above > 0.0 && above < 8.0;
-    let beach_here = !shores && beyond_on() && water_on && !molten() && in_beyond < 64.0 && above > -0.5 && above < 3.0;
+    let swash_here = !DEEP && !shores && water_on && frame.water.y > 0.0 && depth <= seam && depth > -13.0 && in_beyond < 64.0 && !mirror;
+    let bank_here = !DEEP && !shores && water_on && !molten() && frame.shore_land.a > 0.0 && in_beyond < 64.0 && above > 0.0 && above < 8.0;
+    let beach_here = !DEEP && !shores && beyond_on() && water_on && !molten() && in_beyond < 64.0 && above > -0.5 && above < 3.0;
     var waterline = 0.0;
     if (swash_here || bank_here || beach_here) {
         // (The distance from the waterline, as on the water.)
@@ -1538,7 +1543,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         // and shadow and single blue pixels, which go with the sea.)
         // (Where the strand ends, it ends among stones, not along the painting's own squares.)
         let ragged = (textureSampleLevel(detail_maps, detail_sampler, shown.px / 75.0, 3, 1.0).rg - 0.5) * 22.0;
-        let round = sea_hued(art_sample(shown.px + ragged + shore.seaward * shown.mirrored * (9.0 * smoothstep(-70.0, -50.0, shore.out)), 3.0, 0.0));
+        let round = sea_hued(art_broad(shown.px + ragged + shore.seaward * shown.mirrored * (9.0 * smoothstep(-70.0, -50.0, shore.out)), 3.0));
         let own = sea_hued(albedo);
         let wet_paint = max(smoothstep(0.03, 0.14, round), smoothstep(0.06, 0.2, own));
         let low = 1.0 - smoothstep(3.0, 5.0, above);
@@ -1576,7 +1581,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // the seams painted between them. Further out the filter averages it by itself.)
     let streaks = detail_here * grazing * smoothstep(0.3, 1.2, art.rho)
         * (1.0 - smoothstep(0.6, 1.1, least)) * (1.0 - smoothstep(2.0, 3.0, lod));
-    if (streaks > 0.0) {
+    if (!AFAR && !DEEP && streaks > 0.0) {
         let soft = mix(shown_color(art_soft(shown.px, 1u), shown), shore.strand, bare);
         albedo = mix(albedo, calmed_paint(albedo, soft, grazing, reborn), streaks);
     }
@@ -1628,17 +1633,17 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // sea bed: the water surface has its own rain rings.)
     let wet = frame.rain.x * (1.0 - smoothstep(64.0, 400.0, in_beyond)) * (1.0 - smoothstep(0.0, 0.5, depth) * f32(water_on));
     var puddle = 0.0;
-    if (wet > 0.0) {
-        let n0 = normalize(in.normal);
+    let n0 = own_normal(in);
+    if (!DEEP && wet > 0.0) {
         // (Water stands only on ground near level: a puddle on a hillside, seen across the
         // slope, was a pale sheet lying on it.)
         let flat = 1.0 - smoothstep(0.005, 0.025, 1.0 - n0.y);
         let low = 1.0 - terrain_occlusion(in.world.xz, in_beyond);
-        let blotch = noise_sum(array<vec2<f32>, 4>(in.world.xz / 70.0, in.world.xz / 23.0 + vec2<f32>(3.1, 7.3), vec2<f32>(0.0), vec2<f32>(0.0)), vec4<f32>(0.55, 0.45, 0.0, 0.0), 2u, 0.0);
+        let blotch = 0.55 * noise_seen(in.world.xz / 70.0) + 0.45 * noise_seen(in.world.xz / 23.0 + vec2<f32>(3.1, 7.3));
         // (Grass drinks the rain: few puddles stand in it. Judged by the art's colour over a few
         // of its pixels: by each one's, every greener pixel of the painting holed the puddle, a
         // pepper of dark specks.)
-        let around = shown_color(art_sample(shown.px, lod + 2.0, 0.0), shown);
+        let around = shown_color(art_broad(shown.px, lod + 2.0), shown);
         let grass = smoothstep(0.02, 0.1, around.g - max(around.r, around.b));
         let pool = blotch * 0.5 + 0.5 + low * 1.6 + (wet - 1.0) * 0.35;
         let gate = flat * smoothstep(0.35, 0.85, wet) * (1.0 - 0.8 * grass);
@@ -1659,7 +1664,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // were drawn with the paint stretched down them, not as walls), facing as the face it mirrors.
     // (What the ground lies in: see `ground_lies`. None of it on the far land.)
     let lies = ground_lies(shown.at) * (1.0 - shown.far);
-    var n = normalize(in.normal);
+    var n = n0;
     var stretched = 0.0;
     var steep = 0.0;
     var stony = 0.0;
@@ -1708,7 +1713,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         wall = 1.0;
         wall_share = 1.0;
         face = crag_face(in.life_a.xyz, crag_n, in.life_a.w, in.life_b.w, dpdx(in.life_a.xyz), dpdy(in.life_a.xyz));
-    } else if (wall > 0.0) {
+    } else if (!DEEP && wall > 0.0) {
         face = wall_face(in.world, n, art.dwx, art.dwy, finish * detail_k, built);
         // Where a wall begins and ends, its own stones say: the furthest out stand in the grass
         // before the rest of the rock does, and the ground lies in between them (as long as the
@@ -1728,8 +1733,12 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // enough to show it, and the anisotropic filter keeps it steady), none past the filter's
     // reach.
     // (On the far land too, judged on its own colours: it has no art of its own.)
-    var mat_k = finish * (1.0 - smoothstep(mix(0.35, 0.55, reborn), mix(1.0, 2.25, reborn), least))
-        * (1.0 - smoothstep(6.0, 8.0, art.aniso)) * max(detail_k, shown.far) * (1.0 - wall) * (1.0 - murk) * (1.0 - dry_melt);
+    // (`AFAR`: where a pixel spans more of the painting's than that, ground_mesh.rs, nor do the HD surfaces reach as far.)
+    var mat_k = 0.0;
+    if (!AFAR && !DEEP) {
+        mat_k = finish * (1.0 - smoothstep(mix(0.35, 0.55, reborn), mix(1.0, 2.25, reborn), least))
+            * (1.0 - smoothstep(6.0, 8.0, art.aniso)) * max(detail_k, shown.far) * (1.0 - wall) * (1.0 - murk) * (1.0 - dry_melt);
+    }
     var mat_d = vec4<f32>(0.0);
     var mat_grain = 0.0;
     var mat_smooth = 0.0;
@@ -1753,7 +1762,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // And in Reborn's look the painting's light and shade, a texel of it now many pixels, gives way to
     // the material's own wherever it is magnified: a hillside of rock, a road's gravel, were blots of
     // black and grey as soon as the camera came down to them.
-    if (mat_k > 0.0) {
+    if (!AFAR && !DEEP && mat_k > 0.0) {
         if (shown.far < 1.0) {
             seen = mix(shown_color(art_soft(shown.px, 3u), shown), painted_albedo, shown.far);
         }
@@ -1803,8 +1812,6 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
             mat_smooth = mix(mix(1.0, 0.25, reborn) * mat_smooth, max(mat_smooth, covered), select(near, 0.0, PLATED));
             if (!ROCKWORK && frame.rain.z > 0.0 && mat_k > 0.02) {
                 let wind = clamp(length(frame.wind.xy) / 0.8, 0.35, 1.3);
-                let fields = LifeFields(in.life_a, in.life_b);
-                let h = wind_heading(fields.a.w);
                 // (Each material's share of the ground, taken for a mix of two; soil as green as its
                 // paint, the dark moss and turf of a meadow taken for bare earth, sways as grass.)
                 let tint = sqrt(max(seen, vec3<f32>(0.0)));
@@ -1816,13 +1823,16 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
                 let snow_k = select(0.0, ka, gm.a == 5u) + select(0.0, kb, gm.b == 5u);
                 var sum = no_life();
                 if (grass_k > 0.01) {
-                    sum = add_life(sum, grass_life(in.world.xz, fields, footprint, wind), grass_k);
+                    sum = add_life(sum, grass_life(in.world.xz, footprint, wind), grass_k);
                 }
-                if (sand_k > 0.01) {
-                    sum = add_life(sum, sand_life(in.world.xz, h, fields, footprint, wind), sand_k);
-                }
-                if (snow_k > 0.01) {
-                    sum = add_life(sum, snow_life(in.world.xz, h, fields, footprint, wind), snow_k);
+                if (max(sand_k, snow_k) > 0.01) {
+                    let h = wind_heading(in.world.xz);
+                    if (sand_k > 0.01) {
+                        sum = add_life(sum, sand_life(in.world.xz, h, footprint, wind), sand_k);
+                    }
+                    if (snow_k > 0.01) {
+                        sum = add_life(sum, snow_life(in.world.xz, h, footprint, wind), snow_k);
+                    }
                 }
                 life = total_life(sum);
             }
@@ -1841,7 +1851,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     var speckled = 0.0;
     // (The painting's shapes without its pixels' own grain; below 0 where the HD surfaces do not reach.)
     var drawn_shapes = vec3<f32>(-1.0);
-    if (!ROCKWORK && hd > 0.0) {
+    if (!ROCKWORK && !AFAR && !DEEP && hd > 0.0) {
         let large = smoothstep(0.95, 0.5, art.rho);
         // (Nearer in the painting is looked at through the ground's own relief, a pixel of it this way or that: its
         // shapes, smooth blots by then, have the edges of stones, sand and bark.)
@@ -1891,7 +1901,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         relief_n = normalize(n + vec3<f32>(-slope.x, 0.0, -slope.y) * relief);
         speckled = hd * smoothstep(0.045, 0.14, g.energy) * (1.0 - bare);
     }
-    if (mat_k > 0.0) {
+    if (!AFAR && !DEEP && mat_k > 0.0) {
         // The material's own grain takes the place of the dither's: the colour from the paint
         // averaged over four art pixels or so (the dither's rainbow gone), its light and shade
         // (and the rain's darkening) evened out only as much as the material calls for; its
@@ -1933,7 +1943,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         // (Water has no grain: a pool's colour, not its paint's speckle nor the turf's blades. TA painted it
         // the blue of its sea: here that is the sky it mirrors, over its own dark water, darker out in the
         // middle, with the mud of its bed showing by the edge.)
-        let out = sea_hued(art_sample(shown.px, 4.5, 0.0));
+        let out = sea_hued(art_broad(shown.px, 4.5));
         let water = weathered(shown_color(art_soft(shown.px, 3u), shown), weather);
         let murk = mix(vec3<f32>(0.75, 0.68, 0.4) * luminance(water), water * vec3<f32>(0.5, 0.75, 0.7), smoothstep(0.1, 0.6, out));
         albedo = mix(albedo, murk * mix(0.62, 0.34, smoothstep(0.25, 0.9, out)), pooled);
@@ -1952,7 +1962,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         }
         let open = reborn * select(plain, 0.0, mirror) * smoothstep(0.55, 0.8, n.y)
             * (1.0 - smoothstep(0.0, 3.0, depth)) * (1.0 - smoothstep(1500.0, 4000.0, beyond));
-        if (open > 0.0 && !mirror) {
+        if (!DEEP && open > 0.0 && !mirror) {
             albedo = mix(albedo, macro_ground(albedo, in.world.xz, footprint, beyond), open);
         }
         albedo = mix(albedo, vec3<f32>(luminance(albedo)), reborn * detail_world.look[4].x);
@@ -1984,7 +1994,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     if (beach_here) {
         let inland = -waterline;
         // (Further up than the swash's foam runs, which covers its first few units.)
-        let reach = 8.0 + 5.0 * noise(in.world.xz / 23.0 + vec2<f32>(4.3, 1.1));
+        let reach = 8.0 + 5.0 * noise_seen(in.world.xz / 23.0 + vec2<f32>(4.3, 1.1));
         let beach = foam_beach(length(slope));
         let sea = select(0.0, painted_sea_likeness(painted_albedo), frame.shore_land.a > 0.0);
         let soaked = (1.0 - smoothstep(reach * 0.4, reach, inland)) * (1.0 - smoothstep(1.5, 3.0, above)) * beach * (1.0 - sea);
@@ -2013,13 +2023,13 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // detail without its shade.
     // Enhanced Classic keeps more of its paint where it painted the face.
     var wall_k = 0.0;
-    if (wall > 0.0) {
-        let about = shown_color(art_sample(shown.px, 4.5 + shown.blur, 0.0), shown);
+    if (!DEEP && wall > 0.0) {
+        let about = shown_color(art_broad(shown.px, 4.5 + shown.blur), shown);
         // (Nor does the sea TA painted over a shore's slope stand on it.)
-        let around = shown_color(art_sample(shown.px, 6.0, 0.0), shown);
+        let around = shown_color(art_broad(shown.px, 6.0), shown);
         let sea_there = max(sea_painted, select(0.0, smoothstep(0.04, 0.2, max(sea_hued(about), sea_hued(around))) * shore.known, sea_near));
         let wide = mix(about, shore.strand, sea_there);
-        let region = shown_color(art_sample(shown.px, 8.0, 0.0), shown);
+        let region = shown_color(art_broad(shown.px, 8.0), shown);
         // The ground that lies on its ledges: what is painted round it, not the sea by it.
         var ground = mix(around, shore.strand, sea_there);
         let m = select(wall_material(), 8u, built);
@@ -2043,7 +2053,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         }
         // (Where TA's painting is good for the slope, its colours a little calmed.)
         if (turned < 1.0) {
-            var paint = mix(shown_color(art_sample(shown.px, mix(2.5, 4.0, blown_up), 0.0), shown), shore.strand, sea_there);
+            var paint = mix(shown_color(art_broad(shown.px, mix(2.5, 4.0, blown_up)), shown), shore.strand, sea_there);
             if (ROCKWORK) {
                 // (Its hue, not its light and shade: those were the smooth slope's.)
                 paint *= clamp(want / max(luminance(paint), 1e-3), 0.7, 2.2);
@@ -2070,13 +2080,13 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // what is painted where the ground stands (its art at sea level's offset: the bank or the
     // hillside), or failing that the painted beach's colour, keeping the light and shade the
     // detail gave it.
-    if (water_on && frame.shore_land.a > 0.0 && depth < -1.0 && in_beyond <= 0.0) {
-        let n0 = normalize(in.normal);
+    // (At any height over the sea, and so in the shader of ground with none near as well.)
+    if (!DEEP && frame.water.w > 0.5 && frame.shore_land.a > 0.0 && depth < -1.0 && in_beyond <= 0.0) {
         let unseen = 1.0 - smoothstep(0.7, 0.95, n0.y + 0.5 * n0.z);
         let sea_light = max(luminance(frame.shore_water.rgb * frame.shore_water.rgb), 1e-4);
         // (Not by the melt: a lava world's banks are dark basalt. How near the sea, only where
         // it is asked.)
-        let rimmed = select(unseen, 0.0, molten());
+        let rimmed = select(unseen, 0.0, lava_world());
         var near = 0.0;
         var rim = (1.0 - smoothstep(0.35, 0.7, luminance(painted_albedo) / sea_light)) * rimmed;
         if (rim > 0.0) {
@@ -2085,7 +2095,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         }
         let wrong = unseen * max(painted_sea_likeness(painted_albedo), rim) * smoothstep(-1.0, -4.0, depth);
         if (wrong > 0.0) {
-            let stand = art_sample(art_px + vec2<f32>(0.0, (in.world.y - frame.world.y) * 0.5), max(lod, 2.0), 0.0);
+            let stand = art_broad(art_px + vec2<f32>(0.0, (in.world.y - frame.world.y) * 0.5), max(lod, 2.0));
             let beach = frame.shore_land.rgb * frame.shore_land.rgb;
             let tone = clamp(luminance(albedo) / max(luminance(painted_albedo), 1e-3), 0.5, 1.6);
             var stand_rim = (1.0 - smoothstep(0.35, 0.7, luminance(stand) / sea_light)) * rimmed;
@@ -2113,9 +2123,9 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let deep = max(smoothstep(80.0, 124.0, shore.out), smoothstep(0.6 * SHELF_BED, SHELF_BED, depth));
         let beach = mix(shore_beach(shore.gentle), 0.5, deep);
         let top = -RUN_UP * shore.gentle;
-        var n = vec4<f32>(0.0);
+        var n = vec2<f32>(0.0);
         if (tide.still < 4.0) {
-            n = noise_at(array<vec2<f32>, 4>(in.world.xz / 23.0 + vec2<f32>(4.3, 1.1), in.world.xz / 4.3, vec2<f32>(0.0), vec2<f32>(0.0)), 2u);
+            n = vec2<f32>(noise_seen(in.world.xz / 23.0 + vec2<f32>(4.3, 1.1)), noise_seen(in.world.xz / 4.3));
         }
         let soak = mix(3.0, 4.0 + 9.0 * saturate(0.45 + 2.2 * n.x), beach);
         let soaked = smoothstep(top - soak, top - 0.35 * soak, tide.still + 2.5 * n.y * beach) * drawn_here;
@@ -2255,7 +2265,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         sheet += vec3<f32>(buckled.x, 0.0, buckled.y);
     }
     let spec_n = normalize(sheet + eye * max(0.08 - dot(sheet, eye), 0.0));
-    if (reborn * mat_k > 0.0 && depth <= 0.5) {
+    if ((PLATED || !(AFAR || DEEP)) && reborn * mat_k > 0.0 && depth <= 0.5) {
         let v = eye;
         let h = normalize(v + frame.sun_dir.xyz);
         // (Relief the pixel no longer resolves roughens the surface instead.)
@@ -2305,7 +2315,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     pooled *= smoothstep(0.95, 0.985, n.y);
     puddle = max(puddle, pooled);
     let gleam = max(max(wet, shore_wet * 0.3), max(awash, pooled));
-    if (gleam > 0.0) {
+    if (!DEEP && gleam > 0.0) {
         let v = view_dir(in.world);
         var rip = rain_ripples(in.world.xz, t, frame.rain.y, footprint);
         if (pooled > 0.0) {
@@ -2351,8 +2361,8 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // pass, so the painted melt below the surface is left alone). Beyond the map the melt
     // nearby is the mirrored ground's.
     if (molten() && water_on && frame.shore_land.a > 0.0 && depth > -80.0 && depth < 1.0) {
-        var near = painted_water(art_sample(shown.px, 5.5, 0.0));
-        var around = painted_water(art_sample(shown.px, 7.0, 0.0));
+        var near = painted_water(art_broad(shown.px, 5.5));
+        var around = painted_water(art_broad(shown.px, 7.0));
         if (beyond > 0.0) {
             let w = beyond_wet_from(beyond_ground_from(shown.at, in.world.xz, beyond, shown.far, false).y, in.world.xz, beyond);
             near = mix(near, smoothstep(0.2, 0.6, w), beyond_coast_mix(beyond));
@@ -2360,7 +2370,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         }
         lit += albedo * lava_glow(near, around * smoothstep(-80.0, -24.0, depth), t) * (1.0 - dry_melt);
         // (And right beside it the rock itself is red hot.)
-        let beside = painted_water(art_sample(shown.px, 3.5, 0.0));
+        let beside = painted_water(art_broad(shown.px, 3.5));
         lit += lava_heat_color(0.2) * beside * beside * 0.3 * smoothstep(-12.0, -2.0, depth) * (1.0 - dry_melt) * reborn;
     }
     // (Not on walls: melt does not stand on a cliff, whatever the paint stretched up it says.)

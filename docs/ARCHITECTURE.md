@@ -1284,7 +1284,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   are made with the rest, a few hundredths of a second more from the driver's cache. Those that light a
   metal world's plating and the one that draws rocks adrift in space are made by that worker on every backend; where it takes no worker's while (the
   camera or WORLD STYLE changed in a battle, the map editor), a thread beside the frames makes what is
-  missing (`Renderer::want_ground`), but on Direct3D 12 with DXC.
+  missing (`Renderer::want_ground`), but on Direct3D 12 with DXC. So are, from a load's end on, the kinds of ground that only draw
+  faster what others draw as well; with DXC they are left out, and the others draw it all.
 * **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
   alike, comes from `gpu::open_instance`. With debug layers on (debug builds and the tests, or
   `WGPU_VALIDATION=1`) and more than one backend to choose from, it chooses the backend first, on
@@ -1316,7 +1317,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (trees, rocks, whatever else stands painted) was reported missing on an AMD RX 9060 XT. On
   Direct3D 12 the mask put the other out of action: those edges had no antialiasing at all.
   `no_pipeline_turns_alpha_into_coverage` keeps it out.
-* **Terrain**: chunked heightmap mesh; fragment shader resolves the virtual map image
+* **Terrain**: the heightmap, chunk by chunk of 32 cells, in the triangles below; fragment shader resolves the virtual map image
   through a tile-index texture and a deduplicated tile atlas with per-tile box mips
   (exact for 32 px tiles). From a quarter of its size down the painting is put together in one
   texture with mips (`terrain_painting.rs`, `painting`; from an eighth or a sixteenth on maps whose quarter
@@ -1325,6 +1326,39 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   coast's), sixteen texels each, and over tiles every one of them was looked up by hand, and its tile before
   it. That was a fifth of the card's time on the ground. Dynamic relighting
   is relative to the painted lighting; sun shadows from a 4096² map fitted to the view.
+  * **Its triangles** (`ground_mesh.rs`). A map has a height every sixteen units, and two triangles a cell are its ground
+    exactly. Most of it is level, or falls as evenly as a board, for many cells on end. A card shades a pixel once for every
+    triangle with a part in it (on most, for every block of two by two pixels), and the ground's shader is the dearest of the
+    frame: with a cell four pixels wide, as when a player looks at the whole map, every pixel was worked out several times.
+    So each chunk has a list of the triangles it is drawn in, made on every core before the map's first frame, and again where
+    its heights change: squares of cells, each in two triangles, or in a fan from its middle where those beside it are smaller.
+    Near by the squares are of up to 8 cells, and the ground is what it was to a fifth of a unit; further off of 16 and 32,
+    where it may lie 1.5 and 6 units lower, each chunk as far as that shows by no more than half a pixel (`Sight::level`: how
+    far off its nearest point is, and how much from the side it is seen). Over every installed map that leaves 56, 41 and 22%
+    of the triangles, with 65, 52 and 36% of their edges' length, where a pixel is shaded more than once.
+    Never does it lie higher than the ground is, or a runway or a scorch mark would sink into it; its corners are let down
+    a little for that (`Level::sunk`), but not at the sea's level, where the water's edge would wander, nor along the map's own
+    edges, where the land beyond them begins, every one of its vertices still there. A square is held to the ground as it is
+    drawn, with every vertex along its edges, those of smaller squares beside it too, and all along the creases of its fan,
+    which cross cells split the other way: where it is not near enough it is parted. Each chunk is made on its own,
+    whatever those beside it are drawn in: a hem hangs from its edges, so that a crack shows the ground's own colour, not the
+    sky's. What is void on a world in space is a list apart, drawn only where the stars do not show.
+    No vertex is stored: an index names the chunk, the level and the vertex, and `vs_main` finds its height in the heightmap.
+    What was found at the vertices before is found for each pixel: the normal is a picture beside the heights (the
+    fifth layer of `terrain_ao`, `terrain::normals`, sixteen bits a part), and the slow fields of the wind are looked up by
+    the materials that move in it. `the_ground_of_every_installed_map` (ignored) surveys what is left of every map's.
+  * **Drawn by what it needs** (`ground_places.rs`, `terrain::GroundKind`). A fragment shader is as slow as its longest path
+    makes it, however rarely a pixel takes that: the room for what it works with at its worst is kept free for every one. The
+    ground's has a shore's surf and wet sand in it, the bed of the deep, the melt of a lava world and every material there is.
+    So the ground is told apart, in squares of eight cells: dry land with nothing of the water near, what lies by a shore (or so
+    low over the melt that it is lit by it), the bed of shallows, and the bed so deep that the murk hides all that it is made of.
+    No triangle lies in two of these. Each is drawn by a shader with only that in it which may show there (the constants
+    `SHORES`, `WATER` and `DEEP` at its head), and ground seen from so far off that nothing of its materials shows by one without
+    them (`AFAR`, `Sight::afar`). So are the crags on dry land, and the land beyond the edges of a map without a sea. The
+    picture is the same. Where its water is drawn (234 of the 304 installed maps have some) 41% of a map's ground is dry on average, 27% deep and 1%
+    the bed of shallows; on the others all of it is dry (`where_the_ground_of_every_installed_map_lies`, ignored).
+    A kind that only draws faster what another draws as well (`GroundKind::leaner`) is never waited for: the other draws its
+    ground until it is there (`GroundKind::instead`).
   * **The ground at large** (`ground_cover.rs`; the third and fourth layers of `terrain_ao`, a texel a
     vertex): worked out once as the map loads, on every core (and again round whatever changes of it: the
     editor's strokes; where a building levels the ground, what lies on it alone), not at every pixel. How it *looks* (`ground_looks`): where the
@@ -1568,13 +1602,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     weak graphics cards, leave the ground still) while the player's GROUND IN THE WIND
     (`graphics.ground_life`, Graphics, on by default, outside the levels; every benchmark pass has
     it on) is on, and 0 for those who asked for reduced motion (`ground_life_strength`);
-    `TA_GROUND_LIFE=0|1` for captures. The slow part of it (gusts, the packets of cat's paws, dust:
-    hundreds of units across) is found at the mesh's vertices (`life_fields`, passed on in
-    `VsOut`'s `life_a` and `life_b`), and only the fine part, the strands and the paws, for
-    each pixel: the terrain's pixel shader is already large, and what is added to it slows the
-    rest of it down (all of it found for each pixel, the ground in the wind took a sixth of the
-    scene pass on grass; found as it is, a few per cent). The foliage and the painted trees
-    already sway in the same wind (`wind_bend`; not in TA's own camera).
+    `TA_GROUND_LIFE=0|1` for captures. Its noise (gusts, the packets of cat's paws, dust), and that of the
+    ground's other patterns, is looked up in a picture made as the game starts (`terrain_detail::noise_texels`, the last
+    layer of the materials' texture; `gusts_seen` and `noise_seen` in terrain.wgsl): the noise of `gusts` and `noise`, to within
+    a fiftieth (a test on the graphics card), which begins again after 64 of its cells. Worked out for each pixel it took a third of a
+    millisecond of a 4K frame over grass. The foliage and the painted trees sway in the same wind
+    (`wind_bend`; not in TA's own camera).
   * **The world's grade** (Reborn style, `terrain_detail::world_grade`; `world_grade` and
     `world_graded` in common.wgsl, its parameters the frame's `world_grade`): TA painted some
     worlds in a narrow band of dim values (urban, red planets),
@@ -2132,11 +2165,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     `terrain::shader_source_for`), the ground's with a metal world's plating and without as well (`PLATED`),
     and once more for rocks adrift in space (`SPACE`): a pipeline for each `terrain::GroundKind`. Code a fragment shader never runs still costs it: the shores
     in the one shader slowed the ground by a tenth on maps without any water, the plating by a twentieth on
-    maps without any. Only the 512-unit chunks with a
-    shore near are drawn by the shaders that have them: those with land and water within 9 cells (nothing
+    maps without any. Only what has a shore near is drawn by the shaders that have them, squares of eight cells of the ground
+    ("Drawn by what it needs" above) and 512-unit chunks of the water: with land and water within 9 cells of them (nothing
     is drawn by a shore from further off than 128 units), or with low land that has sea painted on it
-    (`terrain::chunks_by_shores`, told again round every change; `TerrainGpu::cull` lists them after the
-    others, `WaterSurface::cull` too). Both join without a seam: by the time the shore's shader reaches
+    (`ground_places::places`, told again round every change; `TerrainGpu::cull` and `WaterSurface::cull` list them
+    apart from the others). They join without a seam: by the time the shore's shader reaches
     the end of what it draws it draws what the other does. In it each step is worked out only where it
     tells (the strand's ragged end about where that lies, the coves and the wet as far up as waves run,
     the ground's caustics where the water draws no bed over them).
@@ -2444,8 +2477,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   The battlefield stands out, as in Supreme Commander; zoomed out, the land beyond had filled
   most of the screen, shimmering. A metal or urban world's far land is blocks of plating
   and the moon's a field of craters (its regolith's detail map enlarged), lit by the sun
-  (`far_surface` in terrain.wgsl). The terrain and water shaders are each built twice
-  (`FAR_LAND`, `terrain::shader_source_for`): the map's own pipelines without any of this, the
+  (`far_surface` in terrain.wgsl). The terrain and water shaders are built with this and without
+  (`FAR_LAND`, `terrain::shader_source_for`): the map's own pipelines without any of it, the
   skirt's and the outer water's with it (a fragment shader is as slow as its longest path: the
   map's ground drew a tenth slower for code only the ground beyond it runs). Darker and greyer a
   little, haze thickening towards the horizon; seas, lava and mist run to the horizon. Its land

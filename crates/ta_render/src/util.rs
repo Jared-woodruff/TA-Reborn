@@ -31,10 +31,13 @@ pub fn source_of(name: &str, built_in: &'static str) -> &'static str {
 
 /// Creates a shader module with the shared declarations prepended.
 pub fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(with_common(source).into()),
-    })
+    shader_standalone(device, label, &with_common(source))
+}
+
+/// A shader's label as Direct3D 12's compiler (DXC) can have it, which takes it for the name of the file it reads: one
+/// with a colon in it is none, and the shader does not compile.
+fn file_name(label: &str) -> String {
+    label.replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_")
 }
 
 /// Whether the renderer's shaders read the ray-traced shadows and ambient occlusion (see
@@ -126,7 +129,7 @@ pub fn with_surfaces(source: &str) -> String {
 /// Creates a shader module without the shared frame declarations.
 pub fn shader_standalone(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
+        label: Some(&file_name(label)),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     })
 }
@@ -290,6 +293,15 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shaders_label_is_a_files_name() {
+        for label in ["orbit: the war", "terrain_far_dry (crags)", "a/b\\c", "what?"] {
+            let name = file_name(label);
+            assert!(!name.contains([':', '/', '\\', '?']) && name.len() == label.len(), "{name}");
+        }
+        assert_eq!(file_name("terrain_far_dry (crags)"), "terrain_far_dry (crags)");
+    }
 
     /// Every float the curve's power part draws, looked up, is the byte worked out; and the rest
     /// (black, the linear part, past white, below black, NaN) are worked out as they were.

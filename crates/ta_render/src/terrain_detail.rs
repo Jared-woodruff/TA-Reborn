@@ -9,8 +9,8 @@
 //!
 //! After them come the faces of the worlds' walls (`tools/terrain/walls.py`), which the shader
 //! stands on the steep ground: crag, a canyon's beds, basalt columns or a metal world's hull
-//! ([`world_walls`]); and last the litter under trees, which lies where they stand and not by the
-//! ground's colour (`ground_cover.rs`).
+//! ([`world_walls`]); then the litter under trees, which lies where they stand and not by the
+//! ground's colour (`ground_cover.rs`); and last the shaders' noise, worked out once ([`noise_texels`]).
 
 use crate::terrain::byte_mips;
 
@@ -22,6 +22,8 @@ pub const WALLS: [&str; 4] = ["crag", "strata", "columns", "hull"];
 /// What lies where it falls, whatever the ground, the layers after the walls: fallen leaves (`tools/terrain/turf.py`).
 pub const LOOSE: [&str; 1] = ["litter"];
 const LAYERS: usize = MATERIALS.len() + WALLS.len() + LOOSE.len();
+/// The layer after them: the shaders' noise ([`noise_texels`]).
+const NOISE: usize = LAYERS;
 const SIZE: u32 = 512;
 /// The height's slope per texel is stored times this (it is small; the shader scales it back
 /// with each material's own relief).
@@ -379,7 +381,7 @@ impl TerrainDetail {
         let levels = SIZE.ilog2() + 1;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("terrain detail"),
-            size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: LAYERS as u32 },
+            size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: LAYERS as u32 + 1 },
             mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -405,7 +407,10 @@ impl TerrainDetail {
                 })
                 .collect()
         };
-        for (layer, mips) in materials.into_iter().enumerate() {
+        // (The noise is only ever read as it is, no mip of it.)
+        let noise = vec![(SIZE, SIZE, noise_texels())];
+        debug_assert_eq!(materials.len(), NOISE);
+        for (layer, mips) in materials.into_iter().chain([noise]).enumerate() {
             for (level, (w, h, data)) in mips.into_iter().enumerate().take(levels as usize) {
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
@@ -543,6 +548,43 @@ fn wall_texels(png: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(img.into_raw())
 }
 
+/// How many cells of the noise's lattice lie across its layer, before it begins again.
+const NOISE_CELLS: u32 = 64;
+
+/// Two of the shaders' noises, worked out once: value noise, 0 to 1 (R: `gust_noise` in common.wgsl, which bends the trees,
+/// whose lattice begins again after as many cells there: `gusts`), and gradient noise, -1 to 1 (G: `noise` in noise.wgsl),
+/// eight texels to a cell of their lattices. The ground in the wind asks for six and eight of them a pixel: worked out there,
+/// they took a tenth of the time the ground takes the card, looked up next to none.
+fn noise_texels() -> Vec<u8> {
+    use rayon::prelude::*;
+    let n = SIZE as usize;
+    let mut out = vec![255u8; n * n * 4];
+    out.par_chunks_mut(n * 4).enumerate().for_each(|(y, row)| {
+        for (x, texel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let p = (glam::Vec2::new(x as f32, y as f32) + 0.5) * (NOISE_CELLS as f32 / SIZE as f32);
+            texel[0] = (gusts(p) * 255.0).round() as u8;
+            texel[1] = ((crate::land_beyond::noise_within(p, NOISE_CELLS as i32) * 0.5 + 0.5) * 255.0).round() as u8;
+        }
+    });
+    out
+}
+
+/// The shaders' `gusts` (common.wgsl).
+fn gusts(p: glam::Vec2) -> f32 {
+    let hash = |x: i32, y: i32| {
+        let wrap = NOISE_CELLS as i32 - 1;
+        let h = ((x & wrap) as u32).wrapping_mul(73_856_093) ^ ((y & wrap) as u32).wrapping_mul(19_349_663);
+        let h = (h ^ (h >> 16)).wrapping_mul(0x045d_9f3b);
+        ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+    };
+    let i = p.floor();
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let (x, y) = (i.x as i32, i.y as i32);
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    mix(mix(hash(x, y), hash(x + 1, y), u.x), mix(hash(x, y + 1), hash(x + 1, y + 1), u.x), u.y)
+}
+
 /// Fine grain must converge to a plain, level surface as it becomes subpixel. A regular box
 /// mip chain retains brightness bias and accumulates byte rounding in its normal channels.
 fn detail_mips(texels: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
@@ -582,6 +624,31 @@ mod tests {
         let line = source.lines().find_map(|l| l.strip_prefix("const ").unwrap_or(l).strip_prefix(name).filter(|rest| rest.starts_with([':', ' '])));
         let value = line.and_then(|l| l.split('=').nth(1)).unwrap_or_else(|| panic!("no {name}"));
         value.trim().trim_end_matches(';').trim_end_matches('u').parse().unwrap_or_else(|e| panic!("{name}: {value}: {e}"))
+    }
+
+    /// What the ground looks up is what the shaders would work out: the gusts anywhere, over the edges of the lattice they
+    /// begin again at, and the other noise within it.
+    #[test]
+    fn the_noise_looked_up_is_the_shaders_own() {
+        use crate::ground_mesh::tests::{answered, card, of};
+        let (common, terrain) = (include_str!("shaders/common.wgsl"), include_str!("shaders/terrain.wgsl"));
+        assert_eq!((constant(terrain, "NOISE_LAYER") as usize, constant(terrain, "NOISE_CELLS") as u32), (NOISE, NOISE_CELLS));
+        let Some(card) = card() else { return };
+        let given = ["const NOISE_LAYER: u32 = 0u;\nconst NOISE_CELLS: f32 = 64.0;\n", include_str!("shaders/noise.wgsl"), of(common, "gusts"), of(common, "lattice_noise"), of(terrain, "gusts_seen"), of(terrain, "noise_seen")].concat();
+        let given = given.replace("detail_maps", "layers").replace("detail_sampler", "filtered");
+        let asked: Vec<[f32; 4]> = (0..4000).map(|i| (i as f32 * 0.7548, i as f32 * 0.5698)).map(|(x, y)| [(x % 300.0) - 150.0, (y % 300.0) - 150.0, x % 63.0, y % 63.0]).collect();
+        let got = answered(&card, &given, "vec4<f32>(gusts(p.xy), gusts_seen(p.xy), noise(p.zw), noise_seen(p.zw))", [0.0; 3], (SIZE, SIZE, &noise_texels()), &asked);
+        let (mut most, mut mean) = ([0.0f32; 2], [0.0f32; 2]);
+        for g in &got {
+            for (k, apart) in [(g[0] - g[1]).abs(), (g[2] - g[3]).abs()].into_iter().enumerate() {
+                most[k] = most[k].max(apart);
+                mean[k] += apart / got.len() as f32;
+            }
+        }
+        println!("looked up, the gusts are at most {:.4} ({:.4} on average) and the noise {:.4} ({:.4}) from what they are worked out", most[0], mean[0], most[1], mean[1]);
+        assert!(most[0] < 0.02 && most[1] < 0.04 && mean[0] < 0.005 && mean[1] < 0.01);
+        let spread = got.iter().map(|g| g[2] * g[2]).sum::<f32>() / got.len() as f32;
+        assert!(spread.sqrt() > 0.1, "and there is some: {spread}");
     }
 
     #[test]

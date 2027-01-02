@@ -86,6 +86,8 @@ pub mod sprites;
 mod surroundings;
 pub mod terrain;
 mod ground_cover;
+mod ground_mesh;
+mod ground_places;
 #[cfg(test)]
 mod ground_paint_tests;
 pub use ground_cover::Standing;
@@ -260,6 +262,7 @@ pub use wakes::{WakePoint, WakeTrail};
 pub use water::{Fluid, PaintedSea, WaterSettings, WaterSurface};
 use clouds::CloudShadows;
 use gpu_particles::{GpuParticles, ParticleLayer};
+use ground_places::Liquid;
 use heat::HeatRenderer;
 use lights::{GpuLight, LightGrid};
 use kept::{Draws, Features, FoliageView, KeptFeatures};
@@ -269,7 +272,7 @@ use reflection::Reflections;
 use sight::Sight;
 pub use sight::{FogOfWar, fog_brightness};
 use sky::{MapAtmosphere, SkirtMesh, SkyPipeline};
-use terrain::{TerrainGpu, TerrainPipeline};
+use terrain::{GroundKind, Sea, TerrainGpu, TerrainPipeline};
 use raytrace::RayTracing;
 use terrain_shadow::TerrainShadow;
 use timing::GpuTimer;
@@ -1363,7 +1366,7 @@ impl Renderer {
             let land = (look == terrain::TileLook::Plated).then(|| t.land_balance.map(|v| v * t.land_key));
             let graded_anew = land.is_some() != self.plated_land.is_some();
             self.plated_land = land;
-            self.tell_shores();
+            self.tell_sea();
             if graded_anew {
                 self.grade_ground();
             }
@@ -1399,14 +1402,24 @@ impl Renderer {
         Some(PaintedSea { shore: painted.shore.map(|s| self.plated_land.unwrap_or(s)), ..painted })
     }
 
-    /// Tells the terrain the colours its shores' painted sea and land are told apart by.
-    fn tell_shores(&mut self) {
+    /// Tells the terrain what its sea is drawn as, and the colours its shores' painted sea and land are told apart by.
+    fn tell_sea(&mut self) {
         let colours = self.painted_sea().and_then(|p| {
             let (sea, land) = p.shore_uniforms();
             (land[3] > 0.0).then(|| [land, sea].map(|c| Vec3::new(c[0], c[1], c[2])))
         });
+        let liquid = self.sea_as();
         if let Some(t) = self.terrain.as_mut() {
-            t.tell_shores(colours);
+            t.tell_sea(liquid, colours);
+        }
+    }
+
+    /// What the map's sea is drawn as.
+    fn sea_as(&self) -> Liquid {
+        match self.fluid().filter(|_| self.water_visible()) {
+            Some(Fluid::Lava) => Liquid::Lava,
+            Some(_) => Liquid::Water,
+            None => Liquid::Nothing,
         }
     }
 
@@ -1543,7 +1556,7 @@ impl Renderer {
         self.terrain = Some(terrain);
         // (Another map's crags do not stand on it: its own are set into it once it is known, `set_crags`.)
         self.set_crags(&[]);
-        self.tell_shores();
+        self.tell_sea();
         self.tell_look();
         self.rebuild_frame_groups();
         self.update_skirt();
@@ -1593,6 +1606,21 @@ impl Renderer {
     /// Whether this frame draws the sky and the ground beyond the map.
     fn sky_visible(&self, camera: &Camera) -> bool {
         camera.mode == CameraMode::Perspective && self.lighting.sky.enabled
+    }
+
+    /// Whether this frame has the stars below it where the map is void.
+    fn shows_space(&self, camera: &Camera) -> bool {
+        self.sky_visible(camera) && self.world_sky.space > 0.0
+    }
+
+    /// How `camera` sees the ground, by `mirror` where it is not the identity (see ground_mesh.rs).
+    fn sight(camera: &Camera, mirror: Mat4) -> ground_mesh::Sight {
+        let perspective = camera.mode == CameraMode::Perspective;
+        ground_mesh::Sight {
+            planes: kept::clip_planes(camera.view_proj() * mirror),
+            eye: perspective.then(|| mirror.transform_point3(camera.eye())),
+            pixels: if perspective { 0.5 * camera.viewport.y / (0.5 * camera.fov_y).tan() } else { camera.zoom },
+        }
     }
 
     /// The map's own light at noon: the lighting, and the sky's colours for it.
@@ -1694,8 +1722,19 @@ impl Renderer {
 
     /// Whether what draws them is there: the water's, and the ground's on the map and beyond it.
     fn shores_made(&self) -> bool {
-        let ground = |beyond| [false, self.plated_land.is_some()].into_iter().any(|plated| self.terrain_pipeline.made(terrain::GroundKind { beyond, shores: true, plated, space: false }));
+        let ground = |beyond| [false, self.plated_land.is_some()].into_iter().any(|plated| self.terrain_pipeline.made(GroundKind { beyond, sea: Sea::Drawn, plated, ..GroundKind::PLAIN }));
         ground(false) && ground(true) && std::sync::LazyLock::get(&*self.water_pipeline.by_shores).is_some()
+    }
+
+    /// How the map's ground is shown, its shores drawn or not, its void open to the sky or not.
+    fn ground_shown(&self, shores: bool, open: bool) -> terrain::GroundShown {
+        terrain::GroundShown { sea: self.sea_as() != Liquid::Nothing, shores, plated: self.plated_land.is_some(), open, murky: self.lighting.water.caustics >= 1.0 }
+    }
+
+    /// The kind of ground that lies beyond the map's edges.
+    fn kind_beyond(&self, shown: &terrain::GroundShown) -> GroundKind {
+        let whole = GroundKind::whole(shown, false);
+        GroundKind { beyond: true, sea: if shown.shores { Sea::Drawn } else { whole.sea }, ..whole }
     }
 
     /// Whether anything may grow on the map's ground, seen by the perspective camera: a metal world is bare, and so
@@ -1755,15 +1794,16 @@ impl Renderer {
 
     /// What draws this map's ground, as it is shown with the perspective camera, and is not there yet: its
     /// own kinds of ground, and the water by the shores.
-    fn ground_to_make(&self) -> (Vec<terrain::GroundKind>, bool) {
+    fn ground_to_make(&self) -> (Vec<GroundKind>, bool) {
         let (plated, shores) = (self.plated_land.is_some(), self.shores_to_draw());
-        let plain = terrain::GroundKind { beyond: false, shores: false, plated, space: false };
-        let mut kinds = vec![plain, terrain::GroundKind { beyond: true, shores, ..plain }];
+        let plain = GroundKind { plated, ..GroundKind::PLAIN };
+        let sea = if shores { Sea::Drawn } else { Sea::Any };
+        let mut kinds = vec![plain, GroundKind { beyond: true, sea, ..plain }];
         if shores {
-            kinds.push(terrain::GroundKind { shores, ..plain });
+            kinds.push(GroundKind { sea, ..plain });
         }
         if self.terrain.as_ref().is_some_and(|t| t.in_space()) {
-            kinds = vec![terrain::GroundKind { space: true, plated: false, ..plain }];
+            kinds = vec![GroundKind::whole(&self.ground_shown(false, true), true)];
         }
         kinds.retain(|&kind| !self.terrain_pipeline.made(kind));
         (kinds, shores && std::sync::LazyLock::get(&*self.water_pipeline.by_shores).is_none())
@@ -1780,16 +1820,28 @@ impl Renderer {
     pub fn make_ground(&mut self) {
         self.perspective_view = true;
         self.show_tiles();
-        if let Some(make) = self.ground_maker() {
+        if let Some(make) = self.ground_maker(Vec::new()) {
             make();
         }
+        // (What draws the same ground faster is not waited for.)
+        self.want_ground(&self.ground_shown(self.shores_to_draw() && self.shores_made(), false));
     }
 
-    /// What makes all that [`Renderer::ground_to_make`] lists, if there is any.
-    fn ground_maker(&self) -> Option<impl FnOnce() + Send + 'static> {
-        let (kinds, water) = self.ground_to_make();
-        let undergrowth = (self.grows() && !self.undergrowth.made()).then(|| self.undergrowth.maker());
-        let crags = self.crags.as_ref().filter(|c| self.has_crags() && !c.made()).map(|c| c.maker());
+    /// The kinds of this map's ground, as it is `shown`, that are drawn faster by shaders which are not there yet
+    /// ([`GroundKind::leaner`]).
+    fn leaner_ground(&self, shown: &terrain::GroundShown) -> Vec<GroundKind> {
+        let Some(t) = &self.terrain else { return Vec::new() };
+        let beyond = (self.perspective_view && !t.in_space()).then(|| self.kind_beyond(shown)).filter(|kind| kind.leaner());
+        t.leaner_kinds(shown).into_iter().chain(beyond).filter(|&kind| !self.terrain_pipeline.made(kind)).collect()
+    }
+
+    /// What makes all that the perspective camera needs and [`Renderer::ground_to_make`] lists, and these `kinds` of
+    /// ground beside, if there is any.
+    fn ground_maker(&self, mut kinds: Vec<GroundKind>) -> Option<impl FnOnce() + Send + 'static> {
+        let (needed, water) = if self.perspective_view { self.ground_to_make() } else { (Vec::new(), false) };
+        kinds.splice(0..0, needed);
+        let undergrowth = (self.perspective_view && self.grows() && !self.undergrowth.made()).then(|| self.undergrowth.maker());
+        let crags = self.crags.as_ref().filter(|c| self.perspective_view && self.has_crags() && !c.made()).map(|c| c.maker());
         if kinds.is_empty() && !water && undergrowth.is_none() && crags.is_none() {
             return None;
         }
@@ -1817,12 +1869,13 @@ impl Renderer {
 
     /// Has the pipelines the ground in view asks for made on a thread beside the frames, where they are not
     /// there yet: the camera or WORLD STYLE changed under way, or the map editor its map's world. Until they
-    /// are, it is drawn without what they have. (Not where the graphics driver makes one thing at a time.)
-    fn want_ground(&mut self) {
-        if self.ground_at_work.as_ref().is_some_and(|t| !t.is_finished()) {
+    /// are, it is drawn without what they have. So are those that only draw faster what others draw as well
+    /// ([`GroundKind::leaner`]), in the first moments of a battle. (Not where the graphics driver makes one thing at a time.)
+    fn want_ground(&mut self, shown: &terrain::GroundShown) {
+        if self.ground_at_work.as_ref().is_some_and(|t| !t.is_finished()) || !util::builds_side_by_side() {
             return;
         }
-        let make = self.ground_maker().filter(|_| util::builds_side_by_side());
+        let make = self.ground_maker(self.leaner_ground(shown));
         self.ground_at_work = make.and_then(|make| std::thread::Builder::new().name("ground's pipelines".into()).spawn(make).ok());
     }
 
@@ -2338,7 +2391,7 @@ impl Renderer {
         if camera.mode != CameraMode::Perspective || !self.water_visible() || !matches!(self.fluid(), Some(Fluid::Water | Fluid::Acid)) {
             return false;
         }
-        let sky_on = self.sky_visible(camera);
+        let (sky_on, open) = (self.sky_visible(camera), self.shows_space(camera));
         let (Some(terrain), Some(water)) = (&mut self.terrain, &self.water) else { return false };
         // Water in view: wet chunks on the map, or a sea that continues beyond it.
         let map = terrain.field.size_px();
@@ -2350,7 +2403,9 @@ impl Renderer {
         // units reach above it.
         let sea = terrain.field.sea_level;
         let (min, max) = camera.slab_bounds([2.0 * sea - 260.0, sea], true);
-        terrain.cull_reflection(&self.gpu.queue, min, max);
+        let mut sight = Self::sight(camera, reflection::mirror(sea));
+        sight.pixels *= size.1 as f32 / height.max(1) as f32;
+        terrain.cull_reflection(&sight, [min, max], open);
         self.reflections.prepare(&self.gpu.device, size);
         true
     }
@@ -2594,7 +2649,7 @@ impl Renderer {
             },
             liquid: [
                 if acid { 1.0 } else { 0.0 },
-                match (sky_on && self.world_sky.space > 0.0, self.world_sky.planet_below) {
+                match (self.shows_space(camera), self.world_sky.planet_below) {
                     (false, _) => 0.0,
                     (true, true) => 1.0,
                     (true, false) => 2.0,
@@ -3135,13 +3190,17 @@ impl Renderer {
         let (min, max) = camera.ground_bounds(260.0);
         self.perspective_view = camera.mode == CameraMode::Perspective;
         self.show_tiles();
-        if self.perspective_view {
-            self.want_ground();
+        if self.terrain.as_ref().is_some_and(|t| t.liquid() != self.sea_as()) {
+            self.tell_sea();
         }
         let shores = self.shores_drawn(camera);
+        let shown = self.ground_shown(shores, self.shows_space(camera));
+        self.want_ground(&shown);
+        let sight = Self::sight(camera, Mat4::IDENTITY);
         if let Some(t) = &mut self.terrain {
             t.lay_cover(&self.gpu.queue);
-            t.cull(&self.gpu.queue, min, max, shores);
+            t.lay_mesh(&self.gpu.device, &self.gpu.queue);
+            t.cull(&sight, [min, max], &shown);
         }
         if let Some(w) = &mut self.water {
             w.cull(&self.gpu.queue, min, max, self.terrain.as_ref().filter(|_| shores).map(|t| t.chunks_by_shores()));
@@ -3153,7 +3212,9 @@ impl Renderer {
         let craggy = self.crags_seen(camera).is_some_and(|seen| {
             let light = (self.frame_lighting.shadow_strength > 0.0).then_some(self.frame_lighting.sun_dir);
             let view = crags::CragView { seen, view_proj: camera.view_proj(), light };
-            self.crags.as_mut().is_some_and(|c| c.prepare(&self.gpu.queue, &view))
+            let (Some(c), Some(t)) = (&mut self.crags, &self.terrain) else { return false };
+            c.tell(t.told(), |at, reach| t.dry(at, reach));
+            c.prepare(&self.gpu.queue, &view)
         });
         let mut fx = self.prepare_effects(camera);
         fx.shores = shores;
@@ -3395,8 +3456,7 @@ impl Renderer {
             // deposit down to its arms, a tank on a scorch mark); there, as in TA, the ground and
             // what lies on it come first.
             let ground_first = camera.mode == CameraMode::Classic;
-            let plated = self.plated_land.is_some();
-            let beyond = terrain::GroundKind { beyond: true, shores: fx.shores, plated, space: false };
+            let beyond = self.kind_beyond(&self.ground_shown(fx.shores, false));
             if let (Some(t), Some(c)) = (&self.terrain, crags) {
                 c.draw_depth(&mut pass, [t.bind_group(), &self.terrain_pipeline.detail]);
             }
@@ -3407,7 +3467,7 @@ impl Renderer {
                 }
             }
             if let Some(t) = &self.terrain {
-                t.draw(&mut pass, &self.terrain_pipeline, plated);
+                t.draw(&mut pass, &self.terrain_pipeline);
                 if let Some(c) = crags {
                     c.draw(&mut pass, [t.bind_group(), &self.terrain_pipeline.detail], fx.shores);
                 }
@@ -3735,15 +3795,16 @@ mod tests {
     /// The ground's and the water's shaders, each with and without the land beyond the map and the
     /// shores, the ground's with and without plating: their names and their sources.
     fn ground_and_water() -> Vec<(String, String)> {
-        let ground = terrain::GroundKind::ALL.map(|kind| (kind.name(), terrain::shader_source_for(kind)));
-        let water = terrain::GroundKind::ALL.into_iter().filter(|kind| !kind.plated && !kind.space).map(|kind| (kind.name().replace("terrain", "water"), water::shader_source_for(kind.beyond, kind.shores)));
-        let crags = [false, true].map(|shores| terrain::GroundKind { beyond: false, shores, plated: false, space: false }).map(|kind| (kind.name().replace("terrain", "crags"), crags::source(kind)));
-        ground.into_iter().chain(water).chain(crags).collect()
+        let ground = GroundKind::all().into_iter().map(|kind| (kind.name(), terrain::shader_source_for(kind)));
+        let water = GroundKind::all().into_iter().filter(|kind| !kind.plated && !kind.space && !kind.leaner());
+        let water = water.map(|kind| (kind.name().replace("terrain", "water"), water::shader_source_for(kind.beyond, kind.sea == Sea::Drawn)));
+        let crags = [Sea::None, Sea::Any, Sea::Drawn].map(|sea| GroundKind { sea, ..GroundKind::PLAIN }).map(|kind| (kind.name().replace("terrain", "crags"), crags::source(kind)));
+        ground.chain(water).chain(crags).collect()
     }
 
     /// The ground's shader with all that any kind of it has.
     fn ground_with_everything() -> String {
-        terrain::shader_source_for(terrain::GroundKind { beyond: true, shores: true, plated: true, space: false })
+        terrain::shader_source_for(GroundKind { beyond: true, sea: Sea::Drawn, plated: true, ..GroundKind::PLAIN })
     }
 
     /// Parses and validates a shader exactly as the renderer assembles it (no GPU needed).
@@ -4118,7 +4179,7 @@ mod tests {
         for name in ["vs_main", "vs_skirt", "fs_main", "fs_reflection"] {
             assert!(has(&terrain, name), "terrain: {name}");
         }
-        let crags = validated("crags", &crags::source(terrain::GroundKind { beyond: false, shores: true, plated: false, space: false }));
+        let crags = validated("crags", &crags::source(GroundKind { sea: Sea::Drawn, ..GroundKind::PLAIN }));
         for name in ["vs_crag", "vs_crag_depth", "fs_crag_depth", "vs_crag_shadow", "fs_main"] {
             assert!(has(&crags, name), "crags: {name}");
         }
@@ -4187,7 +4248,7 @@ mod tests {
         assert_eq!(type_size(&sprites, "Sight"), std::mem::size_of::<sprites::Sight>());
         assert_eq!(type_size(&validated("foliage", crate::wgsl!("foliage.wgsl")), "Planted"), std::mem::size_of::<foliage::Planted>());
         assert_eq!(type_size(&terrain, "DetailWorld"), std::mem::size_of::<terrain_detail::WorldUniform>());
-        let crags = validated("crags", &crags::source(terrain::GroundKind { beyond: false, shores: false, plated: false, space: false }));
+        let crags = validated("crags", &crags::source(GroundKind::PLAIN));
         assert_eq!(type_size(&crags, "Crag"), std::mem::size_of::<crags::Set>());
         assert_eq!(type_size(&crags, "Crags"), std::mem::size_of::<crags::Uniform>());
     }

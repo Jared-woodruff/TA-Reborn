@@ -569,7 +569,7 @@ fn water_fragment(p: vec3<f32>, column: f32, far: f32, frag: vec3<f32>) -> vec4<
             }
             // (TA painted its sea as it looks from above; its land, where the heights have that under
             // the sea, lies under this water as the strand does.)
-            var painted = art_sample(vec2<f32>(on_map.x, on_map.y - 0.5 * smooth_height(on_map)) + shift, max(log2(max(footprint, 1e-3)), 2.0), 0.0);
+            var painted = art_broad(vec2<f32>(on_map.x, on_map.y - 0.5 * smooth_height(on_map)) + shift, max(log2(max(footprint, 1e-3)), 2.0));
             painted *= mix(clear, vec3<f32>(1.0), painted_water(painted));
             bed = mix(painted, bed, smoothstep(-0.12, 0.05, sqrt(dot(shore.strand * clear, vec3<f32>(0.2126, 0.7152, 0.0722))) - sqrt(max(dot(painted, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0))));
             bed = world_graded(bed);

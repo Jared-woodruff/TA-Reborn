@@ -215,11 +215,20 @@ fn lattice_gradient(i: IVec2) -> Vec2 {
 }
 
 fn noise_d(p: Vec2) -> Vec3 {
+    noise_on(p, lattice_gradient)
+}
+
+/// Their `noise` on a lattice that begins again after so many `cells`.
+pub(crate) fn noise_within(p: Vec2, cells: i32) -> f32 {
+    noise_on(p, |i| lattice_gradient(i.rem_euclid(IVec2::splat(cells)))).x
+}
+
+fn noise_on(p: Vec2, gradient: impl Fn(IVec2) -> Vec2) -> Vec3 {
     let fl = p.floor();
     let (i, f) = (fl.as_ivec2(), p - fl);
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let [ga, gb, gc, gd] = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE].map(|c| lattice_gradient(i + c));
+    let [ga, gb, gc, gd] = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE].map(|c| gradient(i + c));
     let (va, vb, vc, vd) = (ga.dot(f), gb.dot(f - Vec2::X), gc.dot(f - Vec2::Y), gd.dot(f - Vec2::ONE));
     let k = va - vb - vc + vd;
     let value = va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * k;
@@ -333,7 +342,7 @@ mod tests {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         let source = format!(
             "{}\n{}",
-            crate::terrain::shader_source_for(crate::terrain::GroundKind { beyond: true, shores: false, plated: false, space: false }),
+            crate::terrain::shader_source_for(crate::terrain::GroundKind { beyond: true, ..crate::terrain::GroundKind::PLAIN }),
             r#"
 @group(2) @binding(20) var<storage, read> points: array<vec2<f32>>;
 @group(2) @binding(21) var<storage, read_write> heights: array<f32>;
