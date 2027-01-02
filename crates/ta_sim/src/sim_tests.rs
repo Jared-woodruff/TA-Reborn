@@ -535,7 +535,7 @@ fn reclaim_reaches_and_removes_rocks_from_every_direction() {
         assert!(!sim.features[0].alive, "approach ({dx}, {dz}): position {:?}, orders {:?}", u.pos, u.orders);
         assert_eq!(sim.players[0].economy.metal, Fx::from_int(100));
         assert_eq!(sim.world.occupant(32, 32), crate::world::Occupant::Free);
-        assert!(sim.take_events().iter().any(|e| matches!(e, SimEvent::FeatureDestroyed { index: 0, .. })));
+        assert!(sim.take_events().iter().any(|e| matches!(e, SimEvent::FeatureDestroyed { index: 0, shot: false, .. })));
     }
 }
 

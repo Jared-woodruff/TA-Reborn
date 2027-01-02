@@ -2217,6 +2217,11 @@ impl Game {
                     self.effects.unit_died(self.scene.take_departed(*id), *type_id, Vec3::from_array(pos.to_f32()), pieces, death, clips, &self.sim, now);
                 }
                 self.effects.on_event(&e, &self.sim, now);
+                if let SimEvent::FeatureDestroyed { index, shot: true, .. } = e
+                    && let Some(goes) = self.sim.features.get(index).and_then(|f| self.features.goes(f.def))
+                {
+                    self.effects.goes_to_pieces(&e, &goes, &self.sim, now);
+                }
                 // (An order of the officer's own that was refused is no news to the player: it looks for another
                 // job, and the unit says nothing of it. The player's own orders take a unit off duty first.)
                 let officers = matches!(&e, SimEvent::OrderFailed { unit, .. } if self.on_duty(*unit));

@@ -56,6 +56,8 @@ struct FeatureVisual {
     light: Option<([f32; 3], f32, f32)>,
     /// It sends up fireworks by night (`rebornfireworks`).
     fireworks: bool,
+    /// As it goes to pieces when it is shot, where TA paints its death.
+    goes: Option<crate::effects::Goes>,
 }
 
 impl FeatureVisual {
@@ -490,6 +492,7 @@ impl FeatureView {
                     if let Some(p) = gaf.entry(&def.seq_name).and_then(|e| e.frames.first()).and_then(|f| Painting::of(f, palette)) {
                         // (Painted lying, if no 3D stand-in takes its place up close.)
                         v.lies = v.upright && painted_lying(def, &p);
+                        v.goes = crate::effects::Goes::of(def, &p);
                         if !off {
                             // (The lines of what is laid along them.)
                             if kind_of(def, &p, None).is_some_and(Kind::laid)
@@ -566,6 +569,15 @@ impl FeatureView {
                 }
             }
         }
+        // (As tall as its model stands, a house in the colour of its walls.)
+        for v in visuals.values_mut() {
+            if let (Some(goes), Some(s)) = (v.goes.as_mut(), &v.stand_in) {
+                goes.tall = s.heights.iter().copied().fold(0.0, f32::max).max(0.5 * goes.tall);
+                if s.stands == Stands::Building {
+                    goes.colour = s.bark;
+                }
+            }
+        }
         log::info!("features: {} instances of {} types ({stand_ins} types with 3D stand-ins) in {:.0} ms", sim.features.len(), visuals.len(), started.elapsed().as_secs_f64() * 1000.0);
         renderer.set_lodes(&grown);
         renderer.set_standing(&standing(sim, |id| {
@@ -605,6 +617,11 @@ impl FeatureView {
     /// battle damage draws them (above 0.6 the embers glow), cooling to soot over [`COOLING`].
     fn heat(&self, index: usize, now: f32) -> f32 {
         self.born.get(&index).map_or(0.0, |&t| heat_after(now - t))
+    }
+
+    /// How a feature of type `def` goes to pieces when it is shot, where TA paints its death.
+    pub(crate) fn goes(&self, def: usize) -> Option<crate::effects::Goes> {
+        self.visuals.get(&def).and_then(|v| v.goes)
     }
 
     /// Whether the wrecks of feature type `def` are drawn burnt out (`FeatureVisual::burnt_out`).

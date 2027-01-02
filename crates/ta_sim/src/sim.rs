@@ -5434,7 +5434,7 @@ impl Sim {
         f.alive = false;
         self.feature_changes.note(index);
         self.world.release(Occupant::Feature(index as u32), origin, fp);
-        self.events.push(SimEvent::FeatureDestroyed { index, pos });
+        self.events.push(SimEvent::FeatureDestroyed { index, pos, shot: false });
         self.spawn_unit(type_id, owner, pos, heading, true);
         done(self);
     }
@@ -5470,7 +5470,7 @@ impl Sim {
         let (origin, pos, def) = (f.origin, f.pos, f.def);
         let fp = (self.data.features[def].footprint_x, self.data.features[def].footprint_z);
         self.world.release(Occupant::Feature(index as u32), origin, fp);
-        self.events.push(SimEvent::FeatureDestroyed { index, pos });
+        self.events.push(SimEvent::FeatureDestroyed { index, pos, shot: false });
     }
 
     /// A building taking its ground (its footprint, from `origin`) clears it of what lies loose
@@ -5508,7 +5508,7 @@ impl Sim {
         let (origin, def_id, pos, heading) = (f.origin, f.def, f.pos, f.heading);
         let def = self.data.features[def_id].clone();
         self.world.release(Occupant::Feature(index as u32), origin, (def.footprint_x, def.footprint_z));
-        self.events.push(SimEvent::FeatureDestroyed { index, pos });
+        self.events.push(SimEvent::FeatureDestroyed { index, pos, shot: false });
         let next = if reclaimed { &def.feature_reclamate } else { &def.feature_dead };
         if let Some(nid) = self.data.feature_id(next) {
             let nd = &self.data.features[nid];

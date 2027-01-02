@@ -2948,12 +2948,12 @@ impl Sim {
         f.health -= damage;
         if f.health <= Fx::ZERO {
             let next = self.data.features[f.def].feature_dead.clone();
-            self.replace_feature(i, &next);
+            self.replace_feature(i, &next, true);
         }
     }
 
-    /// Removes a feature, leaving `successor` (when it names one) in its place.
-    fn replace_feature(&mut self, i: usize, successor: &str) {
+    /// Removes a feature, `shot` to pieces or not, leaving `successor` (when it names one) in its place.
+    fn replace_feature(&mut self, i: usize, successor: &str, shot: bool) {
         let f = &mut self.features[i];
         f.alive = false;
         f.burn_until = 0;
@@ -2961,7 +2961,7 @@ impl Sim {
         let (origin, fdef, fpos, heading) = (f.origin, f.def, f.pos, f.heading);
         let def = &self.data.features[fdef];
         self.world.release(Occupant::Feature(i as u32), origin, (def.footprint_x, def.footprint_z));
-        self.events.push(SimEvent::FeatureDestroyed { index: i, pos: fpos });
+        self.events.push(SimEvent::FeatureDestroyed { index: i, pos: fpos, shot });
         if let Some(nid) = self.data.feature_id(successor) {
             let nd = &self.data.features[nid];
             let slot = self.features.len() as u32;
@@ -3024,7 +3024,7 @@ impl Sim {
             let (pos, until, spark, def_id) = (f.pos, f.burn_until, f.next_spark, f.def);
             if tick >= until {
                 let burnt = self.data.features[def_id].feature_burnt.clone();
-                self.replace_feature(i, &burnt);
+                self.replace_feature(i, &burnt, false);
                 continue;
             }
             if tick >= spark {

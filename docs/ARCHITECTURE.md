@@ -1827,6 +1827,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     drawn in the same passes from the same lists.
   * Where the ground falls away under a house it is set down until its walls, which go on for four units under its foot, reach
     the ground at its lowest corner (`building_seat`).
+* **What stands on the land dies as TA paints it** (`effects_gone.rs`): shot to pieces (`SimEvent::FeatureDestroyed`'s `shot`), a
+  feature whose file names a death goes up in fire, as wide as it is, and its bits fly in its own colours: masonry and rolling
+  dust, scraps and sparks, stones, leaves. Our own fireballs and particles do it in perspective, TA's painted blasts with its own
+  camera. What is reclaimed, burns down or makes room for a building goes quietly. Of a wood under one great blast
+  the first two dozen go in fire in a frame, the others in leaves alone.
 * **The rock of the hills** (`crags.rs`, `shaders/crags.wgsl`, `features/crags.glb`; the game's `crags.rs`; perspective
   camera, Reborn's world look, with HD surfaces and 3D TREES AND ROCKS). TA has one height every sixteen units: a cliff of its is a smooth
   slope with rock painted on it. Pieces of rock (original models, `tools/features/crags.py`: walls and ledges of blocks, of

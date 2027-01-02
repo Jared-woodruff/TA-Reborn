@@ -42,7 +42,8 @@ pub enum SimEvent {
     UnitExploded { id: UnitId, pos: FxVec3, big: bool, type_id: usize },
     /// (`wreck_of`: the unit whose death left it, its wreck or heap, when a death did.)
     FeatureCreated { index: usize, wreck_of: Option<UnitId> },
-    FeatureDestroyed { index: usize, pos: FxVec3 },
+    /// (`shot`: blown to pieces, not reclaimed, burnt down or taken away for a building: display only.)
+    FeatureDestroyed { index: usize, pos: FxVec3, shot: bool },
     /// A tree (or other flammable feature) caught fire.
     FeatureIgnited { index: usize, pos: FxVec3 },
     /// A builder started reclaiming a feature.

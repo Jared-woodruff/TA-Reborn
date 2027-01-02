@@ -11,6 +11,9 @@
   floors and steel inside where a wall is gone, and lamps in some of their windows at night. Until now they were their
   paintings stood on edge. 3D TREES AND ROCKS turns them on with the trees; the classic camera and the Low level show them as
   painted.
+- Trees, rocks, cars, pipes and buildings go up in fire when they are shot to pieces, as they did in 1997, each as big as it
+  is, and their leaves, stones, scraps and bricks fly. They just vanished until now. What is reclaimed or burns down
+  still goes quietly.
 
 ### Changed
 - A unit that is hit from out of the fog fires back at what hit it, if that is within its guns' reach. It sat still until

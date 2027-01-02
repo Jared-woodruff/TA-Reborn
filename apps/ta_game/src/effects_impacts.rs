@@ -217,7 +217,11 @@ impl Effects {
     /// The camera's shake for a weapon's blast (TA's `shakemagnitude`), fading out with the
     /// distance from the middle of the view.
     pub(super) fn weapon_shake(&mut self, w: &ta_sim::WeaponType, p: Vec3) {
-        let magnitude = w.def.shake_magnitude as f32;
+        self.shake_from(w.def.shake_magnitude as f32, p);
+    }
+
+    /// The same for anything that goes off at `p`, as strong as a weapon's of that `magnitude`.
+    pub(super) fn shake_from(&mut self, magnitude: f32, p: Vec3) {
         if magnitude <= 0.0 {
             return;
         }
