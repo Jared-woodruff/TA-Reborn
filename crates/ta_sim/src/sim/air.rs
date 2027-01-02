@@ -474,10 +474,11 @@ impl Sim {
         let aim = aimed.map(|(_, point)| point);
         // A gunship firing on what it holds over strafes round it rather than hang still
         // (`sim/strafe.rs`): the end of the leg it slides along.
-        // (Guarding, it keeps its nose on what it fires on as it comes back to its ward's side too.)
+        // (Guarding, it keeps its nose on what it fires on as it comes back to its ward's side too. And
+        // round what has gone out of sight it does not go: it fires on at that from where it is.)
         let guarding = t.hover_attack && matches!(current.orders.front(), Some(Order::Guard(_)));
         let face = aim.filter(|_| guarding);
-        let strafe = aimed.filter(|_| Self::strafes(current, t)).and_then(|(target, point)| self.strafe_leg(id, t, target, point));
+        let strafe = aimed.filter(|&(target, _)| Self::strafes(current, t) && self.attack_goes(id, target, current.owner)).and_then(|(target, point)| self.strafe_leg(id, t, target, point));
         let world = &self.world;
         let Some(u) = self.units.get_mut(id.slot as usize).and_then(|u| u.as_mut()) else { return };
         if let Some(point) = pad {

@@ -280,7 +280,7 @@ impl Gaits {
 /// Whether a unit's script walks as it does aiming (`walklegs`): it was asked to aim lately (its
 /// `RestoreAfterDelay` stops aiming twice its longest reload after the last aim).
 fn walks_aiming(sim: &ta_sim::Sim, u: &Unit, t: &UnitType) -> bool {
-    let last = u.weapons.iter().map(|w| w.last_aim_tick).max().unwrap_or(0);
+    let last = u.weapons.iter().map(|w| w.last_aim_tick as u64).max().unwrap_or(0);
     let reload = t.weapons.iter().flatten().chain(&t.unaimed).map(|&w| sim.weapon_types.get(w).reload_ticks as u64).max().unwrap_or(0);
     last > 0 && sim.tick.saturating_sub(last) <= 2 * reload + 15
 }

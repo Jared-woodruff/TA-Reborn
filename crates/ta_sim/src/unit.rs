@@ -20,6 +20,9 @@ pub fn player_bit(player: u8) -> u64 {
     1u64.checked_shl(player as u32).unwrap_or(0)
 }
 
+/// How long a target gone out of sight and radar is fired on while it goes on moving (ticks: ten seconds).
+pub(crate) const CONTACT_TICKS: u16 = 300;
+
 /// Per-weapon runtime state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WeaponState {
@@ -34,13 +37,18 @@ pub struct WeaponState {
     /// bits they need: a unit is copied whole every tick.)
     pub aim_heading: i16,
     pub aim_pitch: i16,
-    pub last_aim_tick: u64,
+    pub last_aim_tick: u32,
     /// The script was asked to aim since the weapon last fired, or since its target changed:
     /// it is asked again after every shot, as TA did (turrets rest twice the reload time after
     /// their last aim, `SetMaxReloadTime`, so a gun firing on keeps its aim).
     pub aim_asked: bool,
     pub burst_left: u32,
     pub burst_timer: u32,
+    /// How long yet its target is fired on out of its side's sight and radar (ticks of that target's
+    /// being on the move, `Sim::keeps_contact`): all there is of it ([`CONTACT_TICKS`]) while it is
+    /// seen, and when it hits the unit from out of sight; none for one never seen, a radar contact
+    /// an order names.
+    pub contact: u16,
     /// A target the ground hides from this weapon's shots, passed over by automatic
     /// targeting until the tick given.
     pub blocked: Option<(UnitId, u64)>,
@@ -78,6 +86,7 @@ static FRESH: WeaponState = WeaponState {
     aim_heading: 0,
     aim_pitch: 0,
     last_aim_tick: 0,
+    contact: 0,
     aim_asked: false,
     burst_left: 0,
     burst_timer: 0,
@@ -1224,6 +1233,14 @@ impl Unit {
         self.build.is_some_and(|job| job.started)
     }
 
+    /// Its guns let go of what is out of their side's sight (`Sim::keeps_contact`): what is in sight they
+    /// are on again at once.
+    pub(crate) fn forget_unseen(&mut self) {
+        for ws in self.weapons.iter_mut() {
+            ws.contact = 0;
+        }
+    }
+
     /// Points weapon `slot` at `target` (or at nothing). Its aims so far were for something
     /// else: none of their answers count any more (those still running run on, see
     /// [`CobInstance::supersede_aims`]), and it aims anew.
@@ -1233,6 +1250,7 @@ impl Unit {
         }
         let ws = &mut self.weapons[slot];
         ws.target = target;
+        ws.contact = 0;
         ws.aimed = false;
         ws.aim_yes = None;
         ws.aim_asked = false;

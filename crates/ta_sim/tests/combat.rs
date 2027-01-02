@@ -1591,7 +1591,11 @@ fn a_submarine_sunk_by_torpedoes_leaves_its_wreck() {
                 sim.step(&[Command::SelfDestruct { player: 0, units: vec![prey] }]);
             } else {
                 let hunter = sim.spawn_unit(sim.types.id(hunter).unwrap(), 1, at(2280), -16384, true).unwrap();
-                sim.step(&[Command::Order { player: 1, units: vec![hunter], order: Order::Attack(Target::Unit(prey)), queue: false }]);
+                // (It holds its fire: hit from out of sight it fires back, and a Shark wins.)
+                sim.step(&[
+                    Command::SetStates { player: 0, units: vec![prey], fire: Some(0), movement: Some(0) },
+                    Command::Order { player: 1, units: vec![hunter], order: Order::Attack(Target::Unit(prey)), queue: false },
+                ]);
             }
             let mut wrecks = Vec::new();
             for _ in 0..1800 {

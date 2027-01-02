@@ -19,7 +19,7 @@ use crate::cob::TICKS_PER_SECOND;
 use crate::defs::{Locomotion, UnitType};
 use crate::events::SimEvent;
 use crate::fixed::{FRAC_BITS, Fx, FxVec3};
-use crate::unit::{Order, Unit, UnitId};
+use crate::unit::{Order, Target, Unit, UnitId};
 
 use super::Sim;
 
@@ -184,6 +184,10 @@ impl Sim {
             && let Some(u) = self.units.get_mut(id.slot as usize).and_then(|u| u.as_mut())
         {
             Self::settle(u, t, &self.world);
+        }
+        // (Guns that were on it out of sight have nothing there any more: `Sim::keeps_contact`.)
+        for ws in self.units.iter_mut().flatten().flat_map(|u| u.weapons.iter_mut()).filter(|ws| ws.target == Some(Target::Unit(id))) {
+            ws.contact = 0;
         }
         let to = self.unit(id).map_or(spot, |u| u.pos);
         self.events.push(SimEvent::Teleported { id, from, to });
