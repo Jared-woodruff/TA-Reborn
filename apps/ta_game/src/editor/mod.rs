@@ -1619,26 +1619,7 @@ pub fn feature_group(f: &ta_data::FeatureDef) -> FeatureGroup {
     }
 }
 
-/// Whether a feature `world` belongs on a map of `planet` (both as the data spells them:
-/// "Green Planet" maps use "greenworld" features, "Red Planet" "mars", "Lunar" "moon", TA Reborn's
-/// asteroids the moon's too).
-/// Features of every world ("All Worlds") fit anywhere.
-pub fn world_matches(planet: &str, world: &str) -> bool {
-    let norm = |s: &str| s.to_ascii_lowercase().replace("planet", "").replace("world", "").replace(' ', "");
-    let (p, w) = (norm(planet), norm(world));
-    if w.is_empty() || w == "all" || w == "alls" {
-        return true;
-    }
-    let p = match p.as_str() {
-        "red" => "mars".to_string(),
-        "lunar" | "asteroidbelt" => "moon".to_string(),
-        "" => "green".to_string(),
-        // (TA Reborn's real places hold the green, lush, island, desert and ice worlds' features.)
-        "earth" => return ["green", "lush", "archipelago", "desert", "ice"].iter().any(|k| world_matches(k, world)),
-        _ => p,
-    };
-    p == w || p.starts_with(&w) || w.starts_with(&p)
-}
+pub use ta_data::map::world_matches;
 
 #[cfg(test)]
 mod interaction_tests {

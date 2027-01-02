@@ -217,8 +217,8 @@ Automatic mode uses the local calendar on Windows (UTC on other platforms):
 - **Halloween:** 24 October through 1 November, with a witch's hat on the logo, orange and purple
   bands round the pipes hung with pumpkin lanterns that flicker like candles, and bats flitting
   over a low mist with embers rising from it.
-- **Christmas:** 1 December through 6 January, with a Santa hat, snowy trim and gentle snow.
-- **New Year:** 31 December and 1 January, taking precedence over Christmas, with blue ARM and red
+- **Christmas:** 1 through 30 December, with a Santa hat, snowy trim and gentle snow.
+- **New Year:** 31 December and 1 January, with blue ARM and red
   CORE balloons tied to the logo, gold and cyan trim, confetti and restrained firework motifs.
 
 While a battle loads in season, the loading screen's **field notes** take turns between the
@@ -238,7 +238,7 @@ This option is independent of unit skins.
 
 The intro's bedroom (the **INTRO ROOM** graphics setting) follows the same choice with three
 rooms: the ordinary one, a Christmas one (December, or when chosen) and a New Year one (31 December
-and 1 January, or when chosen). Halloween has no room of its own, and the room's Christmas ends
-with December, not on 6 January. Seasonal effects off means the ordinary room. With reduced flashes the New Year room's fireworks do not light the room, and
+and 1 January, or when chosen). Halloween has no room of its own. Seasonal effects off means the
+ordinary room. With reduced flashes the New Year room's fireworks do not light the room, and
 the Christmas tree's lights shine steadily. `TA_ROOM_SEASON=normal|christmas|newyear` overrides the
 choice (for captures and tests).

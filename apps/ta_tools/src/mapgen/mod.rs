@@ -5,8 +5,9 @@
 //!
 //! A map is made in steps: the land ([`terrain`]), the tracks worn across it ([`tracks`]), what
 //! stands on it ([`place`]), the weather on what a battle does not need as it was laid out
-//! ([`weather`]), its art painted in TA's oblique view, tile by tile ([`art`]), then written as TA
-//! writes maps (`TntMap::write`, an OTA). The maps there are, and how each is made: [`recipes`].
+//! ([`weather`]), its art painted in TA's oblique view, tile by tile ([`art`]), its metal set right
+//! ([`metal`]), then written as TA writes maps (`TntMap::write`, an OTA). The maps there are, and how
+//! each is made: [`recipes`].
 
 pub mod art;
 pub mod coasts;
@@ -14,6 +15,7 @@ pub mod decks;
 mod filmed;
 pub mod gantries;
 pub mod geo;
+pub mod metal;
 pub mod noise;
 pub mod pieces;
 pub mod place;
@@ -50,17 +52,34 @@ pub struct Laid {
     /// How far each cell lies from a vent (the painter crusts the ground round them).
     pub hot: field::Field,
     /// What the sea took of the shores and the weathering left standing in it, and which of what stands on the map is small enough
-    /// to go with it: it goes under once the map is painted ([`Laid::to_the_sea`]).
+    /// to go with it: it goes under once the map is painted ([`Laid::finish`]).
     pub taken: Vec<(usize, f32)>,
     pub small: Vec<bool>,
+    /// What its metal goes by, settled then too.
+    pub metal: metal::Metal,
 }
 
 impl Laid {
-    /// Gives the sea what it took. (After the painting, which picks its tiles among all the map's: painted without them, a few
-    /// dozen points of land had up to a third of a map's places take another tile, and the repository keeps every map there was.)
-    pub fn to_the_sea(&mut self) {
-        weather::sink(&mut self.land.height, &mut self.placed, &self.small, &self.taken);
+    /// A land with nothing on it.
+    #[cfg(test)]
+    pub fn bare(land: terrain::Land) -> Laid {
+        let (w, h) = (land.w, land.h);
+        Laid { land, placed: place::Placed::none(w, h), tracks: Tracks::none(w, h), hot: field::Field::new(w, h, 1e6), taken: Vec::new(), small: Vec::new(), metal: Default::default() }
     }
+
+    /// Gives the sea what it took, and settles the metal on the land there is then. (After the painting, which picks its tiles
+    /// among all the map's: painted without them, a few dozen points of land had up to a third of a map's places take another
+    /// tile, and the repository keeps every map there was.)
+    pub fn finish(&mut self, r: &Recipe) -> metal::Settled {
+        weather::sink(&mut self.land.height, &mut self.placed, &self.small, &self.taken);
+        metal::settle(r, &self.land, &mut self.placed, &self.small, &mut self.metal)
+    }
+}
+
+/// Whether `name` is a deposit of `r`'s kit.
+pub(crate) fn holds_metal(r: &Recipe, name: &str) -> bool {
+    let earth = r.kit.earth.as_ref().map(|e| e.metal()).unwrap_or_default();
+    [&r.kit.metal, &earth, &r.kit.isle_metal, &r.kit.sea_metal].iter().any(|l| l.iter().any(|m| m.eq_ignore_ascii_case(name)))
 }
 
 /// The land of recipe `r`, its tracks, its features and, once they stand, its weather; an error where a tank
@@ -116,10 +135,10 @@ pub fn lay(r: &Recipe) -> Result<Laid> {
         place::dress(&mut placed, &land, &r.kit, earth);
     }
     let earth_names = |pick: fn(&place::EarthKit) -> Vec<&'static str>| r.kit.earth.as_ref().map(pick).unwrap_or_default();
-    let (more_metal, more_vents) = (earth_names(|e| e.metal()), earth_names(|e| e.vents()));
+    let more_vents = earth_names(|e| e.vents());
     eprintln!("  {} features of {} kinds  [{:.1}s]", placed.count, placed.names.len(), t0.elapsed().as_secs_f32());
     let is = |f: u16, names: &[&[&str]]| (f as usize) < placed.names.len() && names.iter().any(|n| n.iter().any(|m| m.eq_ignore_ascii_case(&placed.names[f as usize])));
-    let ores: Vec<bool> = placed.cells.iter().map(|&f| is(f, &[&r.kit.metal, &more_metal, &r.kit.isle_metal, &r.kit.sea_metal])).collect();
+    let ores: Vec<bool> = placed.cells.iter().map(|&f| placed.names.get(f as usize).is_some_and(|n| holds_metal(r, n))).collect();
     let vents: Vec<bool> = placed.cells.iter().map(|&f| is(f, &[&r.kit.vents, &more_vents])).collect();
     // (Where a tank would stand right over each deposit and vent: these are 3 cells a side, but for some worlds' vents.)
     let build_at: Vec<(usize, usize)> = (0..w * h)
@@ -247,7 +266,7 @@ pub fn lay(r: &Recipe) -> Result<Laid> {
         let grown = taken.iter().filter(|(i, _)| placed.cells[*i] < 0xFFF0).count();
         eprintln!("  {} cells of the shores for the sea to have, {grown} trees and stones on them", taken.len());
     }
-    Ok(Laid { land, placed, tracks, hot, taken, small })
+    Ok(Laid { land, placed, tracks, hot, taken, small, metal: metal::Metal { ores, vents, clear: avoid } })
 }
 
 /// Makes map `id` into `out` (a folder holding `maps/`), with pictures of it in `preview`.
@@ -263,7 +282,10 @@ pub fn run(id: &str, out: &Path, preview: Option<&Path>, palette: &Palette) -> R
     };
     ensure!(tiles.len() <= MOST_TILES, "{} tiles: the game holds {MOST_TILES}", tiles.len());
     eprintln!("  painted {} tiles  [{:.1}s]", tiles.len(), t0.elapsed().as_secs_f32());
-    laid.to_the_sea();
+    let settled = laid.finish(&r);
+    if settled != Default::default() {
+        eprintln!("  {} deposits moved to better ground, {:.0} cells at most; {} found none", settled.moved, settled.farthest, settled.left_out);
+    }
     let Laid { land, placed, tracks, .. } = &laid;
     let (w, h) = (land.w, land.h);
     // In space the void's cells are TA's void (nothing there, aircraft cross it).
@@ -528,7 +550,7 @@ mod tests {
             .filter_map(|id| {
                 let r = super::recipe(id).unwrap();
                 let mut laid = super::lay(&r).unwrap();
-                laid.to_the_sea();
+                laid.finish(&r);
                 let super::Laid { land, placed, .. } = laid;
                 let map = TntMap::parse(&std::fs::read(dir.join(format!("{}.tnt", r.name))).unwrap()).unwrap();
                 // (Heights as `run` stores them: whole units.)

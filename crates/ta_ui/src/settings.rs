@@ -2140,7 +2140,7 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
     // (The seasons are the launcher's settings, kept in its section, but they deck the game's
     // loading screens and title menu too: both show them here.)
     toggle_row(ui, rows, "SEASONAL EFFECTS", "Celebrate the season with festive launcher and loading screen decorations, the season's own field notes while loading, and its own scenes behind the game's title menu. Reduced motion keeps them still.", "launcher loading christmas new year halloween snow confetti balloons pumpkins bats spooky festive holiday animation tips notes menu film", &mut launcher.seasonal_effects);
-    setting_row(ui, rows, "SEASONAL THEME", "Automatic celebrates Halloween from 24 October to 1 November, and Christmas from 1 December to 6 January, with New Year on 31 December and 1 January. Choose a theme to enjoy it at any time.", "launcher christmas new year halloween snow confetti pumpkins bats spooky festive holiday calendar automatic preview", |ui| {
+    setting_row(ui, rows, "SEASONAL THEME", "Automatic celebrates Halloween from 24 October to 1 November, Christmas from 1 to 30 December and New Year on 31 December and 1 January. Choose a theme to enjoy it at any time.", "launcher christmas new year halloween snow confetti pumpkins bats spooky festive holiday calendar automatic preview", |ui| {
         ui.add_enabled_ui(launcher.seasonal_effects, |ui| {
             widgets::segmented_fill(ui, &mut launcher.seasonal_theme, &[(SeasonalTheme::Automatic, n("AUTOMATIC")), (SeasonalTheme::Christmas, n("CHRISTMAS")), (SeasonalTheme::NewYear, n("NEW YEAR")), (SeasonalTheme::Halloween, n("HALLOWEEN"))]);
         });

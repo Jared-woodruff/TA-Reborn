@@ -147,7 +147,7 @@ the places where, which the weathering (step 6) leaves as they were laid out.
    out of a track's way, the same kinds by every base: deposits hold 56 to 223 a cell; on a
    symmetric map each base's turned round into its twin's) and in fields (in space, by the area of
    each rock), every deposit where an extractor fits over it (dry, no steeper than 8, as the game's
-   10 with a little to spare); vents,
+   10 with a little to spare; where it lies in the end is settled last, step 9); vents,
    the ground a geothermal plant stands on (4 x 4) kept clear round each, level and dry on the new
    maps; forests with glades and a clearing round each base, rocks on the broken ground,
    landmarks, ruins, palm groves round oases; in the sea, reefs of coral and anemones (passable)
@@ -176,7 +176,7 @@ the places where, which the weathering (step 6) leaves as they were laid out.
    tarn) each has banks of its own, low and uneven (`banks`), and no cliff is broken up beside it: a
    shore wanders further than a pool is wide. A puddle of a few cells is filled. What stands on
    the land keeps its ground dry until the map is painted; then the sea has what it took of the shores
-   (`Laid::to_the_sea`): the ground of the trees and stones it came round, which go with it, and
+   (`Laid::finish`): the ground of the trees and stones it came round, which go with it, and
    grains of land of a cell or a few. (Before the painting that would change tiles all over the map.)
    What a battle needs
    stays as it was laid out
@@ -187,6 +187,18 @@ the places where, which the weathering (step 6) leaves as they were laid out.
 7. **The art** (`art.rs`, `art/`), painted as TA's artists made theirs: the land rendered in full
    detail under one sun, seen from TA's camera, below.
 8. **Tiles** (`art/share.rs`): the art cut into 32-pixel tiles, below.
+9. **The metal settled** (`metal.rs`, by `Laid::finish` too). The deposits are laid before the forests and the weather, which
+   go round them: a field's two or three fell within a few cells of each other, and cliffs grew right beside some. So on the
+   finished land each that lies badly moves to the nearest ground that will do: 10 cells from the next deposit, middle to
+   middle (a Moho mine on each, 5 x 5, and a tank's way between), no cell of that mine's ground steeper than 6 nor of the two
+   round it steeper than 12, all of it dry or, for the fleets' deposits, 21 deep; on the same stretch of land or water,
+   a base's own still 14 to 34 cells from its start, off the tracks, the vents and what is staged, and reached by the bases'
+   tanks as well as before. The trees there go. On an islet too small for a Moho mine an extractor's ground is enough; one
+   that finds none at all goes, and is told of as the map is made (12 of 3,586, half of them on shoals the sea took). About half
+   of them moved, by some 5 cells, 28 at most. The painting knows nothing of the deposits, so not a tile changes, and maps
+   made again for it cost the repository next to nothing.
+   `[TA_MAPS=a,b] cargo test --release -p ta_tools how_the_metal_settles -- --ignored --nocapture` tells what it does to
+   every map without painting any (a quarter of a minute).
 
 ## The art
 
@@ -409,7 +421,8 @@ the two coasts', from every base to every other on its coast); each
 side can mine every deposit (on land or with its underwater extractor) and build a geothermal plant
 on every vent (the first three maps keep one or two too steep, as first made), and none that the
 ground joins to a base is walled in by a forest or by rocks; every base has its
-deposits, the same metal as every other (within 15%), a lab's room within 12 cells and a vehicle
+deposits, the same metal as every other (within 15%), no deposit lies beside another, on a slope or by a
+cliff (`mapgen/metal.rs`, without the install too), a lab's room within 12 cells and a vehicle
 plant's on half the ground within 20; the tides the menus show can be put to use (the winter
 maps' water is frozen and the metal maps' coolant 18 deep, a tidal generator needs 20: their tides
 are 0, Hammerfall Works' canals take them); on the maps for fleets a shipyard site lies within the

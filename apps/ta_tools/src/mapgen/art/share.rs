@@ -756,7 +756,7 @@ pub fn paint(art: &Art, plan: &Plan) -> Vec<Vec<Rgb>> {
 mod tests {
     use super::*;
     use crate::mapgen::art::Paint;
-    use crate::mapgen::{Laid, field::Field, noise::{lerp, unit}, place::Placed, recipes, terrain::Land, tracks::Tracks};
+    use crate::mapgen::{Laid, field::Field, noise::{lerp, unit}, recipes, terrain::Land};
 
     /// How far apart two lines of pixels are, a few of each taken together.
     fn step(a: &[f32], b: &[f32]) -> f32 {
@@ -767,7 +767,7 @@ mod tests {
     fn shared_tiles_meet_along_every_side() {
         for id in ["mossvale", "redstone-mesas", "embergate", "hollyridge", "rift-belt"] {
             let Paint::Ground(painter) = recipes::recipe(id).unwrap().paint else { panic!("{id}") };
-            let laid = Laid { land: Land::level(8, 8), placed: Placed::none(8, 8), tracks: Tracks::none(8, 8), hot: Field::new(8, 8, 1e6), taken: Vec::new(), small: Vec::new() };
+            let laid = Laid::bare(Land::level(8, 8));
             let art = Art::of(&laid, &painter, 7, None);
             // Nine corners by nine, each telling something else of the ground.
             const N: usize = 9;
@@ -809,7 +809,7 @@ mod tests {
         let mut land = Land::level(64, 64);
         land.sea = 30.0;
         land.height = Field::from_fn(64, 64, |x, z| (30.0 + 1.7 * (24.3 + 0.21 * x as f32 - z as f32)).clamp(4.0, 60.0).round());
-        let laid = Laid { land, placed: Placed::none(64, 64), tracks: Tracks::none(64, 64), hot: Field::new(64, 64, 1e6), taken: Vec::new(), small: Vec::new() };
+        let laid = Laid::bare(land);
         let art = Art::of(&laid, &painter, 7, None);
         let plan = plan(&art, 0, &[Given::No; 32 * 32], &[]);
         let height = &laid.land.height;

@@ -92,9 +92,9 @@ fn celebration(settings: &Launcher, month: u16, day: u16) -> Option<Celebration>
         SeasonalTheme::NewYear => Some(Celebration::NewYear),
         SeasonalTheme::Halloween => Some(Celebration::Halloween),
         SeasonalTheme::Automatic => match (month, day) {
-            // New Year takes precedence while the two holiday windows overlap.
+            // (Christmas does not come back once the new year is in.)
+            (12, 1..=30) => Some(Celebration::Christmas),
             (12, 31) | (1, 1) => Some(Celebration::NewYear),
-            (12, 1..=30) | (1, 2..=6) => Some(Celebration::Christmas),
             (10, 24..=31) | (11, 1) => Some(Celebration::Halloween),
             _ => None,
         },
@@ -385,13 +385,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn seasonal_calendar_gives_new_year_precedence_and_respects_opt_out() {
+    fn christmas_ends_with_december_and_new_year_with_its_first_day() {
         let mut settings = Launcher::default();
         for (month, day, expected) in [
             (11, 30, None), (12, 1, Some(Celebration::Christmas)),
             (12, 30, Some(Celebration::Christmas)), (12, 31, Some(Celebration::NewYear)),
-            (1, 1, Some(Celebration::NewYear)), (1, 2, Some(Celebration::Christmas)),
-            (1, 6, Some(Celebration::Christmas)), (1, 7, None), (7, 14, None),
+            (1, 1, Some(Celebration::NewYear)), (1, 2, None), (1, 6, None), (1, 7, None), (7, 14, None),
             (12, 0, None), (12, 32, None),
             (10, 23, None), (10, 24, Some(Celebration::Halloween)), (10, 31, Some(Celebration::Halloween)),
             (11, 1, Some(Celebration::Halloween)), (11, 2, None),

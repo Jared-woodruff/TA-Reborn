@@ -3321,7 +3321,7 @@ place of the shipped one: `tools/room/build.py --no-bake` writes one in a minute
 The room is dressed for the season of the launcher's setting (`intro_room::season`, through
 `ta_ui::seasonal::on`, so the seasonal effects off, or a theme the player chose, count):
 Christmas through December, New Year on 31 December and 1 January, the ordinary room the rest of
-the year (the launcher's Christmas runs on to 6 January; the room's does not) and at Halloween.
+the year and at Halloween.
 `TA_ROOM_SEASON=normal|christmas|newyear` overrides it, for captures and tests, and
 `tools/room/build.py --preview <dir> --season <name>` renders one in Blender. `IntroRoom::festive`
 drives the season's lights and their twinkling and the fireworks' timetable (`fireworks`: four

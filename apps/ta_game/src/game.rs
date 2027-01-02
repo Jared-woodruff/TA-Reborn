@@ -904,7 +904,7 @@ impl Game {
         let map_path = format!("maps/{map_name}.tnt");
         let Some(bytes) = vfs.read_opt(&map_path) else { return Err(MapMissing(map_name.clone()).into()) };
         let map = TntMap::parse(&bytes).with_context(|| map_path.clone())?;
-        let info = MapInfo::from_ota(&vfs.read_opt(&format!("maps/{map_name}.ota")).map(|b| tdf::parse_bytes(&b)).unwrap_or_default());
+        let info = MapInfo::from_ota(&vfs.read_opt(&format!("maps/{map_name}.ota")).map(|b| tdf::parse_bytes(&b)).unwrap_or_default()).told_by_its_land(&map, &assets.data);
         // Campaign missions come with their own OTA (objectives, placed units).
         let mission = match &setup.mission {
             Some(ms) => Some(ta_data::mission::Mission::load(vfs, &ms.file).with_context(|| format!("mission {}", ms.file))?),
