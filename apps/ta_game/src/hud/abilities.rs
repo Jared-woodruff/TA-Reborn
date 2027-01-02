@@ -147,12 +147,17 @@ mod tests {
         sim.step(&[]);
         assert_eq!(crate::scene::colour_worn(&sim, sim.unit(tank).unwrap()), 7);
         sim.step(&[Command::Order { player: 0, units: vec![biter], order: Order::Attack(Target::Unit(tank)), queue: false }]);
+        let mut career = crate::profile_progress::MatchProgress::default();
         for _ in 0..90 {
             sim.step(&[]);
+            for event in sim.take_events() {
+                career.note(&event, &sim, 0);
+            }
             if sim.unit(tank).unwrap().owner == 0 {
                 break;
             }
         }
+        assert_eq!(career.captures(), 1, "a capture in the player's career");
         let u = sim.unit(tank).unwrap();
         assert_eq!((u.owner, crate::scene::colour_worn(&sim, u)), (0, 7), "ours, in the colours it had");
         assert_eq!(fate_lines(&sim, kind("TANK"), Some(u)), ["Destroyed, it lets out 2 × Trooper, 1 × Trooper", "Destroyed in 60 s or later, it lets out 5 × Crawler"]);

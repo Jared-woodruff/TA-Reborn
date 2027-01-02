@@ -13,7 +13,7 @@ fn field() -> Sim {
 fn field_of(players: usize) -> Sim {
     let mut data = data_of(&[
         unit("BITER", "CanMove=1; CanAttack=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; FootprintX=1; FootprintZ=1; Weapon1=BITE;"),
-        unit("LEECH", "CanMove=1; CanAttack=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; FootprintX=1; FootprintZ=1; Weapon1=LAST;"),
+        unit("LEECH", "CanMove=1; CanAttack=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; FootprintX=1; FootprintZ=1; DamageModifier=0.125; Weapon1=LAST;"),
         unit("TANK", "CanMove=1; CanAttack=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; FootprintX=2; FootprintZ=2; Category=ARM TANK; Weapon1=GUN;"),
         unit("SHIP", "FootprintX=2; FootprintZ=2; Category=SHIP NOTAIR;"),
         unit("SAFE", "FootprintX=2; FootprintZ=2; Capturable=0;"),
@@ -211,6 +211,37 @@ fn a_unit_is_used_up_by_its_hit_of_an_enemy() {
     assert_eq!(sent_at(|id, _| Target::Unit(id), 1), (false, Some(0), 0), "gone, nobody's kill, and the tank is ours");
     assert_eq!(sent_at(|_, at| Target::Ground(at - FxVec3::from_ints(100, 0, 0)), 1), (true, Some(1), 0), "short of it");
     assert_eq!(sent_at(|_, at| Target::Ground(at), 0).0, true, "a friend");
+}
+
+/// What spares a unit from others' blows, its armour closed, what it has lived through, a battle of tougher
+/// units, does not spare it from its own hand: used up by its first hit, or its countdown at an end, it is gone.
+#[test]
+fn nothing_spares_a_unit_from_its_own_hand() {
+    for hits in [true, false] {
+        let mut sim = field();
+        sim.mutators.toughness = 16;
+        let leech = put(&mut sim, "LEECH", 0, 200, 500);
+        let tank = put(&mut sim, "TANK", 1, 400, 500);
+        let u = sim.unit_mut(leech).unwrap();
+        (u.armored, u.xp) = (true, Fx::from_int(50));
+        sim.step(&[]);
+        if hits {
+            sim.step(&[Command::Order { player: 0, units: vec![leech], order: Order::Attack(Target::Unit(tank)), queue: false }]);
+            while sim.unit(tank).unwrap().health == Fx::from_int(1000) {
+                sim.step(&[]);
+            }
+        } else {
+            sim.step(&[Command::SelfDestruct { player: 0, units: vec![leech] }]);
+            let at = sim.unit(leech).unwrap().self_destruct_at.unwrap();
+            while sim.tick + 1 < at {
+                sim.step(&[]);
+                assert!(sim.unit(leech).is_some(), "not before its time");
+            }
+            sim.step(&[]);
+        }
+        assert!(sim.unit(leech).is_none(), "gone at once: {}", if hits { "its hit" } else { "its countdown" });
+        assert_eq!((sim.players[0].stats.kills, sim.players[1].stats.kills), (0, 0), "nobody's kill");
+    }
 }
 
 /// Every way a weapon hits counts: a blast takes all round it that it would have destroyed, a shot that

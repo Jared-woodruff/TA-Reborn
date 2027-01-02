@@ -74,8 +74,6 @@ impl Sim {
     /// The unit that fired a shot of a weapon is used up by it, where that says so (`diesonhit`): destroyed
     /// by its own hand, nobody's kill, with the blast and the wreck its files give any unit destroyed.
     pub(crate) fn used_up(&mut self, id: UnitId) {
-        let Some(u) = self.unit(id).filter(|u| !u.dead) else { return };
-        let most = u.max_health(self.unit_type(u));
-        self.damage_unit(id, most * 2, id, FxVec3::ZERO, None);
+        self.destroy_itself(id);
     }
 }

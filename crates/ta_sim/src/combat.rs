@@ -2719,6 +2719,19 @@ impl Sim {
         }
     }
 
+    /// Destroys a unit by its own hand, as it blows itself up or a weapon of its own uses it up: nobody's kill,
+    /// and a blow as hard as they come. What spares it from others' blows (its armour closed, its veterancy, a
+    /// perk, a battle of tougher units) does not spare it from this one: a closed Viper that blew itself up was
+    /// dead only at the fourth blow, what closes to all damage (`DamageModifier=0`) never.
+    pub(crate) fn destroy_itself(&mut self, id: UnitId) {
+        let (types, tick) = (self.types.clone(), self.tick);
+        let Some(u) = self.unit_mut(id).filter(|u| !u.dead) else { return };
+        let blow = u.max_health(types.get(u.type_id)) * 2;
+        u.health -= blow;
+        (u.last_attacker, u.last_weapon, u.last_hit_tick, u.last_damage) = (Some(id), None, tick, blow);
+        (u.dead, u.killer) = (true, Some(id));
+    }
+
     /// Tells `player` that their unit `id` at `pos` is under attack, ten seconds at least after
     /// they were last told so of any.
     pub(crate) fn alert(&mut self, player: u8, id: UnitId, pos: FxVec3) {

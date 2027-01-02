@@ -108,7 +108,8 @@ impl MatchProgress {
                 }
                 if experimental(ty) { self.add("built.experimental"); }
             },
-            SimEvent::UnitCaptured { to, .. } if *to == player => self.captures = self.captures.saturating_add(1),
+            // (By a constructor's hand, or by a weapon that takes over what it would destroy.)
+            SimEvent::UnitCaptured { to, .. } | SimEvent::UnitTakenOver { to, .. } if *to == player => self.captures = self.captures.saturating_add(1),
             // Enemies destroyed by our own units (a killer that died with them goes uncounted).
             SimEvent::UnitDestroyed { type_id, owner, killer: Some(killer), .. } if sim.is_enemy(player, *owner) && ours(killer) => {
                 let ty = sim.types.get(*type_id);
@@ -138,6 +139,12 @@ impl MatchProgress {
             SimEvent::FeatureDestroyed { index, .. } if self.reclaiming.remove(index) => self.add("reclaimed"),
             _ => {}
         }
+    }
+
+    /// The units captured so far.
+    #[cfg(test)]
+    pub fn captures(&self) -> u64 {
+        self.captures
     }
 
     /// Once a second of battle: the army's worth, for its record.

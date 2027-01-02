@@ -2823,8 +2823,7 @@ impl Sim {
         let tick = self.tick;
         due.retain(|&id| self.unit(id).is_some_and(|u| u.self_destruct_at.is_some_and(|t| t <= tick)));
         for id in due {
-            let max = self.unit(id).map(|u| u.max_health(self.types.get(u.type_id))).unwrap_or(Fx::ONE);
-            self.damage_unit(id, max * 2, id, FxVec3::ZERO, None);
+            self.destroy_itself(id);
         }
         if !self.events.is_empty() {
             self.process_deaths();

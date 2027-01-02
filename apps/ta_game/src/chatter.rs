@@ -743,7 +743,7 @@ impl Chatter {
                     self.speak(v, Moment::CommanderHit, now, 1.0);
                 }
             }
-            SimEvent::UnitCaptured { id, from, to } if *to == self.human => {
+            SimEvent::UnitCaptured { id, from, to } | SimEvent::UnitTakenOver { id, from, to } if *to == self.human => {
                 if let Some(v) = voice_of(*from, &self.voices)
                     && let Some(u) = sim.unit(*id)
                     && self.may_remark(v, Moment::Captured, now)

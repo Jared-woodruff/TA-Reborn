@@ -54,6 +54,8 @@
   were drawn as green ones, with grass and earth over their paving. Crater Islands, Crystal Treasure Island, Mounds of
   Mars and Polyp Fields, which name none either, are drawn as what they are too, and so is any map of a mod that leaves
   its world out: by the trees, rocks and buildings standing on it.
+- A unit that closes its armour to all damage, as a mod's may, can blow itself up. Its countdown ended and nothing
+  happened.
 
 ## 1.2.1 — 2027-01-02
 
