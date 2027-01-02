@@ -5579,6 +5579,14 @@ mod tests {
         app.open_page(Page::Settings);
         app.settings_view.open(ta_ui::settings::Category::Graphics);
         step(&mut app, &[]);
+        // (Once nothing is under way any more: the footer's chip that tells of it takes the focus as well, and is gone with
+        // the work.)
+        let began = Instant::now();
+        while app.working() || app.has_loads() {
+            assert!(began.elapsed() < crate::PATIENCE, "it never came to an end");
+            std::thread::sleep(Duration::from_millis(5));
+            step(&mut app, &[]);
+        }
         let mut go = |app: &mut LauncherApp, button: Button| {
             step(app, &press(button));
             // (The list comes along in the last of them.)
