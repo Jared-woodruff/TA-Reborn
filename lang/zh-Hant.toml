@@ -1753,6 +1753,7 @@ name = "繁體中文"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "那裡沒有可{order}的目標"
+"Each of these units can raise only one wreck" = "這些單位每個只能復活一具殘骸"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

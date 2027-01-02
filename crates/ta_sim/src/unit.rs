@@ -579,6 +579,9 @@ pub struct Unusual {
     /// (`sim/squads.rs`).
     pub squad: Option<UnitId>,
     pub squad_made: Option<crate::sim::squads::SquadMade>,
+    /// Gone into a wreck this tick, and counted out of its side's units then: not again as the tick ends
+    /// (`Sim::remove_dead`).
+    pub counted_out: bool,
 }
 }
 

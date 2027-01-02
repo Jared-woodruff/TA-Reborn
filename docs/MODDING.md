@@ -3028,9 +3028,10 @@ fallen. TA itself ignores them, and its own units give none.
   place at its own speed.
 - **Weaving** (`Weave=15`), a unit swings out to one side, over to the other and back in about sixteen times
   its radius, each in a swing of its own. It comes straight out of its factory, and straight up to where it is going.
-- **Raising wrecks.** RESURRECT sends it into a wreck, as it sends a unit with `CanResurrect`. In an area,
-  one goes into each, the nearest. What stands up is a finished unit of its side, at no cost, which goes
-  on with what the other was at. The unit that went in is gone: no blast, no wreck, no loss.
+- **Raising wrecks.** RESURRECT sends it into a wreck, as it sends a unit with `CanResurrect`: of several
+  selected the nearest, another into the next wreck, and in an area one into each. What stands up is a
+  finished unit of its side, at no cost, which goes on with what the other was at. The unit that went in
+  is gone: no blast, no wreck, no loss.
 - It raises the whole wreck of a unit that moves, whoever lost it. A Commander's, that of a unit with
   `Capturable=0` and a heap stay where they lie, and so does one for which the unit limit has no room.
 - With a `RaiseRange` it goes by itself for the nearest wreck its side sees, one of them to a wreck: with nothing to

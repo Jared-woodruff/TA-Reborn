@@ -1753,6 +1753,7 @@ name = "Ελληνικά"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Τίποτα εκεί για: {order}"
+"Each of these units can raise only one wreck" = "Καθεμία από αυτές τις μονάδες μπορεί να αναστήσει μόνο ένα συντρίμμι"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

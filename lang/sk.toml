@@ -1753,6 +1753,7 @@ name = "Slovenčina"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Tam nie je nič pre rozkaz: {order}"
+"Each of these units can raise only one wreck" = "Každá z týchto jednotiek môže vzkriesiť len jeden vrak"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

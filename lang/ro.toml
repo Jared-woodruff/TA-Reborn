@@ -1753,6 +1753,7 @@ name = "Română"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Acolo nu are rost ordinul: {order}"
+"Each of these units can raise only one wreck" = "Fiecare dintre aceste unități poate readuce la viață o singură epavă"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

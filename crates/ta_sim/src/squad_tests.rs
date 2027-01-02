@@ -438,6 +438,30 @@ fn what_cannot_be_raised_stays() {
     assert!(u.health == Fx::from_int(500) && sim.wears(u) == 0, "half its health, in its side's colours");
 }
 
+/// At the limit, each makes room for the unit it raises, however many go into their wrecks in the same tick;
+/// and each is counted out once.
+#[test]
+fn many_go_in_at_once_at_the_limit() {
+    let mut sim = field();
+    let sent: Vec<(UnitId, usize)> = (0..4)
+        .map(|k| {
+            let van = put(&mut sim, "VAN", 1, 200 + 160 * k, 480);
+            (put(&mut sim, "SEXTON", 0, 200 + 160 * k, 560), wreck(&mut sim, van))
+        })
+        .collect();
+    sim.unit_limit = 4;
+    let orders: Vec<Command> = sent.iter().map(|&(id, f)| Command::Order { player: 0, units: vec![id], order: Order::Resurrect(f), queue: false }).collect();
+    sim.step(&orders);
+    let mut most = 0;
+    for _ in 0..200 {
+        let before = all(&sim, "VAN").len();
+        sim.step(&[]);
+        most = most.max(all(&sim, "VAN").len() - before);
+        assert_eq!((sim.players[0].unit_count, sim.places(0)), (4, 4));
+    }
+    assert_eq!((all(&sim, "SEXTON").len(), all(&sim, "VAN").len(), most), (0, 4, 4), "all four, in one tick");
+}
+
 /// A battle without such units keeps no list; one with them comes to the same on every computer.
 #[test]
 fn squads_and_raisers_are_the_same_on_every_computer() {

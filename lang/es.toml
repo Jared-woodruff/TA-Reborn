@@ -1753,6 +1753,7 @@ name = "Español"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Ahí no hay nada que {order}"
+"Each of these units can raise only one wreck" = "Cada una de estas unidades solo puede resucitar unos restos"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

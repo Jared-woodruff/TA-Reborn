@@ -1753,6 +1753,7 @@ name = ""
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = ""
+"Each of these units can raise only one wreck" = ""
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = ""

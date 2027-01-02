@@ -1753,6 +1753,7 @@ name = "日本語"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "そこに{order}できる対象はありません"
+"Each of these units can raise only one wreck" = "これらのユニットが復活させられる残骸は、それぞれ1つだけです"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

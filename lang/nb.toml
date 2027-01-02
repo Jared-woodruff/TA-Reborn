@@ -1753,6 +1753,7 @@ name = "Norsk bokmål"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Ingenting å {order} der"
+"Each of these units can raise only one wreck" = "Hver av disse enhetene kan bare reise ett vrak"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

@@ -1753,6 +1753,7 @@ name = "Русский"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Здесь нет целей для приказа «{order}»"
+"Each of these units can raise only one wreck" = "Каждый из этих юнитов может воскресить обломки только одного юнита"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

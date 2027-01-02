@@ -1753,6 +1753,7 @@ name = "Suomi"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Siellä ei ole kohdetta käskylle: {order}"
+"Each of these units can raise only one wreck" = "Kukin näistä yksiköistä voi herättää vain yhden hylyn"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

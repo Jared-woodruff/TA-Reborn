@@ -179,6 +179,11 @@ impl Sim {
         let wore = self.wreck_listed(index).and_then(|k| self.raisable[k].colors);
         self.take_off_map(index);
         self.remove_unit(id);
+        // (Its place under the unit limit is free from now on: another may go into its wreck this very tick.)
+        self.count_unit(owner, t.id, false);
+        if let Some(u) = self.unit_mut(id) {
+            u.unusual_mut().counted_out = true;
+        }
         let Some(new) = self.spawn_unit(raised, owner, at, heading, true) else { return };
         let (tick, most) = (self.tick, self.types.get(raised).max_health);
         if let Some(r) = self.unit_mut(new) {

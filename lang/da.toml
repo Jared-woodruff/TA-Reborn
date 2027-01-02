@@ -1753,6 +1753,7 @@ name = "Dansk"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Der er intet at {order} der"
+"Each of these units can raise only one wreck" = "Hver af disse enheder kan kun rejse ét vrag"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

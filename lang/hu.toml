@@ -1753,6 +1753,7 @@ name = "Magyar"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Ott nincs mit tenni: {order}"
+"Each of these units can raise only one wreck" = "Ezek az egységek egyenként csak egy roncsot tudnak feltámasztani"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

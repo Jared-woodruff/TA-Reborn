@@ -3389,7 +3389,7 @@ impl Game {
             // (One transport is enough to pick a unit up.)
             let units = match order {
                 Order::Load(cargo) => clicks::carrier_for(&self.sim, self.local_player, &self.selection, cargo).into_iter().collect(),
-                Order::Resurrect(wreck) => raising::who_goes(&self.sim, self.units_for(&order, exclude), wreck),
+                Order::Resurrect(wreck) => self.raise_wreck(wreck, shift),
                 _ => self.units_for(&order, exclude),
             };
             if !units.is_empty() {

@@ -51,8 +51,8 @@ pub(crate) fn lines(ty: &UnitType) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::raising::{pairs, who_goes};
-    use ta_sim::{Command, FxVec3, Sim, UnitId};
+    use crate::game::raising;
+    use ta_sim::{Command, FxVec3, Order, Sim, UnitId};
 
     /// A battle of two with a lab, mites that come by the squad and raise wrecks, and a tank that leaves one.
     fn battle() -> Sim {
@@ -118,13 +118,13 @@ mod tests {
         assert_eq!(sim.order_under_way(sim.unit(lab).unwrap()), None, "nothing stands on the pad yet");
     }
 
-    /// Of those used up by it one goes into each wreck, the nearest; those with a nanolathe are told of any.
+    /// Of those used up by it one goes into each wreck, the nearest that no other wreck uses up first: by the
+    /// orders it has, and by those on their way to it.
     #[test]
     fn one_goes_into_each_wreck() {
         let mut sim = battle();
         let tanks = [200, 400].map(|x| put(&mut sim, "TANK", 1, x, 300));
         let mites: Vec<UnitId> = [390, 230, 600].iter().map(|&x| put(&mut sim, "MITE", 0, x, 340)).collect();
-        let van = put(&mut sim, "VAN", 0, 800, 300);
         for id in tanks {
             sim.step(&[Command::SelfDestruct { player: 1, units: vec![id] }]);
         }
@@ -136,11 +136,41 @@ mod tests {
         }
         let wrecks: Vec<usize> = (0..sim.features.len()).filter(|&f| sim.raised_from(f).is_some()).collect();
         assert_eq!(wrecks.len(), 2, "two wrecks lie there");
-        let at = |f: usize| sim.features[f].pos.x.to_int();
-        let sent: Vec<(UnitId, i64)> = pairs(&sim, &mites, &wrecks).into_iter().map(|(id, f)| (id, at(f) / 200 * 200)).collect();
-        assert_eq!(sent, [(mites[0], 400), (mites[1], 200)], "the nearest to each, the third to none");
-        assert_eq!(pairs(&sim, &mites[..1], &wrecks).len(), 1);
-        let all: Vec<UnitId> = mites.iter().copied().chain([van]).collect();
-        assert_eq!(who_goes(&sim, all, wrecks[0]).len(), 2, "the van and one of the mites");
+        let (left, right) = if sim.features[wrecks[0]].pos.x < sim.features[wrecks[1]].pos.x { (wrecks[0], wrecks[1]) } else { (wrecks[1], wrecks[0]) };
+        let sent = |sim: &Sim, units: &[UnitId], wrecks: &[usize], queue: bool, waiting: &[Command]| raising::sent(sim, units, wrecks, queue, &raising::promised(sim, units, waiting.iter()));
+        let raise = |id: UnitId, wreck: usize, queue: bool| Command::Order { player: 0, units: vec![id], order: Order::Resurrect(wreck), queue };
+        let stop = |id: UnitId| Command::Order { player: 0, units: vec![id], order: Order::Stop, queue: false };
+        assert_eq!(sent(&sim, &mites, &wrecks, false, &[]), [(mites[0], right), (mites[1], left)], "the nearest to each, the third to none");
+        assert_eq!(sent(&sim, &mites[..1], &wrecks, false, &[]).len(), 1);
+
+        // Two of them, the same the nearer to both wrecks, sent into one after the other.
+        let two = [mites[0], mites[2]];
+        assert_eq!(sent(&sim, &two, &[right], true, &[]), [(two[0], right)]);
+        for queue in [false, true] {
+            let first = raise(two[0], right, queue);
+            assert_eq!(sent(&sim, &two, &[left], queue, &[first.clone()]), [(two[1], left)], "the first has its wreck");
+            assert!(sent(&sim, &two, &[left], true, &[first.clone(), raise(two[1], right, queue)]).is_empty(), "both have");
+            assert_eq!(sent(&sim, &two, &[left], queue, &[first.clone(), stop(two[0])]), [(two[0], left)], "told to stop since");
+            // The wreck it is to raise already: to it again, or to nobody.
+            assert_eq!(sent(&sim, &two, &[right], queue, &[first]), if queue { vec![] } else { vec![(two[0], right)] });
+        }
+        assert_eq!(sent(&sim, &two[..1], &[left], false, &[raise(two[0], right, false)]), [(two[0], left)], "the only one there is, told otherwise");
+        // The same once the order has come.
+        sim.step(&[raise(two[0], right, false)]);
+        assert_eq!(sent(&sim, &two, &[left], true, &[]), [(two[1], left)]);
+        assert_eq!(sent(&sim, &two, &[left, right], false, &[]), [(two[0], right), (two[1], left)]);
+    }
+
+    /// One order sends 256 of an army into as many wrecks, each into one of its own.
+    #[test]
+    fn an_order_sends_so_many_into_wrecks() {
+        let mut sim = battle();
+        sim.unit_limit = u32::MAX;
+        let mites: Vec<UnitId> = (0..3000).map(|k| put(&mut sim, "MITE", 0, 20 + (k % 60) * 16, 20 + (k / 60) * 16)).collect();
+        let wrecks: Vec<usize> = (0..400).map(|k| sim.place_feature("TANK_DEAD", FxVec3::from_ints(24 + (k % 20) * 48, 60, 24 + (k / 20) * 48), 0).unwrap()).collect();
+        let sent = raising::sent(&sim, &mites, &wrecks, false, &Default::default());
+        let units: std::collections::HashSet<UnitId> = sent.iter().map(|s| s.0).collect();
+        let raised: std::collections::HashSet<usize> = sent.iter().map(|s| s.1).collect();
+        assert_eq!((sent.len(), units.len(), raised.len()), (256, 256, 256));
     }
 }

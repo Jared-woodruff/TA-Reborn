@@ -1753,6 +1753,7 @@ name = "Hrvatski"
 
 # apps/ta_game/src/game/raising.rs
 "Nothing to {order} there" = "Ondje nema cilja za naredbu: {order}"
+"Each of these units can raise only one wreck" = "Svaka od ovih jedinica može podići samo jednu olupinu"
 
 # apps/ta_game/src/game/watching.rs
 "{name} {n}" = "{name} {n}"

@@ -6941,7 +6941,9 @@ impl Sim {
             if !u.removed {
                 *self.deaths_by.entry((u.owner, u.type_id)).or_default() += 1;
             }
-            self.count_unit(u.owner, u.type_id, false);
+            if !u.unusual.as_ref().is_some_and(|unusual| unusual.counted_out) {
+                self.count_unit(u.owner, u.type_id, false);
+            }
             if let Some(p) = self.players.get_mut(u.owner as usize) {
                 // (One the set-up took off the map was not lost.)
                 p.stats.lost += !u.removed as u64;
