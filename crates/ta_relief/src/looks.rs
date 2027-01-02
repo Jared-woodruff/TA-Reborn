@@ -162,6 +162,15 @@ impl Kind {
     }
 }
 
+/// Which of the fifteen buildings of TA's cities the feature `def` is painted as, by the name of the model
+/// that stands in for it (`ta_render`'s city.rs): whole (`city_07`), as a wreck (`city_07b`) or the bare
+/// frame that is left of that (`city_07c`).
+pub fn building(def: &FeatureDef) -> Option<String> {
+    let painted = def.seq_name.to_ascii_lowercase();
+    let (number, state) = [("ur-building", ""), ("u-buildwreck", "b"), ("u-gird", "c")].into_iter().find_map(|(of, state)| Some((painted.strip_prefix(of)?.parse::<u8>().ok()?, state)))?;
+    ((1..=15).contains(&number) && def.filename.to_ascii_lowercase().starts_with("ur-buildings")).then(|| format!("city_{number:02}{state}"))
+}
+
 /// What a feature's painting (its first frame) shows: how wide it is and how far it reaches above
 /// its anchor (its foot on the ground), how narrow its top is, and its colours.
 #[derive(Clone, Copy, Debug, Default)]

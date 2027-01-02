@@ -105,7 +105,7 @@ fn shots_hit_the_galactic_gates_where_they_are_drawn() {
                     let (pos, vel) = (at + turn(from), turn(vel));
                     let full = sim.unit(target).unwrap().max_health(types.get(gate));
                     sim.unit_mut(target).unwrap().health = full;
-                    sim.projectiles.push(crate::Projectile { id: 1, weapon: laser, owner: gun, owner_player: owner, pos, prev_pos: pos, vel, target: None, target_pos: at, age: 0, ttl: 12, hits: Vec::new(), dead: false, own_way: false, by_hand });
+                    sim.projectiles.push(crate::Projectile { id: 1, weapon: laser, owner: gun, owner_player: owner, pos, prev_pos: pos, vel, target: None, target_pos: at, age: 0, ttl: 12, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand });
                     for _ in 0..14 { sim.step(&[]); }
                     let hit = sim.unit(target).unwrap().health < full;
                     assert_eq!(hit, there > 0.0 && (owner == 0 || by_hand), "{name}: {across} across, {up} up, facing {heading}, player {owner}'s, {there:.2} px in");
@@ -181,7 +181,7 @@ fn shots_at_the_middle_of_any_building_hit_it() {
         for k in 0..16 {
             for down in [0, 5, 20] {
                 let vel = crate::fixed::rotate_y(FxVec3::from_ints(0, -down, 20), k * 4096);
-                let mut p = crate::Projectile { id: 1, weapon: laser, owner: id, owner_player: 1, pos: centre - vel.scale(Fx::from_int(8)), prev_pos: centre, vel, target: Some(Target::Unit(id)), target_pos: centre, age: 0, ttl: 30, hits: Vec::new(), dead: false, own_way: false, by_hand: false };
+                let mut p = crate::Projectile { id: 1, weapon: laser, owner: id, owner_player: 1, pos: centre - vel.scale(Fx::from_int(8)), prev_pos: centre, vel, target: Some(Target::Unit(id)), target_pos: centre, age: 0, ttl: 30, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false };
                 let hit = (0..12).any(|_| {
                     p.prev_pos = p.pos;
                     p.pos += p.vel;
@@ -214,7 +214,7 @@ fn stray_shots_at_a_building_hit_it_below_its_roof() {
             let turn = |v: FxVec3| crate::fixed::rotate_y(v, k * 4096);
             let vel = turn(FxVec3::from_ints(0, 0, 20));
             let pos = centre + turn(off) - vel.scale(Fx::from_int(8));
-            let mut p = crate::Projectile { id: 1, weapon: laser, owner: id, owner_player: 1, pos, prev_pos: pos, vel, target, target_pos: centre, age: 0, ttl: 30, hits: Vec::new(), dead: false, own_way: false, by_hand: false };
+            let mut p = crate::Projectile { id: 1, weapon: laser, owner: id, owner_player: 1, pos, prev_pos: pos, vel, target, target_pos: centre, age: 0, ttl: 30, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false };
             (0..16).any(|_| {
                 p.prev_pos = p.pos;
                 p.pos += p.vel;

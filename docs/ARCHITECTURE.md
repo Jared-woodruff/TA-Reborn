@@ -1800,21 +1800,43 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `TA_FOLIAGE=0` leaves the models out; `TA_FOLIAGE=1` shows them wherever the perspective
   camera is (to compare with the paintings from TA's height). Setting: Graphics, 3D TREES AND
   ROCKS (off at the Low level).
-  * **Edge wear**: when a model loads, each face's edges are judged against the face across
-    them in the same piece (sharing the edge's corners, or a face the edge lies on: a turret's
-    side on a hull): flat joints show nothing, convex folds are lightened like the worn paint
-    on a miniature's edges (and shine as bare metal), creases darkened, a plate's free rim
-    mildly lightened (`model.rs` `worn_edges`, tested on a box and a step). Each corner carries
-    its distance to up to four such edges (half floats) and their sharpness; interpolated,
-    they give every pixel its distance to the edges, and a band 1.1 units wide follows them,
-    fading where it would be thinner than a pixel. Any model, a mod's included. (So in Enhanced
-    Classic; Reborn's edges wear by the same distances, a hair wide: `war_paint`, below.)
-  * **Battle damage**: each unit's missing health (`DrawInstance::damage`) spreads soot over it
-    in soft patches of a noise field fixed to its pieces (each piece its own), from a few
-    patches when lightly hit to a blackened hull, with embers glowing through thin cracks
-    beyond 60% (`TA_TEST_DAMAGE=<0..1>` shows every unit so, for captures).
-  (The near-ground occlusion now shades once with the metal reflection kept: before, it
-  recomputed the colour without it.)
+* **A city's buildings** (`city.rs`, `shaders/city.wgsl`, `features/city/`; original models by `tools/features/city.py`).
+  TA's city maps are built of fifteen buildings, each painted whole, as the wreck it leaves and as the bare girders that are
+  left of that. Each of the forty-five has a model of ours, as broad as the ground it covers and as tall as painted.
+  * **Measured from their paintings.** TA's trees and rocks were painted for its own slanted view (a point's height counts
+    half of its depth); its buildings by a camera sixty degrees up, which shows depth at 0.87 and height at 0.5, and their
+    front edge was then laid on the footprint's. The models were fitted to that, so in the game they stand where their
+    feature stands, at their own size, square to the map, without the stretching a tree gets (`features.rs`'s
+    `city_stand_in`). A mod's own painting under one of TA's names stays a painting: it covers other ground or has another
+    width.
+  * **How they are made** (`citykit.py`): a building is written once, of walls with windows, floors and the steel within; its
+    ruin and its frame follow from how high its walls and its steel still stand at each place of its plan. So a ruin shows
+    the floors and the girders that were behind the wall. Every wall has its inner side, for who looks in through a gap.
+    Three levels of detail; 257,000 triangles in all.
+  * **Their surfaces** are six pictures without colour (`city_textures.py`: concrete, masonry, plating, rubble, steel and a
+    sheet of windows), reliefs laid on by texture coordinates. Each building has two colours of its own, its stone's and its
+    paint's, from its painting. The shader stains them, lays the ground's dust on rubble and up the foot of every wall, and
+    lights the windows that still have a lamp behind them by night. What light comes up at a wall from below is its own
+    street's, not the whole map's (on Assault on Suburbia that is half sea, and turned every wall blue).
+  * **Seen from any height** in perspective (`FoliageView::close_built`), with any effects, as long as 3D TREES AND ROCKS is
+    on: a painting of a house stood up before that camera is a card. They keep their finer levels for longer than a tree
+    (`kept::BUILDINGS_FINER`). Whole they stand and fall with their feature: shot down, the next state's model takes its
+    place, as the next painting does.
+  * **On the card only where there is a city** (`Renderer::raise_city`): 27 MB of models and pictures and two pipelines, made as
+    such a map loads and let go with the next map that has none. They follow the scenery's models in the same library, and are
+    drawn in the same passes from the same lists.
+  * Where the ground falls away under a house it is set down until its walls, which go on for four units under its foot, reach
+    the ground at its lowest corner (`building_seat`).
+  * **Shots go off on their walls** (`ta_sim`'s `walls.rs`), as TA's files have it: on the wall one sees. `walls.bin` holds each
+    building's footprint in columns 8 px square, with a bit for every 8 px up that is solid, taken from these very models by
+    `tools/features/city_walls.py` (which `city.py` runs; a test holds the one to the other). Left to themselves units hold
+    their fire at what a house hides, as behind a hill; under an attack order they shoot the house down first. A hit knocks
+    chips and dust out of the wall (`Effects::strikes_a_wall`).
+* **What stands on the land dies as TA paints it** (`effects_gone.rs`): shot to pieces (`SimEvent::FeatureDestroyed`'s `shot`), a
+  feature whose file names a death goes up in fire, as wide as it is, and its bits fly in its own colours: masonry and rolling
+  dust, scraps and sparks, stones, leaves. Our own fireballs and particles do it in perspective, TA's painted blasts with its own
+  camera. What is reclaimed, burns down or makes room for a building goes quietly. Of a wood under one great blast
+  the first two dozen go in fire in a frame, the others in leaves alone.
 * **The rock of the hills** (`crags.rs`, `shaders/crags.wgsl`, `features/crags.glb`; the game's `crags.rs`; perspective
   camera, Reborn's world look, with HD surfaces and 3D TREES AND ROCKS). TA has one height every sixteen units: a cliff of its is a smooth
   slope with rock painted on it. Pieces of rock (original models, `tools/features/crags.py`: walls and ledges of blocks, of
@@ -1888,6 +1910,21 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   unit), wears them bright and darkens creases. Reborn's edges are hard, and its flat faces lit
   on their own plane: only what `smooth::curves` calls a curve (a dome's mesh, a ring that closes
   on itself) is shaded round.
+  * **Edge wear**: when a model loads, each face's edges are judged against the face across
+    them in the same piece (sharing the edge's corners, or a face the edge lies on: a turret's
+    side on a hull): flat joints show nothing, convex folds are lightened like the worn paint
+    on a miniature's edges (and shine as bare metal), creases darkened, a plate's free rim
+    mildly lightened (`model.rs` `worn_edges`, tested on a box and a step). Each corner carries
+    its distance to up to four such edges (half floats) and their sharpness; interpolated,
+    they give every pixel its distance to the edges, and a band 1.1 units wide follows them,
+    fading where it would be thinner than a pixel. Any model, a mod's included. (So in Enhanced
+    Classic; Reborn's edges wear by the same distances, a hair wide: `war_paint`, below.)
+  * **Battle damage**: each unit's missing health (`DrawInstance::damage`) spreads soot over it
+    in soft patches of a noise field fixed to its pieces (each piece its own), from a few
+    patches when lightly hit to a blackened hull, with embers glowing through thin cracks
+    beyond 60% (`TA_TEST_DAMAGE=<0..1>` shows every unit so, for captures).
+  (The near-ground occlusion now shades once with the metal reflection kept: before, it
+  recomputed the colour without it.)
   * **What Reborn's shader is told of a face** (`model/plates.rs`): its own plane, which of its
     edges are folds between two plates, where a big one is cut into plates and along which cuts
     rivets run (`cuts`: across parallel sides, where its paint is calmest, `PaintMap`; none on a

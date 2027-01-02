@@ -5785,7 +5785,8 @@ impl State {
     /// How the 3D trees and rocks are seen: only by the perspective camera, from a unit's eyes or
     /// low over the battlefield (the eye under about 650 units above the ground it looks at);
     /// from higher up TA's own paintings show. (`TA_FOLIAGE=1` shows them from anywhere the
-    /// perspective camera is, to compare.)
+    /// perspective camera is, to compare.) A city's buildings are their models from any height: a
+    /// painting of a house stood up before that camera is a card.
     fn foliage_view(&self) -> crate::features::FoliageView {
         // The eye's heights (at 1080 lines) from which the 3D trees and rocks begin to take over
         // from TA's paintings and under which they all have: with medium effects, and with high
@@ -5810,11 +5811,12 @@ impl State {
         } else {
             (within(FOLIAGE_NEAR), within(FOLIAGE_NEAR))
         };
+        let close_built = if cam.mode == ta_render::CameraMode::Perspective && self.settings.graphics.trees_3d { 1.0 } else { 0.0 };
         let mirror = (self.renderer.lighting.water_reflections != ta_render::WaterReflections::Off && self.renderer.water.is_some()).then(|| self.game.sim.world.sea_level.to_f32());
         let daylight = self.renderer.daylight(cam);
         let strength = daylight.map_or(self.renderer.lighting.shadow_strength, |d| d.shadow);
         let light = (strength > 0.0).then(|| daylight.map_or(self.renderer.lighting.sun_dir, |d| d.light_dir));
-        crate::features::FoliageView { eye, close, close_flat, scale: cam.viewport.y / (2.0 * (cam.fov_y * 0.5).tan()), planes: crate::features::clip_planes(cam.view_proj()), mirror, light }
+        crate::features::FoliageView { eye, close, close_flat, close_built, scale: cam.viewport.y / (2.0 * (cam.fov_y * 0.5).tan()), planes: crate::features::clip_planes(cam.view_proj()), mirror, light }
     }
 
     /// `--demo siege`: thousands of Peewees (`TA_SIEGE`, 3000) storm a Core defence line built

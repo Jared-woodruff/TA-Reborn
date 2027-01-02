@@ -135,6 +135,8 @@ pub struct Projectile {
     /// launch climbs on along that way, gathering speed along it whichever way it points, where
     /// one without climbs straight up (or straight down, launched at a negative speed).
     pub own_way: bool,
+    /// What it was fired from inside of, if anything ([`crate::spires::Spires::around`]): that lets it out.
+    pub within: Option<u32>,
     /// Fired by hand, its unit driven from the first-person view: it meets whatever is in its way,
     /// its own side's units and buildings as an enemy's.
     pub by_hand: bool,
@@ -2080,7 +2082,8 @@ impl Sim {
             }
             _ => None,
         };
-        let rock = |a: FxVec3, b: FxVec3| w.meets_rock() && self.spires.entry(&self.features, a, b).is_some();
+        let within = self.spires.around(&self.features, from);
+        let rock = |a: FxVec3, b: FxVec3| w.meets_rock() && self.spires.entry(&self.features, a, b, within).is_some();
         if w.trajectory == Trajectory::Guided && !w.vlaunch && w.loft.is_zero() {
             return !rock(from + to.scale(step / dist), from + to.scale((dist - margin) / dist));
         }
@@ -2441,6 +2444,7 @@ impl Sim {
             hits: Vec::new(),
             dead: false,
             own_way: launch.is_some(),
+            within: self.spires.around(&self.features, muzzle),
             by_hand: self.unit(id).is_some_and(|u| u.direct_control().is_some()),
         });
         // (Whether it is its burst's first shot: for the sound a burst plays once. Read, never
@@ -2901,14 +2905,25 @@ impl Sim {
         // drawn in that order. What a destroyed one leaves is not hit by the same blast.)
         let mut near = Vec::new();
         self.feature_grid.near(pos, r + Fx::from_int(8), &mut near);
+        // (A city's building is hit wherever its walls are, not at its middle alone.)
+        let buildings = self.spires.buildings(&self.features, pos, pos, r + Fx::from_int(8));
         for i in near {
             let i = i as usize;
             let f = &self.features[i];
-            if !f.alive || !f.pos.within_xz(pos, r + Fx::from_int(8)) {
+            if !f.alive || !f.pos.within_xz(pos, r + Fx::from_int(8)) || buildings.contains(&i) {
                 continue;
             }
             self.hit_feature(i, damage, ignite);
         }
+        for i in buildings {
+            self.hit_feature(i, damage, ignite);
+        }
+    }
+
+    /// The city's building whose walls a shot went off on at `pos`, by its index, for the one who draws it: nothing
+    /// the battle goes by.
+    pub fn building_hit(&self, pos: FxVec3) -> Option<usize> {
+        self.spires.buildings(&self.features, pos, pos, Fx::from_int(3)).first().copied()
     }
 
     /// A piercing shot (TA's `noexplode`: the Commanders' D-gun) over the features in its way:
@@ -2920,12 +2935,16 @@ impl Sim {
         let ignite = w.def.fire_starter.clamp(0.0, 100.0) as u32;
         let mut near = Vec::new();
         self.feature_grid.near(from + (to - from).scale(Fx::HALF), (to - from).length_xz() / 2 + r, &mut near);
+        let buildings = self.spires.buildings(&self.features, from, to, r);
         for i in near {
             let i = i as usize;
             let f = &self.features[i];
-            if !f.alive || segment_distance(from, to, f.pos) > r {
+            if !f.alive || segment_distance(from, to, f.pos) > r || buildings.contains(&i) {
                 continue;
             }
+            self.hit_feature(i, w.default_damage, ignite);
+        }
+        for i in buildings {
             self.hit_feature(i, w.default_damage, ignite);
         }
     }
@@ -2948,12 +2967,12 @@ impl Sim {
         f.health -= damage;
         if f.health <= Fx::ZERO {
             let next = self.data.features[f.def].feature_dead.clone();
-            self.replace_feature(i, &next);
+            self.replace_feature(i, &next, true);
         }
     }
 
-    /// Removes a feature, leaving `successor` (when it names one) in its place.
-    fn replace_feature(&mut self, i: usize, successor: &str) {
+    /// Removes a feature, `shot` to pieces or not, leaving `successor` (when it names one) in its place.
+    fn replace_feature(&mut self, i: usize, successor: &str, shot: bool) {
         let f = &mut self.features[i];
         f.alive = false;
         f.burn_until = 0;
@@ -2961,7 +2980,7 @@ impl Sim {
         let (origin, fdef, fpos, heading) = (f.origin, f.def, f.pos, f.heading);
         let def = &self.data.features[fdef];
         self.world.release(Occupant::Feature(i as u32), origin, (def.footprint_x, def.footprint_z));
-        self.events.push(SimEvent::FeatureDestroyed { index: i, pos: fpos });
+        self.events.push(SimEvent::FeatureDestroyed { index: i, pos: fpos, shot });
         if let Some(nid) = self.data.feature_id(successor) {
             let nd = &self.data.features[nid];
             let slot = self.features.len() as u32;
@@ -3024,7 +3043,7 @@ impl Sim {
             let (pos, until, spark, def_id) = (f.pos, f.burn_until, f.next_spark, f.def);
             if tick >= until {
                 let burnt = self.data.features[def_id].feature_burnt.clone();
-                self.replace_feature(i, &burnt);
+                self.replace_feature(i, &burnt, false);
                 continue;
             }
             if tick >= spark {

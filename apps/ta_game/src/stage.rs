@@ -1214,6 +1214,13 @@ fn fx_point((x, z): (f32, f32)) -> FxVec3 {
     FxVec3::new(Fx::from_f32(x), Fx::ZERO, Fx::from_f32(z))
 }
 
+/// The same on the ground there, or the water over it: where a gun told to fire at a place aims, as it does at a
+/// click of the player's (aimed at height 0 under high ground, its shells came down halfway there).
+fn on_the_land(sim: &Sim, at: (f32, f32)) -> FxVec3 {
+    let p = fx_point(at);
+    FxVec3::new(p.x, sim.world.height_at(p.x, p.z).max(sim.world.sea_level), p.z)
+}
+
 impl Stage {
     /// Reads a scene file.
     pub fn load(path: &Path) -> Result<Stage> {
@@ -2445,9 +2452,9 @@ impl StageRun {
             Action::Patrol => each(&|k| Order::Patrol(fx_point(goals[k]))),
             // Attackers share the targets out between them.
             Action::Attack if !targets.is_empty() => each(&|k| Order::Attack(Target::Unit(targets[k % targets.len()]))),
-            Action::Attack => each(&|k| Order::Attack(Target::Ground(fx_point(goals[k])))),
+            Action::Attack => each(&|k| Order::Attack(Target::Ground(on_the_land(sim, goals[k])))),
             Action::Dgun if !targets.is_empty() => each(&|_| Order::ManualFire(Target::Unit(targets[0]))),
-            Action::Dgun => each(&|k| Order::ManualFire(Target::Ground(fx_point(goals[k])))),
+            Action::Dgun => each(&|k| Order::ManualFire(Target::Ground(on_the_land(sim, goals[k])))),
             Action::Guard => each(&|_| Order::Guard(targets[0])),
             Action::Repair => each(&|_| Order::Repair(targets[0])),
             Action::Stop => each(&|_| Order::Stop),

@@ -322,6 +322,11 @@ fn shade(in: VOut, albedo_in: vec3<f32>, n: vec3<f32>, leaf: bool) -> vec3<f32> 
 
 // So, and glowing by itself by `glow` (linear: a festive light) under the haze.
 fn shade_glowing(in: VOut, albedo_in: vec3<f32>, n: vec3<f32>, leaf: bool, glow: vec3<f32>) -> vec3<f32> {
+    return shade_over(in, albedo_in, n, leaf, glow, frame.ground_bounce.rgb);
+}
+
+// So over ground that sends up `bounce` (see `sky_and_light_off`).
+fn shade_over(in: VOut, albedo_in: vec3<f32>, n: vec3<f32>, leaf: bool, glow: vec3<f32>, bounce: vec3<f32>) -> vec3<f32> {
     let reborn = saturate(frame.ao.w);
     let l = frame.sun_dir.xyz;
     let v = view_dir(in.world);
@@ -353,7 +358,7 @@ fn shade_glowing(in: VOut, albedo_in: vec3<f32>, n: vec3<f32>, leaf: bool, glow:
     let ground = frame.ambient.rgb * vec3<f32>(0.75, 0.62, 0.5);
     var ambient = mix(ground, sky, n.y * 0.5 + 0.5);
     if (frame.ground_bounce.a > 0.0) {
-        ambient = mix(ambient, sky_and_ground_light(n, ground), frame.ground_bounce.a);
+        ambient = mix(ambient, sky_and_light_off(n, ground, bounce), frame.ground_bounce.a);
     }
     ambient *= deep;
     var ao = in.ao;

@@ -435,6 +435,8 @@ mod fireworks;
 mod nano;
 #[path = "effects_damage.rs"]
 mod damage;
+#[path = "effects_gone.rs"]
+mod gone;
 #[path = "effects_impacts.rs"]
 mod impacts;
 #[path = "effects_letters.rs"]
@@ -447,6 +449,7 @@ mod particles;
 mod remains;
 #[path = "effects_teleport.rs"]
 mod teleport;
+pub(crate) use gone::Goes;
 pub use remains::Death;
 
 use particles::{BURST_MARGIN, Blast, Strike};
@@ -514,6 +517,8 @@ pub struct Effects {
     /// every blast sprays its sparks every way, as before.
     pub directional_impacts: bool,
     active: Vec<Anim>,
+    /// What stood on the land and went to pieces this moment: when, and how many (`effects_gone.rs`).
+    gone: (f32, u32),
     particles: Vec<Particle>,
     /// Blasts of projectiles that met what they hit partway through a tick, each with the
     /// moment (game seconds) the projectile drawn gets there: they go off then (with how the shot
@@ -647,6 +652,7 @@ impl Effects {
     /// smokes, glows or marks the ground now.
     pub fn clear_battle(&mut self) {
         self.active.clear();
+        self.gone = (0.0, 0);
         self.particles.clear();
         self.shells.clear();
         self.firework_due.clear();
@@ -701,6 +707,7 @@ fn event_position(e: &SimEvent, sim: &Sim) -> Option<ta_sim::FxVec3> {
         | SimEvent::Sfx { pos, .. }
         | SimEvent::PieceExplode { pos, .. }
         | SimEvent::UnitDestroyed { pos, .. }
+        | SimEvent::FeatureDestroyed { pos, .. }
         | SimEvent::Intercepted { pos, .. } => Some(*pos),
         SimEvent::NanoSpray { builder, .. } => sim.unit(*builder).map(|u| u.pos),
         _ => None,
@@ -728,7 +735,7 @@ pub(crate) fn how_shown(e: &SimEvent, sim: &Sim, viewer: Option<u8>) -> Shown {
         Shown::InSight
     } else if ours(e, sim, player) {
         Shown::Ours
-    } else if matches!(e, SimEvent::Explosion { .. } | SimEvent::UnitExploded { .. } | SimEvent::Intercepted { .. }) && sim.explored(player, pos) {
+    } else if matches!(e, SimEvent::Explosion { .. } | SimEvent::UnitExploded { .. } | SimEvent::Intercepted { .. } | SimEvent::FeatureDestroyed { shot: true, .. }) && sim.explored(player, pos) {
         Shown::InFog
     } else {
         Shown::Not
@@ -929,6 +936,7 @@ impl Effects {
             modern: false,
             directional_impacts: true,
             active: Vec::new(),
+            gone: (0.0, 0),
             particles: Vec::new(),
             due_blasts: Vec::new(),
             trail_timer: HashMap::new(),
@@ -1986,7 +1994,8 @@ impl Effects {
 
         // Explosion animations.
         self.active.retain(|a| (now - a.start) * a.fps < self.anims[a.frames].len() as f32);
-        for a in &self.active {
+        // (One of a house's comes a moment after the first: see `gone.rs`.)
+        for a in self.active.iter().filter(|a| a.start <= now) {
             let frames = &self.anims[a.frames];
             let i = (((now - a.start) * a.fps) as usize).min(frames.len() - 1);
             // (TA's explosion art hides most of what lies behind it, as TA drew it: added to

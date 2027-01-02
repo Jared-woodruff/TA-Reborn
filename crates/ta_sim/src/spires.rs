@@ -1,6 +1,7 @@
 //! The rock that stands in the way of shots: TA's stone spires (lava, slate and crystal worlds'),
 //! which nothing destroys (`indestructible`) and every shot into them hits (`hitdensity=100`: how
-//! many in a hundred do). What can be shot to pieces, trees and boulders and wrecks, lets shots by.
+//! many in a hundred do). And a city's buildings, which come down in the end ([`crate::walls`]). What
+//! else can be shot to pieces, trees and boulders and wrecks, lets shots by.
 //!
 //! A spire has one shape whichever way a player looks at it: TA's painting of it and the 3D rock that
 //! stands in for it put together ([`SHAPES`]): what either shows stops shots. It is
@@ -11,6 +12,7 @@ use ta_data::FeatureDef;
 
 use crate::fixed::{Fx, FxVec3};
 use crate::sim::Feature;
+use crate::walls::Walls;
 use crate::world::CELL;
 
 /// How far up a spire begins to narrow (percent of its height).
@@ -83,14 +85,17 @@ struct Spire {
     height: Fx,
     /// Its shape at each eighth of its height, if it is known ([`SHAPES`]).
     shape: Option<&'static [Level; 9]>,
+    /// A building's walls.
+    walls: Option<&'static Walls>,
 }
 
 impl Spire {
     fn of(index: u32, foot: FxVec3, def: &FeatureDef) -> Spire {
         let half = |cells: u32| Fx::from_int(i64::from(cells.max(1)) * CELL) / 2;
+        let walls = Walls::of(def);
         let known = SHAPES.iter().find(|s| def.name.eq_ignore_ascii_case(s.0));
-        let height = known.map_or(def.height as i64, |s| s.1);
-        Spire { index, foot, half: (half(def.footprint_x), half(def.footprint_z)), height: Fx::from_int(height), shape: known.map(|s| &s.2) }
+        let height = walls.map(|w| w.height).or(known.map(|s| s.1)).unwrap_or(def.height as i64);
+        Spire { index, foot, half: (half(def.footprint_x), half(def.footprint_z)), height: Fx::from_int(height), shape: known.map(|s| &s.2), walls }
     }
 
     fn holds(&self, p: FxVec3) -> bool {
@@ -98,6 +103,9 @@ impl Spire {
         let (x, z) = ((p.x - self.foot.x).abs(), (p.z - self.foot.z).abs());
         if up >= self.height || x > self.half.0 || z > self.half.1 {
             return false;
+        }
+        if let Some(walls) = self.walls {
+            return walls.holds(p.x - self.foot.x + self.half.0, up, p.z - self.foot.z + self.half.1);
         }
         if let Some(shape) = self.shape {
             let eighths = up.max(Fx::ZERO) * 8 / self.height;
@@ -130,11 +138,16 @@ pub(crate) struct Spires {
     list: Vec<Spire>,
     /// Half the widest one's footprint.
     reach: Fx,
+    /// Some of them are buildings.
+    city: bool,
 }
 
 /// Whether shots stop at a feature: solid, not to be destroyed, hit by all that comes its way, and
-/// standing up (a crater's rim is low and wide).
+/// standing up (a crater's rim is low and wide). Or a city's building.
 fn stops_shots(def: &FeatureDef) -> bool {
+    if Walls::of(def).is_some() {
+        return true;
+    }
     let wide = def.footprint_x.max(def.footprint_z) as f64 * CELL as f64;
     def.blocking && def.indestructible && def.hit_density >= 100.0 && def.height >= LEAST && def.height * 2.0 > wide && !GROWS.iter().any(|c| def.category.eq_ignore_ascii_case(c))
 }
@@ -157,16 +170,51 @@ impl Spires {
         let at = self.list.partition_point(|s| (s.foot.x, s.index) < (spire.foot.x, spire.index));
         self.list.insert(at, spire);
         self.reach = self.reach.max(spire.half.0);
+        self.city |= spire.walls.is_some();
     }
 
-    /// How far (0 to 1) along the way from `a` to `b` a shot meets a spire still standing.
-    pub fn entry(&self, features: &[Feature], a: FxVec3, b: FxVec3) -> Option<Fx> {
+    /// The buildings standing within `round` of the way from `a` to `b` (a blast's place, twice, and how far it
+    /// reaches), by their index: measured to the ground they stand on, out to its edges, and up to their height.
+    pub fn buildings(&self, features: &[Feature], a: FxVec3, b: FxVec3, round: Fx) -> Vec<usize> {
+        let mut out = Vec::new();
+        if !self.city {
+            return out;
+        }
+        let steps = ((b - a).length().to_int() / STEP + 1).max(1);
+        let far = self.reach + round;
+        let from = self.list.partition_point(|s| s.foot.x + far < a.x.min(b.x));
+        for s in self.list[from..].iter().take_while(|s| s.foot.x - far <= a.x.max(b.x)) {
+            let Some(walls) = s.walls else { continue };
+            let reached = |p: FxVec3| {
+                let past = |away: Fx, half: Fx| (away.abs() - half).max(Fx::ZERO);
+                let (x, z) = (past(p.x - s.foot.x, s.half.0), past(p.z - s.foot.z, s.half.1));
+                p.y - round < s.foot.y + Fx::from_int(walls.height) && x <= round && z <= round && x * x + z * z <= round * round
+            };
+            if features.get(s.index as usize).is_some_and(|f| f.alive) && (0..=steps).any(|k| reached(a + (b - a).scale(Fx::from_ratio(k, steps)))) {
+                out.push(s.index as usize);
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// What `p` is inside of, by its feature's index: a plane flies between a tall building's walls, and the muzzle of
+    /// a tank right before one may be in it. What is fired from there is not stopped by that one.
+    pub fn around(&self, features: &[Feature], p: FxVec3) -> Option<u32> {
+        let from = self.list.partition_point(|s| s.foot.x + self.reach < p.x);
+        self.list[from..].iter().take_while(|s| s.foot.x - self.reach <= p.x)
+            .find(|s| s.holds(p) && features.get(s.index as usize).is_some_and(|f| f.alive)).map(|s| s.index)
+    }
+
+    /// How far (0 to 1) along the way from `a` to `b` a shot meets a spire still standing, other than the one it was
+    /// fired from `within`.
+    pub fn entry(&self, features: &[Feature], a: FxVec3, b: FxVec3, within: Option<u32>) -> Option<Fx> {
         let (west, east) = (a.x.min(b.x), a.x.max(b.x));
         let from = self.list.partition_point(|s| s.foot.x + self.reach < west);
         let mut first: Option<Fx> = None;
         for s in self.list[from..].iter().take_while(|s| s.foot.x - self.reach <= east) {
             let clear = a.y.min(b.y) >= s.foot.y + s.height || a.z.max(b.z) < s.foot.z - s.half.1 || a.z.min(b.z) > s.foot.z + s.half.1;
-            if clear || !features.get(s.index as usize).is_some_and(|f| f.alive) {
+            if clear || within == Some(s.index) || !features.get(s.index as usize).is_some_and(|f| f.alive) {
                 continue;
             }
             let steps = ((b - a).length().to_int() / STEP + 1).max(1);

@@ -439,10 +439,10 @@ struct OcclusionUniform {
 }
 
 /// Footprint masks per atlas row and rows of the units' models in the atlas (capacity: models
-/// with a mask), and the rows after them, the 3D rocks' and vehicles'.
+/// with a mask), and the rows after them, the 3D rocks', vehicles' and buildings'.
 const ATLAS_COLUMNS: usize = 32;
 const ATLAS_ROWS: usize = 64;
-const ROCK_ROWS: usize = 3;
+const ROCK_ROWS: usize = 5;
 
 /// The contact occlusion map and the pass that draws it.
 pub(crate) struct OcclusionMap {
@@ -604,14 +604,17 @@ impl OcclusionMap {
         debug_assert_eq!(self.masks.len(), total);
     }
 
-    /// Uploads the footprint masks of the 3D rocks and vehicles, the first time it is asked
-    /// (`footprints` by model id, the shipped library's whole list; `None` for a tree's).
-    pub fn upload_rock_masks<'a>(&mut self, queue: &wgpu::Queue, footprints: impl Iterator<Item = Option<&'a Footprint>>) {
-        if !self.rock_masks.is_empty() {
-            return;
+    /// Uploads the footprint masks of the 3D rocks, vehicles and buildings not there yet (`footprints` by
+    /// model id, the library's whole list; `None` for a tree's). Those at its end that are gone (a
+    /// city's) leave their room to the next.
+    pub fn upload_rock_masks<'a>(&mut self, queue: &wgpu::Queue, footprints: impl ExactSizeIterator<Item = Option<&'a Footprint>>) {
+        self.rock_masks.truncate(footprints.len());
+        let taken = self.rock_masks.iter().flatten().count();
+        let mut cells = ATLAS_ROWS * ATLAS_COLUMNS + taken..(ATLAS_ROWS + ROCK_ROWS) * ATLAS_COLUMNS;
+        for fp in footprints.skip(self.rock_masks.len()) {
+            let uv = fp.filter(|fp| fp.mask.len() == MASK * MASK).and_then(|fp| cells.next().map(|cell| self.upload(queue, cell, fp)));
+            self.rock_masks.push(uv);
         }
-        let mut cells = ATLAS_ROWS * ATLAS_COLUMNS..(ATLAS_ROWS + ROCK_ROWS) * ATLAS_COLUMNS;
-        self.rock_masks = footprints.map(|fp| fp.filter(|fp| fp.mask.len() == MASK * MASK).and_then(|fp| cells.next().map(|cell| self.upload(queue, cell, fp)))).collect();
     }
 
     /// Writes a footprint's mask into the atlas's cell `cell`; returns its uv rectangle there.
@@ -637,7 +640,7 @@ impl OcclusionMap {
         self.masks.get(id as usize).copied().flatten()
     }
 
-    /// The same of the 3D rock or vehicle `id` (of `foliage`'s models).
+    /// The same of the 3D rock, vehicle or building `id` (of `foliage`'s models).
     pub fn rock_mask_uv(&self, id: u16) -> Option<[f32; 4]> {
         self.rock_masks.get(id as usize).copied().flatten()
     }
@@ -773,10 +776,11 @@ mod tests {
         fp.mask[z * MASK + x] as f32 / 255.0
     }
 
-    /// Every 3D rock and vehicle shades the ground under its own outline (`foliage`'s models).
+    /// Every 3D rock, vehicle and building shades the ground under its own outline (`foliage`'s models).
     #[test]
     fn rocks_shade_the_ground_under_their_own_outline() {
-        let library = crate::foliage::FoliageLibrary::load().unwrap();
+        let mut library = crate::foliage::FoliageLibrary::load().unwrap();
+        library.set_buildings(crate::city::models().unwrap().0);
         let rocks: Vec<_> = library.models.iter().filter_map(|m| m.footprint.as_ref().map(|f| (m.name.as_str(), f))).collect();
         assert!((20..=ROCK_ROWS * ATLAS_COLUMNS).contains(&rocks.len()), "{} of them: ROCK_ROWS holds {}", rocks.len(), ROCK_ROWS * ATLAS_COLUMNS);
         for &(name, f) in &rocks {

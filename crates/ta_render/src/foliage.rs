@@ -14,6 +14,9 @@
 //! cottages, lanterns...) are among the models, in colours of their own (`FoliageModel::own`):
 //! their snow and the festive atlas never tinted, their lights glowing and twinkling, snow lying on
 //! a snowy fir's needles where they turn up to the sky (`FoliageInstance::snow`).
+//!
+//! A city's buildings are drawn by the same passes, from files of their own and by a shader of their
+//! own, on the maps that have them (see [`crate::city`]).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -23,6 +26,7 @@ use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
+use crate::city::City;
 use crate::compiling::Pipelines as _;
 use crate::glb::Glb;
 use crate::kept::{IN_SHADOW, IN_VIEW, IN_WATER, KeptFeatures, Seen};
@@ -83,6 +87,16 @@ pub(crate) fn feature_file(name: &str, built_in: &'static [u8]) -> Cow<'static, 
     tried.map_or(Cow::Borrowed(built_in), Cow::Owned)
 }
 
+/// The materials a file's models are made of, in the order of their textures, and how many of them, the
+/// first, are cut out by their alpha.
+pub(crate) struct Materials {
+    pub layers: &'static [&'static str],
+    pub first_opaque: usize,
+}
+
+/// The trees', bushes' and rocks'.
+pub(crate) const SCENERY: Materials = Materials { layers: &LAYERS, first_opaque: FIRST_OPAQUE };
+
 /// The rock's layer: no colour, but its relief (see [`rock_mips`] and foliage.wgsl's `ROCK_SLOPE`).
 const ROCK: usize = 9;
 /// What the rock of a model in its own colours is (linear): a warm grey.
@@ -91,12 +105,12 @@ const ROCK_COLOUR: [f32; 3] = [0.208, 0.194, 0.175];
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub(crate) struct Vertex {
-    pos: [f32; 3],
-    normal: [i8; 4],
-    uv: [f32; 2],
+    pub(crate) pos: [f32; 3],
+    pub(crate) normal: [i8; 4],
+    pub(crate) uv: [f32; 2],
     /// How open to the sky, how far the wind bends it, how much it flutters, a phase of its own.
-    color: [u8; 4],
-    layer: u32,
+    pub(crate) color: [u8; 4],
+    pub(crate) layer: u32,
 }
 
 /// One tree, bush or rock to draw.
@@ -180,10 +194,13 @@ fn detail_levels(detail: f32) -> [(u8, [f32; 2]); 2] {
 enum DetailPass { Scene, Reflection, Shadow, NearShadow }
 
 impl DetailPass {
-    fn detail(self, detail: f32, fade: f32) -> (f32, f32) {
+    fn detail(self, detail: f32, fade: f32, built: bool) -> (f32, f32) {
         let detail = detail.clamp(0.0, (LODS - 1) as f32);
         match self {
             Self::Scene => (detail, fade),
+            // (A building's shadow is the one of what is seen: its coarsest walls stand before the
+            // windows and doorways of the finest, which would all lie in their shade.)
+            Self::Shadow | Self::NearShadow if built => (detail, fade),
             // Both near meshes reflect as the middle one; every shadow uses the same far
             // mesh. Merge their coverage before batching rather than drawing it twice.
             Self::Reflection => (detail.max(1.0), fade),
@@ -197,14 +214,14 @@ impl DetailPass {
 type Batch = (FoliageModelId, u8, u32, u32);
 
 /// Adds to `entries` the meshes that a pass draws of those `seen` its `way`, mesh by mesh (of
-/// `models` models), and to `batches` where each mesh's lie.
-fn sort_by_mesh(seen: &[Seen], way: u8, pass: DetailPass, models: usize, entries: &mut Vec<Entry>, batches: &mut Vec<Batch>) {
+/// `models` models, buildings from the `built`th on), and to `batches` where each mesh's lie.
+fn sort_by_mesh(seen: &[Seen], way: u8, pass: DetailPass, [built, models]: [usize; 2], entries: &mut Vec<Entry>, batches: &mut Vec<Batch>) {
     // Model and detail IDs form a small, dense key space. Count into those buckets
     // instead of sorting the entire forest again for each pass.
     let mut ends = vec![0u32; models * LODS];
     let mut order: Vec<(u32, Entry)> = Vec::with_capacity(seen.len());
     for s in seen.iter().filter(|s| s.ways & way != 0) {
-        let (detail, fade) = pass.detail(s.detail, s.fade);
+        let (detail, fade) = pass.detail(s.detail, s.fade, s.model as usize >= built);
         if fade <= 0.0 {
             continue;
         }
@@ -269,7 +286,17 @@ pub struct FoliageModel {
     /// TA Reborn's own feature models' colours (their extras' `own`): drawn as made, not stretched
     /// or tinted to a painting (theirs are drawn from them).
     pub own: Option<Own>,
+    /// A building's (their extras' `built`; see [`crate::city`]).
+    pub built: Option<Built>,
     lods: [Lod; LODS],
+}
+
+/// The colours a building is made in (linear): its stone, and what of it is painted (its plating, its
+/// roofs).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Built {
+    pub stone: [f32; 3],
+    pub paint: [f32; 3],
 }
 
 /// The colours of one of TA Reborn's own models, as it was made: its needles and bark their
@@ -288,6 +315,12 @@ impl FoliageModel {
     /// The opaque triangles of its level of detail `lod`: the first vertex they count from, and their indices.
     pub(crate) fn opaque(&self, lod: usize) -> (i32, Range<u32>) {
         (self.lods[lod].base_vertex, self.lods[lod].opaque.clone())
+    }
+
+    /// The cut-out triangles' indices of its level of detail `lod`.
+    #[cfg(test)]
+    pub(crate) fn cutout(&self, lod: usize) -> Range<u32> {
+        self.lods[lod].cutout.clone()
     }
 
     /// How far above its foot TA's oblique view would draw its top (world units, at scale 1 across
@@ -316,14 +349,38 @@ impl FoliageLibrary {
         &self.models[id as usize]
     }
 
+    /// How many of its models are scenery: a city's buildings, where a map has them, come after those.
+    pub fn scenery(&self) -> usize {
+        self.models.iter().position(|m| m.built.is_some()).unwrap_or(self.models.len())
+    }
+
+    /// Has the city's buildings after the scenery's models, or (none of them) no more.
+    pub(crate) fn set_buildings(&mut self, buildings: Vec<FoliageModel>) {
+        let scenery = self.scenery();
+        for gone in self.models.drain(scenery..) {
+            self.by_name.remove(&gone.name);
+        }
+        for model in buildings {
+            self.by_name.insert(model.name.clone(), self.models.len() as FoliageModelId);
+            self.models.push(model);
+        }
+    }
+
     /// The library shipped, without a GPU (the game picks and fits models with it; tests).
     pub fn load() -> Result<FoliageLibrary> {
-        let (models, _, _) = parse(&glb()).context("features.glb")?;
+        let (models, _, _) = parse(&glb(), &SCENERY).context("features.glb")?;
         let mut layer_mean = [[0.5f32; 3]; LAYERS.len()];
         for (layer, mean) in layer_mean.iter_mut().enumerate() {
             *mean = layer_colour(layer, &texels(&layer_png(layer)).with_context(|| LAYERS[layer])?);
         }
         Ok(FoliageLibrary::new(models, layer_mean))
+    }
+
+    /// The same with the city's buildings, as on a map that has them (tests).
+    pub fn load_with_city() -> Result<FoliageLibrary> {
+        let mut library = Self::load()?;
+        library.set_buildings(crate::city::models()?.0);
+        Ok(library)
     }
 
     fn new(models: Vec<FoliageModel>, layer_mean: [[f32; 3]; LAYERS.len()]) -> FoliageLibrary {
@@ -350,9 +407,9 @@ impl FoliageLibrary {
     }
 }
 
-/// Reads the library's models from its GLB: their vertices and indices for the GPU, and each
-/// level's ranges (opaque triangles first, then the cut-out ones).
-pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec<u32>)> {
+/// Reads a library's models from its GLB, made of these `materials`: their vertices and indices for the
+/// GPU, and each level's ranges (opaque triangles first, then the cut-out ones).
+pub(crate) fn parse(bytes: &[u8], materials_known: &Materials) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec<u32>)> {
     let glb = Glb::parse(bytes)?;
     let materials: Vec<String> = glb.doc["materials"].as_array().map(|m| m.iter().map(|x| x["name"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
     let mut vertices = Vec::new();
@@ -368,12 +425,15 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
         anyhow::ensure!(lod < LODS, "{name}: level {lod}");
         let Some(mesh) = n["mesh"].as_u64() else { continue };
         let k = *index_of.entry(name.to_string()).or_insert_with(|| {
-            models.push(FoliageModel { name: name.to_string(), height: 1.0, width: 1.0, crown: [0.0, 0.5, 0.0, 0.5], footprint: None, length: 0.0, breadth: 0.0, points: Vec::new(), own: None, lods: Default::default() });
+            models.push(FoliageModel { name: name.to_string(), height: 1.0, width: 1.0, crown: [0.0, 0.5, 0.0, 0.5], footprint: None, length: 0.0, breadth: 0.0, points: Vec::new(), own: None, built: None, lods: Default::default() });
             models.len() - 1
         });
+        let e = &n["extras"];
+        let num = |v: &serde_json::Value| v.as_f64().map(|x| x as f32);
+        let rgb = |v: &serde_json::Value| v.as_array().filter(|c| c.len() == 3).map(|c| [0, 1, 2].map(|i| num(&c[i]).unwrap_or(0.0)));
+        // (Texture coordinates written as whole numbers: how much each is.)
+        let uv_unit = num(&e["uv"]).unwrap_or(1.0);
         if lod == 0 {
-            let e = &n["extras"];
-            let num = |v: &serde_json::Value| v.as_f64().map(|x| x as f32);
             let m = &mut models[k];
             m.height = num(&e["height"]).ok_or_else(|| anyhow!("{name}: no height"))?;
             m.width = num(&e["width"]).ok_or_else(|| anyhow!("{name}: no width"))?;
@@ -385,8 +445,11 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
             }
             m.length = num(&e["length"]).unwrap_or(0.0);
             m.breadth = num(&e["breadth"]).unwrap_or(0.0);
+            if let Some(built) = e["built"].as_object() {
+                let of = |key: &str| built.get(key).and_then(rgb).ok_or_else(|| anyhow!("{name}: no colour of its {key}"));
+                m.built = Some(Built { stone: of("stone")?, paint: of("paint")? });
+            }
             if let Some(own) = e["own"].as_object() {
-                let rgb = |v: &serde_json::Value| v.as_array().filter(|c| c.len() == 3).map(|c| [0, 1, 2].map(|i| num(&c[i]).unwrap_or(0.0)));
                 let bark = own.get("bark").and_then(|b| b.as_str()).and_then(|b| LAYERS.iter().position(|l| *l == b));
                 m.own = Some(Own { leaf: own.get("leaf").and_then(rgb), bark, light: own.get("light").and_then(rgb).unwrap_or([0.0; 3]), snow: own.get("snow").and_then(num).unwrap_or(0.0) });
             }
@@ -399,7 +462,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
         for prim in glb.doc["meshes"][mesh as usize]["primitives"].as_array().into_iter().flatten() {
             let a = &prim["attributes"];
             let material = prim["material"].as_u64().and_then(|m| materials.get(m as usize)).ok_or_else(|| anyhow!("{name}: a primitive without a material"))?;
-            let layer = LAYERS.iter().position(|l| l == material).ok_or_else(|| anyhow!("{name}: unknown layer {material}"))?;
+            let layer = materials_known.layers.iter().position(|l| l == material).ok_or_else(|| anyhow!("{name}: unknown layer {material}"))?;
             let read = |key: &str, width: usize| -> Result<Vec<f32>> { glb.read_vec(a[key].as_u64().ok_or_else(|| anyhow!("{name}: no {key}"))? as usize, width) };
             let pos = read("POSITION", 3)?;
             let nrm = read("NORMAL", 3)?;
@@ -416,7 +479,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
                 vertices.push(Vertex {
                     pos: p.to_array(),
                     normal: [snorm(q.x), snorm(q.y), snorm(q.z), 0],
-                    uv: [uv[i * 2], uv[i * 2 + 1]],
+                    uv: [uv[i * 2] * uv_unit, uv[i * 2 + 1] * uv_unit],
                     color: [unorm(col[i * 4]), unorm(col[i * 4 + 1]), unorm(col[i * 4 + 2]), unorm(col[i * 4 + 3])],
                     layer: layer as u32,
                 });
@@ -425,7 +488,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
                 }
             }
             let tris = glb.read_indices(prim["indices"].as_u64().ok_or_else(|| anyhow!("{name}: no indices"))? as usize)?;
-            let into = if layer < FIRST_OPAQUE { &mut cutout } else { &mut opaque };
+            let into = if layer < materials_known.first_opaque { &mut cutout } else { &mut opaque };
             into.extend(tris.into_iter().map(|t| t + first));
         }
         let start = indices.len() as u32;
@@ -440,7 +503,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
         // shape): the distance from its axis that all but the farthest twentieth of its points
         // keep within, twice.
         let mut r: Vec<f32> = m.points.iter().map(|p| (p.x * p.x + p.z * p.z).sqrt()).collect();
-        if r.len() >= 20 {
+        if r.len() >= 20 && m.built.is_none() {
             r.sort_by(f32::total_cmp);
             m.width = 2.0 * r[r.len() * 95 / 100];
         }
@@ -459,7 +522,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
 /// origin): its corners welded where they meet, and its triangles. Space's asteroids are the
 /// rocks scaled up (see [`crate::space`]).
 pub(crate) fn model_mesh(name: &str) -> Result<(Vec<Vec3>, Vec<[u32; 3]>)> {
-    let (models, vertices, indices) = parse(&glb()).context("features.glb")?;
+    let (models, vertices, indices) = parse(&glb(), &SCENERY).context("features.glb")?;
     let model = models.iter().find(|m| m.name == name).ok_or_else(|| anyhow!("features.glb has no {name}"))?;
     let lod = &model.lods[0];
     let mut points: Vec<Vec3> = Vec::new();
@@ -496,7 +559,7 @@ pub(crate) fn asteroid_texture() -> Result<(Vec<u8>, [f32; 3])> {
 pub(crate) const TEXTURE_SIZE: u32 = SIZE;
 
 /// A layer's texels (RGBA, sRGB) from its PNG.
-fn texels(png: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn texels(png: &[u8]) -> Result<Vec<u8>> {
     let img = image::load_from_memory(png)?.to_rgba8();
     anyhow::ensure!(img.width() == SIZE && img.height() == SIZE, "{}x{}, not {SIZE}x{SIZE}", img.width(), img.height());
     Ok(img.into_raw())
@@ -557,7 +620,7 @@ fn light_of(texels: &[u8]) -> f32 {
 /// The mips of the rock's relief: averaged as what the shader reads (its slopes are held about
 /// the middle of a texture that is decoded from sRGB: averaged as they are written, the rock far
 /// off would lean).
-fn rock_mips(level0: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+pub(crate) fn rock_mips(level0: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
     let read: Vec<f32> = (0..=255).map(|v| crate::util::srgb_to_linear(v as f32 / 255.0)).collect();
     let mut levels = vec![(SIZE, SIZE, level0.to_vec())];
     let mut last: Vec<[f32; 4]> = level0.as_chunks::<4>().0.iter().map(|p| [read[p[0] as usize], read[p[1] as usize], read[p[2] as usize], p[3] as f32 / 255.0]).collect();
@@ -612,26 +675,66 @@ pub struct FoliageRenderer {
     shadow_batches: Vec<Batch>,
     /// The point the leaves give way to (xyz) and how far round the line to it (w; 0 none).
     sight: wgpu::Buffer,
+    /// The city's buildings, where the map has them.
+    city: Option<City>,
+    /// What a city's pipelines are made for, when one is first raised.
+    made_for: MadeFor,
+}
+
+/// How the pipelines of what stands on the ground are laid out, and what they draw into.
+pub(crate) struct MadeFor {
+    pub layout: wgpu::PipelineLayout,
+    pub hdr: wgpu::TextureFormat,
+    pub samples: u32,
+}
+
+/// What a vertex and a mesh of an instance have for the shaders.
+pub(crate) const VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
+    Some(wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<Vertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint32],
+    }),
+    Some(wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<Entry>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![5 => Uint32, 6 => Float32, 7 => Float32x2],
+    }),
+];
+
+/// The textures of `layers` layers ([`SIZE`] square) on the card, each with the mips given of it.
+pub(crate) fn layer_textures(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, layers: Vec<Vec<(u32, u32, Vec<u8>)>>) -> wgpu::TextureView {
+    let levels = SIZE.ilog2() + 1;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: layers.len() as u32 },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (layer, mips) in layers.into_iter().enumerate() {
+        for (level, (w, h, data)) in mips.into_iter().enumerate().take(levels as usize) {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
+                &data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
 }
 
 impl FoliageRenderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, frame_layout: &wgpu::BindGroupLayout, hdr: wgpu::TextureFormat, samples: u32) -> Result<FoliageRenderer> {
-        let (models, vertices, indices) = parse(&glb()).context("features.glb")?;
+        let (models, vertices, indices) = parse(&glb(), &SCENERY).context("features.glb")?;
         use crate::gpu::CheckedBufferInit;
         let vertex_buffer = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: Some("foliage vertices"), contents: bytemuck::cast_slice(&vertices), usage: wgpu::BufferUsages::VERTEX });
         let index_buffer = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: Some("foliage indices"), contents: bytemuck::cast_slice(&indices), usage: wgpu::BufferUsages::INDEX });
         // The texture layers, with their mips (the cut-out ones keeping their coverage).
-        let levels = SIZE.ilog2() + 1;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("foliage layers"),
-            size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: LAYERS.len() as u32 },
-            mip_level_count: levels,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
         let mut layer_mean = [[0.5f32; 3]; LAYERS.len()];
         // (Each layer decoded, its colour measured and its mips made on every core, then uploaded
         // in order.)
@@ -650,19 +753,13 @@ impl FoliageRenderer {
                 })
                 .collect()
         };
+        let mut pictures = Vec::with_capacity(LAYERS.len());
         for (layer, made) in layers.into_iter().enumerate() {
             let (mean, mips) = made?;
             layer_mean[layer] = mean;
-            for (level, (w, h, data)) in mips.into_iter().enumerate().take(levels as usize) {
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
-                    &data,
-                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                );
-            }
+            pictures.push(mips);
         }
-        let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let view = layer_textures(device, queue, "foliage layers", pictures);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("foliage"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -717,18 +814,7 @@ impl FoliageRenderer {
         let bind_group = Self::group(device, &layout, [&view, &stand_in.view], &sampler, [&means, &sight, &none, &loose]);
         let shader = crate::util::shader(device, "foliage", crate::wgsl!("foliage.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("foliage"), bind_group_layouts: &[Some(frame_layout), Some(&layout)], immediate_size: 0 });
-        let buffers = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint32],
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Entry>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![5 => Uint32, 6 => Float32, 7 => Float32x2],
-            }),
-        ];
+        let buffers = VERTEX_BUFFERS;
         // Both scene pipelines' fragments pick their samples: the leaves' edges (`outline_mask`), and
         // in the crossfade with the sprite (`fade`), which shares each pixel's out (`handover_mask`).
         let scene = |label: &str, fs: &str, cull: Option<wgpu::Face>| {
@@ -814,7 +900,37 @@ impl FoliageRenderer {
             reflection_batches: Vec::new(),
             shadow_batches: Vec::new(),
             sight,
+            city: None,
+            made_for: MadeFor { layout: pl, hdr, samples },
         })
+    }
+
+    /// Whether the city's buildings are there.
+    pub(crate) fn has_city(&self) -> bool {
+        self.city.is_some()
+    }
+
+    /// Has the city's buildings in its library and on the card (`wanted`: the map has them), or takes
+    /// them off it. What is kept of another map's features is forgotten before (their models go by
+    /// their places in the library).
+    pub(crate) fn raise_city(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wanted: bool) {
+        if wanted == self.city.is_some() {
+            return;
+        }
+        self.show_none();
+        self.city = None;
+        self.library.set_buildings(Vec::new());
+        if !wanted {
+            return;
+        }
+        match City::raise(device, queue, &self.made_for) {
+            Ok((mut city, models)) => {
+                city.bind_group = Some(Self::group(device, &self.layout, [&city.layers, &self.ground], &self.sampler, [&self.means, &self.sight, &self.kept.1, &self.loose]));
+                self.city = Some(city);
+                self.library.set_buildings(models);
+            }
+            Err(e) => log::error!("the city's buildings: {e:#}"),
+        }
     }
 
     /// Its bind group: the texture `layers` and the ground's colours, the layers' sampler, their
@@ -838,6 +954,9 @@ impl FoliageRenderer {
     /// Its bind group anew, one of what it holds having been made anew.
     fn rebind(&mut self, device: &wgpu::Device) {
         self.bind_group = Self::group(device, &self.layout, [&self.layers, &self.ground], &self.sampler, [&self.means, &self.sight, &self.kept.1, &self.loose]);
+        if let Some(city) = &mut self.city {
+            city.bind_group = Some(Self::group(device, &self.layout, [&city.layers, &self.ground], &self.sampler, [&self.means, &self.sight, &self.kept.1, &self.loose]));
+        }
     }
 
     /// A new map's painted ground: its tiles' colours (see `TerrainGpu::tile_colors`), which its
@@ -920,8 +1039,8 @@ impl FoliageRenderer {
         if rebind {
             self.rebind(device);
         }
-        let models = self.library.models.len();
-        seen.retain(|s| (s.model as usize) < models && s.detail.is_finite() && s.fade > 0.0);
+        let models = [self.library.scenery(), self.library.models.len()];
+        seen.retain(|s| (s.model as usize) < models[1] && s.detail.is_finite() && s.fade > 0.0);
         let shadows = if far_shadows { DetailPass::Shadow } else { DetailPass::NearShadow };
         for (way, pass, batches) in [(IN_VIEW, DetailPass::Scene, &mut self.batches), (IN_WATER, DetailPass::Reflection, &mut self.reflection_batches), (IN_SHADOW, shadows, &mut self.shadow_batches)] {
             sort_by_mesh(&seen, way, pass, models, &mut self.entries, batches);
@@ -935,8 +1054,25 @@ impl FoliageRenderer {
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&self.entries));
     }
 
-    /// Draws a pass's batches, already merged where adjacent levels use the same mesh.
-    fn draw_with<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, opaque: &'a wgpu::RenderPipeline, cutout: &'a wgpu::RenderPipeline, batches: &[Batch]) {
+    /// Draws a pass's batches, already merged where adjacent levels use the same mesh: the scenery's with
+    /// these pipelines, and after them the city's with its `built` one.
+    fn draw_with<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, opaque: &'a wgpu::RenderPipeline, cutout: &'a wgpu::RenderPipeline, built: Option<&'a wgpu::RenderPipeline>, batches: &[Batch]) {
+        // (The batches lie in the order of the models, the city's buildings last.)
+        let (batches, buildings) = batches.split_at(batches.partition_point(|b| self.library.get(b.0).built.is_none()));
+        self.draw_scenery(pass, opaque, cutout, batches);
+        let (Some(city), Some(pipeline), false) = (&self.city, built, buildings.is_empty()) else { return };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, &city.bind_group, &[]);
+        pass.set_vertex_buffer(0, city.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+        pass.set_index_buffer(city.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for &(model, lod, first, count) in buildings {
+            let (base, range) = self.library.get(model).opaque(lod as usize);
+            pass.draw_indexed(range, base, first..first + count);
+        }
+    }
+
+    fn draw_scenery<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, opaque: &'a wgpu::RenderPipeline, cutout: &'a wgpu::RenderPipeline, batches: &[Batch]) {
         if batches.is_empty() {
             return;
         }
@@ -959,13 +1095,13 @@ impl FoliageRenderer {
     /// Draws them into the scene (after the models, which are in the depth buffer so that hidden
     /// leaves are skipped, and before the ground, which the leaves then hide from its shading).
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        self.draw_with(pass, &self.opaque, &self.cutout, &self.batches);
+        self.draw_with(pass, &self.opaque, &self.cutout, self.city.as_ref().map(|c| &c.scene), &self.batches);
     }
 
     /// Draws them mirrored in the water (inside the reflection pass): each no finer than the
     /// middle level (the reflection is drawn at half resolution or so, and rippled).
     pub(crate) fn draw_reflection<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        self.draw_with(pass, &self.opaque_reflection, &self.cutout_reflection, &self.reflection_batches);
+        self.draw_with(pass, &self.opaque_reflection, &self.cutout_reflection, self.city.as_ref().map(|c| &c.reflection), &self.reflection_batches);
     }
 
     /// Draws their prepared shadows into the shadow map, each cast by its coarsest level (seen
@@ -973,7 +1109,7 @@ impl FoliageRenderer {
     /// cards cast much the same shadow). Soft shadows include distant trees too: their paintings'
     /// shadows are gone once they have taken over.
     pub fn draw_shadow<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        self.draw_with(pass, &self.shadow_opaque, &self.shadow_cutout, &self.shadow_batches);
+        self.draw_with(pass, &self.shadow_opaque, &self.shadow_cutout, Some(&self.shadow_opaque), &self.shadow_batches);
     }
 }
 
@@ -1004,14 +1140,14 @@ mod tests {
         let active = |detail| detail_levels(detail).into_iter().filter(|(_, r)| r[1] > r[0]).count();
         for step in 0..=200 {
             let detail = step as f32 * 0.01;
-            let (shadow, fade) = DetailPass::Shadow.detail(detail, 0.75);
+            let (shadow, fade) = DetailPass::Shadow.detail(detail, 0.75, false);
             assert_eq!(active(shadow), 1);
             assert_eq!(shadow, 2.0);
             assert_eq!(fade, 0.75);
-            let (reflection, fade) = DetailPass::Reflection.detail(detail, 0.75);
+            let (reflection, fade) = DetailPass::Reflection.detail(detail, 0.75, false);
             assert_eq!(fade, 0.75);
             if detail <= 1.0 { assert_eq!(reflection, 1.0); assert_eq!(active(reflection), 1); }
-            let (near_shadow, fade) = DetailPass::NearShadow.detail(detail, 0.75);
+            let (near_shadow, fade) = DetailPass::NearShadow.detail(detail, 0.75, false);
             assert_eq!(active(near_shadow), 1);
             assert!((fade - 0.75 * (2.0 - detail).clamp(0.0, 1.0)).abs() < 1e-6);
         }
@@ -1137,7 +1273,7 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
 
     #[test]
     fn the_models_shipped_load() {
-        let (models, vertices, indices) = parse(&glb()).unwrap();
+        let (models, vertices, indices) = parse(&glb(), &SCENERY).unwrap();
         assert!(!models.is_empty());
         for m in &models {
             // (Props fitted to their paintings, a ruin's blocks and stumps, are modelled at about a
@@ -1253,7 +1389,7 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
 
     #[test]
     fn ta_height_lifts_by_half() {
-        let m = FoliageModel { name: "pole".into(), height: 100.0, width: 1.0, crown: [0.0; 4], footprint: None, length: 0.0, breadth: 0.0, points: vec![Vec3::ZERO, Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, 0.0, -10.0)], own: None, lods: Default::default() };
+        let m = FoliageModel { name: "pole".into(), height: 100.0, width: 1.0, crown: [0.0; 4], footprint: None, length: 0.0, breadth: 0.0, points: vec![Vec3::ZERO, Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, 0.0, -10.0)], own: None, built: None, lods: Default::default() };
         assert_eq!(m.ta_height(1.0, 1.0), 50.0);
         // Ground behind it (north, -z) shows above its foot.
         let m = FoliageModel { points: vec![Vec3::new(0.0, 0.0, -60.0)], ..m };

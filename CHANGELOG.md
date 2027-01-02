@@ -6,8 +6,20 @@
 - Explosions in the fog of war, in black and white, as in 1997. What goes off on ground you have explored and don't see
   now flares up in grey, lights the grey ground round it, and is heard at half its volume: a Big Bertha's shells landing
   on a base your scout has left, say. Over ground none of yours has ever seen nothing shows.
+- The buildings of the city maps (Assault on Suburbia, Eastside Westside, Town & Country, Steel Jungle, Krocark Firebase
+  Complex) are 3D models. All fifteen are there, each whole, as the ruin it leaves and as the girders left of that, with
+  floors and steel inside where a wall is gone, and lamps in some of their windows at night. Until now they were their
+  paintings stood on edge. 3D TREES AND ROCKS turns them on with the trees; the classic camera and the Low level show them as
+  painted.
+- Trees, rocks, cars, pipes and buildings go up in fire when they are shot to pieces, as they did in 1997, each as big as it
+  is, and their leaves, stones, scraps and bricks fly. They just vanished until now. What is reclaimed or burns down
+  still goes quietly.
 
 ### Changed
+- The buildings of the city maps stop shots, as in the original: shells, lasers and missiles go off on their walls, knocking
+  chips out of them, and no longer fly through. A house is cover. Units left to themselves hold their fire at what it hides;
+  ordered to attack, they shoot it down first, then its ruin. Its walls take a hit anywhere, no longer at the
+  middle of the house alone.
 - A unit that is hit from out of the fog fires back at what hit it, if that is within its guns' reach. It sat still until
   something of yours saw the attacker. Units told to hold their fire hold it.
 - Guns stay on a target that slips back into the fog while it is within their reach: for as long as it stands still or

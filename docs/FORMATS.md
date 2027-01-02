@@ -952,8 +952,14 @@ take up to all 32 bits of a texel.
 * **`hitdensity`** says how many in a hundred of the shots into a feature hit it, `height` how tall
   it stands. TA Reborn goes by them for the rock nothing destroys (`indestructible`, `blocking`,
   `hitdensity=100`, 40 px or taller: the `spires`): shots go off on it, in the
-  shape its painting and its 3D stand-in have together (`ta_sim`'s `spires.rs`). They fly through every other
-  feature, whatever its file says.
+  shape its painting and its 3D stand-in have together (`ta_sim`'s `spires.rs`). And for a city's fifteen buildings,
+  whole, wrecked and as girders (`hitdensity` 55 to 100, `damage` 3000 and 1500): every shot into one goes off where
+  the model that stands in for it has a wall (`walls.rs`), a blast hurts one that it reaches anywhere along its
+  footprint, and what is fired from inside one (by a plane between its walls) gets out. Shots fly through every
+  other feature, whatever its file says.
+* **`seqnamedie`** names the painting of a feature's death: 327 of TA's 1,580 have one, a city's buildings, cars and lamps,
+  a metal world's pipes, rocks, ice, trees and plants, and all of them go up in fire. It is played for what is shot to
+  pieces, and for nothing reclaimed or burnt down.
 * Categories carry tech tags `LEVEL1`..`LEVEL3` (advanced factories are `LEVEL2`, nuke silos
   and anti-nukes `LEVEL3`). Nukes: `stockpile=1 commandfire=1 targetable=1`, 180,000 E +
   2,000 M per missile over `reloadtime` 180 s, `areaofeffect=512`; anti-nukes

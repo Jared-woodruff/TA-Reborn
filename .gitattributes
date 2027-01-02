@@ -13,6 +13,7 @@
 *.ogg binary
 *.bmp binary
 *.glb binary
+*.bin binary
 *.tnt binary
 *.ttf binary
 *.otf binary

@@ -138,7 +138,7 @@ fn whatever_happens_to_a_feature_is_told() {
     let (weapon, pos) = (sim.data.weapon_id("SHOT").unwrap(), FxVec3::from_ints(660, 70, 200));
     sim.projectiles.push(crate::Projectile {
         id: 1, weapon, owner: builder, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(60, 0, 0),
-        target: None, target_pos: pos, age: 0, ttl: 5, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        target: None, target_pos: pos, age: 0, ttl: 5, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     sim.step(&[]);
     look(&sim, "shot");
@@ -1322,7 +1322,7 @@ fn a_builder_at_work_shoots_missiles_down() {
     let pos = FxVec3::from_ints(640, 300, 300);
     sim.projectiles.push(crate::Projectile {
         id: 100, weapon: sim.types.get(silo_type).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::from_ints(-3, 0, 0),
-        target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1800, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+        target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1800, hits: Vec::new(), dead: false, own_way: false, within: None, by_hand: false,
     });
     sim.take_events();
     let fired = (0..60).any(|_| {
