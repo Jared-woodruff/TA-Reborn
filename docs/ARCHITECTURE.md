@@ -804,6 +804,19 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   where set) which weapon it was, when, and the colours it had where it keeps them. `Sim::wears` says whose
   colours a unit is drawn in (`scene::colour_worn`), `Sim::lets_out` what comes out of it and in how many ticks.
   A shot of a `diesonhit` weapon that harms an enemy destroys the unit that fired it (`used_up`).
+* **Units in numbers, for mods** (docs/MODDING.md, "Units in numbers"; `ta_data::SquadDef`, `RaiseDef`).
+  **Squads** (`sim/squads.rs`, `SquadSize`): an order stays first in a factory's queue until its squad is
+  whole (`order_made`; `Unusual::squad_made` counts), the next one started as soon as the pad is clear;
+  `Sim::order_under_way` tells the interface how far all of it has come, `units_to_come` the computer players
+  what is still to make, unit by unit. Each unit knows its squad by the first (`Unusual::squad`), for picking
+  them together (`whole_squads`). **The unit limit** is asked for places, not units (`Sim::places`,
+  `no_room_for`): every squad's worth of a type takes one (`Player::squads` counts those types alone).
+  **Loose order** (`LooseOrder`): `crowd.rs` pushes two of one side apart only once both stand, `avoid.rs`
+  steers round none of them, and `form` leaves them out of the march. **Weaving** (`Weave`): a bend of its
+  course by the tick and its slot, on top of no other (`Sim::weave`). **Wrecks raised by going into them**
+  (`sim/raise.rs`, `RaisesWrecks`): in a battle with such units alone, `Sim::raisable` lists the whole wrecks
+  by feature, what each was, the colours it fell in and who is on the way to it of its own accord;
+  `update_resurrect_order` hands over to `update_raise_order`. All of it is in the checksum where there is any.
 * **Standing orders** (`Command::SetStates`, never touching the queue): fire (hold, return,
   at will) and movement. Idle armed units hit from beyond their reach answer by movement
   state: Maneuver advances on the attacker within a 420 px leash and walks back afterwards,

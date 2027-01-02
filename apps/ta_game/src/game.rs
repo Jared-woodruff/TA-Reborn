@@ -2975,6 +2975,7 @@ impl Game {
                 })
                 .map(|u| u.id)
                 .collect();
+            self.selection = self.sim.whole_squads(std::mem::take(&mut self.selection));
         }
         // TA's selections by category: Ctrl+B constructors, Ctrl+F factories, Ctrl+M mines,
         // Ctrl+P armed aircraft, Ctrl+R radar, jammers and sonar, Ctrl+V aircraft, Ctrl+W
@@ -3117,6 +3118,7 @@ impl Game {
                 if box_clears(left_orders && self.can_order(), shift, picked.is_empty()) {
                     self.selection.clear();
                 }
+                let picked = self.sim.whole_squads(picked);
                 if picked.len() > 1 {
                     self.ui_sounds.push("SelectMultipleUnits");
                 }
@@ -3217,12 +3219,14 @@ impl Game {
             } else if let Some(id) = self.hovered.filter(|&id| !left_orders || self.clicks_select(id, shift)) {
                 // (Spectators, in a replay or watching, pick any unit to look at; a player picks
                 // their own.)
+                // (Of a squad, all of it: `SquadSize`.)
                 let own = self.spectator || self.sim.unit(id).is_some_and(|u| u.owner == self.local_player);
+                let picked = self.sim.whole_squads(vec![id]);
                 if shift && own {
-                    if let Some(i) = self.selection.iter().position(|&s| s == id) {
-                        self.selection.remove(i);
+                    if self.selection.contains(&id) {
+                        self.selection.retain(|s| !picked.contains(s));
                     } else {
-                        self.selection.push(id);
+                        self.add_to_selection(picked);
                     }
                 } else if own {
                     // Double-click: every unit of that type on screen.
@@ -3232,7 +3236,7 @@ impl Game {
                         self.select_type_on_screen(id, camera, false);
                         self.last_click = None;
                     } else {
-                        self.selection = vec![id];
+                        self.selection = picked;
                         self.last_click = Some((id, now));
                     }
                     self.voices.push((id, ta_audio::SoundEvent::Select));
@@ -3385,6 +3389,7 @@ impl Game {
             // (One transport is enough to pick a unit up.)
             let units = match order {
                 Order::Load(cargo) => clicks::carrier_for(&self.sim, self.local_player, &self.selection, cargo).into_iter().collect(),
+                Order::Resurrect(wreck) => raising::who_goes(&self.sim, self.units_for(&order, exclude), wreck),
                 _ => self.units_for(&order, exclude),
             };
             if !units.is_empty() {
@@ -3571,11 +3576,7 @@ impl Game {
         if !add {
             self.selection.clear();
         }
-        for p in picked {
-            if !self.selection.contains(&p) {
-                self.selection.push(p);
-            }
-        }
+        self.add_to_selection(self.sim.whole_squads(picked));
         if let Some(&first) = self.selection.first() {
             self.voices.push((first, ta_audio::SoundEvent::Select));
         }
@@ -3795,7 +3796,9 @@ impl Game {
         if let Some(made) = crate::orders::made(&self.sim, &self.selection) {
             return if made.marching { Power::of(made.factories.iter().map(|f| !f.made.free)) } else { None };
         }
-        let marchers = self.selection.iter().filter_map(|&id| self.sim.unit(id)).filter(|u| u.owner == self.local_player && u.is_complete() && matches!(self.sim.unit_type(u).locomotion, ta_sim::Locomotion::Ground | ta_sim::Locomotion::Hover | ta_sim::Locomotion::Naval));
+        // (Those in loose order march in none: `LooseOrder`.)
+        let marches = |t: &ta_sim::UnitType| !t.loose && matches!(t.locomotion, ta_sim::Locomotion::Ground | ta_sim::Locomotion::Hover | ta_sim::Locomotion::Naval);
+        let marchers = self.selection.iter().filter_map(|&id| self.sim.unit(id)).filter(|u| u.owner == self.local_player && u.is_complete() && marches(self.sim.unit_type(u)));
         Power::of(marchers.map(|u| !u.free_moving))
     }
 
@@ -4369,7 +4372,7 @@ impl Game {
         if self.sim.unit(id).is_none() {
             return;
         }
-        self.selection = vec![id];
+        self.selection = self.sim.whole_squads(vec![id]);
         if let Some(p) = self.scene.unit_position(id, self.alpha()) {
             self.focus_request = Some(p);
         }
@@ -4631,7 +4634,7 @@ impl Game {
             .filter(|&id| match order {
                 Order::Capture(_) => can(id, &|_, t| t.def.can_capture),
                 Order::Unload(_) => self.sim.unit(id).is_some_and(|u| clicks::sets_down(&self.sim, u)),
-                Order::Resurrect(_) => can(id, &|_, t| t.def.can_resurrect),
+                Order::Resurrect(f) => can(id, &|_, t| if t.raises.is_some() { self.sim.raised_from(*f).is_some() } else { t.def.can_resurrect }),
                 Order::Reclaim(_) | Order::ReclaimUnit(_) => can(id, &|_, t| t.def.can_reclaim),
                 Order::Repair(_) => can(id, &|_, t| t.is_builder && !t.is_factory),
                 // An attack goes to the armed units (a constructor keeps its queue), the D-gun's
@@ -4714,8 +4717,8 @@ impl Game {
             post(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Nothing to {order} there", &[("order", &ta_ui::i18n::t(mode.label()).to_lowercase())]), 2.5);
             return;
         };
-        let units = self.units_for(&first.1, None);
-        if units.is_empty() {
+        let units = if mode == CommandMode::Resurrect { self.raise_area(&mut targets, queue) } else { self.units_for(&first.1, None) };
+        if units.is_empty() || targets.is_empty() {
             return;
         }
         let from = units.iter().filter_map(|&id| self.sim.unit(id)).map(|u| Vec3::from_array(u.pos.to_f32())).sum::<Vec3>() / units.len() as f32;
@@ -5989,7 +5992,7 @@ fn type_supports_mode(sim: &Sim, t: &ta_sim::UnitType, mode: CommandMode) -> boo
         CommandMode::Repair => t.is_builder && !t.is_factory,
         CommandMode::Load | CommandMode::Unload => t.carries_passengers(),
         CommandMode::Capture => t.def.can_capture,
-        CommandMode::Resurrect => t.def.can_resurrect,
+        CommandMode::Resurrect => t.resurrects(),
         CommandMode::Reclaim => t.def.can_reclaim,
         CommandMode::AreaMex => t.build_options.iter().any(|&o| {
             let o = sim.types.get(o);
@@ -6005,6 +6008,7 @@ pub(crate) mod ahead;
 pub(crate) mod clicks;
 mod computers;
 pub(crate) mod next_tick;
+pub(crate) mod raising;
 pub(crate) mod nuclear;
 pub mod duty;
 pub(crate) mod watching;

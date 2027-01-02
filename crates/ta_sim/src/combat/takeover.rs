@@ -37,7 +37,7 @@ impl Sim {
         }
         // (All that changes sides with it has to fit, as in a capture.)
         let group = self.side_group(id);
-        if self.players.get(to as usize).is_none_or(|p| p.defeated || p.unit_count.saturating_add(group.len() as u32) > self.unit_limit) {
+        if self.players.get(to as usize).is_none_or(|p| p.defeated) || self.no_room_for_all(to, &group) {
             return false;
         }
         let wore: Vec<(UnitId, u8)> = group.iter().filter_map(|&g| Some((g, self.wears(self.unit(g)?)))).collect();

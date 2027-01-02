@@ -34,6 +34,8 @@ struct Body {
     hz: i64,
     owner: u8,
     squeeze: bool,
+    /// Its side's that say so too pass through it (`LooseOrder`).
+    loose: bool,
 }
 
 /// A push on a body: its slot, the push (raw fixed point) and whether one of its own side's
@@ -93,7 +95,7 @@ impl CrowdGrid {
             self.starts[i] += self.starts[i - 1];
         }
         self.sorted.clear();
-        self.sorted.resize(self.bodies.len(), Body { slot: 0, x: 0, z: 0, r: 0, moving: false, hx: 0, hz: 0, owner: 0, squeeze: false });
+        self.sorted.resize(self.bodies.len(), Body { slot: 0, x: 0, z: 0, r: 0, moving: false, hx: 0, hz: 0, owner: 0, squeeze: false, loose: false });
         let mut fill = self.starts.clone();
         for b in &self.bodies {
             let (cx, cz) = ((b.x / CELL_RAW).clamp(0, self.width - 1), (b.z / CELL_RAW).clamp(0, self.height - 1));
@@ -133,6 +135,7 @@ impl Sim {
                 hz: h.z.0,
                 owner: u.owner,
                 squeeze: tick < u.squeeze_until,
+                loose: t.loose,
             })
         };
         // (In slot order either way.)
@@ -243,6 +246,10 @@ fn body_push(grid: &CrowdGrid, units: &[Option<Unit>], i: usize) -> Option<Push>
                 }
                 // (Facing apart by more than a right angle; raw headings are at most 2^16.)
                 let side = a.owner == b.owner;
+                // (In loose order they pass through each other, and make room once they stand.)
+                if a.loose && b.loose && side && (a.moving || b.moving) {
+                    continue;
+                }
                 let squeezing = a.squeeze || b.squeeze;
                 let facing_off = a.moving && b.moving && side && a.hx * b.hx + a.hz * b.hz < 0;
                 if facing_off && squeezing {

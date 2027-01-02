@@ -29,6 +29,9 @@ mod mobile_factories;
 #[path = "scaling_tests.rs"]
 mod scaling;
 
+#[path = "squad_tests.rs"]
+mod squads;
+
 fn fixture() -> Sim {
     fixture_edit(|_| {})
 }

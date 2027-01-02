@@ -57,6 +57,8 @@ pub enum SimEvent {
     UnitCaptured { id: UnitId, from: u8, to: u8 },
     /// A weapon that takes over what it would destroy took a unit (`captureonkill`).
     UnitTakenOver { id: UnitId, from: u8, to: u8 },
+    /// A wreck stood up as the unit `id` again, as the unit `by` went into it (`sim/raise.rs`).
+    UnitRaised { id: UnitId, by: UnitId },
     /// A player gave `count` units to an ally.
     UnitsGiven { from: u8, to: u8, count: u32 },
     /// A player gave an ally metal and energy (`Command::Share`, not what full stores pass on).

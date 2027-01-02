@@ -445,7 +445,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// nobody takes (a mod's: `sim/spawns.rs`, `Sim::may_build`, `Sim::can_be_taken`).
 /// 177: weapons that take over what they would destroy, and those that use up their unit (a mod's:
 /// `combat/takeover.rs`).
-pub const SIMULATION_VERSION: u32 = 177;
+/// 178: units that come by the squad and count as one, go in loose order, weave, or raise wrecks by going
+/// into them (a mod's: `sim/squads.rs`, `sim/raise.rs`, `crowd.rs`, `avoid.rs`).
+pub const SIMULATION_VERSION: u32 = 178;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

@@ -219,6 +219,10 @@ impl Effects {
         self.nano.retain(|p| now - p.born < p.life);
         let side = SQUARE / shown;
         for p in &self.nano {
+            // (Those of a wreck that rises come one after another: not on their way yet.)
+            if p.born > now {
+                continue;
+            }
             let k = ((now - p.born) / p.life).clamp(0.0, 1.0);
             let pos = p.from.lerp(p.to, k);
             if !in_view(pos) {
@@ -241,6 +245,34 @@ impl Effects {
     pub(super) fn mote(&mut self, from: Vec3, to: Vec3, now: f32) {
         if (self.nano.len() as f32) < NANO_MAX {
             self.spray(from, to, now, (from.distance(to) / (NANO_SPEED * 2.2)).clamp(0.2, 1.4));
+        }
+    }
+
+    /// The wreck that stood up as the unit `id`, one of a mod's having gone into it (`SimEvent::UnitRaised`):
+    /// the squares fly in from all round and close over it, and the dust it lay in is pushed out.
+    pub(super) fn raised(&mut self, sim: &Sim, id: UnitId, now: f32) {
+        let Some(u) = sim.unit(id) else { return };
+        let foot = Vec3::from_array(u.pos.to_f32());
+        if !self.sees(sim, foot) || !self.in_view(foot, 64.0) {
+            return;
+        }
+        let t = sim.unit_type(u);
+        let (round, tall) = (t.radius.to_f32().max(8.0), t.model.height.to_f32().max(8.0));
+        // As many as a builder of some size sprays in a second, over half a second.
+        let squares = (12.0 * round * self.detail.budget.min(1.0)).min(400.0) as u32;
+        for _ in 0..squares {
+            if self.nano.len() as f32 >= NANO_MAX {
+                break;
+            }
+            let (sin, cos) = (self.rand() * std::f32::consts::TAU).sin_cos();
+            let way = Vec3::new(cos, 0.0, sin);
+            let to = foot + way * (round * 0.7 * self.rand().sqrt()) + Vec3::Y * (tall * self.rand());
+            let from = foot + way * (round * (1.8 + 0.8 * self.rand())) + Vec3::Y * (tall * 1.4 * self.rand());
+            let born = now + 0.45 * self.rand();
+            self.spray(from, to, born, flight(from.distance(to)).max(0.25));
+        }
+        if sim.world.sea_level <= u.pos.y {
+            self.dust_out(foot, round, now);
         }
     }
 }

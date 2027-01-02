@@ -227,7 +227,7 @@ impl Sim {
         let mut out = Vec::new();
         let mut k = 0i32;
         for _ in 0..count {
-            if self.at_unit_limit(owner) {
+            if self.no_room_for(owner, type_id) {
                 break;
             }
             let spot = if t.locomotion == Locomotion::Static {
@@ -272,6 +272,7 @@ impl Sim {
                 out.push(id);
             }
         }
+        self.form_squads(&out);
         out
     }
 }

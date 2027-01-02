@@ -833,20 +833,24 @@ fn confirm_ring(game: &Game) -> Vec<Entry> {
 fn type_entry(game: &Game, id: Id, ty: usize, builder: &ta_sim::UnitType) -> Entry {
     let k = game.sim.types.get(ty);
     let label = crate::chat::unit_label(&game.sim, ty);
-    let secs = if builder.worker_rate > ta_sim::Fx::ZERO { (k.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
+    // (What a click asks for: of a unit that comes by the squad, the squad.)
+    let squad = k.made_at_once(builder);
+    let (metal, energy, time) = (k.cost_metal.to_f32() * squad as f32, k.cost_energy.to_f32() * squad as f32, k.build_time.to_f32() * squad as f32);
+    let secs = if builder.worker_rate > ta_sim::Fx::ZERO { time / builder.worker_rate.to_f32() / 30.0 } else { 0.0 };
     let mut hint = vec![label.clone()];
     if !k.def.description.trim().is_empty() {
         hint.push(td(k.def.description.trim()).to_string());
     }
+    hint.extend(crate::hud::squads::made_line(squad));
     hint.push(tf(
         "Metal {metal}  ·  Energy {energy}  ·  Build time {time} ({duration})",
-        &[("metal", &format!("{:.0}", k.cost_metal.to_f32())), ("energy", &format!("{:.0}", k.cost_energy.to_f32())), ("time", &format!("{:.0}", k.build_time.to_f32())), ("duration", &crate::hud::duration(secs))],
+        &[("metal", &format!("{metal:.0}")), ("energy", &format!("{energy:.0}")), ("time", &format!("{time:.0}")), ("duration", &crate::hud::duration(secs))],
     ));
     let mut e = Entry::new(id, Glyph::Build, label, hint.join("\n"));
     e.glyph = None;
     e.picture = Some(ty);
     e.ground = Some(Domain::of(k, &game.sim.data.move_classes));
-    e.cost = Some((k.cost_metal.to_f32(), k.cost_energy.to_f32()));
+    e.cost = Some((metal, energy));
     e
 }
 
@@ -1070,7 +1074,7 @@ impl Game {
         match self.selection.iter().position(|&s| s == id) {
             Some(i) => self.selection.swap(0, i),
             None => {
-                self.selection = vec![id];
+                self.selection = self.sim.whole_squads(vec![id]);
                 self.voices.push((id, ta_audio::SoundEvent::Select));
             }
         }
@@ -1137,7 +1141,7 @@ impl Game {
         }
         radial.picked = Some(index);
         if !self.selection.contains(&radial.unit) {
-            self.selection = vec![radial.unit];
+            self.selection = self.sim.whole_squads(vec![radial.unit]);
         }
         let mut stay = entry.stays;
         match entry.id {

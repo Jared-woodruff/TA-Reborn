@@ -575,6 +575,10 @@ pub struct Unusual {
     pub capture_total: u64,
     /// How a weapon that takes over brought it to its side (`combat/takeover.rs`).
     pub taken: Option<Taken>,
+    /// The squad it is of, by that one's first unit, and the one it is making, a factory
+    /// (`sim/squads.rs`).
+    pub squad: Option<UnitId>,
+    pub squad_made: Option<crate::sim::squads::SquadMade>,
 }
 }
 
@@ -912,6 +916,32 @@ impl Unit {
     #[inline]
     pub fn taken(&self) -> Option<Taken> {
         self.unusual.as_ref()?.taken
+    }
+
+    /// The squad it is of, if it came by one: that squad's first unit, which may be long gone
+    /// ([`Unusual::squad`]).
+    #[inline]
+    pub fn squad(&self) -> Option<UnitId> {
+        self.unusual.as_ref()?.squad
+    }
+
+    /// A factory's squad under way ([`Unusual::squad_made`]).
+    #[inline]
+    pub fn squad_made(&self) -> Option<crate::sim::squads::SquadMade> {
+        self.unusual.as_ref()?.squad_made
+    }
+
+    /// A factory is done with the squad it was making, or gives the rest of it up.
+    pub(crate) fn end_squad(&mut self) {
+        if let Some(unusual) = &mut self.unusual {
+            unusual.squad_made = None;
+        }
+    }
+
+    /// Whether a factory is at the first order in its queue: a unit on its pad, or a squad with more to
+    /// come (that order can be put behind no other then).
+    pub(crate) fn at_an_order(&self) -> bool {
+        self.build.is_some() || self.squad_made().is_some()
     }
 
     /// What it builds on itself now ([`Unusual::self_work`]).
@@ -1526,8 +1556,11 @@ pub struct Player {
     pub defeated: bool,
     /// Whether this player ever had a commander (the commander rule only applies then).
     pub had_commander: bool,
-    /// Units owned, finished or not (the unit limit counts them all).
+    /// Units owned, finished or not (the unit limit counts them all, but squads as one:
+    /// [`crate::Sim::places`]).
     pub unit_count: u32,
+    /// Of them, those of each type that comes by the squad (`sim/squads.rs`): none of TA's.
+    pub squads: Vec<(usize, u32)>,
     /// Storage every player has without buildings (metal, energy).
     pub base_storage: (Fx, Fx),
     /// Tick of the last under-attack alert.

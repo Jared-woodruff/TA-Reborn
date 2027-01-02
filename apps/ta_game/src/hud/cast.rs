@@ -100,7 +100,7 @@ pub(super) fn standings(game: &Game) -> Vec<Standing> {
             s.factories += 1;
         }
         if ty.is_factory && let Some(&kind) = u.factory_queue.front() {
-            let done = u.build.and_then(|b| sim.unit(b.target)).map_or(0.0, |b| b.build_progress.to_f32().clamp(0.0, 1.0));
+            let done = sim.order_under_way(u).map(|(_, _, done)| done).or_else(|| Some(sim.unit(u.build?.target)?.build_progress)).map_or(0.0, |done| done.to_f32().clamp(0.0, 1.0));
             s.making.push((kind, done));
         }
     }

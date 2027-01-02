@@ -46,6 +46,7 @@ mod order_block;
 mod radial;
 pub(crate) mod ranges;
 pub(crate) mod shield;
+pub(crate) mod squads;
 mod scenario;
 mod deck;
 mod top_bar;
@@ -1559,8 +1560,9 @@ impl Hud {
                     lines.push((worth, pal().metal_bar, 11.0));
                 }
                 // (Not in a campaign's mission where the player can never have a unit that raises wrecks.)
-                let raised = game.mission.is_none() || game.sim.may_come_by(game.local_player, |t| t.def.can_resurrect);
-                if let Some(t) = game.sim.wreck_type(f).filter(|_| raised) {
+                let may = |wanted: fn(&ta_sim::UnitType) -> bool| game.sim.may_come_by(game.local_player, wanted);
+                let raised = if game.mission.is_none() || may(|t| t.def.can_resurrect) { game.sim.wreck_type(f) } else { game.sim.raised_from(f).filter(|_| may(|t| t.raises.is_some())) };
+                if let Some(t) = raised {
                     lines.push((ta_ui::i18n::tf("Can be resurrected as {unit}", &[("unit", &crate::chat::unit_label(&game.sim, t))]), Color32::from_rgb(150, 220, 150), 11.0));
                 }
                 card = Some(HoverCard::new(view, &painter, mouse, lines, None, Vec::new()));

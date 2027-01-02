@@ -203,7 +203,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 188: simulation 175, a city's buildings that stop shots.
 /// 189: simulation 176, walking bombs sent at a target, and a mod's units that come out of others.
 /// 190: simulation 177, a mod's weapons that take over what they would destroy.
-pub const PROTOCOL: u32 = 190;
+/// 191: simulation 178, a mod's units in squads and in loose order, and those that raise wrecks by going into them.
+pub const PROTOCOL: u32 = 191;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

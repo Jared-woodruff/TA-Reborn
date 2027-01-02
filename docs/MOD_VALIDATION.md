@@ -156,6 +156,7 @@ against the mod. A report kept before the check told them has none: CHECK AGAIN.
 | `engine.sides` | Sides of its own, beside TA's Arm and Core | Played: offered when a skirmish or a multiplayer battle is set up |
 | `engine.fates` | TA Reborn's keys for a unit's making and its end: units that let others out as they are destroyed (`[DEATHSPAWN]`), units of some sides alone (`OnlySide`), units nobody can capture (`Capturable=0`) | Played as [MODDING.md](MODDING.md#a-units-making-and-its-end) tells them |
 | `engine.captures` | TA Reborn's keys for what a weapon's hit comes to: weapons that take over what they would destroy (`captureonkill`), weapons that use up the unit firing them (`diesonhit`) | Played as [MODDING.md](MODDING.md#weapons-that-take-over) tells them |
+| `engine.squads` | TA Reborn's keys for units in numbers: units that come by the squad (`SquadSize`), go in loose order (`LooseOrder`), weave (`Weave`), and raise a wreck by going into it (`RaisesWrecks`) | Played as [MODDING.md](MODDING.md#units-in-numbers) tells them |
 | `engine.campaigns` | Campaigns of its own (`camps/*.tdf`) | Played from the campaign screen |
 | `engine.scenarios` | Scenarios of its own (`scenarios/*.toml`), by their titles | Played: listed on the Scenarios page under the mod's name, each known by the mod's id and its own |
 | `engine.soundtracks` | Soundtracks of its own (`music/<folder>/soundtrack.toml`), by their names | Played: offered by SOUNDTRACK, or in TA's place (`replaces_ta`); the jukebox lists each under its name |
@@ -292,6 +293,10 @@ original game's).
   [MODDING.md](MODDING.md#weapons-that-take-over)): `capturehealth`, `captureexempt`, `capturecolors` or
   `[CAPTURESPAWN]` without `captureonkill`, `captureonkill` with TA's `paralyzer` or without damage, and a
   `[CAPTURESPAWN]` that gives no unit. The units it names are references.
+- **Units in numbers, as they would do nothing** (`unit.squad`, `unit.raises`, warnings;
+  [MODDING.md](MODDING.md#units-in-numbers)): a `SquadSize` on what does not move, or past the 32 a
+  squad has at most; `LooseOrder` or `Weave` on what flies or stands; `RaiseHealth`, `RaiseRange` or
+  `RaiseColors` without `RaisesWrecks`, and `RaisesWrecks` on what does not move, or beside `CanResurrect`.
 - **Looks and effects** ([MODDING.md](MODDING.md#how-weapons-look-and-effects-of-a-mods-own)),
   read as the game reads them, warnings (the game plays what reads): an effect's burst of no kind
   TA Reborn draws, left out (`effect.kind`), a key whose value does not read, its kind's own taken

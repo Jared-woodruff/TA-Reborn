@@ -27,6 +27,8 @@ mod auto_switch;
 pub mod aura;
 pub mod drones;
 pub mod spawns;
+pub mod squads;
+pub mod raise;
 pub mod ferry;
 pub mod made_orders;
 mod mobile_factory;
@@ -327,11 +329,11 @@ const CARROT_WAYPOINTS: usize = 4;
 const LOOK_RADII: i64 = 2;
 const LOOK_MIN: i64 = 32;
 const LOOK_MAX: i64 = 96;
-/// 2Ï€, 16.16: TA's turn rates (angle units a tick, 65536 a turn) in radians a tick.
+/// 2π, 16.16: TA's turn rates (angle units a tick, 65536 a turn) in radians a tick.
 const TWO_PI: Fx = Fx(411_775);
 
-/// A unit type's turn rate Ï‰ in radians a tick: turning at speed v, it runs round a circle of
-/// radius v / Ï‰.
+/// A unit type's turn rate ω in radians a tick: turning at speed v, it runs round a circle of
+/// radius v / ω.
 fn turn_omega(t: &UnitType) -> Fx {
     Fx(t.turn_rate.max(1) as i64 * TWO_PI.0 / FULL_TURN as i64)
 }
@@ -436,7 +438,7 @@ fn wreckage(types: &UnitTypes, data: &GameData) -> Vec<bool> {
 
 /// A cell of the map's 16 px grid (x, z).
 type GridCell = (i32, i32);
-/// A shared route: movement class, start block (4 Ã— 4 cells), goal cell, where it may end.
+/// A shared route: movement class, start block (4 × 4 cells), goal cell, where it may end.
 type RouteKey = (MoveSpec, GridCell, GridCell, Ends);
 /// Cells a route's users start from: min x, min z, max x, max z.
 type CellBounds = (i32, i32, i32, i32);
@@ -637,7 +639,7 @@ pub struct Sim {
     /// Size of `path_cache` at which its stale routes are cleared out next.
     path_cache_limit: usize,
     path_budget: u32,
-    /// Gravity in pixels per tickÂ².
+    /// Gravity in pixels per tick².
     pub gravity: Fx,
     /// The game's random seed (computer players draw theirs from it).
     pub seed: u64,
@@ -657,8 +659,12 @@ pub struct Sim {
     pub commander_ends_game: bool,
     /// Most units one player may own (factories and builders wait at the limit).
     pub unit_limit: u32,
-    /// Feature definition of a unit's wreck â†’ the unit type (for resurrection).
+    /// Feature definition of a unit's wreck → the unit type (for resurrection).
     wreck_of: rustc_hash::FxHashMap<usize, usize>,
+    /// Whether any unit raises wrecks by going into them, and the whole wrecks there are for such
+    /// (`sim/raise.rs`), by feature.
+    raisers: bool,
+    pub(crate) raisable: Vec<raise::Raisable>,
     /// By feature definition, whether it is wreckage, which pays its metal alone when reclaimed
     /// ([`Sim::reclaim_value`]).
     wreckage: Vec<bool>,
@@ -837,6 +843,7 @@ impl Sim {
                 defeated: false,
                 had_commander: false,
                 unit_count: 0,
+                squads: Vec::new(),
                 base_storage: (Fx::from_int(BASE_STORAGE), Fx::from_int(BASE_STORAGE)),
                 last_alert: None,
                 stats: Default::default(),
@@ -857,7 +864,7 @@ impl Sim {
         // (Routes and distance fields start from the map as it stands now.)
         world.forget_changes();
         let weapon_types = Arc::new(WeaponTypes::compile(&data));
-        // TA gravity is in pixels per secondÂ²; the default map value is 112.
+        // TA gravity is in pixels per second²; the default map value is 112.
         let gravity = Fx::from_f64(info.gravity.max(1.0) / (TICKS_PER_SECOND * TICKS_PER_SECOND) as f64);
         let wind_range = (Fx::from_f64(info.min_wind / 100.0), Fx::from_f64(info.max_wind.max(info.min_wind) / 100.0));
         let (map_w, map_h) = world.size_px();
@@ -871,6 +878,7 @@ impl Sim {
         }
         let wreckage = wreckage(&types, &data);
         let clearable = site::clearable(&data);
+        let raisers = types.types.iter().any(|t| t.raises.is_some());
         let mut sim = Sim {
             tick: 0,
             types,
@@ -902,6 +910,8 @@ impl Sim {
             commander_ends_game: false,
             unit_limit: u32::MAX,
             wreck_of,
+            raisers,
+            raisable: Vec::new(),
             wreckage,
             clearable,
             reachable_near: Default::default(),
@@ -947,6 +957,7 @@ impl Sim {
             bubbles: Vec::new(),
         };
         sim.change_wind();
+        sim.list_wrecks(0);
         sim
     }
 
@@ -1000,6 +1011,7 @@ impl Sim {
         self.feature_grid.add(index, &self.features);
         let f = &self.features[index];
         self.spires.add(index, f, &self.data.features[f.def]);
+        self.list_wrecks(index);
         index
     }
 
@@ -1350,9 +1362,7 @@ impl Sim {
             Self::settle(&mut unit, t, &self.world);
         }
         self.units[slot as usize] = Some(unit);
-        if let Some(p) = self.players.get_mut(owner as usize) {
-            p.unit_count += 1;
-        }
+        self.count_unit(owner, type_id, true);
         self.events.push(SimEvent::UnitCreated { id, type_id });
         if t.def.is_commander && let Some(p) = self.players.get_mut(owner as usize) {
             p.had_commander = true;
@@ -2077,7 +2087,7 @@ impl Sim {
             self.built.insert((owner, type_id));
         }
         // Scripts learn what drives their spinning parts before they start them (on
-        // Activate): an extractor its rate (metal per second Ã— 500, as TA scales it), a
+        // Activate): an extractor its rate (metal per second × 500, as TA scales it), a
         // wind generator the wind.
         let t = self.types.clone();
         let t = t.get(type_id);
@@ -2554,14 +2564,14 @@ impl Sim {
                     {
                         continue;
                     }
-                    let n = self.transfer_size(id);
-                    if self.players[t].unit_count.saturating_add(n) > self.unit_limit {
+                    let group = self.side_group(id);
+                    if self.no_room_for_all(*to, &group) {
                         // A loaded transport or active factory may not fit while a
                         // later single unit does. Keep considering the selection.
                         continue;
                     }
                     self.change_owner(id, *to);
-                    count += n;
+                    count += group.len() as u32;
                 }
                 if count > 0 {
                     self.events.push(SimEvent::UnitsGiven { from: *player, to: *to, count });
@@ -2576,7 +2586,7 @@ impl Sim {
             }
             Command::QueueFront { player, factory, index } => {
                 let Some(f) = self.unit_mut(*factory).filter(|f| f.owner == *player) else { return };
-                let front = f.build.is_some() as usize;
+                let front = f.at_an_order() as usize;
                 let i = *index as usize;
                 if i > front && i < f.factory_queue.len() && let Some(t) = f.factory_queue.remove(i) {
                     f.factory_queue.insert(front, t);
@@ -2586,7 +2596,7 @@ impl Sim {
                 let Some(u) = self.unit_mut(*unit).filter(|u| u.owner == *player) else { return };
                 match pos {
                     None => {
-                        let front = u.build.is_some() as usize;
+                        let front = u.at_an_order() as usize;
                         let queue = &u.factory_queue;
                         let Some(j) = nearest_index(queue.len(), *index as usize, |j| j >= front && queue[j] == *type_id) else { return };
                         if let Some(t) = u.factory_queue.remove(j) && *to_front {
@@ -2757,6 +2767,7 @@ impl Sim {
         self.update_drones();
         let t3 = std::time::Instant::now();
         self.decay_abandoned_frames();
+        self.sweep_wrecks();
         self.whole_again();
         self.process_deaths();
         self.check_defeat();
@@ -2979,6 +2990,9 @@ impl Sim {
                 return None;
             }
             let mut steer = steers.get(u.id.slot as usize).copied().unwrap_or_default();
+            if t.weave != 0 && steer.bend == 0 {
+                steer.bend = Self::weave(u, t, tick);
+            }
             // Held to its formation's pace.
             if let Some(&Some(pace)) = paces.get(u.id.slot as usize) {
                 steer.speed_cap = Some(steer.speed_cap.map_or(pace, |c| c.min(pace)));
@@ -3006,6 +3020,16 @@ impl Sim {
         if let Some(t0) = t0 {
             self.stats.motion_ns += t0.elapsed().as_nanos() as u64 * PHASE_SAMPLE;
         }
+    }
+
+    /// How far off its way a unit that weaves (`Weave`) heads this tick: from one side to the other and
+    /// back, each in a swing of its own, less and less as its way ends. Straight on out of its factory,
+    /// and where something holds it up.
+    fn weave(u: &Unit, t: &UnitType, tick: u64) -> i32 {
+        let Some(goal) = u.path_goal.filter(|_| u.factory.is_none() && u.stuck_ticks == 0) else { return 0 };
+        let swing = (tick as i64 * t.weave_rate as i64 + u.id.slot as i64 * 40_503) & 0xffff;
+        let left = ((goal - u.pos).length_xz() / (4 * CELL)).min(Fx::ONE);
+        (sin(swing as i32) * left * t.weave as i64).to_int() as i32
     }
 
     // ---- Orders -------------------------------------------------------------------------
@@ -3192,6 +3216,9 @@ impl Sim {
         }
         if (self.tick + id.slot as u64).is_multiple_of(SIGHTINGS_TICKS) && self.unit(id).is_some_and(|u| !u.sightings().is_empty()) {
             self.keep_sightings(id);
+        }
+        if t.raises.is_some() {
+            self.look_for_wreck(id, t);
         }
         let Some(order) = self.unit(id).and_then(|u| u.orders.front().cloned()) else {
             if Self::repairs_round(t) {
@@ -3398,7 +3425,7 @@ impl Sim {
         if finished {
             // Capturing a factory or transport also transfers its active product/cargo.
             // Keep the finished work until the entire group fits the recipient's limit.
-            if self.players[owner as usize].unit_count.saturating_add(self.transfer_size(target)) > self.unit_limit {
+            if self.no_room_for_all(owner, &self.side_group(target)) {
                 return;
             }
             self.transfer_unit(target, owner);
@@ -3510,12 +3537,8 @@ impl Sim {
             if yard.is_none() {
                 self.finish_build_job(id);
             }
-            if let Some(p) = self.players.get_mut(from as usize) {
-                p.unit_count = p.unit_count.saturating_sub(1);
-            }
-            if let Some(p) = self.players.get_mut(to as usize) {
-                p.unit_count += 1;
-            }
+            self.count_unit(from, type_id, false);
+            self.count_unit(to, type_id, true);
             if let Some(b) = yard {
                 // Keep the current frame represented in the new owner's queue. Completion
                 // removes its front entry; an empty queue would instead consume the first
@@ -3566,14 +3589,9 @@ impl Sim {
         false
     }
 
-    /// How many units change sides with `id`, itself among them: the entire group is counted before
-    /// a gift or a capture, so that it cannot put its new side past its limit.
-    fn transfer_size(&self, id: UnitId) -> u32 {
-        self.side_group(id).len() as u32
-    }
-
     /// The units that change sides together with `id` (the first): what it carries, the unit in its
-    /// yard, its drones (`sim/drones.rs`), and theirs.
+    /// yard, its drones (`sim/drones.rs`), and theirs. All of them are counted before a gift or a
+    /// capture, so that it cannot put its new side past its limit ([`Sim::no_room_for_all`]).
     pub(crate) fn side_group(&self, id: UnitId) -> Vec<UnitId> {
         let Some(u) = self.unit(id).filter(|u| !u.dead) else { return Vec::new() };
         let mut group = Vec::new();
@@ -4761,7 +4779,7 @@ impl Sim {
                     }
                     return;
                 }
-                if self.at_unit_limit(owner) {
+                if self.no_room_for(owner, type_id) {
                     return;
                 }
                 match self.spawn_unit(type_id, owner, site, 0, false) {
@@ -5145,6 +5163,7 @@ impl Sim {
             // newly queued unit instead of this frame.
             tu.orders.clear();
             tu.factory_queue.clear();
+            tu.end_squad();
             if left > 0 && let Some(frame_type) = active_frame {
                 tu.factory_queue.push_back(frame_type);
             }
@@ -5373,6 +5392,10 @@ impl Sim {
     /// builder's construction pace (the wreck stands in for the metal). The finished unit
     /// rises whole for the builder's side; an energy shortfall stalls the work.
     fn update_resurrect_order(&mut self, id: UnitId, t: &UnitType, index: usize) {
+        if let Some(raise) = t.raises {
+            self.update_raise_order(id, t, raise, index);
+            return;
+        }
         let done = |sim: &mut Sim| {
             sim.finish_build_job(id);
             sim.stop(id);
@@ -5440,7 +5463,7 @@ impl Sim {
         let factor = if rt.cost_energy > Fx::ZERO && e.energy_demand > Fx::ZERO { e.energy / e.energy_demand } else { Fx::ONE };
         let work = e.spend_work(before, total, full, Fx::ZERO, rt.cost_energy, factor);
         let after = before + work;
-        let at_limit = self.at_unit_limit(owner);
+        let at_limit = self.no_room_for(owner, type_id);
         let f = &mut self.features[index];
         f.resurrect_work = after;
         f.resurrected = Fx::fraction(after, total);
@@ -5835,6 +5858,10 @@ impl Sim {
     /// next in its queue. (Before, the frame was finished anyway, and the next unit queued was
     /// dropped in its place.)
     fn cancel_production(&mut self, factory: UnitId) {
+        // (A squad's units that are done stay; the rest of it is not made.)
+        if let Some(f) = self.unit_mut(factory) {
+            f.end_squad();
+        }
         let Some(frame) = self.unit(factory).and_then(|f| f.build).map(|b| b.target) else { return };
         let Some(u) = self.unit(frame).filter(|u| u.factory == Some(factory) && !u.is_complete() && !u.dead) else { return };
         let tt = self.types.get(u.type_id);
@@ -5939,11 +5966,14 @@ impl Sim {
             self.set_active(id, true);
             return;
         }
-        if !self.unit(id).unwrap().in_build_stance || leaving {
+        let Some(&type_id) = self.unit(id).unwrap().factory_queue.front() else { return };
+        // (The next of a squad follows the one before as soon as that is off the pad, below; aircraft,
+        // which lift off it, one at a time.)
+        let follows = self.unit(id).is_some_and(|f| f.squad_made().is_some()) && types.get(type_id).locomotion != Locomotion::Air;
+        if !self.unit(id).unwrap().in_build_stance || leaving && !follows {
             return;
         }
-        let Some(&type_id) = self.unit(id).unwrap().factory_queue.front() else { return };
-        if self.at_unit_limit(self.unit(id).unwrap().owner) {
+        if self.no_room_for(self.unit(id).unwrap().owner, type_id) {
             return;
         }
         let pad_piece = self.call_script(id, "QueryBuildInfo", &[0]).and_then(|p| p.first().copied()).unwrap_or(-1);
@@ -5981,6 +6011,7 @@ impl Sim {
                 nu.roll_off = exit.map(|k| Box::new(RollOff { exit: k as u8, way: None }));
             }
             self.give_made_orders(new, id);
+            self.join_squad(id, new);
             // (On its pad from the first: `spawn_unit` stood it on the ground under the pad.)
             if exit.is_some() {
                 self.follow_build_pad(new, id);
@@ -5990,23 +6021,6 @@ impl Sim {
                 f.yard.push(new);
             }
             self.events.push(SimEvent::NanoSpray { builder: id, target: new });
-        }
-    }
-
-    /// A factory has finished a unit of `type_id` and is free for the next. The order it was made for,
-    /// first in the queue, is done with: one taken off the queue as its unit was done is gone already,
-    /// and the next one stays. Where the factory repeats its orders it goes to the back of the queue
-    /// again, but not what its owner may not build: a factory that changed sides finishes the unit that
-    /// it was making for its old one, and makes no more of it.
-    pub(crate) fn order_made(&mut self, factory: UnitId, type_id: usize) {
-        let again = self.unit(factory).is_some_and(|f| f.factory_repeat && self.may_build(f.owner, type_id));
-        let Some(f) = self.unit_mut(factory) else { return };
-        f.build = None;
-        if f.factory_queue.front() == Some(&type_id) {
-            f.factory_queue.pop_front();
-            if again {
-                f.factory_queue.push_back(type_id);
-            }
         }
     }
 
@@ -6356,18 +6370,18 @@ impl Sim {
         }
         let off = wrap_angle(desired - u.heading);
 
-        // Speed: slowing into turns, and for the final point. Turning at its turn rate Ï‰ a unit
-        // at speed v runs round a circle of radius v / Ï‰; the place it steers for, d away and Î¸
-        // off its heading, lies on the circle along its heading of radius d / (2 sin Î¸): faster
-        // than Ï‰Â·d / (2 sin Î¸) it would circle the place (and run past waypoints, round and
-        // round). Behind it (Î¸ past a right angle), it comes round on a circle down to d / 4 at
-        // the most (2 - sin Î¸ for sin Î¸). Units that turn standing also slow down by how far they
+        // Speed: slowing into turns, and for the final point. Turning at its turn rate ω a unit
+        // at speed v runs round a circle of radius v / ω; the place it steers for, d away and θ
+        // off its heading, lies on the circle along its heading of radius d / (2 sin θ): faster
+        // than ω·d / (2 sin θ) it would circle the place (and run past waypoints, round and
+        // round). Behind it (θ past a right angle), it comes round on a circle down to d / 4 at
+        // the most (2 - sin θ for sin θ). Units that turn standing also slow down by how far they
         // face from their way, and stop to turn round; the others keep way on.
         // (Its top speed where it is: on land or in the water, its toggle on or off, `sim/speed.rs`.)
         let top = speed::top_speed(u, t, world);
         let mut target_speed = if pivots { top * cos(off).max(Fx::ZERO) } else { top };
         let sin_off = if off.abs() >= QUARTER_TURN { Fx::from_int(2) - sin(off).abs() } else { sin(off).abs() };
-        // (Ï‰Â·d over 2 sin Î¸ worked out only where it is the slower: no division going straight.)
+        // (ω·d over 2 sin θ worked out only where it is the slower: no division going straight.)
         let round = omega * if target == waypoint { dist } else { to_target.length_xz() };
         if round < target_speed * sin_off * 2 {
             target_speed = round / (sin_off * 2);
@@ -6382,7 +6396,7 @@ impl Sim {
             target_speed = target_speed.min(cap.max(Fx::ZERO));
         }
         if u.path.len() <= 1 {
-            // vÂ² = 2Â·aÂ·d â†’ brake in time for the goal.
+            // v² = 2·a·d → brake in time for the goal.
             let stop_speed = (Fx::from_int(2) * t.brake * dist).sqrt();
             target_speed = target_speed.min(stop_speed.max(Fx::from_ratio(1, 4)));
         }
@@ -6927,8 +6941,8 @@ impl Sim {
             if !u.removed {
                 *self.deaths_by.entry((u.owner, u.type_id)).or_default() += 1;
             }
+            self.count_unit(u.owner, u.type_id, false);
             if let Some(p) = self.players.get_mut(u.owner as usize) {
-                p.unit_count = p.unit_count.saturating_sub(1);
                 // (One the set-up took off the map was not lost.)
                 p.stats.lost += !u.removed as u64;
             }
@@ -6982,11 +6996,6 @@ impl Sim {
             }
         }
         mask
-    }
-
-    /// Whether a player owns as many units as the limit allows.
-    pub fn at_unit_limit(&self, player: u8) -> bool {
-        self.players.get(player as usize).is_some_and(|p| p.unit_count >= self.unit_limit)
     }
 
     /// Sets a player's starting resources; storage grows to hold them.
@@ -7296,6 +7305,16 @@ impl Sim {
                 mix(t.since as i64);
                 mix(t.colors.map_or(-1, |c| c as i64));
             }
+            // (Nor are there squads in TA's: what makes them goes on by these.)
+            if let Some(squad) = u.squad() {
+                mix(-12);
+                target(&mut mix, Some(Target::Unit(squad)));
+            }
+            if let Some(made) = u.squad_made() {
+                mix(-13);
+                target(&mut mix, Some(Target::Unit(made.first)));
+                mix(made.done as i64);
+            }
             mix(u.in_build_stance as i64);
             mix(u.yard_open as i64);
             mix(u.activated as i64);
@@ -7516,6 +7535,17 @@ impl Sim {
             mix(f.resurrect_work as i64);
             mix(f.burn_until as i64);
             mix(f.next_spark as i64);
+        }
+        // (None in a battle without units that go into them: `sim/raise.rs`.)
+        if !self.raisable.is_empty() {
+            mix(-14);
+            mix(self.raisable.len() as i64);
+            for r in &self.raisable {
+                mix(r.feature as i64);
+                mix(r.type_id as i64);
+                mix(r.colors.map_or(-1, |c| c as i64));
+                target(&mut mix, r.raiser.map(Target::Unit));
+            }
         }
         h
     }

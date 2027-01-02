@@ -1539,7 +1539,8 @@ fn a_building_goal_takes_a_finished_building() {
 fn the_unit_limit_holds_every_player() {
     let (sim, _) = made_up_mission("maxunits=2;DestroyAllUnits=1;", &[("TARGET", 1, 300, 300, ""), ("TARGET", 1, 400, 300, ""), ("TARGET", 1, 500, 300, ""), ("TARGET", 2, 800, 800, "")]);
     assert_eq!(sim.unit_limit, 2);
-    assert!(sim.at_unit_limit(0) && !sim.at_unit_limit(1));
+    let target = sim.types.id("TARGET").unwrap();
+    assert!(sim.no_room_for(0, target) && !sim.no_room_for(1, target));
     let (sim, _) = made_up_mission("DestroyAllUnits=1;", &[("TARGET", 1, 300, 300, "")]);
     assert_eq!(sim.unit_limit, u32::MAX, "no limit given, none set");
 }

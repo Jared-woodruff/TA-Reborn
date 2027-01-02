@@ -125,7 +125,9 @@
 //!                            #   `type`; a label follows the unit it becomes), enhance (installs
 //!                            #   the enhancement `type`, by its id or name, what it needs first
 //!                            #   before it), toggle, untoggle (its weapon toggle on and off:
-//!                            #   `[TOGGLE]`), remote_view (views the place `at` from afar),
+//!                            #   `[TOGGLE]`), hold_position, maneuver, roam (how far they go of
+//!                            #   their own accord: as made every unit holds its position),
+//!                            #   remote_view (views the place `at` from afar),
 //!                            #   load (a transport picks up the units `target` names, one
 //!                            #   after another), unload (sets its cargo down at `at`),
 //!                            #   teleport (teleports to `at`, once its charge is paid)
@@ -690,6 +692,13 @@ pub enum Action {
     /// Its weapon toggle switched off (its own weapons again).
     #[serde(alias = "toggle_off")]
     Untoggle,
+    /// How far it goes of its own accord, TA's movement button (`Command::SetStates`): not at all, as
+    /// every unit of a scene to begin with...
+    HoldPosition,
+    /// ...a little way after what it engages (a raiser goes for the wrecks near it)...
+    Maneuver,
+    /// ...or anywhere.
+    Roam,
     /// A place viewed from afar (`Order::RemoteView`: remote viewing).
     #[serde(alias = "view")]
     RemoteView,
@@ -1321,7 +1330,7 @@ impl Stage {
                 Action::Produce => o.kind.is_some() && !placed && o.target.is_none(),
                 Action::Upgrade => !placed && o.target.is_none(),
                 Action::Enhance => o.kind.is_some() && !placed && o.target.is_none(),
-                Action::Toggle | Action::Untoggle => !placed && o.target.is_none(),
+                Action::Toggle | Action::Untoggle | Action::HoldPosition | Action::Maneuver | Action::Roam => !placed && o.target.is_none(),
                 Action::RemoteView => placed && o.target.is_none(),
                 Action::Load => o.target.is_some() && !placed,
                 Action::Unload | Action::Teleport => placed && o.target.is_none(),
@@ -1339,7 +1348,7 @@ impl Stage {
                         Action::Produce => "needs a `type` (no place or target)",
                         Action::Upgrade => "takes no place or target (a `type` at most)",
                         Action::Enhance => "needs a `type`, the enhancement (no place or target)",
-                        Action::Toggle | Action::Untoggle => "takes no place or target",
+                        Action::Toggle | Action::Untoggle | Action::HoldPosition | Action::Maneuver | Action::Roam => "takes no place or target",
                         Action::RemoteView => "needs a place (`at`, `rel` or `by`), no target",
                         Action::Load => "needs a `target`, what to pick up (no place)",
                         Action::Unload | Action::Teleport => "needs a place (`at`, `rel` or `by`), no target",
@@ -2483,6 +2492,17 @@ impl StageRun {
                 }
                 Vec::new()
             }
+            Action::HoldPosition | Action::Maneuver | Action::Roam => {
+                let movement = Some(match o.action {
+                    Action::HoldPosition => 0,
+                    Action::Maneuver => 1,
+                    _ => 2,
+                });
+                for (owner, ids) in by_owner(sim, &units) {
+                    self.send(tick, Command::SetStates { player: owner, units: ids, fire: None, movement }, sim);
+                }
+                Vec::new()
+            }
             Action::RemoteView => each(&|k| Order::RemoteView(fx_point(goals[k]))),
             Action::Unload => each(&|k| Order::Unload(fx_point(goals[k]))),
             Action::Teleport => each(&|k| Order::Teleport(fx_point(goals[k]))),
@@ -3165,6 +3185,14 @@ follow = "com"
     fn switches_units_off_and_on() {
         let s = Stage::parse("[[order]]\nt = 2\nunits = \"makers\"\ndo = \"off\"\n[[order]]\nt = 9\nunits = [\"makers\", \"radar\"]\ndo = \"activate\"").unwrap();
         assert_eq!(s.orders.iter().map(|o| o.action).collect::<Vec<_>>(), [Action::Off, Action::On]);
+    }
+
+    /// How far units go of their own accord: TA's movement button, without a place or a target.
+    #[test]
+    fn says_how_far_units_go_by_themselves() {
+        let s = Stage::parse("[[order]]\nt = 0\nunits = \"a\"\ndo = \"maneuver\"\n[[order]]\nt = 1\nunits = \"a\"\ndo = \"roam\"\n[[order]]\nt = 2\nunits = \"a\"\ndo = \"hold_position\"").unwrap();
+        assert_eq!(s.orders.iter().map(|o| o.action).collect::<Vec<_>>(), [Action::Maneuver, Action::Roam, Action::HoldPosition]);
+        assert!(Stage::parse("[[order]]\nt = 0\nunits = \"a\"\ndo = \"roam\"\nat = [1, 2]").is_err());
     }
 
     /// A duty event puts constructors on a duty (or back under command); the stores a scene starts

@@ -235,6 +235,8 @@ mod bonus;
 mod contact;
 #[path = "spawn_tests.rs"]
 mod spawns;
+#[path = "squad_tests.rs"]
+mod squads;
 
 /// Game data from TDF files (path, text), loaded as a mod's folder is.
 fn data_of(files: &[(String, String)]) -> GameData {
