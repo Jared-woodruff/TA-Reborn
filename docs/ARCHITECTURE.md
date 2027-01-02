@@ -1338,7 +1338,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     of the triangles, with 65, 52 and 36% of their edges' length, where a pixel is shaded more than once.
     Never does it lie higher than the ground is, or a runway or a scorch mark would sink into it; its corners are let down
     a little for that (`Level::sunk`), but not at the sea's level, where the water's edge would wander, nor along the map's own
-    edges, where the land beyond them begins, every one of its vertices still there. Each chunk is made on its own,
+    edges, where the land beyond them begins, every one of its vertices still there. A square is held to the ground as it is
+    drawn, with every vertex along its edges, those of smaller squares beside it too, and all along the creases of its fan,
+    which cross cells split the other way: where it is not near enough it is parted. Each chunk is made on its own,
     whatever those beside it are drawn in: a hem hangs from its edges, so that a crack shows the ground's own colour, not the
     sky's. What is void on a world in space is a list apart, drawn only where the stars do not show.
     No vertex is stored: an index names the chunk, the level and the vertex, and `vs_main` finds its height in the heightmap.

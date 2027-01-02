@@ -20,11 +20,12 @@
 //! no triangle lies in two such places, and a chunk's are kept apart by them ([`Part`]).
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use glam::{Vec3, Vec3Swizzles as _, Vec4};
 
 use crate::ground_places::{self, Place};
-use crate::terrain::{CHUNK_CELLS, HeightField, VOID_MARK, card_height, split_flipped};
+use crate::terrain::{CHUNK_CELLS, HeightField, VOID_MARK, card_height, cell_height, split_flipped};
 
 /// A chunk's cells along a side, and its vertices.
 const CELLS: usize = CHUNK_CELLS as usize;
@@ -151,12 +152,12 @@ impl Part {
 type Triangles = [Vec<u16>; Part::ALL.len()];
 
 /// A chunk's vertices, as they are looked at while its triangles are made.
-struct Corners {
-    /// The ground's heights, and those a level draws its corners at.
+struct Corners<'a> {
+    level: &'a Level,
+    sea: f32,
+    /// The ground's heights, and those the level draws its corners at.
     ground: [f32; SIDE * SIDE],
     drawn: [f32; SIDE * SIDE],
-    /// The least it may be drawn at.
-    least: [f32; SIDE * SIDE],
     /// What is nothing but ground (0) or void (1), and where something is built across it, or both meet (2).
     kind: [u8; SIDE * SIDE],
     void: [bool; SIDE * SIDE],
@@ -170,17 +171,42 @@ fn number(x: usize, z: usize) -> usize {
     z * SIDE + x
 }
 
+/// The vertices along the edges of a square, from its north-west corner on: to the east first.
+fn round([x, z, s]: [usize; 3]) -> impl Iterator<Item = usize> {
+    (x..x + s)
+        .map(move |x| number(x, z))
+        .chain((z..z + s).map(move |z| number(x + s, z)))
+        .chain((x + 1..=x + s).rev().map(move |x| number(x, z + s)))
+        .chain((z + 1..=z + s).rev().map(move |z| number(x, z)))
+}
+
+/// For each vertex of a square of 2, 4, 8, 16 and 32 cells, row by row: how many cells round its edges ([`round`]) the way
+/// from its middle through that vertex, drawn on, comes out of it, and how much of that way the vertex is at.
+static SPOKES: LazyLock<[Vec<(u8, f32, f32)>; CELLS.ilog2() as usize]> = LazyLock::new(|| {
+    std::array::from_fn(|n| {
+        let half = 1i32 << n;
+        let spoke = |u: i32, v: i32| {
+            let out = u.abs().max(v.abs()).max(1);
+            let (side, along) = if v == -out { (0, u) } else if u == out { (1, v) } else if v == out { (2, -u) } else { (3, -v) };
+            let at = (side * 2 * half) as f32 + ((along + out) * half) as f32 / out as f32;
+            (at as u8, at.fract(), u.abs().max(v.abs()) as f32 / half as f32)
+        };
+        (-half..=half).flat_map(|v| (-half..=half).map(move |u| spoke(u, v))).collect()
+    })
+});
+
 /// The two triangles of a square with these corners, split from north-east to south-west (`turned`) or the other way.
 fn split(turned: bool, [nw, ne, sw, se]: [usize; 4]) -> [[usize; 3]; 2] {
     if turned { [[nw, sw, ne], [ne, sw, se]] } else { [[nw, se, ne], [nw, sw, se]] }
 }
 
-impl Corners {
-    fn of(ground: &Ground, at: [usize; 2], level: &Level) -> Self {
+impl<'a> Corners<'a> {
+    fn of(ground: &Ground, at: [usize; 2], level: &'a Level) -> Self {
         let mut c = Corners {
+            level,
+            sea: ground.sea,
             ground: [0.0; SIDE * SIDE],
             drawn: [0.0; SIDE * SIDE],
-            least: [0.0; SIDE * SIDE],
             kind: [0; SIDE * SIDE],
             void: [false; SIDE * SIDE],
             cells: [0, 1].map(|k| (ground.size[k] - at[k] * CELLS).min(CELLS)),
@@ -191,7 +217,6 @@ impl Corners {
             let height = card_height(ground.heights[i]);
             c.ground[k] = height;
             c.drawn[k] = if edge { height } else { level.sunk(height, ground.sea) };
-            c.least[k] = height - level.room(height, ground.sea);
             if let Some(&mark) = ground.marks.get(i) {
                 c.void[k] = ground.void(i);
                 c.kind[k] = if mark == 0.0 { 0 } else if mark == VOID_MARK { 1 } else { 2 };
@@ -207,20 +232,40 @@ impl Corners {
         (0..n).all(|j| self.lies[(z + j) * PLACES + x..][..n].iter().all(|&place| place == first)).then_some(first)
     }
 
-    /// Whether the square of `s` cells at (`x`, `z`) is all of one kind, on the map, and as near the ground as its level
-    /// asks at every vertex where it is drawn `height` high (by how far across it and how far down it that is, 0 to `s`).
-    fn fits(&self, [x, z, s]: [usize; 3], height: impl Fn(f32, f32) -> f32) -> bool {
+    /// Whether what is drawn `h` high is as near ground of this height as the level asks.
+    fn near(&self, h: f32, ground: f32) -> bool {
+        h <= ground + OVER && h >= ground - self.level.room(ground, self.sea)
+    }
+
+    /// Whether the square of `s` cells at (`x`, `z`) is all of one kind, and as near the ground as its level asks at every
+    /// vertex where it is drawn `height` high (by how far across it and how far down it that is, 0 to `s`).
+    fn fits(&self, [x, z, s]: [usize; 3], height: impl Fn(usize, usize) -> f32) -> bool {
         let kind = self.kind[number(x, z)];
         kind < 2
-            && x + s <= self.cells[0]
-            && z + s <= self.cells[1]
             && (0..=s).all(|j| {
                 (0..=s).all(|i| {
                     let k = number(x + i, z + j);
-                    let h = height(i as f32, j as f32);
-                    self.kind[k] == kind && h <= self.ground[k] + OVER && h >= self.least[k]
+                    self.kind[k] == kind && self.near(height(i, j), self.ground[k])
                 })
             })
+    }
+
+    /// Whether what is drawn straight from vertex `a` to vertex `b` is as near the ground between its vertices, too. (It is
+    /// looked at wherever it crosses an edge of the ground's own triangles: from one of them to the next both run straight.)
+    fn fits_crease(&self, a: usize, b: usize) -> bool {
+        let [ax, az, bx, bz] = [a % SIDE, a / SIDE, b % SIDE, b / SIDE].map(|v| v as i32);
+        let (dx, dz, from, rise) = (bx - ax, bz - az, self.drawn[a], self.drawn[b] - self.drawn[a]);
+        // (Along the cells' sides it meets them at the vertices alone; from corner to corner of cells amid each as well.)
+        let (edges, each) = if dx == 0 || dz == 0 { ([0; 4], 1) } else if dx.abs() == dz.abs() { ([2 * dx, 0, 0, 0], 2) } else { ([dx, dz, dx + dz, dx - dz], 1) };
+        edges.map(i32::abs).into_iter().all(|n| {
+            (1..n).step_by(each).all(|k| {
+                let t = k as f32 / n as f32;
+                let (x, z) = (ax as f32 + dx as f32 * t, az as f32 + dz as f32 * t);
+                let (i, j) = ((x as usize).min(CELLS - 1), (z as usize).min(CELLS - 1));
+                let cell = self.square([i, j, 1]).map(|k| self.ground[k]);
+                self.near(from + rise * t, cell_height(cell, x - i as f32, z - j as f32))
+            })
+        })
     }
 
     /// The heights its corners are drawn at: north-west, north-east, south-west, south-east.
@@ -228,55 +273,73 @@ impl Corners {
         [number(x, z), number(x + s, z), number(x, z + s), number(x + s, z + s)]
     }
 
-    /// Whether it can be drawn as a fan from its middle.
-    fn fits_fan(&self, q: [usize; 3]) -> bool {
-        if q[0] + q[2] > self.cells[0] || q[1] + q[2] > self.cells[1] {
+    /// Whether it can be drawn as a fan from its middle to the vertices that are `there` along its edges, its corners among
+    /// them.
+    fn fits_fan(&self, q: [usize; 3], there: impl Fn(usize) -> bool) -> bool {
+        let [x, z, s] = q;
+        if x + s > self.cells[0] || z + s > self.cells[1] {
             return false;
         }
-        let half = (q[2] / 2) as f32;
-        let middle = self.drawn[number(q[0] + q[2] / 2, q[1] + q[2] / 2)];
-        let [nw, ne, sw, se] = self.square(q).map(|k| self.drawn[k] - middle);
-        self.fits(q, |i, j| {
-            // (Which of the four triangles that is in, how far out, and how far along its outer edge.)
-            let (u, v) = ((i - half) / half, (j - half) / half);
-            let (a, b, out, along) = if u.abs() <= v.abs() {
-                if v <= 0.0 { (nw, ne, -v, u) } else { (sw, se, v, u) }
-            } else if u <= 0.0 {
-                (nw, sw, -u, v)
-            } else {
-                (ne, se, u, v)
-            };
-            middle + (out * (a + b) + along * (b - a)) * 0.5
-        })
+        let middle = number(x + s / 2, z + s / 2);
+        // How high it is drawn all along its edges: straight from each vertex that is there to the next.
+        let mut rim = [0.0; 4 * CELLS + 1];
+        let first = number(x, z);
+        let (mut from, mut low) = (0, self.drawn[first]);
+        for (k, v) in (1..).zip(round(q).skip(1).chain([first])) {
+            if there(v) {
+                let rise = (self.drawn[v] - low) / (k - from) as f32;
+                rim[from..=k].iter_mut().zip(0u16..).for_each(|(rim, i)| *rim = low + rise * f32::from(i));
+                (from, low) = (k, self.drawn[v]);
+            }
+        }
+        let (height, spokes) = (self.drawn[middle], &SPOKES[s.ilog2() as usize - 1]);
+        let fits = self.fits(q, |i, j| {
+            let (k, on, out) = spokes[j * (s + 1) + i];
+            let (a, b) = (rim[k as usize], rim[k as usize + 1]);
+            height + (a + (b - a) * on - height) * out
+        });
+        // (Where its edge runs straight on through a vertex there is no crease.)
+        let bends = |k: usize| k & (s - 1) == 0 || (rim[k - 1] + rim[k + 1] - 2.0 * rim[k]).abs() > 0.5 * OVER;
+        fits && (0..).zip(round(q)).all(|(k, v)| !bends(k) || self.fits_crease(middle, v))
     }
 
     /// Whether it can be drawn as two triangles, split so ([`split`]).
     fn fits_split(&self, q: [usize; 3], turned: bool) -> bool {
-        let [nw, ne, sw, se] = self.square(q).map(|k| self.drawn[k]);
+        let corners = self.square(q);
+        let [nw, ne, sw, se] = corners.map(|k| self.drawn[k]);
         let s = q[2] as f32;
-        self.fits(q, |i, j| {
-            let (u, v) = (i / s, j / s);
+        let fits = self.fits(q, |i, j| {
+            let (u, v) = (i as f32 / s, j as f32 / s);
             match (turned, if turned { u + v <= 1.0 } else { u >= v }) {
                 (true, true) => nw + (ne - nw) * u + (sw - nw) * v,
                 (true, false) => se + (sw - se) * (1.0 - u) + (ne - se) * (1.0 - v),
                 (false, true) => nw + (ne - nw) * u + (se - ne) * v,
                 (false, false) => nw + (se - sw) * u + (sw - nw) * v,
             }
-        })
+        });
+        fits && if turned { self.fits_crease(corners[1], corners[2]) } else { self.fits_crease(corners[0], corners[3]) }
     }
 
-    /// The squares it is drawn in, of `s` cells at most, those beyond the map left out.
-    fn squares(&self, [x, z, s]: [usize; 3], largest: usize, out: &mut Vec<[usize; 3]>) {
+    /// The squares it is drawn in, of `s` cells at most, those beyond the map left out: each looked at with the 4 vertices at
+    /// its corners.
+    fn squares(&self, q: [usize; 3], out: &mut Vec<([usize; 3], usize)>) {
+        let [x, z, s] = q;
         if x >= self.cells[0] || z >= self.cells[1] {
             return;
         }
-        if s == 1 || s <= largest && self.place([x, z, s]).is_some() && self.fits_fan([x, z, s]) {
-            out.push([x, z, s]);
-            return;
+        let corners = self.square(q);
+        if s == 1 || s <= self.level.block && self.place(q).is_some() && self.fits_fan(q, |k| corners.contains(&k)) {
+            out.push((q, 4));
+        } else {
+            self.parts(q, out);
         }
+    }
+
+    /// The squares it is drawn in where it is not one.
+    fn parts(&self, [x, z, s]: [usize; 3], out: &mut Vec<([usize; 3], usize)>) {
         let half = s / 2;
         for (dx, dz) in [(0, 0), (half, 0), (0, half), (half, half)] {
-            self.squares([x + dx, z + dz, half], largest, out);
+            self.squares([x + dx, z + dz, half], out);
         }
     }
 }
@@ -285,14 +348,9 @@ impl Corners {
 fn chunk(ground: &Ground, at: [usize; 2], level: &Level) -> Triangles {
     let c = Corners::of(ground, at, level);
     let mut squares = Vec::with_capacity(CELLS * CELLS);
-    c.squares([0, 0, CELLS], level.block, &mut squares);
-    // The vertices there are: every square's corners, and along the map's own edges all (the land beyond begins there).
+    c.squares([0, 0, CELLS], &mut squares);
+    // The vertices there are: along the map's own edges all (the land beyond begins there), and every square's corners.
     let mut there = [false; SIDE * SIDE];
-    for &q in &squares {
-        for k in c.square(q) {
-            there[k] = true;
-        }
-    }
     let [cw, ch] = c.cells;
     let edges = [at[1] == 0, at[0] * CELLS + cw == ground.size[0], at[1] * CELLS + ch == ground.size[1], at[0] == 0];
     // (The chunk's own four edges, north, east, south and west: how long, and their vertices.)
@@ -308,9 +366,26 @@ fn chunk(ground: &Ground, at: [usize; 2], level: &Level) -> Triangles {
             there[along(side, k)] = true;
         }
     }
+    // Those along a square's edges are in its fan, too, which is then another than was looked at. Where that one is not as
+    // near the ground the square is parted after all, and those beside it are looked at again, for they have its parts'.
+    loop {
+        for k in squares.iter().flat_map(|&(q, _)| c.square(q)) {
+            there[k] = true;
+        }
+        let mut parted = Vec::with_capacity(CELLS * CELLS);
+        for &(q, seen) in &squares {
+            let round = if q[2] == 1 { 4 } else { round(q).filter(|&k| there[k]).count() };
+            if round == seen || c.fits_fan(q, |k| there[k]) { parted.push((q, round)) } else { c.parts(q, &mut parted) }
+        }
+        let all = parted.len() == squares.len();
+        squares = parted;
+        if all {
+            break;
+        }
+    }
     let mut made: Triangles = Default::default();
     let mut ring = Vec::with_capacity(4 * CELLS);
-    for &q in &squares {
+    for (q, _) in squares {
         let [x, z, s] = q;
         let ground = Part::Ground(c.lies[z / PLACED * PLACES + x / PLACED]);
         let mut lay = |t: [usize; 3]| {
@@ -322,19 +397,13 @@ fn chunk(ground: &Ground, at: [usize; 2], level: &Level) -> Triangles {
             split(split_flipped(corners.map(|k| c.ground[k])), corners).into_iter().for_each(&mut lay);
             continue;
         }
-        let n = |i: usize, j: usize| number(x + i, z + j);
         ring.clear();
-        ring.extend((0..4 * s).map(|k| match k / s {
-            0 => n(k, 0),
-            1 => n(s, k - s),
-            2 => n(3 * s - k, s),
-            _ => n(0, 4 * s - k),
-        }).filter(|&k| there[k]));
+        ring.extend(round(q).filter(|&k| there[k]));
         match [false, true].into_iter().find(|&turned| ring.len() == 4 && c.fits_split(q, turned)) {
             Some(turned) => split(turned, c.square(q)).into_iter().for_each(&mut lay),
             None => {
                 for (k, &a) in ring.iter().enumerate() {
-                    lay([n(s / 2, s / 2), ring[(k + 1) % ring.len()], a]);
+                    lay([number(x + s / 2, z + s / 2), ring[(k + 1) % ring.len()], a]);
                 }
             }
         }
@@ -635,6 +704,19 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// Level ground and a slope out of which a vertex stands here and there, or into which it is sunk: by little, by more and
+    /// by much, from north to south.
+    fn rough(w: usize, h: usize) -> Vec<f32> {
+        (0..w * h)
+            .map(|i| {
+                let (x, z) = (i % w, i / w);
+                let n = (i as u32).wrapping_mul(2_654_435_761) >> 16;
+                let stands = if n % 23 == 0 { (n / 23 % 41) as f32 - 20.0 } else { 0.0 };
+                40.0 + x.saturating_sub(40) as f32 * 3.0 + stands * [0.05, 0.3, 1.0][z / 8 % 3]
+            })
+            .collect()
+    }
+
     fn place_of(k: u16) -> [f32; 2] {
         let k = k as usize % HEM as usize;
         [(k % SIDE) as f32, (k / SIDE) as f32]
@@ -656,6 +738,30 @@ pub(crate) mod tests {
         Some(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("GPU device"))
     }
 
+    /// At every quarter of a cell that `list`, a chunk's triangles, are over: where in the chunk that is, how high they are drawn
+    /// there and how high the ground is, both as the card has them.
+    fn sampled(ground: &Ground, at: [usize; 2], level: &Level, list: &[u16], mut each: impl FnMut([f32; 2], f32, f32)) {
+        let c = Corners::of(ground, at, level);
+        for t in list.chunks_exact(3) {
+            let p = [0, 1, 2].map(|k| place_of(t[k]));
+            let all = area(t);
+            let [xs, zs] = [0, 1].map(|k| {
+                let [low, high] = p.iter().fold([f32::MAX, f32::MIN], |[low, high], p| [low.min(p[k]), high.max(p[k])]);
+                (low * 4.0) as usize..(high * 4.0) as usize + 1
+            });
+            for (x, z) in zs.flat_map(|z| xs.clone().map(move |x| (x, z))) {
+                let q = [x as f32 / 4.0, z as f32 / 4.0];
+                let part = |a: [f32; 2], b: [f32; 2]| ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) / all;
+                let parts = [part(p[1], p[2]), part(p[2], p[0]), part(p[0], p[1])];
+                if parts.iter().all(|&part| part >= 0.0) {
+                    let (i, j) = ((x / 4).min(CELLS - 1), (z / 4).min(CELLS - 1));
+                    let cell = c.square([i, j, 1]).map(|k| c.ground[k]);
+                    each(q, (0..3).map(|k| parts[k] * c.drawn[t[k] as usize]).sum(), cell_height(cell, q[0] - i as f32, q[1] - j as f32));
+                }
+            }
+        }
+    }
+
     fn covered(list: &[u16]) -> f32 {
         list.chunks_exact(3).map(|t| -area(t) * 0.5).sum()
     }
@@ -663,20 +769,30 @@ pub(crate) mod tests {
     #[test]
     fn a_chunk_is_covered_once_and_as_near_the_ground_as_asked() {
         let (w, h) = (74, 70);
-        let heights = land(w, h);
+        // (And level ground with one vertex out of it on the map's own edge, where every vertex is drawn.)
+        let mut bump = vec![40.0; w * h];
+        bump[4] = 46.0;
+        for heights in [land(w, h), rough(w, h), bump] {
+            covered_once_and_near(w, h, &heights);
+        }
+    }
+
+    fn covered_once_and_near(w: usize, h: usize, heights: &[f32]) {
         // (Its west by a shore, a square in two of them deep, as an odd map would have it: no triangle may lie in two places.)
         let places: Vec<Place> = (0..10 * 9).map(|k| if k % 10 < 3 { Place::Shore } else if k % 2 == 0 { Place::Deep } else { Place::Dry }).collect();
-        let ground = Ground { size: [w, h], heights: &heights, sea: 12.0, marks: &[], places: &places };
+        let ground = Ground { size: [w, h], heights, sea: 12.0, marks: &[], places: &places };
         for level in &LEVELS {
             for at in [[0, 0], [1, 0], [0, 1], [1, 1], [2, 1], [2, 2]] {
                 let [dry, shore, bed, deep, void, hem] = chunk(&ground, at, level);
                 assert!(void.is_empty() && bed.is_empty());
                 for (list, place) in [(&dry, Place::Dry), (&shore, Place::Shore), (&deep, Place::Deep)] {
                     for t in list.chunks_exact(3) {
-                        let middle = [0, 1].map(|k| (t.iter().map(|&v| place_of(v)[k]).sum::<f32>() / 3.0) as usize / PLACED + at[k] * PLACES);
-                        assert_eq!(places[middle[1] * 10 + middle[0]], place);
-                        let span = [0, 1].map(|k| t.iter().map(|&v| place_of(v)[k]).fold([f32::MAX, f32::MIN], |[a, b], v| [a.min(v), b.max(v)]));
-                        assert!(span.iter().all(|[a, b]| (*a as usize / PLACED + 1) * PLACED >= *b as usize), "{span:?} lies in two");
+                        // (Every square it reaches into.)
+                        let [xs, zs] = [0, 1].map(|k| {
+                            let [low, high] = t.iter().map(|&v| place_of(v)[k] as usize).fold([CELLS, 0], |[low, high], v| [low.min(v), high.max(v)]);
+                            at[k] * PLACES + low / PLACED..at[k] * PLACES + high.div_ceil(PLACED)
+                        });
+                        assert!(zs.clone().all(|z| xs.clone().all(|x| places[z * 10 + x] == place)), "{xs:?}, {zs:?} lies in two");
                     }
                 }
                 let ground_list = [dry, shore, deep].concat();
@@ -705,33 +821,13 @@ pub(crate) mod tests {
                     assert_eq!(n, if rim(a, b) { 1 } else { 2 }, "{a} - {b} at {at:?}");
                     assert_eq!(hems.contains(&(a, b)), rim(a, b) && !map_edge(a, b), "a hem from the chunk's edges, but for the map's own");
                 }
-                // And at every vertex it lies as its level has it, never over the ground: as the card has it.
-                let drawn = |k: u16| {
-                    let p = place_of(k);
-                    let (x, z) = (at[0] * CELLS + p[0] as usize, at[1] * CELLS + p[1] as usize);
-                    let is = card_height(heights[z.min(h - 1) * w + x.min(w - 1)]);
-                    if x == 0 || z == 0 || x >= w || z >= h { is } else { level.sunk(is, ground.sea) }
-                };
-                for z in 0..=ch {
-                    for x in 0..=cw {
-                        let p = [x as f32, z as f32];
-                        let t = triangles
-                            .iter()
-                            .find(|t| {
-                                let [a, b, c] = [place_of(t[0]), place_of(t[1]), place_of(t[2])];
-                                let side = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-                                side(a, b) <= 0.0 && side(b, c) <= 0.0 && side(c, a) <= 0.0
-                            })
-                            .unwrap();
-                        let [a, b, c] = [place_of(t[0]), place_of(t[1]), place_of(t[2])];
-                        let all = area(t);
-                        let part = |a: [f32; 2], b: [f32; 2]| ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / all;
-                        let height = part(b, c) * drawn(t[0]) + part(c, a) * drawn(t[1]) + part(a, b) * drawn(t[2]);
-                        let is = card_height(heights[(at[1] * CELLS + z).min(h - 1) * w + (at[0] * CELLS + x).min(w - 1)]);
-                        assert!(height <= is + 2.0 * OVER && height >= is - level.room(is, ground.sea) - 2.0 * OVER, "{height} for {is} at {x}, {z} of {at:?}");
-                        assert!((height >= ground.sea) == (is >= ground.sea) || (is - ground.sea).abs() < 0.2, "never across the sea's level");
-                    }
-                }
+                // And everywhere it lies as its level has it, never over the ground.
+                sampled(&ground, at, level, &ground_list, |p, height, is| {
+                    let vertex = p.iter().all(|v| v.fract() == 0.0);
+                    let least = is - if vertex { level.room(is, ground.sea) } else { level.low };
+                    assert!(height <= is + 2.0 * OVER && height >= least - 2.0 * OVER, "{height} for {is} at {p:?} of {at:?}");
+                    assert!(!vertex || (height >= ground.sea) == (is >= ground.sea) || (is - ground.sea).abs() < 0.2, "never across the sea's level");
+                });
             }
         }
     }
@@ -950,7 +1046,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
     }
 
     /// What the installed maps' ground is drawn in: the length of its triangles' edges, where the card shades a pixel more
-    /// than once, and its vertices and triangles, against two triangles a cell.
+    /// than once, and its vertices and triangles, against two triangles a cell. And that none of it stands over the ground.
     #[test]
     #[ignore = "surveys every map of the install"]
     fn the_ground_of_every_installed_map() {
@@ -982,14 +1078,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
                 let ground = Ground { size: [w, h], heights: &heights, sea: map.sea_level as f32, marks: &[], places: &places };
                 let mut said = format!("{:<34} {w:>4}x{h:<4}", path.trim_start_matches("maps/"));
                 let mut shares = vec![[0.0; 3]; levels.len()];
-                let started = std::time::Instant::now();
+                let mut took = std::time::Duration::ZERO;
+                let mut over = 0f32;
                 for (level, share) in levels.iter().zip(&mut shares) {
                     let (mut edges, mut triangles, mut corners) = (0.0, 0, 0);
                     for at in (0..h.div_ceil(CELLS)).flat_map(|z| (0..w.div_ceil(CELLS)).map(move |x| [x, z])) {
-                        let ground = chunk(&ground, at, level)[..Place::ALL.len()].concat();
-                        triangles += ground.len() / 3;
-                        corners += ground.iter().collect::<std::collections::BTreeSet<_>>().len();
-                        for t in ground.chunks_exact(3) {
+                        let started = std::time::Instant::now();
+                        let made = chunk(&ground, at, level);
+                        took += started.elapsed();
+                        let list = made[..Place::ALL.len()].concat();
+                        sampled(&ground, at, level, &list, |_, height, is| over = over.max(height - is));
+                        triangles += list.len() / 3;
+                        corners += list.iter().collect::<std::collections::BTreeSet<_>>().len();
+                        for t in list.chunks_exact(3) {
                             let p = [place_of(t[0]), place_of(t[1]), place_of(t[2])];
                             edges += (0..3).map(|k| ((p[k][0] - p[(k + 1) % 3][0]).powi(2) + (p[k][1] - p[(k + 1) % 3][1]).powi(2)).sqrt() * 0.5).sum::<f32>();
                         }
@@ -998,15 +1099,17 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
                     *share = [edges / (cells * (2.0 + 2f32.sqrt())), triangles as f32 / (cells * 2.0), corners as f32 / (cells * 6.0)];
                     said += &format!("   {:>3.0}% {:>3.0}% {:>3.0}%", share[0] * 100.0, share[1] * 100.0, share[2] * 100.0);
                 }
-                Some((said, shares, started.elapsed().as_secs_f64() * 1000.0))
+                Some((said, shares, took.as_secs_f64() * 1000.0, over))
             })
             .collect();
-        println!("edges, triangles and vertices left at each level, of two triangles a cell");
-        for (said, _, took) in &rows {
-            println!("{said}   {took:.0} ms");
+        println!("edges, triangles and vertices left at each level, of two triangles a cell; how long that took; how far it stands over the ground");
+        for (said, _, took, over) in &rows {
+            println!("{said}   {took:>5.1} ms  {over:.4}");
         }
         for (k, what) in ["edges", "triangles", "vertices"].iter().enumerate() {
             println!("{what}: {}", (0..levels.len()).map(|l| format!("{:.1}%  ", rows.iter().map(|r| r.1[l][k]).sum::<f32>() / rows.len() as f32 * 100.0)).collect::<String>());
         }
+        println!("all in {:.0} ms of one core", rows.iter().map(|r| r.2).sum::<f64>());
+        assert!(rows.iter().all(|r| r.3 <= 2.0 * OVER), "over the ground on {} maps", rows.iter().filter(|r| r.3 > 2.0 * OVER).count());
     }
 }
