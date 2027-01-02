@@ -943,7 +943,11 @@ take up to all 32 bits of a texel.
   World → `water`, Wet Desert → `wetdesert`, the others by name (Acid, Archipelago, Crystal,
   Desert, Ice, Lava, Lush, Metal, Slate, Urban); `All Worlds`/`allworld` features (dragon's
   teeth, fortifications, scars) and the unit wrecks (`corpses`) go anywhere. Green and water
-  worlds also use urban features. Categories include `trees`, `foliage`, `rocks`, `spires`,
+  worlds also use urban features. Eight of TA's maps leave `planet` empty: Assault on Suburbia,
+  Eastside Westside, Town & Country and Steel Jungle are cities, Crater Islands a green world,
+  Crystal Treasure Island a crystal one, Mounds of Mars the red planet and Polyp Fields a water
+  world; another map without one is told by the features on it (`MapInfo::told_by_its_land`: the
+  world most of them are of, or a city where one in twelve is of an urban world). Categories include `trees`, `foliage`, `rocks`, `spires`,
   `metal`, `steamvents`, `arm_corpses`/`core_corpses`, `heaps`, `buildings`, `scars`.
 * **`hitdensity`** says how many in a hundred of the shots into a feature hit it, `height` how tall
   it stands. TA Reborn goes by them for the rock nothing destroys (`indestructible`, `blocking`,

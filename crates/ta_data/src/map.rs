@@ -46,6 +46,8 @@ pub struct PlacedObject {
 pub struct MapInfo {
     pub name: String,
     pub description: String,
+    /// Its planet (`planet`): the world TA groups it with. Eight of TA's own maps leave it empty: theirs is
+    /// known by their names. Empty for any other map that names none (see [`MapInfo::told_by_its_land`]).
     pub planet: String,
     pub tidal_strength: f64,
     pub solar_strength: f64,
@@ -214,6 +216,67 @@ impl Atmosphere {
     }
 }
 
+/// TA's own maps whose OTA leaves `planet` empty, and the world each of them belongs to by its land and
+/// what stands on it ([`world_of`] says the same of them), so that they are listed, told of and drawn as
+/// that world's maps are.
+const NAME_NO_WORLD: [(&str, &str); 8] = [
+    ("Assault on Suburbia", "Urban"),
+    ("Crater Islands", "Green Planet"),
+    ("Crystal Treasure Island", "Crystal"),
+    ("Eastside Westside", "Urban"),
+    ("Mounds of Mars", "Red Planet"),
+    ("Polyp Fields", "Water World"),
+    ("Steel Jungle", "Urban"),
+    ("Town & Country", "Urban"),
+];
+
+/// Whether a feature `world` belongs on a map of `planet` (both as the data spells them:
+/// "Green Planet" maps use "greenworld" features, "Red Planet" "mars", "Lunar" "moon", TA Reborn's
+/// asteroids the moon's too).
+/// Features of every world ("All Worlds") fit anywhere.
+pub fn world_matches(planet: &str, world: &str) -> bool {
+    let (p, w) = (plain(planet), plain(world));
+    if of_every_world(&w) {
+        return true;
+    }
+    let p = match p.as_str() {
+        "red" => "mars".to_string(),
+        "lunar" | "asteroidbelt" => "moon".to_string(),
+        "" => "green".to_string(),
+        // (TA Reborn's real places hold the green, lush, island, desert and ice worlds' features.)
+        "earth" => return ["green", "lush", "archipelago", "desert", "ice"].iter().any(|k| world_matches(k, world)),
+        _ => p,
+    };
+    p == w || p.starts_with(&w) || w.starts_with(&p)
+}
+
+/// A planet's or a feature's world in small letters, without "planet", "world" and spaces.
+fn plain(name: &str) -> String {
+    name.to_ascii_lowercase().replace("planet", "").replace("world", "").replace(' ', "")
+}
+
+fn of_every_world(plain: &str) -> bool {
+    matches!(plain, "" | "all" | "alls")
+}
+
+/// The world of a map that names none, by what stands on it: `features` gives the `world` of each feature
+/// laid on it, and the one most of them belong to is the map's, one of [`WORLDS`]. (A city's parks hold more
+/// trees than its streets do buildings: one in twelve of an urban world makes it one.) None where nothing on
+/// it belongs to a world.
+pub fn world_of<'a>(features: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    let mut count: std::collections::BTreeMap<String, usize> = Default::default();
+    for world in features {
+        let world = plain(world);
+        if !of_every_world(&world) {
+            *count.entry(world).or_default() += 1;
+        }
+    }
+    let all: usize = count.values().sum();
+    let mut most: Vec<(String, usize)> = count.into_iter().collect();
+    most.sort_by_key(|(world, n)| (!(world == "urban" && n * 12 >= all), std::cmp::Reverse(*n)));
+    most.iter().find_map(|(world, _)| WORLDS.into_iter().find(|w| world_matches(w, world)))
+}
+
 /// The world of that name (case aside), one of [`WORLDS`].
 pub fn world(name: &str) -> Option<&'static str> {
     let name = name.trim();
@@ -325,10 +388,15 @@ impl MapInfo {
             .filter(|s| s.name.to_ascii_lowercase().starts_with("schema"))
             .map(parse_schema)
             .collect();
+        let name = st("missionname");
+        let mut planet = st("planet");
+        if planet.is_empty() && let Some((_, world)) = NAME_NO_WORLD.iter().find(|(map, _)| map.eq_ignore_ascii_case(&name)) {
+            planet = world.to_string();
+        }
         MapInfo {
-            name: st("missionname"),
+            name,
             description: st("missiondescription"),
-            planet: st("planet"),
+            planet,
             tidal_strength: f("tidalstrength", 0.0),
             solar_strength: f("solarstrength", 0.0),
             lava_world: h.get_bool_or("lavaworld", false),
@@ -346,6 +414,15 @@ impl MapInfo {
             schemas,
             keys: h.entries.clone(),
         }
+    }
+
+    /// Its planet told by what stands on it ([`world_of`]), where neither its OTA nor its name tells it.
+    pub fn told_by_its_land(mut self, map: &ta_formats::tnt::TntMap, data: &crate::GameData) -> MapInfo {
+        if self.planet.is_empty() {
+            let laid = map.features.iter().filter_map(|&f| data.feature(map.feature_names.get(f as usize)?));
+            self.planet = world_of(laid.map(|f| f.world.as_str())).unwrap_or_default().to_string();
+        }
+        self
     }
 
     /// The world the map is drawn as: the one its `rebornworld` names, else its planet.
@@ -535,6 +612,59 @@ mod tests {
         let told: Vec<(&str, &str)> = problems.iter().map(|p| (p.key, p.value.as_str())).collect();
         assert_eq!(told, [("reborntime", "25"), ("rebornweather", "snow"), ("rebornworld", "Mars")]);
         assert_eq!(MapInfo::default().atmosphere, Atmosphere::default(), "TA's maps name none");
+    }
+
+    /// TA's maps whose OTA leaves their world empty have one all the same; any other that names none is told by
+    /// what stands on it.
+    #[test]
+    fn a_map_that_names_no_world_has_one() {
+        let read = |keys: &str| MapInfo::from_ota(&ta_formats::tdf::parse_bytes(format!("[GlobalHeader]{{{keys}}}").as_bytes()));
+        assert_eq!(read("missionname=Town & Country;planet=;").drawn_as(), "Urban");
+        assert_eq!(read("missionname=polyp fields;").planet, "Water World");
+        assert_eq!(read("missionname=Town & Country;planet=Lava;").planet, "Lava", "what it names is taken");
+        assert_eq!(read("missionname=Town & Country;rebornworld=Ice;").drawn_as(), "Ice");
+        assert_eq!(read("missionname=Somewhere Else;").planet, "");
+        assert!(NAME_NO_WORLD.iter().all(|(_, w)| world(w) == Some(*w)), "each is a world of ours");
+
+        let of = |worlds: &[&str]| world_of(worlds.iter().copied());
+        assert_eq!(of(&["urban", "greenworld", "Urban", "All Worlds"]), Some("Urban"));
+        assert_eq!(world_of(["urban"; 9].into_iter().chain(["greenworld"; 90])), Some("Urban"), "a city with its parks");
+        assert_eq!(world_of(["urban"; 9].into_iter().chain(["greenworld"; 110])), Some("Green Planet"), "a ruin in the woods");
+        assert_eq!(of(&["mars"]), Some("Red Planet"));
+        assert_eq!(of(&["moon"]), Some("Lunar"));
+        assert_eq!(of(&["greenworld"]), Some("Green Planet"));
+        assert_eq!(of(&["desert"]), Some("Desert"));
+        assert_eq!(of(&["nowhere", "nowhere", "ice"]), Some("Ice"), "a world nobody knows is passed over");
+        assert_eq!(of(&["All Worlds", "", "all"]), None);
+        assert_eq!(of(&[]), None);
+    }
+
+    /// In the game on this computer: what stands on its maps belongs to the world they name, and on those that
+    /// name none to the one given them here.
+    #[test]
+    fn installed_maps_hold_their_worlds_features() {
+        let Ok(game) = ta_vfs::install::discover(None) else { return };
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_game_dir(&game.root, "base").unwrap();
+        let data = crate::GameData::load(&vfs);
+        let (mut told, mut others, mut unnamed) = (0, Vec::new(), 0);
+        for path in vfs.list("maps", Some("ota"), false) {
+            let info = MapInfo::from_ota(&ta_formats::tdf::parse_bytes(&vfs.read(&path).unwrap()));
+            let Some(map) = vfs.read_opt(&format!("{}.tnt", &path[..path.len() - 4])).and_then(|b| ta_formats::tnt::TntMap::parse(&b).ok()) else { continue };
+            let land = MapInfo::default().told_by_its_land(&map, &data).planet;
+            let named = ta_formats::tdf::parse_bytes(&vfs.read(&path).unwrap()).section("GlobalHeader").and_then(|h| h.get("planet")).is_some_and(|p| !p.trim().is_empty());
+            if !named && !info.planet.is_empty() {
+                unnamed += 1;
+                assert_eq!(land, info.planet, "{path}: what stands on it");
+            } else if named && !land.is_empty() {
+                told += 1;
+                if !land.eq_ignore_ascii_case(&info.planet) {
+                    others.push(format!("{path}: {} says its file, {land} what stands on it", info.planet));
+                }
+            }
+        }
+        println!("{told} maps name a world, {unnamed} do not; {} hold more of another's features:\n{}", others.len(), others.join("\n"));
+        assert!(others.len() * 20 <= told, "what stands on a map tells its world: not so on {} of {told}", others.len());
     }
 
     /// What `reborntime` and `rebornweather` say reads back as itself.

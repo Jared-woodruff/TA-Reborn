@@ -17,6 +17,12 @@
 - Christmas ends with December and New Year with 1 January, where SEASONAL THEME (Settings, INTERFACE) goes by the date.
   Christmas came back on 2 January for five days more.
 
+### Fixed
+- Assault on Suburbia, Town & Country, Eastside Westside and Steel Jungle are cities: their files name no world, and they
+  were drawn as green ones, with grass and earth over their paving. Crater Islands, Crystal Treasure Island, Mounds of
+  Mars and Polyp Fields, which name none either, are drawn as what they are too, and so is any map of a mod that leaves
+  its world out: by the trees, rocks and buildings standing on it.
+
 ## 1.2.1 — 2027-01-02
 
 The land has what it was painted with: cliffs are made of rock, and close to the ground there is
