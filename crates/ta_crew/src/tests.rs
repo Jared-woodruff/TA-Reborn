@@ -89,6 +89,34 @@ fn those_who_rest_are_woken() {
     }
 }
 
+/// One that is woken on its way to rest, before it sleeps, wakes two more as any other does: the asking thread woke
+/// it alone.
+#[test]
+fn one_woken_on_its_way_to_rest_wakes_the_others() {
+    // (A crew without threads: what its members do is done here, one thing after another.)
+    let shared = Shared::new(5, AWAKE);
+    let asleep = || shared.members.iter().map(|m| m.0.rests.load(SeqCst)).collect::<Vec<_>>();
+    (1..5).for_each(|other| shared.lie_down(other));
+    shared.lie_down(0);
+    shared.begin(Work { run: &|_| {}, pieces: 5 });
+    assert_eq!(asleep(), [false, true, true, true, true], "one is woken");
+    shared.sleep(0, 0);
+    assert_eq!(asleep(), [false, false, false, true, true], "who wakes two");
+    shared.sleep(1, 0);
+    assert_eq!(asleep(), [false; 5], "and so on");
+    assert_eq!(shared.resting.0.load(SeqCst), 0);
+
+    // One that sees the pass by itself was not woken: it comes, and leaves the others to the one who was.
+    let shared = Shared::new(3, AWAKE);
+    let asleep = || shared.members.iter().map(|m| m.0.rests.load(SeqCst)).collect::<Vec<_>>();
+    (0..2).for_each(|other| shared.lie_down(other));
+    shared.begin(Work { run: &|_| {}, pieces: 3 });
+    shared.lie_down(2);
+    shared.sleep(2, 0);
+    assert_eq!(asleep(), [false, true, false]);
+    assert_eq!(shared.resting.0.load(SeqCst), 1);
+}
+
 /// What a pass makes comes back in order, whoever made it.
 #[test]
 fn what_is_made_stands_in_order() {
