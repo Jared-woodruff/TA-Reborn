@@ -352,6 +352,9 @@ fn synth_rush(dive: Dive) -> Option<ta_audio::SoundData> {
 /// How loud a shot of the unit the player is in is (a shot elsewhere: 0.8): the closest there is.
 const OWN_SHOT: f32 = 1.0;
 
+/// How loud a blast seen in the fog of war is, of what it is in sight.
+const IN_THE_FOG: f32 = 0.5;
+
 /// How heavy a gun doing this much damage a shot is heard, fired from the unit the player is in:
 /// from 0 for a Peewee's (8) to 1 for a Goliath's (196) and all above it.
 fn gun_weight(damage: f64) -> f32 {
@@ -633,15 +636,16 @@ impl GameAudio {
     }
 
     /// `viewer`: whose eyes the view uses (none: everything is seen); the world's sounds of
-    /// what they cannot see are not heard.
+    /// what they cannot see are not heard (but for the blasts seen in the fog of war, faintly).
     pub fn on_event(&mut self, e: &SimEvent, sim: &Sim, local_player: u8, viewer: Option<u8>) {
+        use crate::effects::Shown;
         let seen = |pos: ta_sim::FxVec3| viewer.is_none_or(|player| sim.in_sight(player, pos));
         let unit_seen = |id: ta_sim::UnitId| sim.unit(id).is_some_and(|u| seen(u.pos));
+        // (As they are shown: a missile of the viewer's side's going off out of sight in full.)
+        let shown = crate::effects::how_shown(e, sim, viewer);
+        let (volume, stirs) = if shown == Shown::InFog { (IN_THE_FOG, 0.0) } else { (1.0, 1.0) };
         match e {
-            SimEvent::WeaponFired { pos, .. } | SimEvent::UnitExploded { pos, .. } if !seen(*pos) => {}
-            // (A missile of its own side's going off out of sight is heard: see `nuclear::strategic`.)
-            SimEvent::Explosion { pos, weapon, player, .. }
-                if !seen(*pos) && !(crate::game::nuclear::strategic(&sim.weapon_types.types[*weapon]) && viewer.zip(*player).is_some_and(|(v, o)| sim.allied(v, o))) => {}
+            SimEvent::WeaponFired { .. } | SimEvent::UnitExploded { .. } | SimEvent::Explosion { .. } if shown == Shown::Not => {}
             SimEvent::NanoSpray { builder, .. } | SimEvent::Reclaiming { builder, .. } if !unit_seen(*builder) => {}
             SimEvent::UnitLoaded { transport, .. } | SimEvent::UnitUnloaded { transport, .. } if !unit_seen(*transport) => {}
             SimEvent::WeaponFired { unit, weapon, pos, burst_start, .. } => {
@@ -671,22 +675,22 @@ impl GameAudio {
                 // category gives one.)
                 match death_of.filter(|&t| self.type_has(sim, t, SoundEvent::Death)) {
                     Some(t) => {
-                        self.type_sound(sim, t, &[SoundEvent::Death], pos.to_f32(), 1.0);
+                        self.type_sound(sim, t, &[SoundEvent::Death], pos.to_f32(), volume);
                     }
                     None => {
                         let w = &sim.weapon_types.types[*weapon].def;
-                        self.play_hit(w, *water, pos.to_f32(), 1.0);
+                        self.play_hit(w, *water, pos.to_f32(), volume);
                     }
                 }
-                self.intensity += 0.3;
+                self.intensity += 0.3 * stirs;
             }
             SimEvent::UnitExploded { pos, big, type_id, .. } => {
                 if self.type_has(sim, *type_id, SoundEvent::Death) {
-                    self.type_sound(sim, *type_id, &[SoundEvent::Death], pos.to_f32(), 1.0);
+                    self.type_sound(sim, *type_id, &[SoundEvent::Death], pos.to_f32(), volume);
                 } else {
-                    self.engine.play_at(if *big { "xplolrg1" } else { "xplomed2" }, pos.to_f32(), 1.0);
+                    self.engine.play_at(if *big { "xplolrg1" } else { "xplomed2" }, pos.to_f32(), volume);
                 }
-                self.intensity += 1.0;
+                self.intensity += stirs;
             }
             // Come onto the battlefield, where it appears (seen): its `arrive` (Forged Alliance's
             // Commanders warping in, at the battle's start or rising on their own in a scene).
@@ -1967,6 +1971,56 @@ number = 1
         assert_eq!(heard(&mut audio).iter().map(|(p, m, _)| (p.as_str(), *m)).collect::<Vec<_>>(), [("splshbig", 0.0)], "its own sound for the water");
         let area = |a| water_hit(&ta_data::WeaponDef { area_of_effect: a, ..Default::default() }).splash.unwrap().0;
         assert_eq!((area(8.0), area(96.0), area(256.0)), ("splssml", "splsmed", "splslrg"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A blast out of the player's sight is seen in the fog of war where they have explored, and heard
+    /// half as loud as one in it; over ground they have never seen it is neither, and a shot fired out
+    /// there never is.
+    #[test]
+    fn a_blast_in_the_fog_of_war_is_faint_and_one_over_the_unknown_is_not_heard() {
+        use crate::effects::{Shown, how_shown};
+        use ta_sim::{Fx, FxVec3};
+        let (dir, mut audio, mut sim) = sounding();
+        let at = FxVec3::from_ints(300, 0, 300);
+        let shell = sim.weapon_types.types.iter().position(|w| w.def.name == "SHELL").unwrap();
+        let id = ta_sim::UnitId { slot: 9, generation: 0 };
+        let blasts = [
+            SimEvent::Explosion { weapon: shell, pos: at, water: false, when: Fx::ZERO, player: Some(0), death_of: None },
+            SimEvent::UnitExploded { id, pos: at, big: false, type_id: 1 },
+        ];
+        let shot = SimEvent::WeaponFired { unit: id, weapon: 0, pos: at, target: at, burst_start: true, piece: None, projectile: 0 };
+        let heard = |audio: &mut GameAudio, sim: &Sim, e: &SimEvent, viewer| -> f32 {
+            audio.on_event(e, sim, 0, viewer);
+            let gain = audio.engine.take_log().into_iter().filter_map(|e| match e {
+                ta_audio::PlayEvent::Start(s) if !s.path.contains("__wind") => Some(s.gain),
+                _ => None,
+            }).sum();
+            // (A second later: the same sound over itself would be merged into one.)
+            audio.engine.update(1.0);
+            gain
+        };
+        for e in &blasts {
+            assert_eq!(how_shown(e, &sim, Some(0)), Shown::Not);
+            assert_eq!(heard(&mut audio, &sim, e, Some(0)), 0.0, "over ground never seen");
+        }
+        sim.reveal_map_for(0);
+        for e in &blasts {
+            assert_eq!(how_shown(e, &sim, Some(0)), Shown::InFog);
+            assert_eq!(how_shown(e, &sim, None), Shown::InSight, "a spectator sees all of it");
+            let (near, fog) = (heard(&mut audio, &sim, e, None), heard(&mut audio, &sim, e, Some(0)));
+            assert!(near > 0.0 && (fog - near * IN_THE_FOG).abs() < 1e-4, "{fog} of {near}");
+        }
+        assert_eq!(how_shown(&shot, &sim, Some(0)), Shown::Not);
+        assert_eq!(heard(&mut audio, &sim, &shot, Some(0)), 0.0, "who fires out there is not told");
+        // In sight, in full.
+        sim.spawn_unit(0, 0, at, 0, true).unwrap();
+        for _ in 0..40 {
+            sim.step(&[]);
+        }
+        sim.take_events();
+        assert!(sim.in_sight(0, at));
+        assert!(blasts.iter().all(|e| how_shown(e, &sim, Some(0)) == Shown::InSight));
         let _ = std::fs::remove_dir_all(dir);
     }
 

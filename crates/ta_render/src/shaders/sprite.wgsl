@@ -684,15 +684,17 @@ fn fs_additive(in: VOut) -> @location(0) vec4<f32> {
 }
 
 // A square of one colour, no light (`SpriteInstance::solid`): it hides what lies behind it, its edges
-// as fine as the screen shows them. (Out of sight it dims as light does.)
+// as fine as the screen shows them. (Out of sight it dims and loses its colour as light does.)
 fn solid_color(in: VOut, edge: f32) -> vec4<f32> {
-    let a = in.params.x * los_light(in.world) * edge;
-    return vec4<f32>(in.tint.rgb * in.params.z * a, a);
+    let fog = fog_on_light(in.world);
+    let a = in.params.x * fog.x * edge;
+    return vec4<f32>(drained(in.tint.rgb, fog.y) * in.params.z * a, a);
 }
 
 fn additive_color(in: VOut, t: vec4<f32>) -> vec4<f32> {
-    // (Out of sight, light dims as the GPU's particles' does.)
-    var a = t.a * in.params.x * los_light(in.world);
+    // (Out of sight, light dims and loses its colour as the GPU's particles' does.)
+    let fog = fog_on_light(in.world);
+    var a = t.a * in.params.x * fog.x;
     // Soft (perspective camera): a flash or glow at the ground fades out where its quad meets
     // it (over a quarter of its size), instead of ending along the straight line where the
     // ground in front passes over its flattened depth.
@@ -705,7 +707,7 @@ fn additive_color(in: VOut, t: vec4<f32>) -> vec4<f32> {
     if (frame.camera_pos.w > 0.5) {
         cover = (1.0 - in.tint.a) * a;
     }
-    return vec4<f32>(t.rgb * in.tint.rgb * in.params.z * a, cover);
+    return vec4<f32>(drained(t.rgb * in.tint.rgb, fog.y) * in.params.z * a, cover);
 }
 
 // Alpha-blended billboards (smoke, dust): premultiplied, lit by ambient + sun.

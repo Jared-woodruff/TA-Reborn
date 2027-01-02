@@ -82,6 +82,7 @@ fn beam_color(in: VOut) -> vec4<f32> {
     let glow = pow(1.0 - d, 2.0) * fade;
     let core = smoothstep(in.core, 0.0, d) * fade;
     let c = in.color.rgb * glow + vec3<f32>(1.0) * core * 2.5 * in.color.a;
-    // (Out of sight, light dims as the particles' does.)
-    return vec4<f32>(c * in.color.a * los_light(in.world), saturate(max(glow, core)) * in.shape.z * in.color.a);
+    // (Out of sight, light dims and loses its colour as the particles' does.)
+    let fog = fog_on_light(in.world);
+    return vec4<f32>(drained(c, fog.y) * in.color.a * fog.x, saturate(max(glow, core)) * in.shape.z * in.color.a);
 }

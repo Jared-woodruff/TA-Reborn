@@ -19,6 +19,9 @@ use super::Effects;
 
 const UP: [f32; 3] = [0.0, 1.0, 0.0];
 
+/// How far outside the view (world units) a burst is still made.
+pub(super) const BURST_MARGIN: f32 = 700.0;
+
 /// What set a blast off, which decides its look.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Blast {
@@ -297,14 +300,15 @@ impl Effects {
     /// Queues a GPU particle burst, unless it goes off far outside the view (it would be gone
     /// before the camera got there).
     pub(super) fn burst(&mut self, b: Burst) {
-        if let Some((lo, hi)) = self.view {
-            let margin = 700.0;
-            let [x, _, z] = b.position;
-            if x < lo.x - margin || x > hi.x + margin || z < lo.y - margin || z > hi.y + margin {
-                return;
-            }
+        if self.in_view(Vec3::from_array(b.position), BURST_MARGIN) {
+            self.bursts.push(b);
         }
-        self.bursts.push(b);
+    }
+
+    /// Whether `p` is in view or within `margin` of it, over the ground (everything is where no view
+    /// is told).
+    pub(super) fn in_view(&self, p: Vec3, margin: f32) -> bool {
+        self.view.is_none_or(|(lo, hi)| p.x >= lo.x - margin && p.x <= hi.x + margin && p.z >= lo.y - margin && p.z <= hi.y + margin)
     }
 
     /// Whether the viewer can see `p` (fog of war), for emitters that keep going.
