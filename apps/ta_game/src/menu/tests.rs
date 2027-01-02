@@ -335,7 +335,7 @@ fn a_scenario_that_cannot_be_played_can_be_chosen_to_see_why() {
     let mut menu = Menu::new(&assets);
     let entry = |id: &str, problem: Option<&str>| {
         let source = format!("id = '{id}'\ntitle = '{id}'\ntagline = 'A line.'\nbriefing = 'Words.'\nmap = 'First map'\nkind = 'battle'\nvictory = [{{ destroy = 'commander' }}]\n[player]\nside = 'ARM'\nstart = 'centre'\n[[enemy]]\nside = 'CORE'\nstart = 'north'\n");
-        crate::scenario::Entry { scenario: crate::scenario::Scenario::parse(&source).unwrap(), source, origin: crate::scenario::Origin::Own, problem: problem.map(str::to_string) }
+        crate::scenario::Entry { scenario: crate::scenario::Scenario::parse(&source).unwrap(), source, origin: crate::scenario::Origin::Own, sides: if problem.is_none() { vec!["ARM".into()] } else { Vec::new() }, problem: problem.map(str::to_string) }
     };
     menu.scenarios = vec![entry("playable", None), entry("unplayable", Some("Needs the map Elsewhere"))];
     menu.page = Page::Scenarios;
@@ -364,6 +364,76 @@ fn a_scenario_that_cannot_be_played_can_be_chosen_to_see_why() {
     frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click)]);
     frame(&mut menu, Vec::new());
     assert_eq!(menu.scenario_selected, 1, "the scenario that can't be played is chosen, its page shows why");
+}
+
+/// A scenario that offers a choice of sides has them on its card, the profile's chosen at first, and
+/// starts on the one clicked; one without a choice has no such row.
+#[test]
+fn the_side_chosen_on_a_scenarios_card_is_the_side_it_starts_on() {
+    let mut assets = assets();
+    // (Both sides and their Commanders, in files: what the page offers is read from the data.)
+    let root = std::env::temp_dir().join(format!("ta_scenario_sides_{}", std::process::id()));
+    std::fs::create_dir_all(root.join("units")).unwrap();
+    std::fs::create_dir_all(root.join("gamedata")).unwrap();
+    for name in ["ARMCOM", "CORCOM"] {
+        std::fs::write(root.join(format!("units/{name}.fbi")), format!("[UNITINFO]{{UnitName={name};Commander=1;}}")).unwrap();
+    }
+    std::fs::write(root.join("gamedata/sidedata.tdf"), "[SIDE0]{name=ARM;nameprefix=ARM;commander=ARMCOM;} [SIDE1]{name=CORE;nameprefix=COR;commander=CORCOM;}").unwrap();
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_mod_dir(&root, "sides").unwrap();
+    assets.data = Arc::new(ta_data::GameData::load(&vfs));
+    std::fs::remove_dir_all(&root).ok();
+    let mut menu = Menu::new(&assets);
+    let entry = |id: &str, sides: &[&str]| {
+        let source = format!("id = '{id}'\ntitle = '{id}'\ntagline = 'A line.'\nbriefing = 'For the Arm.'\nmap = 'First map'\nkind = 'battle'\nvictory = [{{ destroy = 'commander' }}]\n[briefings]\n{} = 'For the other.'\n[player]\nside = 'ARM'\nsides = {sides:?}\nstart = 'centre'\n[[enemy]]\nside = 'CORE'\nswaps = true\nstart = 'north'\n", sides.last().unwrap_or(&"ARM"));
+        crate::scenario::Entry { scenario: crate::scenario::Scenario::parse(&source).unwrap(), source, origin: crate::scenario::Origin::Own, sides: sides.iter().map(|s| s.to_string()).collect(), problem: None }
+    };
+    menu.scenarios = vec![entry("either", &["ARM", "CORE"]), entry("one", &["ARM"])];
+    menu.page = Page::Scenarios;
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    ctx.enable_accesskit();
+    let progress = ta_config::CampaignProgress::default();
+    let mut time = 0.0;
+    let mut frame = |menu: &mut Menu, events: Vec<egui::Event>| {
+        time += 1.0 / 30.0;
+        let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))), events, ..Default::default() };
+        let mut action = MenuAction::None;
+        let mut out = ctx.run_ui(input, |ui| {
+            let asked = menu.scenarios_page(ui, &assets, &progress);
+            if !matches!(asked, MenuAction::None) { action = asked; }
+        });
+        let update = out.platform_output.accesskit_update.take();
+        out.drop_without_applying_deltas();
+        (update, action)
+    };
+    let named = |tree: &egui::accesskit::TreeUpdate, name: &str| tree.nodes.iter().find(|(_, node)| node.label().is_some_and(|label| label == name) || node.value().is_some_and(|words| words == name)).map(|(id, _)| *id);
+    let click = |node| egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: node, data: None });
+    type Frame<'a> = &'a mut dyn FnMut(&mut Menu, Vec<egui::Event>) -> (Option<egui::accesskit::TreeUpdate>, MenuAction);
+    fn settled(frame: Frame<'_>, menu: &mut Menu) -> egui::accesskit::TreeUpdate {
+        let mut tree = None;
+        for _ in 0..45 { tree = frame(menu, Vec::new()).0.or(tree); }
+        tree.unwrap()
+    }
+    let tree = settled(&mut frame, &mut menu);
+    let (core, start) = (named(&tree, "CORE").expect("the other side, to choose"), named(&tree, "START SCENARIO").unwrap());
+    assert!(named(&tree, "ARM").is_some() && named(&tree, "For the Arm.").is_some(), "the file's side at first, its briefing");
+    let started = |frame: Frame<'_>, menu: &mut Menu, node| {
+        let mut action = frame(menu, vec![click(node)]).1;
+        for _ in 0..30 { if matches!(action, MenuAction::None) { action = frame(menu, Vec::new()).1; } }
+        let MenuAction::Start(setup) = action else { panic!("START SCENARIO starts it: {:?}", menu.failure) };
+        setup.players.iter().map(|p| p.side.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(started(&mut frame, &mut menu, start), ["ARM", "CORE"]);
+    frame(&mut menu, vec![click(core)]);
+    let tree = settled(&mut frame, &mut menu);
+    assert!(named(&tree, "For the other.").is_some(), "the briefing for the side chosen");
+    assert_eq!(started(&mut frame, &mut menu, start), ["CORE", "ARM"], "the enemy changes sides with the player");
+    // The next has no choice: no row of sides, and it starts on its own.
+    menu.select_scenario("one", None);
+    let tree = settled(&mut frame, &mut menu);
+    assert!(named(&tree, "CORE").is_none());
+    assert_eq!(started(&mut frame, &mut menu, named(&tree, "START SCENARIO").unwrap()), ["ARM", "CORE"]);
 }
 
 /// 1 V 1 clicked with four seats on a map with four starts takes the two computers it leaves out

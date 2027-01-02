@@ -7,12 +7,15 @@
 //! (`[[ally]]`, on the player's team), reinforcements (a `[[wave]]` with `player = true` or
 //! `ally = N`), a skirmish's mutators (`[mutators]`), the time of day (`time`: hours, or keys
 //! of [seconds, hours] eased between) and rain (`rain`), and transmissions at their times
-//! (`[[message]]`: `at`, `from`, `text`, `side`). The whole file goes into the game's setup,
-//! so saved games and replays play out the same whatever becomes of it.
+//! (`[[message]]`: `at`, `from`, `text`, `side`). The player may be given a choice of sides
+//! (`sides`), everything in it standing for its counterpart on the one taken
+//! (`ta_data::scenario::Scenario::played_as`), and waves may come out of their sender's buildings
+//! (`out_of`), less of them as those fall. The whole file goes into the game's setup, with the
+//! side taken, so saved games and replays play out the same whatever becomes of it.
 
 use anyhow::{Context, Result, anyhow};
 use ta_ai::Difficulty;
-use ta_sim::mission::{MissionRules, Objective, Wave};
+use ta_sim::mission::{MissionRules, Objective, OutOf, Wave};
 use ta_sim::{Fx, FxVec3, Sim};
 use ta_ui::i18n::{n, t, tf};
 
@@ -89,6 +92,13 @@ fn rank(d: Difficulty) -> u8 {
     }
 }
 
+/// Whether something of a scenario's is there at a difficulty: from one (`from`) up to another
+/// (`until`), each where it is given.
+fn at_difficulty(difficulty: Difficulty, from: Option<&str>, until: Option<&str>) -> bool {
+    let word = |word: Option<&str>| word.and_then(difficulty_word).map(rank);
+    word(from).is_none_or(|from| rank(difficulty) >= from) && word(until).is_none_or(|until| rank(difficulty) <= until)
+}
+
 /// How many of the enemy's waves a difficulty brings, against Normal's.
 fn wave_scale(d: Difficulty) -> f32 {
     match d {
@@ -139,6 +149,10 @@ pub struct ScenarioRun {
     pub areas: Vec<(f32, f32, f32)>,
     /// Waves in all (0: none; endless ones count their cap).
     pub waves: u32,
+    /// What the enemy's waves come out of, where they do.
+    pub doors: Vec<Doors>,
+    /// When their standing was last counted (in half seconds: see `Game::after_update`).
+    pub doors_counted: u64,
     /// A goal asks for every enemy unit (or every mobile one) destroyed: the last few are
     /// marked on radar once no more waves are due (they may be anywhere by then).
     pub hunt_last: Option<bool>,
@@ -147,6 +161,19 @@ pub struct ScenarioRun {
     /// Its transmissions, soonest first, and how many have come.
     pub messages: Vec<Transmission>,
     pub next_message: usize,
+}
+
+/// Buildings (or units) of an enemy's that its waves come out of: as they fall less of each wave
+/// comes ([`OutOf`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Doors {
+    pub owner: u8,
+    /// Their type, and its name as the player reads it.
+    pub unit: usize,
+    pub name: String,
+    /// How many the scenario placed, and how many stand now.
+    pub whole: u32,
+    pub standing: u32,
 }
 
 impl Scenario {
@@ -160,6 +187,12 @@ impl Scenario {
     pub fn known_as(mut self, id: &str) -> Scenario {
         self.0.id = id.to_string();
         self
+    }
+
+    /// The scenario as it is with the player on `side`, one of those it offers
+    /// (`ta_data::scenario::Scenario::played_as`).
+    pub fn played_as(&self, side: &str, data: &ta_data::GameData) -> Scenario {
+        Scenario(self.0.played_as(side, data))
     }
 
     /// Its mutators as the simulation has them (`[mutators]`; none: as TA plays).
@@ -186,20 +219,26 @@ impl Scenario {
         })
     }
 
-    /// The game setup that starts it.
-    pub fn setup(&self, source: &str, difficulty: Difficulty, assets: &Assets, seed: u64) -> Result<GameSetup> {
-        check(self, assets)?;
+    /// The game setup that starts it with the player on `side` (one of those it offers; any other
+    /// is the file's own).
+    pub fn setup(&self, source: &str, side: &str, difficulty: Difficulty, assets: &Assets, seed: u64) -> Result<GameSetup> {
+        let played = self.played_as(side, &assets.data);
+        check(&played, assets)?;
         let map = find_map(assets, &self.map).ok_or_else(|| anyhow!("needs the map {}", self.map))?;
-        let mut players = vec![SlotSetup { side: self.player.side.clone(), color: 0, controller: Controller::Human, start: 0, team: 0, name: String::new() }];
-        for (i, e) in self.enemies.iter().enumerate() {
-            let d = e.ai.as_deref().and_then(difficulty_word).unwrap_or(difficulty);
-            players.push(SlotSetup { side: e.side.clone(), color: [1, 3, 5, 7, 2][i % 5], controller: Controller::ai(d), start: i + 1, team: 1, name: String::new() });
-        }
-        // Allies: the player's team, in colours near its own.
-        for (i, a) in self.allies.iter().enumerate() {
-            let d = a.ai.as_deref().and_then(difficulty_word).unwrap_or(difficulty);
-            players.push(SlotSetup { side: a.side.clone(), color: [8, 6, 4, 9][i % 4], controller: Controller::ai(d), start: 1 + self.enemies.len() + i, team: 0, name: String::new() });
-        }
+        // (The player, the enemies, then the allies, on the player's team.)
+        let players = played
+            .forces()
+            .zip(played.colors())
+            .enumerate()
+            .map(|(i, (force, color))| SlotSetup {
+                side: force.side.clone(),
+                color,
+                controller: if i == 0 { Controller::Human } else { Controller::ai(force.ai.as_deref().and_then(difficulty_word).unwrap_or(difficulty)) },
+                start: i,
+                team: u8::from((1..=self.enemies.len()).contains(&i)),
+                name: String::new(),
+            })
+            .collect();
         let rules = ta_sim::GameRules {
             start_metal: self.player.metal,
             start_energy: self.player.energy,
@@ -231,6 +270,8 @@ impl Scenario {
         sim.commander_ends_game = false;
         sim.los_enabled = self.fog_of_war;
         sim.set_mutators(self.sim_mutators());
+        // (How many of each type a force is given: a wave out of them is shared among so many.)
+        let mut given: std::collections::BTreeMap<(u8, usize), u16> = Default::default();
         for (i, force) in self.forces().enumerate() {
             let owner = i as u8;
             sim.set_starting_resources(owner, Fx::from_int(force.metal.min(i64::MAX as u64) as i64), Fx::from_int(force.energy.min(i64::MAX as u64) as i64));
@@ -254,7 +295,7 @@ impl Scenario {
                 else { 3 }
             });
             for p in placements {
-                if p.from.as_deref().and_then(difficulty_word).is_some_and(|d| rank(difficulty) < rank(d)) || p.until.as_deref().and_then(difficulty_word).is_some_and(|d| rank(difficulty) > rank(d)) {
+                if !at_difficulty(difficulty, p.from.as_deref(), p.until.as_deref()) {
                     continue;
                 }
                 let t = unit(sim, &p.unit, owner).ok_or_else(|| anyhow!("no unit {}", p.unit))?;
@@ -268,6 +309,8 @@ impl Scenario {
                     sim.place_units_bound(t, owner, fx(at), p.count, heading, Some(fx(facing)))
                 };
                 let patrol = p.patrol.as_deref().map(|w| ground.place(w)).transpose()?;
+                let of_type = given.entry((owner, t)).or_default();
+                *of_type = of_type.saturating_add(placed.len() as u16);
                 for id in placed {
                     if p.xp > 0 {
                         sim.set_experience(id, Fx::from_int(p.xp as i64));
@@ -293,17 +336,28 @@ impl Scenario {
         }
         // Waves: every enemy that sends them keeps playing without units of its own.
         let mut waves = Vec::new();
+        let mut doors: Vec<Doors> = Vec::new();
         for w in &self.waves {
-            if w.from_difficulty.as_deref().and_then(difficulty_word).is_some_and(|d| rank(difficulty) < rank(d)) {
+            if !at_difficulty(difficulty, w.from_difficulty.as_deref(), w.until_difficulty.as_deref()) {
                 continue;
             }
             // (The player's and its allies' reinforcements are nobody's waves.)
-            let (owner, friendly) = match (w.player, w.ally) {
-                (true, _) => (0, true),
-                (false, Some(k)) => (self.ally_player(k.clamp(1, self.allies.len().max(1)) - 1), true),
-                (false, None) => (w.enemy.unwrap_or(1).clamp(1, self.enemies.len().max(1)) as u8, false),
+            let (owner, friendly) = (self.wave_owner(w), w.player || w.ally.is_some());
+            let mut froms: Vec<(f32, f32)> = w.places().into_iter().map(|f| ground.place(f)).collect::<Result<_, _>>()?;
+            if froms.is_empty() {
+                froms.push(starts[owner as usize]);
+            }
+            let out_of = match &w.out_of {
+                Some(name) => {
+                    let t = unit(sim, name, owner).ok_or_else(|| anyhow!("no unit {name}"))?;
+                    let placed = given.get(&(owner, t)).copied().unwrap_or(0);
+                    if !friendly && !doors.iter().any(|d| d.owner == owner && d.unit == t) {
+                        doors.push(Doors { owner, unit: t, name: crate::chat::unit_label(sim, t), whole: placed as u32, standing: placed as u32 });
+                    }
+                    Some(OutOf { unit: t, whole: placed.max(1), remnant: Fx::from_f32(w.remnant) })
+                }
+                None => None,
             };
-            let froms: Vec<(f32, f32)> = w.from.split('|').map(|f| ground.place(f)).collect::<Result<_, _>>()?;
             let to = w.to.as_deref().map(|t| ground.place(t)).transpose()?;
             let repeats = if w.every == 0 { 0 } else if w.times == 0 { MAX_REPEATS } else { w.times.min(MAX_REPEATS) };
             let mut scale = wave_scale(difficulty);
@@ -311,7 +365,7 @@ impl Scenario {
                 let units: Vec<(usize, u16)> = w
                     .units
                     .iter()
-                    .filter(|u| u.count > 0 && (u.boss || scale > 0.0))
+                    .filter(|u| u.count > 0 && (u.boss || scale > 0.0) && at_difficulty(difficulty, u.from_difficulty.as_deref(), u.until_difficulty.as_deref()))
                     .filter_map(|u| {
                         let t = unit(sim, &u.unit, owner)?;
                         let n = if u.boss { u.count } else { (u.count as f32 * scale).round().clamp(1.0, MAX_WAVE_UNITS as f32) as u16 };
@@ -319,7 +373,7 @@ impl Scenario {
                     })
                     .collect();
                 if !units.is_empty() {
-                    waves.push(Wave { tick: w.tick(k), owner, units, from: fx(froms[k as usize % froms.len()]), target: to.map(fx), hunt: !w.stay && !friendly, friendly, xp: Vec::new() });
+                    waves.push(Wave { tick: w.tick(k), owner, units, from: fx(froms[k as usize % froms.len()]), target: to.map(fx), hunt: !w.stay && !friendly, friendly, xp: Vec::new(), out_of });
                 }
                 scale *= w.grow.max(0.0);
             }
@@ -344,13 +398,15 @@ impl Scenario {
             defeat: Vec::new(),
             areas: Vec::new(),
             waves: total_waves,
+            doors,
+            doors_counted: 0,
             hunt_last: None,
             time: self.hours(),
             messages: Vec::new(),
             next_message: 0,
         };
         for m in &self.messages {
-            if m.from_difficulty.as_deref().and_then(difficulty_word).is_some_and(|d| rank(difficulty) < rank(d)) {
+            if !at_difficulty(difficulty, m.from_difficulty.as_deref(), m.until_difficulty.as_deref()) {
                 continue;
             }
             let player = self.side_player(m.side.as_deref()).map_err(anyhow::Error::msg)?;
@@ -484,8 +540,38 @@ pub struct Entry {
     pub scenario: Scenario,
     pub source: String,
     pub origin: Origin,
+    /// The sides the player may take in it here: of those it offers, each that has all it needs.
+    pub sides: Vec<String>,
     /// Why it can't be played (a missing map, a unit the game lacks...).
     pub problem: Option<String>,
+}
+
+impl Entry {
+    fn new(scenario: Scenario, source: String, origin: Origin, assets: &Assets) -> Entry {
+        let (mut sides, mut problem) = (Vec::new(), None);
+        for side in scenario.sides() {
+            match check(&scenario.played_as(side, &assets.data), assets) {
+                Ok(()) => sides.push(side.to_string()),
+                Err(e) => problem = problem.or_else(|| Some(format!("{e:#}"))),
+            }
+        }
+        // (Why it can't be played at all: one side of several that can't is only not offered.)
+        let problem = problem.filter(|_| sides.is_empty());
+        Entry { scenario, source, origin, sides, problem }
+    }
+
+    /// The side it is played on when `wanted` is asked for: that one where it is offered here, else
+    /// the one the file is written for, else the first there is.
+    pub fn side(&self, wanted: &str) -> &str {
+        let own = self.scenario.player.side.as_str();
+        let offered = |side: &str| self.sides.iter().find(|s| s.eq_ignore_ascii_case(side)).map(String::as_str);
+        offered(wanted).or_else(|| offered(own)).or_else(|| self.sides.first().map(String::as_str)).unwrap_or(own)
+    }
+
+    /// It as it is with the player on `side`, for what is shown of it.
+    pub fn played_as(&self, side: &str, data: &ta_data::GameData) -> Entry {
+        Entry { scenario: self.scenario.played_as(side, data), ..self.clone() }
+    }
 }
 
 /// A scenario's words (its title, tagline, briefing, transmissions) as the player reads them,
@@ -559,8 +645,7 @@ pub fn catalogue_and_unread(assets: &Assets) -> (Vec<Entry>, Vec<(String, String
                     }
                     continue;
                 }
-                let problem = check(&scenario, assets).err().map(|e| format!("{e:#}"));
-                out.push(Entry { scenario, source, origin, problem });
+                out.push(Entry::new(scenario, source, origin, assets));
             }
             Err(e) => {
                 log::warn!("scenario {file}: {e:#}");
@@ -573,10 +658,15 @@ pub fn catalogue_and_unread(assets: &Assets) -> (Vec<Entry>, Vec<(String, String
     (out, unread)
 }
 
-/// The setup of the scenario with this id (`--scenario`).
-pub fn setup_by_id(assets: &Assets, id: &str, difficulty: Difficulty, seed: u64) -> Option<GameSetup> {
+/// The setup of the scenario with this id, the player on `side` where it offers it (`--scenario`,
+/// `--side`).
+pub fn setup_by_id(assets: &Assets, id: &str, side: Option<&str>, difficulty: Difficulty, seed: u64) -> Option<GameSetup> {
     let entry = catalogue(assets).into_iter().find(|e| e.scenario.id.eq_ignore_ascii_case(id))?;
-    entry.scenario.setup(&entry.source, difficulty, assets, seed).map_err(|e| log::warn!("scenario {id}: {e:#}")).ok()
+    let played = entry.side(side.unwrap_or_default());
+    if let Some(side) = side.filter(|side| !side.eq_ignore_ascii_case(played)) {
+        log::warn!("scenario {id}: not played on {side}, on {played}");
+    }
+    entry.scenario.setup(&entry.source, played, difficulty, assets, seed).map_err(|e| log::warn!("scenario {id}: {e:#}")).ok()
 }
 
 /// The difficulty `TA_SCENARIO_DIFFICULTY` asks for (Normal by default).
@@ -699,11 +789,24 @@ units = []
         Some(Assets { vfs: Arc::new(vfs), data, types, selectable_maps: maps.clone(), maps, campaigns: Vec::new(), data_hash: 0, compatibility: Default::default(), mods })
     }
 
+    /// A scenario once for every side the player may take in it, as it is on that one (once as it
+    /// is where it can't be played).
+    pub(super) fn each_side(entry: &Entry, assets: &Assets) -> Vec<Entry> {
+        if entry.sides.is_empty() { return vec![entry.clone()]; }
+        entry.sides.iter().map(|side| entry.played_as(side, &assets.data)).collect()
+    }
+
+    /// The scenarios that come with TA Reborn, and the mod's with `TA_TEST_MOD`, on each side.
+    pub(super) fn shipped(assets: &Assets) -> Vec<Entry> {
+        catalogue(assets).iter().filter(|e| e.origin != Origin::Own).flat_map(|e| each_side(e, assets)).collect()
+    }
+
     /// A scenario's battle as `Game::new` makes it (without the pictures): the simulation, what
-    /// the HUD shows, the computer players.
+    /// the HUD shows, the computer players. (On the side it is as, for one of [`each_side`].)
     pub(super) fn battle(assets: &Assets, entry: &Entry, difficulty: Difficulty) -> (Sim, ScenarioRun, Vec<ta_ai::SkirmishAi>) {
+        let entry = &entry.played_as(entry.side(""), &assets.data);
         let (mut sim, ground) = bare_battle(assets, entry, difficulty);
-        let setup = entry.scenario.setup(&entry.source, difficulty, assets, 7).unwrap();
+        let setup = entry.scenario.setup(&entry.source, entry.side(""), difficulty, assets, 7).unwrap();
         let run = entry.scenario.apply(&mut sim, difficulty, &ground).unwrap();
         let ais = setup
             .players
@@ -724,7 +827,7 @@ units = []
         use ta_formats::tnt::TntMap;
         // (`TA_TEST_SEED=n`: the battle played with another seed, 7 by default.)
         let seed = std::env::var("TA_TEST_SEED").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(7);
-        let setup = entry.scenario.setup(&entry.source, difficulty, assets, seed).unwrap();
+        let setup = entry.scenario.setup(&entry.source, entry.side(""), difficulty, assets, seed).unwrap();
         let vfs = assets.vfs.as_ref();
         let map = TntMap::parse(&vfs.read(&format!("maps/{}.tnt", setup.map)).unwrap()).unwrap();
         let info = ta_data::MapInfo::from_ota(&tdf::parse_bytes(&vfs.read(&format!("maps/{}.ota", setup.map)).unwrap()));
@@ -756,7 +859,7 @@ units = []
     fn all_scenario_starting_forces_are_complete() {
         use std::collections::BTreeMap;
         let Some(assets) = test_assets() else { eprintln!("TA install not found; skipping"); return };
-        let entries: Vec<_> = catalogue(&assets).into_iter().filter(|e| e.origin != Origin::Own).collect();
+        let entries = shipped(&assets);
         let mut missing = Vec::new();
         let mut report = String::from("scenario,difficulty,owner,unit,x,z,width,depth,building,factory,extractor\n");
         for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
@@ -767,8 +870,7 @@ units = []
                     let mut expected = BTreeMap::<usize, usize>::new();
                     if force.commander { *expected.entry(s.unit_type(&assets.data, &assets.types, "commander", owner as u8).unwrap()).or_default() += 1; }
                     for p in &force.units {
-                        if p.from.as_deref().and_then(difficulty_word).is_some_and(|d| rank(difficulty) < rank(d))
-                            || p.until.as_deref().and_then(difficulty_word).is_some_and(|d| rank(difficulty) > rank(d)) { continue; }
+                        if !at_difficulty(difficulty, p.from.as_deref(), p.until.as_deref()) { continue; }
                         *expected.entry(s.unit_type(&assets.data, &assets.types, &p.unit, owner as u8).unwrap()).or_default() += p.count as usize;
                     }
                     for (ty, count) in expected {
@@ -806,7 +908,7 @@ units = []
     #[test]
     fn scenario_factories_produce_and_release_units() {
         let Some(assets) = test_assets() else { eprintln!("TA install not found; skipping"); return; };
-        let entries: Vec<_> = catalogue(&assets).into_iter().filter(|e| e.origin != Origin::Own).collect();
+        let entries = shipped(&assets);
         for (entry, difficulty) in entries.iter().flat_map(|e| [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard].into_iter().map(move |d| (e, d))) {
             let (mut sim, _, _) = battle(&assets, entry, difficulty);
             sim.mission = None;
@@ -839,18 +941,16 @@ units = []
             return;
         };
         // (TA Reborn's own, and a mod's with `TA_TEST_MOD`.)
-        let entries: Vec<Entry> = catalogue(&assets).into_iter().filter(|e| e.origin != Origin::Own).collect();
-        assert_eq!(entries.iter().filter(|e| e.origin == Origin::BuiltIn).count(), BUILT_IN.len());
+        let entries = shipped(&assets);
+        let own: std::collections::BTreeSet<&str> = entries.iter().filter(|e| e.origin == Origin::BuiltIn).map(|e| e.scenario.id.as_str()).collect();
+        assert_eq!(own.len(), BUILT_IN.len());
         let difficulty = difficulty_from_env();
         for entry in &entries {
             let s = &entry.scenario;
             assert_eq!(entry.problem, None, "{}", s.id);
             let (mut sim, run, mut ais) = battle(&assets, entry, difficulty);
             let placed = |sim: &Sim, owner: u8| sim.units().filter(|u| u.owner == owner && !u.dead).count();
-            let wanted = s.player.units.iter().filter(|p| {
-                p.from.as_deref().and_then(difficulty_word).is_none_or(|d| rank(difficulty) >= rank(d))
-                    && p.until.as_deref().and_then(difficulty_word).is_none_or(|d| rank(difficulty) <= rank(d))
-            }).map(|p| p.count as usize).sum::<usize>() + s.player.commander as usize;
+            let wanted = s.player.units.iter().filter(|p| at_difficulty(difficulty, p.from.as_deref(), p.until.as_deref())).map(|p| p.count as usize).sum::<usize>() + s.player.commander as usize;
             assert!(placed(&sim, 0) >= wanted * 9 / 10, "{}: {} of the player's {wanted} units placed", s.id, placed(&sim, 0));
             assert_eq!(run.victory.len(), s.victory.len(), "{}", s.id);
             let due = sim.mission.as_ref().unwrap().waves.iter().filter(|w| w.tick <= 60 * 30 && !w.friendly).count() as u32;
@@ -903,7 +1003,10 @@ units = []
         let wanted = std::env::var("TA_SCENARIO").ok();
         let difficulty = difficulty_from_env();
         let minutes: u64 = std::env::var("TA_TEST_MINUTES").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
-        for entry in catalogue(&assets).iter().filter(|e| wanted.as_deref().is_none_or(|w| e.scenario.id == w)) {
+        // (Each side of one that offers several, or `TA_SCENARIO_SIDE`'s alone.)
+        let side = std::env::var("TA_SCENARIO_SIDE").ok();
+        let entries: Vec<Entry> = catalogue(&assets).iter().filter(|e| wanted.as_deref().is_none_or(|w| e.scenario.id == w)).flat_map(|e| each_side(e, &assets)).collect();
+        for entry in entries.iter().filter(|e| side.as_deref().is_none_or(|side| e.scenario.player.side.eq_ignore_ascii_case(side))) {
             let (mut sim, _, mut ais) = battle(&assets, entry, difficulty);
             // (`TA_PILOT=none`: nobody plays the player's side; its units hold and fight back.)
             let piloted = std::env::var("TA_PILOT").ok().as_deref() != Some("none");
@@ -1051,7 +1154,7 @@ units = []
                 }
             }
             let outcome = sim.mission.as_ref().and_then(|m| m.outcome);
-            println!("{} ({difficulty:?}): {} after {}:{:02}", entry.scenario.id, match outcome { Some(true) => "WON", Some(false) => "LOST", None => "undecided" }, tick / 1800, tick / 30 % 60);
+            println!("{} ({}, {difficulty:?}): {} after {}:{:02}", entry.scenario.id, entry.scenario.player.side, match outcome { Some(true) => "WON", Some(false) => "LOST", None => "undecided" }, tick / 1800, tick / 30 % 60);
         }
     }
 

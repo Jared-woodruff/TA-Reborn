@@ -11,6 +11,7 @@ mod compatibility;
 pub use compatibility::Compatibility;
 
 pub mod adjacency;
+pub mod counterparts;
 pub mod drones;
 pub mod effect;
 pub mod enhancement;

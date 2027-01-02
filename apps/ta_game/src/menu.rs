@@ -450,6 +450,8 @@ pub struct Menu {
     scenarios: Vec<crate::scenario::Entry>,
     scenario_selected: usize,
     scenario_difficulty: ta_ai::Difficulty,
+    /// The side the player takes in those that offer a choice (the profile's allegiance at first).
+    scenario_side: String,
     selected_map: usize,
     /// The maps the list shows: words, origins, order.
     map_choice: crate::map_list::Choice,
@@ -667,6 +669,7 @@ impl Menu {
             scenarios: crate::scenario::catalogue(assets),
             scenario_selected: 0,
             scenario_difficulty: ta_ai::Difficulty::Normal,
+            scenario_side: String::new(),
             selected_map: default_map,
             map_choice: Default::default(),
             slots: vec![
@@ -1038,6 +1041,7 @@ impl Menu {
         if let Some(side) = crate::setup::side_choices(&assets.data).iter().position(|s| s.key.eq_ignore_ascii_case(allegiance)) {
             if let Some(slot) = self.slots.first_mut() { slot.side = side; }
         }
+        self.scenario_side = allegiance.to_string();
         self.restore_skirmish(assets);
     }
 

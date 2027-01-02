@@ -1291,6 +1291,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `gamedata/icontypes.tdf`: icon types (`shape`, `size`) | The mod's files | [Strategic icons](#strategic-icons) |
 | `reborntime`, `rebornweather`, `rebornworld` | A map's OTA (`[GlobalHeader]`) | [A map's time of day, weather and world](#a-maps-time-of-day-weather-and-world) |
 | `scenarios/*.toml` (TA Reborn's scenario format: `id`, `title`, `map`, `kind`, `[player]`, `[[enemy]]`, `[[ally]]`, `[[wave]]`, `victory`, `defeat`, `[mutators]` and the rest) | The mod's files | [Scenarios](#scenarios) |
+| `sides`, `swaps`, `[[counterpart]]`, `player_side`, `[briefings]` (the player's choice of sides); `out_of`, `remnant` (waves out of buildings); `from_difficulty`, `until_difficulty`; `color` | A scenario's file | [A choice of sides](#a-choice-of-sides), [Waves out of buildings](#waves-out-of-buildings) |
 | `music/<folder>/soundtrack.toml` (`name`, `sides`, `replaces_ta`, `[[track]]` with `file` and `part`) | The mod's files | [Soundtracks](#soundtracks) |
 | `mutators/*.toml` (`name`, `description`, `[mutators]`) | The mod's files | [Mutator presets](#mutator-presets) |
 
@@ -1658,12 +1659,112 @@ no_air = true
   its id, so a mod's never mixes with one of TA Reborn's. The achievements for winning a
   scenario count a mod's as any other. A saved game or a replay keeps the whole file: it plays
   as it was, with the mods it was made with.
+- **What goes by the difficulty.** A placed unit has `from` and `until` (`easy`, `normal`, `hard`):
+  it is there from the one up to the other. A wave, one kind of unit in a wave and a transmission
+  have them as `from_difficulty` and `until_difficulty` (a wave's `from` is its place).
+- **Their colours.** A force's `color` is one of the ten team colours, by name (`blue`, `red`,
+  `white`, `green`, `navy`, `purple`, `yellow`, `black`, `sky`, `tan`) or by number from 0.
+  Without one the player is blue, the enemies red, green, purple, black and white, the allies sky,
+  yellow, navy and tan; where the file gives one of those away, its usual owner takes the next that
+  is free. The map on the Scenarios page shows them.
 - **Checking them.** The mod check reads each as the game does and names what the game would
   refuse, with the file and the line: a file that does not read (a key it does not know among
   them), two of one id, a map Skirmish does not offer, a side or a unit the game data has not,
   position words that do not read on the map, a unit stood on the metal deposits that
-  extracts none, and a `[mutators]` key it passes over (`scenario.*`). Every scenario's forces
-  can be placed and pictured with the mod ([Testing in the game](#testing-in-the-game)).
+  extracts none, and a `[mutators]` key it passes over (`scenario.*`). A scenario that offers
+  several sides is checked on each. Every scenario's forces can be placed and pictured with the
+  mod, on each side too ([Testing in the game](#testing-in-the-game)).
+
+##### A choice of sides
+
+A scenario is written for one side. With `sides` the player picks on the Scenarios page which one to
+play it on, the commander's allegiance chosen at first:
+
+```toml
+briefing = "Your Peewees hold the ridge. Keep it."
+
+[briefings]                       # another briefing for a side (optional)
+CORE = "Your A.K.s hold the ridge. Keep it."
+
+[player]
+side = "ARM"                      # the side the file is written for
+sides = ["ARM", "CORE", "NOVA"]   # the sides the player may take
+start = "start 1"
+commander = true
+units = [
+    { unit = "ARMPW", count = 6, at = "start 1 toward centre by 300" },
+    { unit = "ARMBRTHA", at = "start 1", player_side = "ARM" },
+    { unit = "NOVAGUN", at = "start 1", player_side = "NOVA" },
+]
+
+[[enemy]]
+side = "CORE"
+swaps = true                      # has the Arm when the player takes the Core
+start = "start 2"
+commander = true
+
+[[counterpart]]                   # what stands for a unit on each side
+ARM = "ARMPW"
+NOVA = "NOVASCOUT"
+```
+
+- **What changes.** On another side than the file's, all that is the player's stands for its
+  **counterpart**: the units placed, those of the player's waves, and those the goals name as the
+  player's (`lose`, a `reach`'s `unit`). `commander` is the side's own by itself.
+- **Counterparts.** TA's two sides are known: units whose names differ in the side's letters alone
+  (`ARMSOLAR`, `CORSOLAR`), and TA's other pairs (`ARMPW` and `CORAK`, `ARMBRTHA` and `CORINT`…).
+  For a mod's own side, or to have another unit, name them in a `[[counterpart]]`: a unit for each
+  of two sides or more. Yours come first. The same unit for two sides keeps it on purpose. A unit
+  without a counterpart stays what it is, and the mod check says so (`scenario.counterpart`).
+- **Who changes with the player.** An enemy or ally with `swaps = true`: one that has the side the
+  player takes gets the file's in exchange, and an ally on the file's side goes along with the
+  player. Without it a force keeps its side whatever the player picks.
+- **For one side alone.** A placed unit, a wave or a transmission with `player_side` is there on that
+  side only, just as it is written: nothing in it is exchanged. So a side can have a force quite its
+  own.
+- A side is offered where all it needs is in the game data: a scenario for your side and TA's two can
+  be played on the two while your mod's units are missing. A scenario's results are kept under its id,
+  whatever the side.
+
+##### Waves out of buildings
+
+A wave comes in at its `from`. With `out_of` it comes out of its force's own units of a type, a gate, a
+factory or a nest, and the player can do something about it: as they fall, less of every wave comes.
+
+```toml
+[[enemy]]
+side = "CORE"
+start = "north"
+units = [
+    { unit = "CORGATE", at = "30% 15%" },
+    { unit = "CORGATE", at = "50% 12%" },
+    { unit = "CORGATE", at = "70% 15%" },
+]
+
+[[wave]]
+at = 60
+every = 60
+times = 15
+grow = 1.05
+out_of = "CORGATE"
+units = [
+    { unit = "CORAK", count = 9 },
+    { unit = "CORCAN", count = 2, from_difficulty = "hard" },
+]
+```
+
+- **Who comes out where.** The wave is dealt out round those that stand when its time comes, each
+  kind of unit in turn, and comes out on the side it goes to. It is as strong as the share of them
+  that stands of those the scenario placed: with two of the three gates above, six A.K.s of nine; one
+  of each kind at the least. More of them than were placed bring no more. One still being built sends
+  nothing yet.
+- **When none stands** nothing comes, and the goals that wait for the waves to come
+  (`destroy = "everything"`, `"army"`) wait no longer. Give `remnant` a share from 0 to 1 and that
+  much of each wave still comes, at the wave's `from` (its force's start where it has none).
+- **On the screen.** The goals' panel counts how many stand, and says so once no more waves can come.
+  The map on the Scenarios page points from where they are placed.
+- It works for reinforcements too (`player = true`, `ally = 1`): out of the units of the player's or
+  the ally's.
 
 #### Soundtracks
 
@@ -2858,8 +2959,8 @@ The game's options for trying a mod:
 | `--game-dir <folder>` | The original game's folder, when it is not found |
 | `--load <file.tasav>`, `--replay <file.tarep>`, with `--anyway` | Opens a saved game or replay; `--anyway` opens it as it is, though made with other mods |
 | `--mission "<campaign>:<n>"` | Starts a campaign's mission at once (`"arm campaign:0"`, the first; a campaign by its file's name or its title) |
-| `--scenario <id>` | Starts a scenario at once (a mod's by `<mod id>/<id>`; `TA_SCENARIO_DIFFICULTY=easy`, `normal` or `hard`) |
-| `--open scenarios` | Opens the Scenarios page (`TA_SCENARIO=<id>` with that one chosen) |
+| `--scenario <id>` | Starts a scenario at once (a mod's by `<mod id>/<id>`; `--side CORE` on a side it offers; `TA_SCENARIO_DIFFICULTY=easy`, `normal` or `hard`) |
+| `--open scenarios` | Opens the Scenarios page (`TA_SCENARIO=<id>` with that one chosen, `TA_SCENARIO_SIDE=<side>` on that side) |
 | `--screenshot <file.png> --frames <n>` | Saves a picture after n frames and closes |
 
 The game's log (`logs\game.log` in the settings folder) names the mods mounted, and the original

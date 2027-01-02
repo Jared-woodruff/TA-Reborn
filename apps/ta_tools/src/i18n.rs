@@ -90,7 +90,8 @@ pub fn run(lang_dir: &Path) -> Result<()> {
         let table: toml::Table = std::fs::read_to_string(&f)?.parse().with_context(|| f.display().to_string())?;
         // (And its transmissions: who speaks, and what.)
         let messages = table.get("message").and_then(|m| m.as_array()).into_iter().flatten().filter_map(|m| m.as_table()).flat_map(|m| ["from", "text"].into_iter().filter_map(|k| m.get(k)?.as_str()));
-        let strings: Vec<String> = ["title", "tagline", "briefing"].iter().filter_map(|k| table.get(*k)?.as_str()).chain(messages).map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && seen.insert(s.clone())).collect();
+        let briefings = table.get("briefings").and_then(|b| b.as_table()).into_iter().flatten().filter_map(|(_, words)| words.as_str());
+        let strings: Vec<String> = ["title", "tagline", "briefing"].iter().filter_map(|k| table.get(*k)?.as_str()).chain(briefings).chain(messages).map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && seen.insert(s.clone())).collect();
         if !strings.is_empty() {
             let name = f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             groups.push((format!("apps/ta_game/scenarios/{name}"), strings));

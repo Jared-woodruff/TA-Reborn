@@ -309,7 +309,12 @@ original game's).
     not offer with the mod (`scenario.map`), a side or a unit the game data has not
     (`scenario.side`, `scenario.unit`), position words that do not read on the map
     (`scenario.place`), a unit stood on the deposits that extracts no metal
-    (`scenario.extractor`): errors, as the page lists it but cannot start it; a `[mutators]` key
+    (`scenario.extractor`): errors, as the page lists it but cannot start it. One that gives the
+    player a choice of sides (`sides`) is looked at on each: those it lacks something on are not
+    offered (`scenario.choice`, a warning, where it can be played on another; else the errors of
+    the side it is written for), and a unit nothing stands for on the other side keeps its place
+    (`scenario.counterpart`, a warning). A wave that comes out of units its force is not given,
+    with nobody to build them, never comes (`scenario.wave`, a warning); a `[mutators]` key
     the game passes over (`scenario.mutator`). Its units and sides are the game data's as the game
     loads it with the mod (`GameData::load`), its map one of `ta_data::map::skirmish_maps`, its
     positions read as the game reads them before the map is loaded;

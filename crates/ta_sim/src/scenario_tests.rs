@@ -1,6 +1,6 @@
 //! Scenario rules on synthetic data, independent of an installed copy of TA.
 use super::*;
-use crate::mission::{Hunter, MissionRules, Objective, Wave};
+use crate::mission::{Hunter, MissionRules, Objective, OutOf, Wave};
 
 fn battle() -> (Sim, usize) {
     let data = data_of(&[unit("TANK", "CanMove=1; MaxVelocity=1;")]);
@@ -98,7 +98,7 @@ fn scenario_checksums_cover_objectives_progress_and_future_waves() {
     sim.mission.as_mut().unwrap().victory.push(Objective::Timer(600));
     assert_ne!(sim.checksum(), before);
     let before = sim.checksum();
-    sim.mission.as_mut().unwrap().waves.push(Wave { tick: 300, owner: 1, units: vec![(tank, 2)], from: pos, target: None, hunt: true, friendly: false, xp: Vec::new() });
+    sim.mission.as_mut().unwrap().waves.push(Wave { tick: 300, owner: 1, units: vec![(tank, 2)], from: pos, target: None, hunt: true, friendly: false, xp: Vec::new(), out_of: None });
     assert_ne!(sim.checksum(), before, "scheduled units must be covered before spawning");
     let before = sim.checksum();
     sim.unit_mut(id).unwrap().last_attacker = Some(id);
@@ -133,7 +133,7 @@ fn a_waves_units_come_in_apart_with_their_aircraft_flying() {
     let from = FxVec3::from_ints(700, 60, 700);
     sim.spawn_unit(kbot, 0, from, 0, true).unwrap();
     sim.mission = Some(MissionRules {
-        waves: vec![Wave { tick: 1, owner: 1, units: vec![(tank, 6), (kbot, 8), (plane, 3)], from, target: Some(target), hunt: true, friendly: false, xp: Vec::new() }],
+        waves: vec![Wave { tick: 1, owner: 1, units: vec![(tank, 6), (kbot, 8), (plane, 3)], from, target: Some(target), hunt: true, friendly: false, xp: Vec::new(), out_of: None }],
         ..Default::default()
     });
     sim.tick = 1;
@@ -227,7 +227,7 @@ fn destroying_commanders_waits_for_commanders_in_future_enemy_waves() {
     sim.unit_mut(id).unwrap().dead = true;
     sim.mission = Some(MissionRules {
         victory: vec![Objective::KillEnemyCommander],
-        waves: vec![Wave { tick: 300, owner: 1, units: vec![(commander, 1)], from: pos, target: None, hunt: true, friendly: false, xp: Vec::new() }],
+        waves: vec![Wave { tick: 300, owner: 1, units: vec![(commander, 1)], from: pos, target: None, hunt: true, friendly: false, xp: Vec::new(), out_of: None }],
         ..Default::default()
     });
     sim.tick = 15; sim.check_mission();
@@ -235,4 +235,81 @@ fn destroying_commanders_waits_for_commanders_in_future_enemy_waves() {
     sim.mission.as_mut().unwrap().waves.clear();
     sim.tick = 30; sim.check_mission();
     assert_eq!(sim.mission.as_ref().unwrap().outcome, Some(true));
+}
+
+/// Waves that come out of their force's buildings: a share out of each that stands, on the side it
+/// goes to, its kinds dealt round them; as some fall as much less of it comes, one of each kind at
+/// the least; once none stands the share the scenario leaves of it comes in at the wave's place, or
+/// none at all, unannounced, and no wave is still to come, until another is being built.
+#[test]
+fn waves_out_of_buildings_shrink_as_those_fall() {
+    let data = data_of(&[
+        unit("TANK", "CanMove=1; MaxVelocity=1; FootprintX=2; FootprintZ=2;"),
+        unit("GIANT", "CanMove=1; MaxVelocity=1; FootprintX=3; FootprintZ=3;"),
+        unit("HIVE", "FootprintX=6; FootprintZ=6;"),
+        unit("TOWER", "FootprintX=2; FootprintZ=2;"),
+    ]);
+    let mut sim = sim_of(data, 2);
+    let id = |sim: &Sim, name: &str| sim.types.id(name).unwrap();
+    let (tank, giant, hive, tower) = (id(&sim, "TANK"), id(&sim, "GIANT"), id(&sim, "HIVE"), id(&sim, "TOWER"));
+    sim.spawn_unit(tower, 0, FxVec3::from_ints(200, 60, 500), 0, true).unwrap();
+    let hives: Vec<UnitId> = [150, 500, 850].into_iter().map(|z| sim.spawn_unit(hive, 1, FxVec3::from_ints(700, 60, z), 0, true).unwrap()).collect();
+    let from = FxVec3::from_ints(900, 60, 300);
+    let wave = |tick: u64, remnant: Fx| Wave {
+        tick, owner: 1, units: vec![(tank, 6), (giant, 1)], from, target: None, hunt: true, friendly: false, xp: Vec::new(), out_of: Some(OutOf { unit: hive, whole: 3, remnant }),
+    };
+    sim.mission = Some(MissionRules { victory: vec![Objective::KillAllMobileUnits], waves: (1..=6).map(|k| wave(k * 100, Fx::ZERO)).collect(), ..Default::default() });
+    // What came at a tick: how many of each kind and where, and what was told of it; gone again.
+    let come = |sim: &mut Sim, tick: u64| {
+        sim.take_events();
+        sim.tick = tick;
+        sim.send_waves();
+        let told: Vec<(u32, FxVec3)> = sim.take_events().into_iter().filter_map(|e| match e { SimEvent::WaveArrived { owner: 1, units, pos } => Some((units, pos)), _ => None }).collect();
+        let came: Vec<(UnitId, usize, FxVec3)> = sim.units().filter(|u| !u.dead && u.owner == 1 && (u.type_id == tank || u.type_id == giant)).map(|u| (u.id, u.type_id, u.pos)).collect();
+        for (id, ..) in &came { sim.unit_mut(*id).unwrap().dead = true; }
+        (came.into_iter().map(|(_, kind, at)| (kind, at)).collect::<Vec<_>>(), told)
+    };
+    let counts = |came: &[(usize, FxVec3)]| (came.iter().filter(|c| c.0 == tank).count(), came.iter().filter(|c| c.0 == giant).count());
+    let out_of = |came: &[(usize, FxVec3)], z: i64| {
+        let near = came.iter().filter(|(_, at)| at.within_xz(FxVec3::from_ints(700, 60, z), Fx::from_int(175))).collect::<Vec<_>>();
+        assert!(near.iter().all(|(_, at)| at.x < Fx::from_int(700)), "on the side they go to: {near:?}");
+        near.len()
+    };
+    // All three stand: two tanks out of each, the giant out of the first.
+    let (came, told) = come(&mut sim, 100);
+    assert_eq!(counts(&came), (6, 1));
+    assert_eq!([150, 500, 850].map(|z| out_of(&came, z)), [3, 2, 2]);
+    assert_eq!((told.len(), told[0].0), (1, 7));
+    assert!(told[0].1.within_xz(FxVec3::from_ints(700, 60, 150), Fx::from_int(16)), "told of where most of it came out: {told:?}");
+    assert!(sim.next_wave().is_some());
+    // One falls, then another: two thirds of it, a third; the giant each time.
+    sim.unit_mut(hives[0]).unwrap().dead = true;
+    let (came, _) = come(&mut sim, 200);
+    assert_eq!((counts(&came), [500, 850].map(|z| out_of(&came, z))), ((4, 1), [3, 2]));
+    sim.unit_mut(hives[1]).unwrap().dead = true;
+    let (came, _) = come(&mut sim, 300);
+    assert_eq!((counts(&came), out_of(&came, 850)), ((2, 1), 3));
+    // The last: nothing comes, nothing is told, and nothing is still to come: the goal is met.
+    sim.unit_mut(hives[2]).unwrap().dead = true;
+    let (came, told) = come(&mut sim, 400);
+    assert_eq!((came.len(), told.len(), sim.mission.as_ref().unwrap().waves_sent), (0, 0, 4), "its turn is counted all the same");
+    assert!(sim.next_wave().is_none(), "two are left on the list, out of nothing");
+    sim.tick = 405;
+    sim.check_mission();
+    assert_eq!(sim.mission.as_ref().unwrap().outcome, Some(true));
+    // Another being built: it will send the next, but sends nothing before it is finished.
+    let built = sim.spawn_unit(hive, 1, FxVec3::from_ints(700, 60, 500), 0, false).unwrap();
+    assert_eq!(sim.next_wave().map(|w| w.tick), Some(500));
+    assert_eq!(come(&mut sim, 500).0.len(), 0);
+    sim.unit_mut(built).unwrap().dead = true;
+    // A share left of it: that much of it comes in at the wave's own place.
+    sim.mission.as_mut().unwrap().waves = vec![wave(600, Fx::HALF), wave(700, Fx::HALF)];
+    assert_eq!(sim.next_wave().map(|w| w.tick), Some(600));
+    let (came, told) = come(&mut sim, 600);
+    assert_eq!((counts(&came), told), ((3, 1), vec![(4, from)]));
+    assert!(came.iter().all(|(_, at)| at.within_xz(from, Fx::from_int(140))), "{came:?}");
+    // Part of what the battle's copies are held to.
+    let before = sim.checksum();
+    sim.mission.as_mut().unwrap().waves[0].out_of.as_mut().unwrap().whole = 2;
+    assert_ne!(sim.checksum(), before);
 }

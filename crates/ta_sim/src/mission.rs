@@ -8,7 +8,7 @@ use ta_data::mission::{Goal, MissionCommand, Toward};
 
 use crate::defs::{Locomotion, UnitType, UnitTypes};
 use crate::events::SimEvent;
-use crate::fixed::{Fx, FxVec3, heading_of};
+use crate::fixed::{Fx, FxVec3, heading_of, heading_vector};
 use crate::sim::{Command, Sim};
 use crate::unit::{Order, Target, Unit, UnitId};
 use crate::vision;
@@ -319,14 +319,41 @@ pub struct Wave {
     /// The experience the units of each of `units` arrive with, in its order: veterans flying in
     /// (empty, or shorter than `units`: the rest arrive fresh).
     pub xp: Vec<Fx>,
+    /// It comes out of its owner's units of a type, not in at `from`.
+    pub out_of: Option<OutOf>,
+}
+
+/// The units a wave comes out of (a gate's, a factory's, a hive's): a share of it out of each that
+/// stands when its time comes, on the side it goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutOf {
+    /// Their type.
+    pub unit: usize,
+    /// How many of them the whole wave comes out of: with fewer standing as much less of it comes,
+    /// one of each of its kinds at the least.
+    pub whole: u16,
+    /// The share of it that still comes, at the wave's `from`, once none stands (0: none of it,
+    /// unless its owner has built another by then).
+    pub remnant: Fx,
+}
+
+/// A unit a wave brought in: the place it came in at, and where it is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    pub unit: UnitId,
+    pub at: FxVec3,
+    pub target: FxVec3,
+}
+
+/// A place a wave comes in at: the middle of it, how far out its building reaches (0: none there),
+/// and how many of each of the wave's kinds.
+struct Door {
+    at: FxVec3,
+    half: Fx,
+    counts: Vec<u16>,
 }
 
 impl MissionRules {
-    /// The enemy's next wave (reinforcements aside), if one is still to come.
-    pub fn next_wave(&self) -> Option<&Wave> {
-        self.waves.iter().find(|w| !w.friendly)
-    }
-
     /// Progress for this goal's own area (the HUD and objective checks agree).
     pub fn hold_time(&self, objective: &Objective) -> u64 {
         let (pos, radius, enemy) = match *objective {
@@ -397,6 +424,7 @@ impl MissionRules {
                 mix(wave.xp.len() as i64);
                 for xp in &wave.xp { mix(xp.0); }
             }
+            if let Some(out) = wave.out_of { mix(-1); mix(out.unit as i64); mix(out.whole as i64); mix(out.remnant.0); }
         }
         mix(self.hunters.len() as i64);
         for hunter in &self.hunters { id(mix, hunter.id); pos(mix, hunter.mark); mix(hunter.still as i64); mix(hunter.clearing.map_or(-1, |f| f as i64)); }
@@ -499,10 +527,10 @@ impl Sim {
             self.deaths_by.iter().filter(|((o, t), _)| *t == unit && owner_filter(*o)).map(|(_, n)| *n).sum()
         };
         // (Waves still to come are enemies too; reinforcements are not.)
-        let no_more_waves = self.mission.as_ref().is_none_or(|m| m.next_wave().is_none());
+        let no_more_waves = || self.next_wave().is_none();
         match *o {
-            Objective::DestroyAllUnits => no_more_waves && !alive().any(|u| enemy(u.owner)),
-            Objective::KillAllMobileUnits => no_more_waves && !alive().any(|u| enemy(u.owner) && self.unit_type(u).locomotion != Locomotion::Static),
+            Objective::DestroyAllUnits => no_more_waves() && !alive().any(|u| enemy(u.owner)),
+            Objective::KillAllMobileUnits => no_more_waves() && !alive().any(|u| enemy(u.owner) && self.unit_type(u).locomotion != Locomotion::Static),
             Objective::KillEnemyCommander => {
                 // An enemy without a Commander has none to kill: met, where every goal must be
                 // (the Core Contingency's last mission sets this goal against an Arm with only
@@ -510,15 +538,15 @@ impl Sim {
                 // has fallen.
                 let had = self.players.iter().any(|p| enemy(p.index) && p.had_commander);
                 let all = self.mission.as_ref().is_some_and(|m| m.all_victory);
-                let coming = self.mission.as_ref().is_some_and(|m| m.waves.iter().any(|w| !w.friendly
-                    && enemy(w.owner) && w.units.iter().any(|&(t, n)| n > 0 && self.types.types.get(t).is_some_and(|t| t.def.is_commander))));
-                (had || all) && !coming && !alive().any(|u| enemy(u.owner) && self.unit_type(u).def.is_commander)
+                let coming = || self.wave_to_come(|w| !w.friendly
+                    && enemy(w.owner) && w.units.iter().any(|&(t, n)| n > 0 && self.types.types.get(t).is_some_and(|t| t.def.is_commander))).is_some();
+                (had || all) && !coming() && !alive().any(|u| enemy(u.owner) && self.unit_type(u).def.is_commander)
             }
             Objective::KillUnitType { unit, count } => deaths(&|o| enemy(o), unit) >= count as u64,
             Objective::KillAllOfType(unit) => deaths(&|o| enemy(o), unit) > 0 && !alive().any(|u| enemy(u.owner) && u.type_id == unit),
             Objective::KillAllOfTypeToCome(unit) => {
-                let to_come = self.mission.as_ref().is_some_and(|m| m.waves.iter().any(|w| !w.friendly && w.units.iter().any(|&(t, _)| t == unit)));
-                !to_come && deaths(&|o| enemy(o), unit) > 0 && !alive().any(|u| enemy(u.owner) && u.type_id == unit)
+                let to_come = || self.wave_to_come(|w| !w.friendly && w.units.iter().any(|&(t, _)| t == unit)).is_some();
+                !to_come() && deaths(&|o| enemy(o), unit) > 0 && !alive().any(|u| enemy(u.owner) && u.type_id == unit)
             }
             Objective::CaptureUnitType(unit) => self.captured.contains(&(human, unit)),
             Objective::BuildUnitType(unit) => self.built.contains(&(human, unit)),
@@ -550,9 +578,63 @@ impl Sim {
         }
     }
 
+    /// The enemy's next wave (reinforcements aside), if one is still to come as things stand: one
+    /// out of units none of which stands any more is not (see [`OutOf`]).
+    pub fn next_wave(&self) -> Option<&Wave> {
+        self.wave_to_come(|w| !w.friendly)
+    }
+
+    /// The first wave of those `which` picks that would come as things stand.
+    fn wave_to_come(&self, which: impl Fn(&Wave) -> bool) -> Option<&Wave> {
+        // (Each kind of unit waves come out of looked for once, whatever the waves are.)
+        let mut looked: Vec<((u8, usize), bool)> = Vec::new();
+        self.mission.as_ref()?.waves.iter().filter(|w| which(w)).find(|w| {
+            let Some(out) = w.out_of.filter(|out| out.remnant <= Fx::ZERO) else { return true };
+            let kind = (w.owner, out.unit);
+            if let Some(&(_, stands)) = looked.iter().find(|(k, _)| *k == kind) {
+                return stands;
+            }
+            // (One being built too: it will send the next.)
+            let stands = self.units().any(|u| !u.dead && u.owner == w.owner && u.type_id == out.unit);
+            looked.push((kind, stands));
+            stands
+        })
+    }
+
+    /// Where a wave comes in, and how many of each of its units at each place.
+    fn doors(&self, wave: &Wave) -> Vec<Door> {
+        let whole = |counts: &[(usize, u16)]| counts.iter().map(|c| c.1).collect::<Vec<u16>>();
+        let Some(out) = wave.out_of else { return vec![Door { at: wave.from, half: Fx::ZERO, counts: whole(&wave.units) }] };
+        // A share of a number of units, one at the least.
+        let share = |n: u16, part: Fx| if n == 0 || part <= Fx::ZERO { 0 } else { (Fx::from_int(n as i64) * part).round_int().max(1) as u16 };
+        let mut doors: Vec<Door> = self
+            .units()
+            .filter(|u| !u.dead && u.owner == wave.owner && u.type_id == out.unit && u.is_complete() && u.carried_by.is_none())
+            .map(|u| {
+                let (w, h) = self.unit_type(u).footprint;
+                Door { at: u.pos, half: Fx::from_int(w.max(h) as i64 * 8), counts: vec![0; wave.units.len()] }
+            })
+            .collect();
+        if doors.is_empty() {
+            let counts: Vec<u16> = wave.units.iter().map(|&(_, n)| share(n, out.remnant)).collect();
+            return if out.remnant > Fx::ZERO { vec![Door { at: wave.from, half: Fx::ZERO, counts }] } else { Vec::new() };
+        }
+        // Each kind dealt out round them, the next going on where the last left off.
+        let part = Fx::from_ratio((doors.len() as i64).min(out.whole.max(1) as i64), out.whole.max(1) as i64);
+        let mut next = 0;
+        for (k, &(_, n)) in wave.units.iter().enumerate() {
+            for _ in 0..share(n, part) {
+                let door = next % doors.len();
+                doors[door].counts[k] += 1;
+                next += 1;
+            }
+        }
+        doors
+    }
+
     /// Sends the waves whose time has come: their units appear (facing where they go, none
     /// inside another, aircraft already flying in) and attack-move there.
-    fn send_waves(&mut self) {
+    pub(crate) fn send_waves(&mut self) {
         loop {
             let Some(rules) = &mut self.mission else { return };
             let Some(wave) = rules.waves.first().filter(|w| w.tick <= self.tick).cloned() else { return };
@@ -560,42 +642,60 @@ impl Sim {
             if !wave.friendly {
                 rules.waves_sent += 1;
             }
-            let human = rules.human;
-            // (Reinforcements without a destination wait where they come in.)
-            let target = wave.target.or_else(|| if wave.friendly { None } else { self.nearest_forces(human, wave.from) }).unwrap_or(wave.from);
-            let heading = heading_of(target - wave.from);
-            let mut arrived = Vec::new();
-            for (k, &(type_id, count)) in wave.units.iter().enumerate() {
-                if type_id < self.types.types.len() {
-                    let placed = self.place_units_bound(type_id, wave.owner, wave.from, count, heading, Some(target));
-                    // (Veterans keep the experience they come with.)
-                    if let Some(&xp) = wave.xp.get(k).filter(|xp| **xp > Fx::ZERO) {
-                        for &id in &placed {
-                            self.set_experience(id, xp);
-                        }
-                    }
-                    arrived.extend(placed);
+            let arrived = self.bring_wave(&wave);
+            // (Told of where most of it came in; one that nothing is left of is not announced.)
+            if !arrived.is_empty() || wave.out_of.is_none() {
+                let count = |at: FxVec3| arrived.iter().filter(|a| a.at == at).count();
+                let mut pos = arrived.first().map_or(wave.from, |a| a.at);
+                for a in &arrived {
+                    if a.at != pos && count(a.at) > count(pos) { pos = a.at; }
                 }
+                self.events.push(SimEvent::WaveArrived { owner: wave.owner, units: arrived.len() as u32, pos });
             }
-            let types = self.types.clone();
-            for &id in &arrived {
-                // (Aircraft come over the map's edge in flight, not parked on whatever ground
-                // or sea is there.)
-                self.put_in_flight(id, None);
-                if let Some(u) = self.unit_mut(id)
-                    && types.get(u.type_id).locomotion != Locomotion::Static
-                {
-                    u.orders.push_back(Order::Fight(target));
-                }
-            }
-            self.events.push(SimEvent::WaveArrived { owner: wave.owner, units: arrived.len() as u32, pos: wave.from });
             if let Some(rules) = &mut self.mission
                 && wave.hunt
                 && !wave.friendly
             {
-                rules.hunters.extend(arrived.iter().map(|&id| Hunter::new(id)));
+                rules.hunters.extend(arrived.iter().map(|a| Hunter::new(a.unit)));
             }
         }
+    }
+
+    /// Brings a wave in as things stand, each unit with the attack-move that sends it on its way.
+    pub fn bring_wave(&mut self, wave: &Wave) -> Vec<Arrival> {
+        let human = self.mission.as_ref().map_or(0, |m| m.human);
+        let types = self.types.clone();
+        let mut arrived = Vec::new();
+        for Door { at, half, counts } in self.doors(wave) {
+            // (Reinforcements without a destination wait where they come in.)
+            let target = wave.target.or_else(|| if wave.friendly { None } else { self.nearest_forces(human, at) }).unwrap_or(at);
+            let heading = heading_of(target - at);
+            for (k, (&(type_id, _), count)) in wave.units.iter().zip(counts).enumerate() {
+                if type_id >= types.types.len() || count == 0 { continue; }
+                // (Out of a building on the side it goes to, clear of its walls.)
+                let (w, h) = types.get(type_id).footprint;
+                let clear = if half > Fx::ZERO && target != at { half + Fx::from_int(w.max(h) as i64 * 8 + 8) } else { Fx::ZERO };
+                let placed = self.place_units_bound(type_id, wave.owner, at + heading_vector(heading).scale(clear), count, heading, Some(target));
+                // (Veterans keep the experience they come with.)
+                if let Some(&xp) = wave.xp.get(k).filter(|xp| **xp > Fx::ZERO) {
+                    for &id in &placed {
+                        self.set_experience(id, xp);
+                    }
+                }
+                arrived.extend(placed.into_iter().map(|unit| Arrival { unit, at, target }));
+            }
+        }
+        for a in &arrived {
+            // (Aircraft come over the map's edge in flight, not parked on whatever ground
+            // or sea is there.)
+            self.put_in_flight(a.unit, None);
+            if let Some(u) = self.unit_mut(a.unit)
+                && types.get(u.type_id).locomotion != Locomotion::Static
+            {
+                u.orders.push_back(Order::Fight(a.target));
+            }
+        }
+        arrived
     }
 
     /// Where the human's side (its allies too) has a unit nearest to `from`.

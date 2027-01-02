@@ -2943,7 +2943,7 @@ fn reinforcements_and_the_waves_still_to_come() {
     let (tank, giant) = (sim.types.id("TANK").unwrap(), sim.types.id("GIANT").unwrap());
     let at = |x, z| FxVec3::from_ints(x, 60, z);
     sim.spawn_unit(tank, 0, at(100, 100), 0, true).unwrap();
-    let wave = |tick: u64, owner: u8, units: Vec<(usize, u16)>, from: FxVec3, friendly: bool| Wave { tick, owner, units, from, target: None, hunt: !friendly, friendly, xp: Vec::new() };
+    let wave = |tick: u64, owner: u8, units: Vec<(usize, u16)>, from: FxVec3, friendly: bool| Wave { tick, owner, units, from, target: None, hunt: !friendly, friendly, xp: Vec::new(), out_of: None };
     sim.mission = Some(MissionRules {
         human: 0,
         victory: vec![Objective::KillAllOfTypeToCome(giant)],
@@ -2956,7 +2956,7 @@ fn reinforcements_and_the_waves_still_to_come() {
     let m = sim.mission.as_ref().unwrap();
     assert_eq!(m.waves_sent, 1, "reinforcements are none of the enemy's waves");
     assert_eq!(m.hunters.len(), 1, "and hunt nobody");
-    assert_eq!(m.next_wave().map(|w| w.tick), Some(400));
+    assert_eq!(sim.next_wave().map(|w| w.tick), Some(400));
     let come: Vec<FxVec3> = sim.units().filter(|u| u.owner == 0 && u.type_id == tank && u.pos.within_xz(at(300, 300), Fx::from_int(120))).map(|u| u.pos).collect();
     assert_eq!(come.len(), 2, "ours, where they came in");
     // The first giant down: the one still to come keeps the goal open.

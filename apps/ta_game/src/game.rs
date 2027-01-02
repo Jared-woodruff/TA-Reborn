@@ -926,7 +926,8 @@ impl Game {
         }
         let scenario = match &setup.scenario {
             // (Known by the id it was started by: a mod's by the mod's too.)
-            Some(sc) => Some(crate::scenario::Scenario::parse(&sc.source).with_context(|| format!("scenario {}", sc.id))?.known_as(&sc.id)),
+            // (And as it is on the side the player took in it.)
+            Some(sc) => Some(crate::scenario::Scenario::parse(&sc.source).with_context(|| format!("scenario {}", sc.id))?.known_as(&sc.id).played_as(setup.players.first().map_or("", |p| &p.side), &assets.data)),
             None => None,
         };
         let schema = info.schemas.get(schema_index).cloned().unwrap_or_default();
@@ -2432,7 +2433,7 @@ impl Game {
             && self.sim.tick.is_multiple_of(15)
         {
             let me = self.local_player;
-            let waves_due = self.sim.mission.as_ref().is_some_and(|m| m.next_wave().is_some());
+            let waves_due = self.sim.next_wave().is_some();
             let last: Vec<UnitId> = self
                 .sim
                 .units()
@@ -2441,6 +2442,13 @@ impl Game {
                 .take(6)
                 .collect();
             self.last_enemies = if waves_due || last.len() > 5 { Vec::new() } else { last };
+        }
+        // What the waves come out of: how many still stand (twice a second).
+        if let Some(run) = self.scenario.as_mut().filter(|run| !run.doors.is_empty() && run.doors_counted != self.sim.tick / 15) {
+            run.doors_counted = self.sim.tick / 15;
+            for doors in &mut run.doors {
+                doors.standing = self.sim.units().filter(|u| !u.dead && u.owner == doors.owner && u.type_id == doors.unit && u.is_complete()).count() as u32;
+            }
         }
         // The computer players' lines "typed" by now (single player, live).
         if self.net.is_none() && self.playback.is_none() && !self.spectator {
@@ -5590,7 +5598,7 @@ fn fly_in<'a>(sim: &mut Sim, owner: u8, start: FxVec3, seconds: u32, aircraft: i
         (h - start.z, FxVec3::new(start.x, start.y, h - inset)),
     ];
     let from = edges.iter().min_by_key(|(d, _)| *d).map_or(start, |&(_, p)| p);
-    let wave = ta_sim::mission::Wave { tick: u64::from(seconds) * 30, owner, units, from, target: Some(start), hunt: false, friendly: true, xp };
+    let wave = ta_sim::mission::Wave { tick: u64::from(seconds) * 30, owner, units, from, target: Some(start), hunt: false, friendly: true, xp, out_of: None };
     let rules = sim.mission.get_or_insert_with(|| ta_sim::mission::MissionRules { human: owner, ..Default::default() });
     let at = rules.waves.iter().position(|w| w.tick > wave.tick).unwrap_or(rules.waves.len());
     rules.waves.insert(at, wave);
