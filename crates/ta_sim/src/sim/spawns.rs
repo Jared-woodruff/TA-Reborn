@@ -1,5 +1,6 @@
 //! What comes out of a unit as it is destroyed (a unit type's `[DEATHSPAWN]`: `ta_data::SpawnDef`):
-//! the crew of a carrier, the brood of a nest. Once all the blasts of the tick's deaths are over
+//! the crew of a carrier, the brood of a nest; and out of one a weapon had taken over (that weapon's
+//! `[CAPTURESPAWN]`, from its time on: `combat/takeover.rs`). Once all the blasts of the tick's deaths are over
 //! ([`Sim::process_deaths`]), so that none goes up in the blast it came out of, its units stand
 //! finished round where it fell, its side's: on the nearest free spots of one ground, aircraft in
 //! flight. They go on with the way it was on (its moves, attack-moves and patrol points), and where
@@ -10,7 +11,7 @@
 
 use crate::defs::Locomotion;
 use crate::fixed::{Fx, FxVec3, cos, heading_of, sin};
-use crate::unit::{Order, UnitId};
+use crate::unit::{Order, Unit, UnitId};
 use crate::world::World;
 
 use super::Sim;
@@ -22,6 +23,8 @@ pub struct SpawnSpec {
     pub count: u32,
     /// How far outwards they attack-move where the one they come out of was on no way (none: 0).
     pub scatter: Fx,
+    /// Out of a unit taken over: from how many ticks after that on.
+    pub after: u64,
 }
 
 /// The units a section gives (`defs`), those the data has, but for the unit itself (`parent`).
@@ -29,7 +32,12 @@ pub(crate) fn compile_spawns(defs: &[ta_data::SpawnDef], parent: &str, data: &ta
     defs.iter()
         .filter_map(|d| {
             let unit_type = data.unit_id(&d.unit).filter(|&k| !data.units[k].name.eq_ignore_ascii_case(parent))?;
-            Some(SpawnSpec { unit_type, count: d.count.min(ta_data::spawn::MAX_SPAWN), scatter: Fx::from_f64(d.scatter.clamp(0.0, 1.0e5)) })
+            Some(SpawnSpec {
+                unit_type,
+                count: d.count.min(ta_data::spawn::MAX_SPAWN),
+                scatter: Fx::from_f64(d.scatter.clamp(0.0, 1.0e5)),
+                after: (d.after.clamp(0.0, 1.0e6) * crate::cob::TICKS_PER_SECOND as f64).round() as u64,
+            })
         })
         .collect()
 }
@@ -52,13 +60,21 @@ impl Sim {
     /// What comes out of `id`, just destroyed (`process_deaths`).
     pub(crate) fn coming_out(&self, id: UnitId) -> Option<LetOut> {
         let u = self.unit(id)?;
-        let t = self.types.get(u.type_id);
-        if t.death_spawn.is_empty() || !u.is_complete() || u.removed || u.carried_by.is_some() {
+        let kinds: Vec<SpawnSpec> = self.lets_out(u).filter(|&(_, after)| after == 0).map(|(k, _)| k.clone()).collect();
+        if kinds.is_empty() || !u.is_complete() || u.removed || u.carried_by.is_some() {
             return None;
         }
         let way = u.orders.iter().filter(|o| matches!(o, Order::Move(_) | Order::Fight(_) | Order::Patrol(_))).cloned().collect();
         let hunts = self.mission.as_ref().is_some_and(|m| m.hunters.iter().any(|h| h.id == id));
-        Some(LetOut { owner: u.owner, at: u.pos, heading: u.heading, kinds: t.death_spawn.clone(), way, hunts })
+        Some(LetOut { owner: u.owner, at: u.pos, heading: u.heading, kinds, way, hunts })
+    }
+
+    /// The units that come out of `u` once it is destroyed, its type's and those of the weapon that took
+    /// it over, each with the ticks left until they would.
+    pub fn lets_out<'a>(&'a self, u: &'a Unit) -> impl Iterator<Item = (&'a SpawnSpec, u64)> + 'a {
+        let taken = u.taken().and_then(|taken| Some((self.weapon_types.get(taken.weapon?).takeover.as_ref()?, taken.since)));
+        let own = self.types.get(u.type_id).death_spawn.iter().map(|k| (k, 0));
+        own.chain(taken.into_iter().flat_map(move |(take, since)| take.spawns.iter().map(move |k| (k, (since + k.after).saturating_sub(self.tick)))))
     }
 
     /// Lets them out, in the order the units were destroyed.

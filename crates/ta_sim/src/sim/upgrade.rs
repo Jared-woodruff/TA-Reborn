@@ -197,6 +197,8 @@ impl Sim {
         let (repeat, fire, movement, activated, kills, xp, guided) = (old.factory_repeat, old.fire_state, old.move_state, old.switched_on(), old.kills, old.xp, old.radar_guided);
         // (A metal maker's minding the store; one waiting for room is on, and waits again.)
         let auto_switch = old.auto_switch;
+        // (How a weapon brought it to its side goes with it: `combat/takeover.rs`.)
+        let taken = old.taken();
         // (What adjacency spared those who worked on the upgrade: the new one, taken apart by its
         // side, gives back what was paid for it, not its price.)
         let saved = old.self_work().map_or(Fx::ZERO, |w| w.metal_saved);
@@ -223,6 +225,9 @@ impl Sim {
         let kept_cargo: Vec<UnitId> = cargo.into_iter().filter(|&c| self.unit(c).is_some_and(|u| !u.dead && u.carried_by == Some(id))).collect();
         if let Some(u) = self.unit_mut(new) {
             u.health = (nt.max_health * share).max(Fx::ONE).min(nt.max_health);
+            if taken.is_some() {
+                u.unusual_mut().taken = taken;
+            }
             u.metal_saved = saved;
             u.orders = orders;
             u.fire_state = fire;

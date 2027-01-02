@@ -2181,7 +2181,7 @@ impl Game {
                     let model = self.scene.model_for_unit(&self.sim, unit, type_id, self.hud_player()).or_else(|| {
                         owner.and_then(|owner| self.scene.model_for_side(type_id, self.sim.is_enemy(owner, self.hud_player())))
                     });
-                    let team = owner.and_then(|owner| self.sim.players.get(owner as usize)).map_or(0, |p| p.color as u32);
+                    let team = self.scene.colour_of(&self.sim, unit).or_else(|| owner.and_then(|owner| self.sim.players.get(owner as usize)).map(|p| p.color as u32)).unwrap_or(0);
                     self.effects.spawn_debris(model, team, self.scene.piece_surface(type_id, model_piece), &self.sim, &e, now);
                 }
                 if let SimEvent::FeatureCreated { index, .. } = e {

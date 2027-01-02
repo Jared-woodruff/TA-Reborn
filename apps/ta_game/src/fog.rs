@@ -292,7 +292,7 @@ impl Memory {
             let mut pos = Vec3::from_array(u.pos.to_f32());
             pos.y += crate::scene::ground_offset(&sim.world, pos);
             (record.pos, record.build, record.seen) = (pos, u.build_progress.to_f32().clamp(0.0, 1.0), sim.tick);
-            record.color = sim.players.get(u.owner as usize).map_or(0, |p| p.color as u32);
+            record.color = crate::scene::colour_worn(sim, u);
             crate::scene::standing_matrices(sim, u, &mut record.matrices);
             self.version += 1;
         }

@@ -573,7 +573,20 @@ pub struct Unusual {
     pub capture_progress: Fx,
     pub capture_work: u64,
     pub capture_total: u64,
+    /// How a weapon that takes over brought it to its side (`combat/takeover.rs`).
+    pub taken: Option<Taken>,
 }
+}
+
+/// What a weapon that takes over (`captureonkill`) leaves with the units it brought to its side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// The weapon, of the unit it hit (none: one that came along with that, its cargo, its drone).
+    pub weapon: Option<usize>,
+    /// The tick it was hit on.
+    pub since: u64,
+    /// Whose colours it goes on wearing, where the weapon leaves it those it had (`capturecolors`).
+    pub colors: Option<u8>,
 }
 
 copied_in_place! {
@@ -893,6 +906,12 @@ impl Unit {
     #[inline]
     pub fn direct_control(&self) -> Option<DirectControl> {
         self.unusual.as_ref()?.direct_control
+    }
+
+    /// How a weapon that takes over brought it to its side ([`Unusual::taken`]).
+    #[inline]
+    pub fn taken(&self) -> Option<Taken> {
+        self.unusual.as_ref()?.taken
     }
 
     /// What it builds on itself now ([`Unusual::self_work`]).

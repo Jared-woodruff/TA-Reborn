@@ -91,8 +91,10 @@ pub mod translations;
 /// `scenario.counterpart`), and its waves out of units that are never there (`scenario.wave`); 39: a
 /// unit's making and its end, what comes out of it as it is destroyed (`unit.death_spawn`, those units
 /// references) and the sides that alone may build it (references), told among how it plays the mod
-/// (`engine.fates`).
-pub const SCHEMA_VERSION: u32 = 39;
+/// (`engine.fates`); 40: weapons that take over what they would destroy, a part of that which does nothing
+/// (`weapon.capture`), what comes out of what they took (references), and weapons that use up their unit,
+/// told among how it plays the mod (`engine.captures`).
+pub const SCHEMA_VERSION: u32 = 40;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -1710,6 +1712,7 @@ impl<'a> Scan<'a> {
                 self.weapon_look(path, s, &weapon);
                 if let crate::RenderType::Other(n) = weapon.render_type { self.issue(Severity::Warning, "weapon.render_type", path, enf("{name} uses unsupported RenderType={n}; Reborn will use its fallback projectile appearance.", [("name", Fill::name(&weapon.name)), ("n", Fill::number(n))]), en("Use TA RenderType 0..7, or report the required extension to Reborn's maintainers.")); }
                 self.weapon_abilities(path, &weapon);
+                self.weapon_takes_over(path, s, &weapon, &mut refs);
                 self.attribute(first, &key("weapon", &weapon.name));
                 self.record(key("weapon", &weapon.name), Record { path: path.into(), refs, ..Default::default() });
                 if self.halted { break; }
@@ -2193,6 +2196,9 @@ impl<'a> Scan<'a> {
         }
         if let Some((words, how)) = Self::fate_uses(&facts.fates) {
             add("engine.fates", Support::Played, words, how);
+        }
+        if let Some((words, how)) = Self::capture_uses(&facts.fates) {
+            add("engine.captures", Support::Played, words, how);
         }
         if !facts.sides.is_empty() {
             add("engine.sides", Support::Played,
@@ -2822,6 +2828,30 @@ mod tests {
         assert_eq!(told, [("units/empty.fbi", false), ("units/hydra.fbi", true)], "{text}");
         let uses = report.engine.iter().find(|u| u.code == "engine.fates").expect("told how it plays");
         assert!(uses.message.contains("as they are destroyed: 1; that some sides alone may build: 1; that nobody can capture: 1"), "{}", uses.message);
+        assert_words(&report);
+    }
+
+    /// What comes out of a unit a weapon took is looked for, and what goes with taking over but does
+    /// nothing as it is given is told.
+    #[test]
+    fn weapons_that_take_over_are_checked() {
+        let f = Fixture::new(); f.valid("base");
+        f.put("mod", "weapons/bites.tdf", b"[BITE]{range=40;captureonkill=1;capturecolors=1;diesonhit=1;[CAPTURESPAWN]{After=60;[A]{Unit=EXAMPLE;Count=5;}[B]{Unit=NOSUCHBROOD;}}[DAMAGE]{default=100;}}\n\
+            [HALF]{range=40;capturehealth=0.5;[DAMAGE]{default=100;}}\n\
+            [STUNNER]{range=40;paralyzer=1;captureonkill=1;[DAMAGE]{default=100;}}\n\
+            [SOFT]{range=40;captureonkill=1;}\n\
+            [EMPTY]{range=40;captureonkill=1;[CAPTURESPAWN]{Count=3;}[DAMAGE]{default=100;}}\n\
+            [GUN]{range=40;[DAMAGE]{default=100;}}");
+        let options = Options { target_layer: Some("mod".into()), ..Default::default() };
+        let report = validate(&f.vfs(&["base", "mod"]), &options, |_| true);
+        let text = report.to_text();
+        let missing: Vec<&str> = report.issues.iter().filter(|i| i.code == "reference.missing").map(|i| i.message.as_str()).collect();
+        assert!(missing.iter().any(|m| m.contains("BITE took it over, what comes out of it") && m.contains("unit NOSUCHBROOD")), "{text}");
+        assert!(!missing.iter().any(|m| m.contains("unit EXAMPLE")), "{text}");
+        let told: Vec<&str> = report.issues.iter().filter(|i| i.code == "weapon.capture").map(|i| i.message.split(' ').next().unwrap()).collect();
+        assert_eq!(told, ["EMPTY", "HALF", "SOFT", "STUNNER"], "{text}");
+        let uses = report.engine.iter().find(|u| u.code == "engine.captures").expect("told how it plays");
+        assert!(uses.message.contains("take over what they would destroy: 2; that use up the unit firing them: 1"), "{}", uses.message);
         assert_words(&report);
     }
 

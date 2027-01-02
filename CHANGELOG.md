@@ -26,6 +26,9 @@
 - For mod makers, three new keys for units ([docs/MODDING.md](docs/MODDING.md), "A unit's making and its end"):
   `[DEATHSPAWN]` lets other units out of one as it is destroyed, the crew of a carrier, say, or the brood of a nest;
   `OnlySide` keeps a unit to the sides it names, in factories that others have too; and `Capturable=0` lets nobody take it.
+- For mod makers, weapons that take over what they would destroy ([docs/MODDING.md](docs/MODDING.md), "Weapons that take
+  over"): with `captureonkill=1` the last hit turns an enemy's unit to your side, worn down, in the colours it had if you
+  like, and something of yours may come out of it when it falls in its turn. `diesonhit=1` uses a unit up by its own hit.
 - The Invader and the Roach can be sent at a target. Tell one to attack and it walks past whatever it meets on the way,
   up to that unit or place, and blows up there. On any other order they still go off at the first enemy they come near.
 
@@ -51,6 +54,8 @@
   were drawn as green ones, with grass and earth over their paving. Crater Islands, Crystal Treasure Island, Mounds of
   Mars and Polyp Fields, which name none either, are drawn as what they are too, and so is any map of a mod that leaves
   its world out: by the trees, rocks and buildings standing on it.
+- A unit that closes its armour to all damage, as a mod's may, can blow itself up. Its countdown ended and nothing
+  happened.
 
 ## 1.2.1 — 2027-01-02
 

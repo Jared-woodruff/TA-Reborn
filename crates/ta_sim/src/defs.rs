@@ -1439,6 +1439,9 @@ pub struct WeaponType {
     pub min_range: Fx,
     /// Its stun (`paralyzetime`), compiled: none for TA's weapons.
     pub stun: Option<Stun>,
+    /// How it takes over what it would destroy (`captureonkill`: `combat/takeover.rs`), compiled:
+    /// none for TA's weapons.
+    pub takeover: Option<Takeover>,
     pub def: ta_data::WeaponDef,
 }
 
@@ -1451,6 +1454,17 @@ pub struct Stun {
     pub radius: Option<Fx>,
     pub on_fire: bool,
     pub exempt: CategorySet,
+}
+
+/// How a weapon takes over what it would destroy (`ta_data::CaptureDef`), compiled: the share of its
+/// most health a unit has then, the categories it destroys all the same, whether what it takes keeps
+/// its colours, and what comes out of that once it is destroyed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Takeover {
+    pub health: Fx,
+    pub exempt: CategorySet,
+    pub colors: bool,
+    pub spawns: Vec<crate::sim::spawns::SpawnSpec>,
 }
 
 impl WeaponType {
@@ -1722,6 +1736,12 @@ impl WeaponTypes {
                         radius: (w.paralyze_radius > 0.0).then(|| Fx::from_f64(w.paralyze_radius.min(1.0e6))),
                         on_fire: w.paralyze_on_fire,
                         exempt: token_set(&categories, &w.paralyze_exempt),
+                    }),
+                    takeover: w.capture.as_ref().filter(|_| !w.paralyzer).map(|c| Takeover {
+                        health: Fx::from_f64(c.health.clamp(0.0, 1.0)),
+                        exempt: token_set(&categories, &c.exempt),
+                        colors: c.colors,
+                        spawns: crate::sim::spawns::compile_spawns(&c.spawns, "", data),
                     }),
                     def: w.clone(),
                 }

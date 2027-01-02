@@ -21,6 +21,8 @@ use crate::world::{CELL, Occupant, World};
 
 mod projectiles;
 mod stun;
+mod takeover;
+pub(crate) use takeover::Hit;
 
 #[cfg(test)]
 mod launch_tests;
@@ -2563,15 +2565,23 @@ impl Sim {
             }
         }
         self.scratch = near;
+        // (Its unit is used up by the first of them that hits an enemy, `diesonhit`: `combat/takeover.rs`.)
+        let spent = w.def.dies_on_hit && self.hits_an_enemy(source_player, &victims);
         if w.paralyzer {
             for (id, amount) in victims {
                 self.paralyze_unit(id, amount, source, Some(w.id));
+            }
+            if spent {
+                self.used_up(source);
             }
             return;
         }
         for (id, dmg) in victims {
             let dir = self.unit(id).map(|u| u.pos - pos).unwrap_or(FxVec3::ZERO);
-            self.damage_unit(id, dmg, source, dir, Some(w.id));
+            self.damage_unit(id, dmg, source, dir, Some(Hit { weapon: w.id, player: source_player }));
+        }
+        if spent {
+            self.used_up(source);
         }
         // Scorch/knock over trees and other destructible features.
         self.damage_features(pos, r, w.default_damage, w.def.fire_starter);
@@ -2608,8 +2618,8 @@ impl Sim {
         }
     }
 
-    /// `weapon`: the weapon type that did it, if one did (its victim's computer player is told).
-    pub(crate) fn damage_unit(&mut self, id: UnitId, damage: Fx, source: UnitId, dir: FxVec3, weapon: Option<usize>) {
+    /// `hit`: the weapon that did it, if one did (its victim's computer player is told), and whose.
+    pub(crate) fn damage_unit(&mut self, id: UnitId, damage: Fx, source: UnitId, dir: FxVec3, hit: Option<Hit>) {
         if damage <= Fx::ZERO {
             return;
         }
@@ -2638,7 +2648,7 @@ impl Sim {
         u.last_attacker = Some(source);
         u.last_hit_tick = tick;
         u.last_damage = dmg;
-        u.last_weapon = weapon;
+        u.last_weapon = hit.map(|h| h.weapon);
         // HitByWeapon(x, z) as RockUnit's: 500 × the direction the hit pushes the unit, in its
         // own frame (x from its z component, z from its x). The scripts jolt their hull by
         // that many angle units (about 3°); read as angles of up to 45°, hits tipped tanks
@@ -2646,8 +2656,10 @@ impl Sim {
         let local = rotate_y(dir, -u.heading);
         let flat = local.length_xz();
         let (ax, az) = if flat > Fx::ZERO { (((local.z * 500) / flat).to_int() as i32, ((local.x * 500) / flat).to_int() as i32) } else { (0, 0) };
-        let killed = u.health <= Fx::ZERO;
-        if killed {
+        let fatal = u.health <= Fx::ZERO;
+        // (A weapon that takes over what it would destroy leaves it standing: `combat/takeover.rs`.)
+        let taken = fatal && self.taken_over(id, hit, source);
+        if fatal && !taken && let Some(u) = self.unit_mut(id) {
             u.dead = true;
             u.killer = Some(source);
         }
@@ -2662,6 +2674,9 @@ impl Sim {
             self.alert(owner, id, pos);
         }
         self.start_script(id, "HitByWeapon", &[ax, az]);
+        if taken {
+            return;
+        }
         // Return fire at an enemy when allowed: only with real, automatic, non-interceptor weapons
         // that can hit the attacker (a bad target too, as docs/ARCHITECTURE.md has it) (a target on
         // an empty slot would never clear, leaving the unit forever "busy"; damaged aircraft then
@@ -2702,6 +2717,19 @@ impl Sim {
                 ws.contact = CONTACT_TICKS;
             }
         }
+    }
+
+    /// Destroys a unit by its own hand, as it blows itself up or a weapon of its own uses it up: nobody's kill,
+    /// and a blow as hard as they come. What spares it from others' blows (its armour closed, its veterancy, a
+    /// perk, a battle of tougher units) does not spare it from this one: a closed Viper that blew itself up was
+    /// dead only at the fourth blow, what closes to all damage (`DamageModifier=0`) never.
+    pub(crate) fn destroy_itself(&mut self, id: UnitId) {
+        let (types, tick) = (self.types.clone(), self.tick);
+        let Some(u) = self.unit_mut(id).filter(|u| !u.dead) else { return };
+        let blow = u.max_health(types.get(u.type_id)) * 2;
+        u.health -= blow;
+        (u.last_attacker, u.last_weapon, u.last_hit_tick, u.last_damage) = (Some(id), None, tick, blow);
+        (u.dead, u.killer) = (true, Some(id));
     }
 
     /// Tells `player` that their unit `id` at `pos` is under attack, ten seconds at least after
@@ -3111,7 +3139,7 @@ impl Sim {
         }
         self.scratch = near;
         for (id, dmg) in victims {
-            self.damage_unit(id, dmg, nobody, FxVec3::ZERO, Some(w.id));
+            self.damage_unit(id, dmg, nobody, FxVec3::ZERO, Some(Hit { weapon: w.id, player: None }));
         }
     }
 

@@ -858,6 +858,12 @@ impl PieceBounds {
     }
 }
 
+/// The player colour a unit is drawn in: its owner's, or of one a weapon took over and left its colours,
+/// the one it had ([`Sim::wears`]).
+pub(crate) fn colour_worn(sim: &Sim, u: &ta_sim::Unit) -> u32 {
+    sim.players.get(sim.wears(u) as usize).map_or(0, |p| p.color as u32)
+}
+
 /// What the scene last showed of a unit gone this tick (see [`Scene::take_departed`]).
 pub struct Remnant {
     pub model: ModelId,
@@ -1010,6 +1016,11 @@ impl Scene {
         }
         self.visual(unit).and_then(|v| v.model)
             .or_else(|| self.departed.get(&unit).map(|remains| remains.model))
+    }
+
+    /// The player colour `unit` is drawn in, or was last drawn in where it is gone this tick.
+    pub fn colour_of(&self, sim: &Sim, unit: UnitId) -> Option<u32> {
+        sim.unit(unit).map(|u| colour_worn(sim, u)).or_else(|| self.visual(unit).map(|v| v.team)).or_else(|| self.departed.get(&unit).map(|remains| remains.team))
     }
 
     /// Registers the model for every unit type up front so the GPU buffers are built once.
@@ -1390,7 +1401,7 @@ impl Scene {
                 v.hit = (tick, (lost * 10.0).clamp(0.35, 1.0));
             }
             v.health = u.health;
-            v.team = sim.players.get(u.owner as usize).map_or(0, |p| p.color as u32);
+            v.team = colour_worn(sim, u);
             let variants = if sim.is_enemy(u.owner, skin_viewer) { enemy_models } else { models };
             v.model = variants.get(&u.type_id).copied().flatten();
             (v.prev, v.cur) = (if jump { pose } else { v.cur }, pose);
@@ -1651,7 +1662,7 @@ impl Scene {
             Some(DrawInstance {
                 model,
                 pieces: &v.matrices,
-                team: sim.players.get(u.owner as usize).map_or(0, |p| p.color as u32),
+                team: colour_worn(sim, u),
                 flags,
                 build,
                 damage,

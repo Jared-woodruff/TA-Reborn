@@ -796,6 +796,14 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   battle's restrictions (`is_allowed`) and the type's `OnlySide` (`sides_own`); orders, factories,
   upgrades, every build menu and the computer players' `is_allowed` go by it. **Who can be taken**:
   `Sim::can_be_taken` (`Capturable`, no Commander nor one carrying one).
+* **Weapons that take over, for mods** (docs/MODDING.md, "Weapons that take over"; `combat/takeover.rs`,
+  `ta_data::CaptureDef`). `damage_unit` is told the weapon and whose shot it was (`Hit`): where the blow
+  would end an enemy's finished unit and the weapon takes over, `taken_over` changes its owner as a capture
+  does (`change_owner`, with its cargo and drones, all of it within the unit limit), gives it the weapon's share of
+  its health and notes in its rare state (`Unusual::taken`: reset by any other change of owner, in the checksum
+  where set) which weapon it was, when, and the colours it had where it keeps them. `Sim::wears` says whose
+  colours a unit is drawn in (`scene::colour_worn`), `Sim::lets_out` what comes out of it and in how many ticks.
+  A shot of a `diesonhit` weapon that harms an enemy destroys the unit that fired it (`used_up`).
 * **Standing orders** (`Command::SetStates`, never touching the queue): fire (hold, return,
   at will) and movement. Idle armed units hit from beyond their reach answer by movement
   state: Maneuver advances on the attacker within a 420 px leash and walks back afterwards,

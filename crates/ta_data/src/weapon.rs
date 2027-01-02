@@ -186,6 +186,12 @@ pub struct WeaponDef {
     /// The categories of the units its stun spares (`paralyzeexempt`, `Category` tokens: any one
     /// of them; empty, none).
     pub paralyze_exempt: String,
+    /// It takes over what it would destroy (`captureonkill=1` and what goes with it:
+    /// [`crate::CaptureDef`]). None: it destroys, as all of TA's own do.
+    pub capture: Option<crate::CaptureDef>,
+    /// The unit that fires it is used up by it (`diesonhit=1`): destroyed by its own hand as a shot of
+    /// it first hits an enemy.
+    pub dies_on_hit: bool,
     /// How it looks beyond TA's own keys ([`WeaponLook`]): presentation only, which the
     /// simulation never reads.
     pub look: WeaponLook,
@@ -385,6 +391,8 @@ impl WeaponDef {
             paralyze_radius: f("paralyzeradius", 0.0).max(0.0),
             paralyze_on_fire: b("paralyzeonfire"),
             paralyze_exempt: st("paralyzeexempt").to_ascii_uppercase(),
+            capture: crate::CaptureDef::of(s),
+            dies_on_hit: b("diesonhit"),
             look: WeaponLook::from_tdf(s),
         }
     }

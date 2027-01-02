@@ -1,6 +1,6 @@
 //! TA Reborn's logistics in words (docs/MODDING.md: air transports with slots, teleporting, drones,
 //! factories that move; and what comes out of a unit as it is destroyed, whose it is to build and
-//! whether it can be taken), for the information page (F1) and the enhancements' lists.
+//! whether it can be captured), for the information page (F1) and the enhancements' lists.
 
 use ta_sim::defs::Enhancement;
 use ta_sim::sim::drones::DroneSpec;
@@ -61,21 +61,36 @@ pub(crate) fn lines(sim: &Sim, ty: &UnitType, unit: Option<&Unit>) -> Vec<String
     out
 }
 
-/// Units that come out of another, in words: "5 × Crawler, 1 × Trooper".
-fn come_out(sim: &Sim, kinds: &[SpawnSpec]) -> String {
-    kinds.iter().map(|k| format!("{} × {}", k.count, crate::chat::unit_label(sim, k.unit_type))).collect::<Vec<_>>().join(", ")
+/// Units that come out of another, each with the ticks until it would (`name`: what a type of unit is
+/// called): in words by that time, the soonest first ("5 × Crawler, 1 × Trooper").
+pub(super) fn come_out<'a>(kinds: impl Iterator<Item = (&'a SpawnSpec, u64)>, name: &dyn Fn(usize) -> String) -> Vec<(u64, String)> {
+    let mut out: std::collections::BTreeMap<u64, Vec<String>> = Default::default();
+    for (k, left) in kinds {
+        out.entry(left).or_default().push(format!("{} × {}", k.count, name(k.unit_type)));
+    }
+    out.into_iter().map(|(left, units)| (left, units.join(", "))).collect()
 }
 
 /// What a mod says of a type's making and its end: whose it is to build, what comes out of it once it
-/// is destroyed, that nobody captures it.
-pub(crate) fn fate_lines(sim: &Sim, ty: &UnitType) -> Vec<String> {
+/// is destroyed, that nobody captures it. Of a `unit` in play, what comes out of it now and what would
+/// later: a weapon that took it over may have left something in it ([`Sim::lets_out`]).
+pub(crate) fn fate_lines(sim: &Sim, ty: &UnitType, unit: Option<&Unit>) -> Vec<String> {
     let mut out = Vec::new();
     if !ty.def.only_side.is_empty() {
         let sides: Vec<String> = ty.def.only_side.iter().map(|s| ta_ui::i18n::td(s).to_string()).collect();
         out.push(tf("Built only by {sides}", &[("sides", &sides.join(", "))]));
     }
-    if !ty.death_spawn.is_empty() {
-        out.push(tf("Destroyed, it lets out {units}", &[("units", &come_out(sim, &ty.death_spawn))]));
+    let name = |id: usize| crate::chat::unit_label(sim, id);
+    let out_of = match unit {
+        Some(u) => come_out(sim.lets_out(u), &name),
+        None => come_out(ty.death_spawn.iter().map(|k| (k, 0)), &name),
+    };
+    for (left, units) in out_of {
+        out.push(if left == 0 {
+            tf("Destroyed, it lets out {units}", &[("units", &units)])
+        } else {
+            tf("Destroyed in {secs} s or later, it lets out {units}", &[("units", &units), ("secs", &left.div_ceil(30))])
+        });
     }
     if !ty.def.capturable {
         out.push(t("Cannot be captured").to_string());
