@@ -104,8 +104,9 @@ impl Scan<'_> {
     /// The mod's scenarios (`scenarios/*.toml` of its own, as the game lists them, whatever a
     /// later mod's file of the same name): each read, its id its own among the mod's, its map
     /// among those Skirmish offers, its sides, units and position words in the game data and on
-    /// the map (as the Scenarios page checks them before it starts one), and its `[mutators]`'
-    /// names.
+    /// the map (as the Scenarios page checks them before it starts one), on each side it offers
+    /// the player; units of a side that changes that nothing stands for; waves out of units their
+    /// force never has; and its `[mutators]`' names.
     fn scenarios(&mut self, target: &str, progress: &mut dyn FnMut(Progress<'_>) -> bool) {
         let files = self.vfs.layer_list(target, "scenarios", Some("toml"));
         let Some(first) = files.first() else { return };
@@ -151,7 +152,22 @@ impl Scan<'_> {
             let mut starts: Vec<(f32, f32)> = map.and_then(|m| m.info.schemas.first()).map(|schema| schema.start_positions.iter().map(|&(_, x, z)| (x, z)).collect()).unwrap_or_default();
             starts.resize(starts.len().max(s.forces().count()), (2048.0, 2048.0));
             let ground = scenario::Ground { size: (4096.0, 4096.0), starts };
-            for need in s.needs(&ground, &data) {
+            // (On each side the player may take: the page offers those that have all they need, so
+            // it cannot be started at all where none has: told of the side it is written for.)
+            let sides: Vec<String> = s.sides().into_iter().map(str::to_string).collect();
+            let mut needs: Vec<(String, Vec<scenario::Need>)> = sides.into_iter().map(|side| { let needs = s.played_as(&side, &data).needs(&ground, &data); (side, needs) }).collect();
+            let none = needs.iter().all(|(_, needs)| !needs.is_empty());
+            let own = needs.iter().position(|(side, _)| side.eq_ignore_ascii_case(&s.player.side)).filter(|_| none).map_or(Vec::new(), |i| std::mem::take(&mut needs[i].1));
+            for (side, needs) in needs.into_iter().filter(|(_, needs)| !none && !needs.is_empty()) {
+                let missing: Vec<String> = needs.into_iter().map(|need| match need {
+                    scenario::Need::Side(name) | scenario::Need::Unit(name) | scenario::Need::Extractor(name) => name,
+                    scenario::Need::Place(bad) => bad.words,
+                }).collect();
+                let words = enf("On the side {side}, which it offers, the scenario lacks {missing}: the Scenarios page leaves that side out.", [("side", Fill::name(&side)), ("missing", Fill::name(&missing.join(", ")))]);
+                self.content_issue(Severity::Warning, "scenario.choice", &path, scenario::line_naming(&text, &side), words, en("Offer sides the game data has, and name what stands for each unit there in a [[counterpart]]."));
+                if self.halted { return; }
+            }
+            for need in own {
                 let (code, line, words, suggestion) = match need {
                     scenario::Need::Side(side) => ("scenario.side", scenario::line_naming(&text, &side),
                         enf("The scenario gives a force the side {side}, which the game data has not: it cannot be started.", [("side", Fill::name(&side))]),
@@ -167,6 +183,23 @@ impl Scan<'_> {
                         en("Stand metal extractors on the deposits, other units in a line or a grid.")),
                 };
                 self.content_issue(Severity::Error, code, &path, line, words, suggestion);
+                if self.halted { return; }
+            }
+            // (On another side than the file's the player's units stand for their counterparts.)
+            for side in s.sides().into_iter().filter(|side| crate::scenario::force_side(&data, side).is_some()) {
+                let alone = s.without_counterpart(side, &data);
+                if alone.is_empty() { continue; }
+                let words = enf("On the side {side} the scenario keeps {units}: nothing of that side is known to stand for them.", [("side", Fill::name(side)), ("units", Fill::name(&alone.join(", ")))]);
+                self.content_issue(Severity::Warning, "scenario.counterpart", &path, scenario::line_naming(&text, &alone[0]), words, en("Say what stands for each in a [[counterpart]]; the same unit for both sides keeps it on purpose."));
+                if self.halted { return; }
+            }
+            // A wave out of units its force is not given, nor ever builds (nobody plays it).
+            for wave in s.waves.iter().filter(|w| w.remnant <= 0.0) {
+                let (Some(out_of), owner) = (&wave.out_of, s.wave_owner(wave)) else { continue };
+                let placed = s.forces().nth(owner as usize).is_some_and(|f| f.units.iter().any(|p| p.count > 0 && p.unit.eq_ignore_ascii_case(out_of)) || f.commander && out_of.eq_ignore_ascii_case("commander"));
+                if placed || !s.passive(owner) { continue; }
+                let words = enf("A wave comes out of {unit}, but its force is given none and nobody plays it to build one: the wave never comes.", [("unit", Fill::name(out_of))]);
+                self.content_issue(Severity::Warning, "scenario.wave", &path, scenario::line_naming(&text, out_of), words, en("Place some among its force's units, or give the wave a remnant."));
                 if self.halted { return; }
             }
             // (A scenario's mutators by the simulation's names: another is passed over.)

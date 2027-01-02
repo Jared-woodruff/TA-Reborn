@@ -8,7 +8,7 @@
 //! wrong: `TA_LAYOUT_DIR=<folder>` (`TA_SCENARIO=<id>`, a custom one of the settings folder's
 //! too; `TA_SCENARIO_DIFFICULTY` for one difficulty; `TA_REGION_UNIT` for its region picture).
 
-use super::tests::{battle, bare_battle, test_assets};
+use super::tests::{bare_battle, battle, each_side, shipped, test_assets};
 use super::*;
 use ta_sim::world::{MoveSpec, Occupant, World};
 use ta_sim::{Locomotion, Unit};
@@ -117,16 +117,15 @@ fn unit_issues(sim: &Sim, bare: &Sim, u: &Unit, name: &str, issues: &mut Vec<Str
     }
 }
 
-/// Where a wave's units would come in, as `Sim::send_waves` brings them (on a copy of the
-/// battle as it starts): each with the target it attack-moves to. (Of the waves that come the
-/// same way, the biggest: a repeating wave's last.)
-pub(super) fn wave_arrivals(sim: &Sim) -> Vec<(usize, ta_sim::mission::Wave, FxVec3, Vec<ta_sim::UnitId>, Sim)> {
+/// Where a wave's units would come in, brought in on a copy of the battle as it starts. (Of the
+/// waves that come the same way, the biggest: a repeating wave's last.)
+pub(super) fn wave_arrivals(sim: &Sim) -> Vec<(usize, ta_sim::mission::Wave, Vec<ta_sim::mission::Arrival>, Sim)> {
     let waves = sim.mission.as_ref().map(|m| m.waves.clone()).unwrap_or_default();
     let mut ways: Vec<(usize, ta_sim::mission::Wave)> = Vec::new();
     for (k, wave) in waves.into_iter().enumerate() {
         let size = |w: &ta_sim::mission::Wave| w.units.iter().map(|&(_, n)| n as usize).sum::<usize>();
         let kinds = |w: &ta_sim::mission::Wave| w.units.iter().map(|&(t, _)| t).collect::<Vec<_>>();
-        match ways.iter_mut().find(|(_, w)| w.owner == wave.owner && w.from == wave.from && w.target == wave.target && kinds(w) == kinds(&wave)) {
+        match ways.iter_mut().find(|(_, w)| w.owner == wave.owner && w.from == wave.from && w.target == wave.target && w.out_of == wave.out_of && kinds(w) == kinds(&wave)) {
             Some(way) if size(&way.1) < size(&wave) => *way = (k, wave),
             Some(_) => {}
             None => ways.push((k, wave)),
@@ -135,21 +134,8 @@ pub(super) fn wave_arrivals(sim: &Sim) -> Vec<(usize, ta_sim::mission::Wave, FxV
     ways.into_iter()
         .map(|(k, wave)| {
             let mut copy = sim.clone();
-            let nearest = copy
-                .units()
-                .filter(|u| !u.dead && u.carried_by.is_none() && copy.allied(u.owner, 0))
-                .map(|u| u.pos)
-                .min_by_key(|p| (*p - wave.from).xz().length_sq_raw());
-            let target = wave.target.or_else(|| if wave.friendly { None } else { nearest }).unwrap_or(wave.from);
-            let heading = ta_sim::fixed::heading_of(target - wave.from);
-            let mut arrived = Vec::new();
-            for &(type_id, count) in &wave.units {
-                arrived.extend(copy.place_units_bound(type_id, wave.owner, wave.from, count, heading, Some(target)));
-            }
-            for &id in &arrived {
-                copy.put_in_flight(id, None);
-            }
-            (k, wave, target, arrived, copy)
+            let arrived = copy.bring_wave(&wave);
+            (k, wave, arrived, copy)
         })
         .collect()
 }
@@ -199,34 +185,34 @@ pub(super) fn placement_issues(sim: &Sim, bare: &Sim, scenario: &Scenario, groun
         }
     }
     // Waves come in where they can, near where they are meant to, and can get where they go.
-    for (k, wave, target, arrived, copy) in wave_arrivals(sim) {
+    for (k, wave, arrived, copy) in wave_arrivals(sim) {
         let wanted: usize = wave.units.iter().map(|&(_, n)| n as usize).sum();
         if arrived.len() < wanted {
             issues.push(format!("wave {k} (p{} at {}s): {} of {wanted} units came in", wave.owner, wave.tick / 30, arrived.len()));
         }
         let tag = |u: &Unit| format!("wave {k} (p{} at {}s): {} at ({}, {})", wave.owner, wave.tick / 30, copy.unit_type(u).name, u.pos.x.to_int(), u.pos.z.to_int());
-        for &id in &arrived {
-            let u = copy.unit(id).unwrap();
+        for a in &arrived {
+            let u = copy.unit(a.unit).unwrap();
             unit_issues(&copy, bare, u, &tag(u), &mut issues);
-            if let Some(v) = copy.units().find(|v| !v.dead && v.id != id && inside_each_other(&copy, u, v)) {
+            if let Some(v) = copy.units().find(|v| !v.dead && v.id != a.unit && inside_each_other(&copy, u, v)) {
                 issues.push(format!("{} came in inside {}", tag(u), name(v)));
             }
         }
-        for &id in &arrived {
-            let u = copy.unit(id).unwrap();
+        for a in &arrived {
+            let u = copy.unit(a.unit).unwrap();
             let t = copy.unit_type(u);
             if !ground_unit(t) {
                 continue;
             }
             let spec = copy.move_spec(u.type_id);
-            let far = (u.pos - wave.from).xz().length().to_int();
+            let far = (u.pos - a.at).xz().length().to_int();
             if far > WAVE_SPREAD {
-                issues.push(format!("wave {k} (p{} at {}s): {} came in {far} px from ({}, {})", wave.owner, wave.tick / 30, t.name, wave.from.x.to_int(), wave.from.z.to_int()));
+                issues.push(format!("wave {k} (p{} at {}s): {} came in {far} px from ({}, {})", wave.owner, wave.tick / 30, t.name, a.at.x.to_int(), a.at.z.to_int()));
             }
-            let goal = copy.world.component(&spec, anchor(&spec, target));
+            let goal = copy.world.component(&spec, anchor(&spec, a.target));
             let here = copy.world.component(&spec, anchor(&spec, u.pos));
             if goal != 0 && here != goal {
-                issues.push(format!("wave {k} (p{} at {}s): {} cannot get to its target ({}, {})", wave.owner, wave.tick / 30, t.name, target.x.to_int(), target.z.to_int()));
+                issues.push(format!("wave {k} (p{} at {}s): {} cannot get to its target ({}, {})", wave.owner, wave.tick / 30, t.name, a.target.x.to_int(), a.target.z.to_int()));
             }
         }
     }
@@ -283,14 +269,14 @@ fn every_scenario_places_its_forces_by_the_simulations_rules() {
         eprintln!("TA install not found; skipping");
         return;
     };
-    let entries: Vec<Entry> = catalogue(&assets).into_iter().filter(|e| e.origin != Origin::Own).collect();
+    let entries = shipped(&assets);
     let mut all = Vec::new();
     for entry in &entries {
         for difficulty in DIFFICULTIES {
             let (bare, ground) = bare_battle(&assets, entry, difficulty);
             let (sim, _, _) = battle(&assets, entry, difficulty);
             for issue in placement_issues(&sim, &bare, &entry.scenario, &ground) {
-                all.push(format!("{} ({difficulty:?}): {issue}", entry.scenario.id));
+                all.push(format!("{} ({}, {difficulty:?}): {issue}", entry.scenario.id, entry.scenario.player.side));
             }
         }
     }
@@ -460,13 +446,16 @@ fn scenario_layout_maps() {
     };
     let mut report = String::new();
     // (A custom scenario of the settings folder's too, when named: a layout tried out there.)
-    for entry in catalogue(&assets).iter().filter(|e| (e.origin != Origin::Own || wanted.is_some()) && wanted.as_deref().is_none_or(|w| e.scenario.id == w)) {
+    let entries = catalogue(&assets).into_iter().filter(|e| (e.origin != Origin::Own || wanted.is_some()) && wanted.as_deref().is_none_or(|w| e.scenario.id == w));
+    for entry in &entries.flat_map(|e| each_side(&e, &assets)).collect::<Vec<_>>() {
         let s = &entry.scenario;
+        // (One the player has a choice of sides in: pictures for each.)
+        let name = if entry.sides.len() > 1 { format!("{}-{}", file_name(&s.id), s.player.side.to_ascii_lowercase()) } else { file_name(&s.id) };
         for &difficulty in &difficulties {
             let (bare, ground) = bare_battle(&assets, entry, difficulty);
             let (sim, run, _) = battle(&assets, entry, difficulty);
             let issues = placement_issues(&sim, &bare, s, &ground);
-            report.push_str(&format!("== {} ({difficulty:?}) on {}: {} units, {} issues\n", s.id, s.map, sim.units().count(), issues.len()));
+            report.push_str(&format!("== {} ({}, {difficulty:?}) on {}: {} units, {} issues\n", s.id, s.player.side, s.map, sim.units().count(), issues.len()));
             for (n, i) in issues.iter().enumerate() {
                 report.push_str(&format!("  [{n}] {i}\n"));
             }
@@ -486,9 +475,17 @@ fn scenario_layout_maps() {
                 }
             }
             let arrivals = wave_arrivals(&sim);
-            for (k, wave, target, arrived, copy) in &arrivals {
-                let far = arrived.iter().filter_map(|&id| copy.unit(id)).map(|u| (u.pos - wave.from).xz().length().to_int()).max().unwrap_or(0);
-                report.push_str(&format!("  wave {k}: p{} at {}s from ({}, {}) to ({}, {}): {} units, farthest {far} px in\n", wave.owner, wave.tick / 30, wave.from.x.to_int(), wave.from.z.to_int(), target.x.to_int(), target.z.to_int(), arrived.len()));
+            for (k, wave, arrived, copy) in &arrivals {
+                // (Each place it comes in at.)
+                let mut places: Vec<&ta_sim::mission::Arrival> = Vec::new();
+                for a in arrived {
+                    if places.iter().all(|p| p.at != a.at) { places.push(a); }
+                }
+                for p in places {
+                    let here = arrived.iter().filter(|a| a.at == p.at).filter_map(|a| copy.unit(a.unit));
+                    let far = here.clone().map(|u| (u.pos - p.at).xz().length().to_int()).max().unwrap_or(0);
+                    report.push_str(&format!("  wave {k}: p{} at {}s from ({}, {}) to ({}, {}): {} units, farthest {far} px in\n", wave.owner, wave.tick / 30, p.at.x.to_int(), p.at.z.to_int(), p.target.x.to_int(), p.target.z.to_int(), here.count()));
+                }
             }
             if difficulty != Difficulty::Normal && difficulties.len() > 1 {
                 continue;
@@ -500,12 +497,12 @@ fn scenario_layout_maps() {
             let size = ((w as f32 * 16.0 / scale) as u32, (h as f32 * 16.0 / scale) as u32);
             let mut img = terrain(&sim, &view, size);
             draw_units(&mut img, &view, &sim, s, &issues);
-            for (_, wave, target, arrived, copy) in &arrivals {
+            for (_, wave, arrived, copy) in &arrivals {
                 let c = owner_colour(s, wave.owner);
-                view.cross(&mut img, (wave.from.x.to_f32(), wave.from.z.to_f32()), 6, c);
-                view.line(&mut img, (wave.from.x.to_f32(), wave.from.z.to_f32()), (target.x.to_f32(), target.z.to_f32()), [c[0], c[1], c[2], 90]);
-                for &id in arrived {
-                    let u = copy.unit(id).unwrap();
+                for a in arrived {
+                    view.cross(&mut img, (a.at.x.to_f32(), a.at.z.to_f32()), 6, c);
+                    view.line(&mut img, (a.at.x.to_f32(), a.at.z.to_f32()), (a.target.x.to_f32(), a.target.z.to_f32()), [c[0], c[1], c[2], 90]);
+                    let u = copy.unit(a.unit).unwrap();
                     view.circle(&mut img, (u.pos.x.to_f32(), u.pos.z.to_f32()), 12.0, None, [255, 255, 255, 200]);
                 }
             }
@@ -516,7 +513,7 @@ fn scenario_layout_maps() {
                 view.cross(&mut img, (x, z), 8, [255, 255, 0, 255]);
                 view.number(&mut img, (x + 40.0 * scale / 4.0, z), k + 1, 2, [255, 255, 0, 255]);
             }
-            img.save(dir.join(format!("{}_map.png", file_name(&s.id)))).unwrap();
+            img.save(dir.join(format!("{name}_map.png"))).unwrap();
             // Where a tank can go (`TA_REGION_UNIT`, ARMSTUMP by default), a cell a pixel: the
             // ground the player's start is on green, other ground in colours of its own, what it
             // cannot stand on black; brighter higher.
@@ -548,33 +545,36 @@ fn scenario_layout_maps() {
                 for &(x, z, r) in &run.areas {
                     view.circle(&mut img, (x, z), r, None, [255, 255, 255, 255]);
                 }
-                img.save(dir.join(format!("{}_regions.png", file_name(&s.id)))).unwrap();
+                img.save(dir.join(format!("{name}_regions.png"))).unwrap();
             }
             // Close up round each force's start, and round each wave's way in.
             let mut spots: Vec<(String, (f32, f32))> = starts.iter().enumerate().map(|(k, &p)| (format!("p{k}"), p)).collect();
-            for (k, wave, _, _, _) in &arrivals {
-                let p = (wave.from.x.to_f32(), wave.from.z.to_f32());
-                if !spots.iter().any(|(_, q)| (q.0 - p.0).hypot(q.1 - p.1) < 600.0) {
-                    spots.push((format!("wave{k}"), p));
+            for (k, _, arrived, _) in &arrivals {
+                for p in arrived.iter().map(|a| (a.at.x.to_f32(), a.at.z.to_f32())) {
+                    if !spots.iter().any(|(_, q)| (q.0 - p.0).hypot(q.1 - p.1) < 600.0) {
+                        // (One that comes in at several places: each of them.)
+                        let of_it = spots.iter().filter(|(label, _)| label.starts_with(&format!("wave{k}"))).count();
+                        spots.push((if of_it == 0 { format!("wave{k}") } else { format!("wave{k}-{}", of_it + 1) }, p));
+                    }
                 }
             }
             for (label, (x, z)) in spots {
                 let view = View { x0: x - 1200.0, z0: z - 1200.0, scale: 3.0 };
                 let mut img = terrain(&sim, &view, (800, 800));
-                for (_, wave, _, arrived, copy) in &arrivals {
-                    for &id in arrived {
-                        let u = copy.unit(id).unwrap();
+                for (_, wave, arrived, copy) in &arrivals {
+                    for a in arrived {
+                        let u = copy.unit(a.unit).unwrap();
                         let t = copy.unit_type(u);
                         let r = t.footprint.0.max(t.footprint.1) as f32 * 8.0;
                         view.circle(&mut img, (u.pos.x.to_f32(), u.pos.z.to_f32()), r, None, [255, 255, 255, 220]);
+                        view.cross(&mut img, (a.at.x.to_f32(), a.at.z.to_f32()), 8, owner_colour(s, wave.owner));
                     }
-                    view.cross(&mut img, (wave.from.x.to_f32(), wave.from.z.to_f32()), 8, owner_colour(s, wave.owner));
                 }
                 draw_units(&mut img, &view, &sim, s, &issues);
                 for &(ax, az, r) in &run.areas {
                     view.circle(&mut img, (ax, az), r, None, [255, 255, 255, 255]);
                 }
-                img.save(dir.join(format!("{}_{label}.png", file_name(&s.id)))).unwrap();
+                img.save(dir.join(format!("{name}_{label}.png"))).unwrap();
             }
         }
     }

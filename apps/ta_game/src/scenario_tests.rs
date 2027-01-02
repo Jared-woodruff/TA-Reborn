@@ -27,12 +27,15 @@ fn assets() -> (Assets, ta_formats::tnt::TntMap) {
     let dir = std::env::temp_dir().join(format!("ta_scenario_review_{}_{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(dir.join("units")).unwrap();
     std::fs::create_dir_all(dir.join("gamedata")).unwrap();
-    for name in ["ARMCOM", "CORCOM", "ARMCOM2", "TANK"] {
-        std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO]{{UnitName={name};ObjectName={name};Commander={};CanMove=1;MaxVelocity=1;MaxDamage=1000;}}", u8::from(name != "TANK"))).unwrap();
+    for name in ["ARMCOM", "CORCOM", "ARMCOM2", "TANK", "ARMPW", "CORAK"] {
+        std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO]{{UnitName={name};ObjectName={name};Commander={};CanMove=1;MaxVelocity=1;MaxDamage=1000;}}", u8::from(name.contains("COM")))).unwrap();
+    }
+    for name in ["ARMGATE", "CORGATE"] {
+        std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO]{{UnitName={name};FootprintX=4;FootprintZ=4;MaxDamage=1000;}}")).unwrap();
     }
     std::fs::write(dir.join("units/TOWER.fbi"), "[UNITINFO]{UnitName=TOWER;FootprintX=2;FootprintZ=2;MaxDamage=1000;}").unwrap();
     std::fs::write(dir.join("units/MEX.fbi"), "[UNITINFO]{UnitName=MEX;FootprintX=2;FootprintZ=2;MaxDamage=1000;ExtractsMetal=1;}").unwrap();
-    std::fs::write(dir.join("gamedata/sidedata.tdf"), "[SIDE0]{name=ARM;commander=ARMCOM;} [SIDE1]{name=CORE;commander=CORCOM;} [SIDE2]{name=ARM;commander=ARMCOM2;}").unwrap();
+    std::fs::write(dir.join("gamedata/sidedata.tdf"), "[SIDE0]{name=ARM;nameprefix=ARM;commander=ARMCOM;} [SIDE1]{name=CORE;nameprefix=COR;commander=CORCOM;} [SIDE2]{name=ARM;nameprefix=ARM;commander=ARMCOM2;} [SIDE3]{name=GHOST;nameprefix=GHO;commander=GHOCOM;}").unwrap();
     let mut vfs = ta_vfs::Vfs::new(); vfs.mount_mod_dir(&dir, "test").unwrap();
     let data = Arc::new(ta_data::GameData::load(&vfs));
     let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
@@ -202,7 +205,7 @@ fn catalogue_preflight_allows_starts_generated_for_extra_forces() {
         let source = format!("{SOURCE}\n[[ally]]\nside = 'ARM'\nstart = '200 800'\n[[wave]]\nat = 30\nplayer = true\nfrom = 'start 3'\nto = 'start 1'\nunits = [{{unit = 'TANK'}}]");
         let scenario = Scenario::parse(&source).unwrap();
         assert!(check(&scenario, &assets).is_ok(), "{authored} authored starts must allow all three forces' indexes");
-        assert!(scenario.setup(&source, Difficulty::Normal, &assets, 7).is_ok());
+        assert!(scenario.setup(&source, "ARM", Difficulty::Normal, &assets, 7).is_ok());
         let other_references = source.replace("start = '200 800'", "start = 'start 3'")
             .replace("at = \"200 300\"", "at = 'start 3', patrol = 'start 3'")
             .replace("survive = 600", "reach = 'start 3', radius = 100, unit = 'commander'");
@@ -267,7 +270,7 @@ fn each_mods_scenarios_are_listed_and_known_by_the_mods_id() {
     assert_eq!(listed[1].origin, Origin::Mod { id: "beta".into(), name: "Beta Mod".into() });
     assert_eq!((listed[0].scenario.title.as_str(), listed[1].scenario.title.as_str()), ("Alpha's Siege", "Beta's Siege"));
     assert!(listed.iter().all(|e| e.problem.is_none()), "{:?}", listed.iter().map(|e| &e.problem).collect::<Vec<_>>());
-    let setup = listed[1].scenario.setup(&listed[1].source, Difficulty::Normal, &assets, 7).unwrap();
+    let setup = listed[1].scenario.setup(&listed[1].source, listed[1].side(""), Difficulty::Normal, &assets, 7).unwrap();
     let start = setup.scenario.unwrap();
     assert_eq!(start.id, "beta/siege", "the battle is known by the mod's scenario's id");
     assert_eq!(Scenario::parse(&start.source).unwrap().known_as(&start.id).id, "beta/siege", "as the game reads it again");
@@ -291,4 +294,59 @@ fn the_scenario_formats_mutators_and_forces_are_the_simulations() {
     let shown = toml::to_string(&ta_sim::Mutators::default()).unwrap();
     assert_eq!(toml::from_str::<ta_data::scenario::Mutators>(&shown).unwrap(), defaults, "the same defaults");
     assert_eq!(ta_data::scenario::MAX_FORCES, ta_sim::unit::MAX_PLAYERS);
+}
+
+/// A scenario that gives the player a choice of sides, set up and laid out on the other one: its
+/// enemy changes sides with the player and every unit stands for its counterpart; the sides whose
+/// units are here are offered, one that has none is not; each force has the colour the file gives
+/// it; waves come out of the enemy's gates, as many as were placed, with what is for other
+/// difficulties left out; and a battle set up on a side is the same read again from its record.
+#[test]
+fn a_scenario_is_set_up_on_the_side_the_player_takes() {
+    let (assets, map) = assets();
+    let source = SOURCE
+        .replace("side = \"ARM\"", "side = \"ARM\"\nsides = [\"ARM\", \"CORE\", \"GHOST\"]\ncolor = \"yellow\"")
+        .replace("{unit = \"TANK\", at = \"200 300\", from = \"easy\", until = \"hard\"}", "{unit = \"ARMPW\", count = 3, at = \"200 300\"}, {unit = \"TANK\", at = \"300 200\", player_side = \"CORE\"}")
+        .replace("side = \"CORE\"\nstart", "side = \"CORE\"\nswaps = true\ncolor = 7\nunits = [{unit = \"CORGATE\", at = \"700 300\"}, {unit = \"CORGATE\", at = \"700 700\"}]\nstart")
+        + r#"
+[[wave]]
+at = 30
+out_of = "CORGATE"
+units = [{unit = "CORAK", count = 4}, {unit = "TANK", count = 1, boss = true, from_difficulty = "hard"}]
+[[wave]]
+at = 60
+until_difficulty = "easy"
+units = [{unit = "CORAK"}]
+out_of = "CORGATE"
+[[message]]
+at = 5
+from = "Command"
+text = "The gates."
+until_difficulty = "normal"
+"#;
+    let scenario = Scenario::parse(&source).unwrap();
+    let entry = Entry::new(scenario, source.clone(), Origin::Own, &assets);
+    assert_eq!((entry.sides.clone(), entry.problem.clone()), (vec!["ARM".to_string(), "CORE".to_string()], None), "the side without a Commander here is not offered");
+    assert_eq!([entry.side("core"), entry.side("GHOST"), entry.side("")], ["CORE", "ARM", "ARM"]);
+    for (side, other, ours, theirs, gate, tanks) in [("ARM", "CORE", "ARMPW", "CORAK", "CORGATE", 0), ("CORE", "ARM", "CORAK", "ARMPW", "ARMGATE", 1)] {
+        let setup = entry.scenario.setup(&entry.source, side, Difficulty::Normal, &assets, 7).unwrap();
+        assert_eq!(setup.players.iter().map(|p| (p.side.as_str(), p.color, p.team, p.start)).collect::<Vec<_>>(), [(side, 6, 0, 0), (other, 7, 1, 1)]);
+        // (As the battle reads it: from the file, by the side its player has.)
+        let start = setup.scenario.as_ref().unwrap();
+        let played = Scenario::parse(&start.source).unwrap().known_as(&start.id).played_as(&setup.players[0].side, &assets.data);
+        let players: Vec<_> = setup.players.iter().enumerate().map(|(i, p)| ta_sim::PlayerSetup { side: p.side.clone(), color: p.color, start: FxVec3::ZERO, metal: Fx::ZERO, energy: Fx::ZERO, ai: i > 0 }).collect();
+        for (difficulty, waves, boss, messages) in [(Difficulty::Easy, 2, 0, 1), (Difficulty::Normal, 1, 0, 1), (Difficulty::Hard, 1, 1, 0)] {
+            let mut sim = Sim::new(assets.types.clone(), assets.data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 7);
+            sim.set_team(1, 1);
+            let run = played.apply(&mut sim, difficulty, &ground()).unwrap();
+            let id = |name: &str| assets.types.id(name).unwrap();
+            let count = |owner: u8, name: &str| sim.units().filter(|u| u.owner == owner && u.type_id == id(name)).count();
+            assert_eq!([count(0, ours), count(0, theirs), count(0, "TANK"), count(1, gate), count(0, &format!("{}COM", &side[..3]))], [3, 0, tanks, 2, 1], "{side} {difficulty:?}");
+            let sent = &sim.mission.as_ref().unwrap().waves;
+            assert_eq!((sent.len(), run.waves, run.messages.len()), (waves, waves as u32, messages), "{side} {difficulty:?}");
+            assert_eq!(sent[0].units.iter().map(|u| u.0).collect::<Vec<_>>(), [vec![id(theirs)], vec![id("TANK"); boss]].concat());
+            assert!(sent.iter().all(|w| w.out_of == Some(OutOf { unit: id(gate), whole: 2, remnant: Fx::ZERO })), "{sent:?}");
+            assert_eq!(run.doors.iter().map(|d| (d.owner, d.unit, d.whole, d.standing)).collect::<Vec<_>>(), [(1, id(gate), 2, 2)]);
+        }
+    }
 }

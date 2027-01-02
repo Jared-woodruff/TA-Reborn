@@ -6019,6 +6019,16 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   `text`, `side` "player", "enemy N" or "ally N", `from_difficulty`), which come in on the
   comms card (`hud/comms.rs`) as the AI's chatter does, with the speaker's side's Commander
   on its screen and HEADQUARTERS, ALLIED COMMAND or ENEMY COMMAND under the name.
+* **The player's side**: a file is written for one side (`[player] side`) and may offer others
+  (`sides`). `ta_data::Scenario::played_as(side, data)` makes of it the scenario as it is on that
+  side, before anything else reads it: the player's units and those its goals name stand for their
+  counterparts (the file's `[[counterpart]]`s, else `ta_data::counterparts`: the same letters after
+  the sides' name prefixes, else a table of TA's pairs; a change of that table changes how old
+  records of such scenarios play), the forces that `swaps` exchange sides with it, what is of
+  `player_side` alone is kept or left out, and the briefing is that side's. The side chosen is the
+  setup's own (`players[0].side`), and the file is kept as written: a saved game or a replay makes
+  the same of it again. The page (`Entry::side`), the setup, the mod check and the layout pictures
+  all go through it, each side for itself (`without_counterpart` tells the units nothing stands for).
 * **Positions** are words that fit any map (`Ground::place`): `start N` (the map's start
   positions), `centre`, compass points, `X% Z%`, `X Z` pixels, then `toward <place> by
   <pixels>` and `+ DX DZ`. Units go on rings round the spot (`Sim::place_units_bound`:
@@ -6036,7 +6046,11 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   `MissionRules::holds`; the HUD reads the clock for each goal's own position/radius.
   Destroying the Commanders also waits for enemy Commanders scheduled in future waves.
 * **Waves** (`Wave`, sent by `check_mission`): units of an enemy appear at a place (several
-  split by `|` take turns) and attack-move to a place or the player's nearest forces;
+  split by `|` take turns) and attack-move to a place or the player's nearest forces; or they
+  come out of the sender's own units of a type (`out_of`: `Wave::out_of`, `Sim::doors`), dealt
+  round those that stand, each kind by the share standing of those the scenario placed, rounded, one
+  at the least; once none stands `remnant`'s share comes from the wave's place, or nothing, and
+  then the wave is no longer waited for (`wave_to_come`: one being built may send yet);
   `every`/`times` repeat them (`times` 0: until the end, capped at 200), each `grow` times
   bigger; counts scale with the difficulty (Easy 0.6, Hard 1.5) but `boss` units'. Their
   units then hunt (`hunt`, every 2 s): idle ones attack-move to the player's nearest

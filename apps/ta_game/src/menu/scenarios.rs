@@ -118,11 +118,15 @@ impl Menu {
         self.page = Page::Scenarios;
     }
 
-    /// Chooses the scenario `id` on the page, its row brought into view.
-    pub fn select_scenario(&mut self, id: &str) {
+    /// Chooses the scenario `id` on the page, its row brought into view, and the player's side in it
+    /// where one is given.
+    pub fn select_scenario(&mut self, id: &str, side: Option<&str>) {
         if let Some(i) = self.scenarios.iter().position(|e| e.scenario.id.eq_ignore_ascii_case(id)) {
             self.scenario_selected = i;
             self.reveal = true;
+        }
+        if let Some(side) = side {
+            self.scenario_side = side.to_string();
         }
     }
 
@@ -143,7 +147,10 @@ impl Menu {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     self.scenario_list(ui, assets, progress, &fit, foot, reveal);
                 });
-                let Some(entry) = self.scenarios.get(self.scenario_selected).cloned() else { return };
+                let Some(entry) = self.scenarios.get(self.scenario_selected) else { return };
+                // (As it is on the player's side: its words, its goals, its map.)
+                let side = entry.side(&self.scenario_side).to_string();
+                let entry = entry.played_as(&side, &assets.data);
                 let middle = ui.available_width() - GAP - CARD;
                 ui.vertical(|ui| {
                     ui.set_width(middle);
@@ -155,7 +162,9 @@ impl Menu {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if self.scenario_card(ui, assets, &entry, progress, &fit, foot) {
                         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                        match entry.scenario.setup(&entry.source, self.scenario_difficulty, assets, self.seed ^ 0x5CE7) {
+                        // (From the file as it is written, for the side on the card.)
+                        let side = entry.side(&self.scenario_side);
+                        match self.scenarios[self.scenario_selected].scenario.setup(&entry.source, side, self.scenario_difficulty, assets, self.seed ^ 0x5CE7) {
                             Ok(setup) => action = MenuAction::Start(setup),
                             Err(e) => {
                                 log::warn!("scenario {}: {e:#}", entry.scenario.id);
@@ -287,6 +296,18 @@ impl Menu {
         let at = ui.cursor().top();
         ui.add_space((foot - below - at).max(0.0));
         let from = ui.cursor().top();
+        // The player's side, where there is a choice of them.
+        if entry.sides.len() > 1 {
+            ui.label(w::caption("YOUR SIDE"));
+            let names: Vec<String> = entry.sides.iter().map(|side| side_name(assets, side)).collect();
+            let options: Vec<(usize, &str)> = names.iter().map(String::as_str).enumerate().collect();
+            let now = entry.side(&self.scenario_side);
+            let mut chosen = entry.sides.iter().position(|side| side == now).unwrap_or(0);
+            if w::segmented_raw_fill(ui, &mut chosen, &options).changed() {
+                self.scenario_side = entry.sides[chosen].clone();
+            }
+            ui.add_space(8.0);
+        }
         ui.label(w::caption("DIFFICULTY"));
         super::medals::choice(ui, &mut self.scenario_difficulty, records(progress, s));
         ui.add_space(8.0);
@@ -300,6 +321,13 @@ impl Menu {
         fit.measured(ui.ctx(), "the card's foot", 196.0, ui.min_rect().bottom() - from);
         start
     }
+}
+
+/// A side's name as the player reads it (one of several of its name with its Commander's: see
+/// [`crate::setup::side_choices`]).
+fn side_name(assets: &Assets, side: &str) -> String {
+    let choices = crate::setup::side_choices(&assets.data);
+    choices.into_iter().find(|c| c.key.eq_ignore_ascii_case(side)).map_or_else(|| td(side).to_string(), |c| c.label)
 }
 
 /// The map a scenario is set on, where it is installed.
@@ -418,7 +446,7 @@ fn scenario_map(ui: &mut egui::Ui, assets: &Assets, entry: &Entry, frame: Rect) 
     let home = ground.place(&s.player.start).unwrap_or((ground.size.0 / 2.0, ground.size.1 / 2.0));
     for (i, wave) in s.waves.iter().enumerate() {
         let friends = wave.player || wave.ally.is_some();
-        for (k, from) in wave.from.split('|').enumerate() {
+        for (k, from) in s.wave_places(wave).into_iter().enumerate() {
             if let Ok(from) = ground.place(from) {
                 placed.advance(&painter, from, home, if friends { GREEN } else { Color32::from_rgb(255, 92, 70) }, time);
                 pointed |= said(ui, ("wave", i * 16 + k), placed.at(from.0, from.1), 16.0, if friends { n("Reinforcements arrive here") } else { n("Attacks come from here") });
@@ -427,10 +455,11 @@ fn scenario_map(ui: &mut egui::Ui, assets: &Assets, entry: &Entry, frame: Rect) 
     }
     // The sides (kept on the picture), in the colours the battle gives them: you, the enemies
     // (!), the allies (+); each on its pin, those further off first.
-    let mut sides: Vec<(f32, f32, u8, &str, &'static str)> = std::iter::once((&s.player, 0u8, t("YOU"), n("You start here")))
-        .chain(s.enemies.iter().enumerate().map(|(i, f)| (f, [1u8, 3, 5, 7, 2][i % 5], "!", n("An enemy starts here"))))
-        .chain(s.allies.iter().enumerate().map(|(i, f)| (f, [8u8, 6, 4, 9][i % 4], "+", n("An ally starts here"))))
-        .filter_map(|(f, colour, mark, words)| ground.place(&f.start).ok().map(|(x, z)| (x, z, colour, mark, words)))
+    let mut sides: Vec<(f32, f32, u8, &str, &'static str)> = std::iter::once((&s.player, t("YOU"), n("You start here")))
+        .chain(s.enemies.iter().map(|f| (f, "!", n("An enemy starts here"))))
+        .chain(s.allies.iter().map(|f| (f, "+", n("An ally starts here"))))
+        .zip(s.colors())
+        .filter_map(|((f, mark, words), colour)| ground.place(&f.start).ok().map(|(x, z)| (x, z, colour, mark, words)))
         .collect();
     sides.sort_by(|a, b| placed.at(a.0, a.1).y.total_cmp(&placed.at(b.0, b.1).y));
     for (i, &(x, z, colour, mark, words)) in sides.iter().enumerate() {

@@ -139,11 +139,13 @@ impl Hud {
                     crate::hud_skin::lights(ui, rect, f, color);
                 }
             }
-            // The waves: how many have come, and when the next one does.
-            if run.waves > 0 {
+            // The waves: how many have come, and when the next one does. Once nothing is left for any
+            // of them to come out of, that alone.
+            let over = !run.doors.is_empty() && game.sim.next_wave().is_none() && rules.waves.iter().any(|w| !w.friendly);
+            if run.waves > 0 && !over {
                 let sent = rules.waves_sent;
                 let text = if run.kind == Kind::Endless { tf("Wave {n}", &[("n", &sent)]) } else { tf("Wave {n} of {total}", &[("n", &sent), ("total", &run.waves)]) };
-                let next = rules.next_wave().map(|w| w.tick.saturating_sub(now));
+                let next = game.sim.next_wave().map(|w| w.tick.saturating_sub(now));
                 ui.horizontal(|ui| {
                     let (dot, _) = ui.allocate_exact_size(EVec2::new(8.0, 14.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot.center(), 3.0, crate::theme::caution());
@@ -155,6 +157,27 @@ impl Hud {
                         });
                     }
                 });
+            }
+            // What they come out of, and how many of those stand.
+            if !run.doors.is_empty() {
+                let said: Vec<(String, String, egui::Color32)> = if over {
+                    vec![(t("No more waves can come").to_string(), String::new(), pal().good)]
+                } else {
+                    run.doors.iter().map(|d| (tf("The waves come from: {unit}", &[("unit", &d.name)]), format!("{} / {}", d.standing, d.whole.max(d.standing)), crate::theme::caution())).collect()
+                };
+                for (text, count, color) in said {
+                    ui.horizontal_top(|ui| {
+                        let (dot, _) = ui.allocate_exact_size(EVec2::new(8.0, 14.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.0, color);
+                        ui.vertical(|ui| {
+                            ui.set_width(WIDTH - 16.0);
+                            ui.add(egui::Label::new(RichText::new(text).font(body(13.0)).color(pal().text_bright)).wrap());
+                            if !count.is_empty() {
+                                ui.label(RichText::new(count).font(value(13.0)).color(pal().text));
+                            }
+                        });
+                    });
+                }
             }
             if run.kind == Kind::Endless {
                 ui.horizontal(|ui| {

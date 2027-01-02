@@ -14,6 +14,15 @@
 - Trees, rocks, cars, pipes and buildings go up in fire when they are shot to pieces, as they did in 1997, each as big as it
   is, and their leaves, stones, scraps and bricks fly. They just vanished until now. What is reclaimed or burns down
   still goes quietly.
+- For mod makers, scenarios can do more ([docs/MODDING.md](docs/MODDING.md), "Scenarios"):
+  - The player may choose a side. Write a scenario for one, name the sides it offers, and it is played on any of them: the
+    units of the one stand for those of the other, by a table of TA's pairs or by pairs of your own, and the enemy changes
+    sides with the player where you say so. A side may have a briefing and forces of its own.
+  - Waves can come out of buildings: gates, factories or nests that send each wave between them. Less comes as they
+    fall, and nothing once the last is gone. The goals count how many still stand.
+  - A wave, a kind of unit in it and a transmission can be for some difficulties only, and each force can be given its team
+    colour.
+  - The mod check looks at each side a scenario offers, and tells of units nothing stands for and of waves that would never come.
 
 ### Changed
 - The buildings of the city maps stop shots, as in the original: shells, lasers and missiles go off on their walls, knocking

@@ -2333,7 +2333,7 @@ impl State {
         });
         let tutorial_lesson = args.tutorial.map(|n| n.clamp(1, crate::tutorial::LESSONS.len()) - 1);
         let mission_setup = mission_setup.or(tutorial_lesson.map(crate::tutorial::setup));
-        let mission_setup = mission_setup.or_else(|| args.scenario.as_deref().and_then(|id| crate::scenario::setup_by_id(&assets, id, crate::scenario::difficulty_from_env(), seed)));
+        let mission_setup = mission_setup.or_else(|| args.scenario.as_deref().and_then(|id| crate::scenario::setup_by_id(&assets, id, args.side.as_deref(), crate::scenario::difficulty_from_env(), seed)));
         // `--demo stage`: the scene's battle (on `--map`, or the map it names).
         // `--benchmark`: its first scene.
         let mission_setup = match (&benchmark, mission_setup) {
@@ -3275,9 +3275,9 @@ impl State {
             Some("units") => state.menu.open_units(),
             Some("scenarios") => {
                 state.menu.open_scenarios(&state.assets);
-                // (`TA_SCENARIO=<id>`: that one chosen.)
+                // (`TA_SCENARIO=<id>`: that one chosen, on `TA_SCENARIO_SIDE=<side>`.)
                 if let Ok(id) = std::env::var("TA_SCENARIO") {
-                    state.menu.select_scenario(&id);
+                    state.menu.select_scenario(&id, std::env::var("TA_SCENARIO_SIDE").ok().as_deref());
                 }
             }
             Some("multiplayer") => state.menu.page = crate::menu::Page::Multiplayer,

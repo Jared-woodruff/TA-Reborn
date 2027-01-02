@@ -86,8 +86,9 @@ pub mod translations;
 /// (else a warning), and a small texture whole to its last mip level not noted; 36: a theme's
 /// lettering held to its picture behind the bars as well as the column's, and to the etched wall
 /// where it gives one of them none (`theme.contrast`); 37: a weapon its unit's script never aims told as
-/// one that never fires (`script.weapon`).
-pub const SCHEMA_VERSION: u32 = 37;
+/// one that never fires (`script.weapon`); 38: a scenario's sides checked one by one (`scenario.choice`,
+/// `scenario.counterpart`), and its waves out of units that are never there (`scenario.wave`).
+pub const SCHEMA_VERSION: u32 = 38;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -4042,6 +4043,46 @@ module = "units/far.wasm"
     /// against an enemy's, with `extra` after its forces (units, goals, mutators).
     fn scenario(id: &str, extra: &str) -> String {
         format!("id = \"{id}\"\ntitle = \"{id} title\"\ntagline = \"t\"\nbriefing = \"b\"\nmap = \"Test Field\"\nkind = \"battle\"\nvictory = [{{ destroy = \"commander\" }}]\n\n[player]\nside = \"ARM\"\nstart = \"start 1\"\ncommander = true\n\n[[enemy]]\nside = \"ARM\"\nstart = \"start 2\"\ncommander = true\n{extra}")
+    }
+
+    /// A scenario that offers the player a choice of sides is checked on each: one that has all it
+    /// needs on one is played on that, a side it cannot be played on told of and not offered; a
+    /// unit nothing stands for told of (not one given for both on purpose); a wave out of a unit
+    /// its force never has told of (not where a computer player may build it, nor where a share of
+    /// it comes all the same). Where it can be played on none, its errors are those of the side it
+    /// is written for.
+    #[test]
+    fn a_scenarios_sides_and_its_waves_out_of_buildings_are_checked() {
+        let f = Fixture::new();
+        for name in ["ARMCOM", "CORCOM", "ARMPW", "CORAK", "CORKROG", "ARMGATE", "CORGATE"] {
+            f.put("base", &format!("units/{name}.fbi"), format!("[UNITINFO]{{UnitName={name};ObjectName=example;CanMove=1;}}"));
+            f.put("base", &format!("scripts/{name}.cob"), script("base", &[cob::op::RETURN]));
+        }
+        f.put("base", "objects3d/example.3do", model("base"));
+        f.put("base", "gamedata/sidedata.tdf", b"[SIDE0]{name=ARM;nameprefix=ARM;commander=ARMCOM;} [SIDE1]{name=CORE;nameprefix=COR;commander=CORCOM;}");
+        f.put("base", "maps/field.ota", b"[GlobalHeader]{missionname=Test Field;numplayers=2;[Schema 0]{Type=Network 1;[specials]{[special0]{specialwhat=StartPos1;XPos=500;ZPos=500;}[special1]{specialwhat=StartPos2;XPos=1500;ZPos=1500;}}}}");
+        f.put("base", "maps/field.tnt", b"");
+        let wave = |keys: &str| format!("\n[[wave]]\nat = 30\nout_of = \"CORGATE\"\n{keys}units = [{{ unit = \"CORAK\" }}]\n");
+        let either = |id: &str, sides: &str, extra: &str| scenario(id, extra).replace("side = \"ARM\"\nstart = \"start 1\"", &format!("side = \"CORE\"\nsides = {sides}\nunits = [{{ unit = \"CORAK\", at = \"start 1\" }}, {{ unit = \"CORKROG\", at = \"start 1\" }}]\nstart = \"start 1\""));
+        f.put("mod", "scenarios/good.toml", either("good", "[\"ARM\", \"CORE\"]", &format!("units = [{{ unit = \"CORGATE\", at = \"start 2\" }}]\n{}\n[[counterpart]]\nARM = \"CORKROG\"\nCORE = \"CORKROG\"\n", wave(""))));
+        f.put("mod", "scenarios/some.toml", either("some", "[\"ARM\", \"CORE\", \"TAL\"]", &wave("")));
+        f.put("mod", "scenarios/built.toml", either("built", "[\"CORE\"]", &format!("ai = \"hard\"\n{}", wave(""))));
+        f.put("mod", "scenarios/remnant.toml", either("remnant", "[\"CORE\"]", &wave("remnant = 0.5\n")));
+        f.put("mod", "scenarios/none.toml", either("none", "[\"ARM\", \"CORE\"]", "").replace("\"CORAK\"", "\"NOSUCH\""));
+        let report = validate(&f.vfs(&["base", "mod"]), &Options { target_layer: Some("mod".into()), ..Default::default() }, |_| true);
+        let text = report.to_text();
+        let of = |file: &str| report.issues.iter().filter(|i| i.path == format!("scenarios/{file}.toml")).map(|i| (i.code.as_str(), i.severity, i.line)).collect::<Vec<_>>();
+        for whole in ["good", "built", "remnant"] { assert_eq!(of(whole), [], "{whole}: {text}"); }
+        assert_eq!(of("some"), [
+            ("scenario.choice", Severity::Warning, Some(11)),
+            ("scenario.counterpart", Severity::Warning, Some(12)),
+            ("scenario.wave", Severity::Warning, Some(23)),
+        ], "{text}");
+        assert!(report.issues.iter().any(|i| i.code == "scenario.choice" && i.message.contains("TAL") && !i.message.contains("CORAK")), "{text}");
+        assert!(report.issues.iter().any(|i| i.code == "scenario.counterpart" && i.message.contains("ARM") && i.message.contains("CORKROG") && !i.message.contains("CORAK")), "{text}");
+        assert_eq!(of("none").first(), Some(&("scenario.unit", Severity::Error, Some(12))), "{text}");
+        assert!(!of("none").iter().any(|i| i.0 == "scenario.choice"), "{text}");
+        assert!(report.engine.iter().any(|e| e.code == "engine.scenarios"));
     }
 
     /// A mod's scenarios, soundtracks and mutator presets, read as the game reads them: what the

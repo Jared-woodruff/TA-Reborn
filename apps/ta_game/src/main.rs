@@ -133,7 +133,7 @@ pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "ta-reborn", about = "Total Annihilation Reborn")]
-#[command(group(clap::ArgGroup::new("sided").args(["map", "skin_in_battle"]).multiple(true)))]
+#[command(group(clap::ArgGroup::new("sided").args(["map", "skin_in_battle", "scenario"]).multiple(true)))]
 pub struct Args {
     /// Local player profile ID (normally selected in the launcher).
     #[arg(long)]
@@ -147,7 +147,8 @@ pub struct Args {
     pub map: Option<String>,
     /// With --map: the player's side (ARM, CORE, or another of the game data's), as the
     /// launcher's QUICK BATTLE gives the commander's allegiance; ARM when left out. With
-    /// --skin-in-battle: whose units wear the skin.
+    /// --skin-in-battle: whose units wear the skin. With --scenario: the player's side, where
+    /// the scenario offers it.
     #[arg(long, requires = "sided", value_name = "SIDE")]
     pub side: Option<String>,
     /// With --map: how many computer players the player faces, allied against them (one when

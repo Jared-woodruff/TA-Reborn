@@ -8,6 +8,12 @@
 //!
 //! Units are placed by name at positions given in words that fit any map (`start 2`, `centre`,
 //! `start 1 toward start 2 by 600`: [`Ground::place`]).
+//!
+//! A scenario may leave the player's side to the player (`[player] sides`): the file is written for
+//! one, and [`Scenario::played_as`] makes of it what another plays, each of its units standing for
+//! its counterpart.
+
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
@@ -149,6 +155,15 @@ pub struct Scenario {
     /// Transmissions at their times.
     #[serde(default, rename = "message")]
     pub messages: Vec<MessageSpec>,
+    /// Units that stand for one another where the player takes another side than the file's (see
+    /// [`Scenario::played_as`]): in each table a unit for a side, by the sides' names. They come
+    /// before TA's own pairs and the sides' like letters ([`crate::counterparts`]).
+    #[serde(default, rename = "counterpart")]
+    pub counterparts: Vec<BTreeMap<String, String>>,
+    /// The briefing for other sides of the player's than the file's, by the sides' names; for a
+    /// side without one, `briefing`.
+    #[serde(default)]
+    pub briefings: BTreeMap<String, String>,
 }
 
 /// A transmission at its time: who speaks, and what.
@@ -167,6 +182,33 @@ pub struct MessageSpec {
     /// Only from this difficulty up.
     #[serde(default)]
     pub from_difficulty: Option<String>,
+    /// Only up to this difficulty.
+    #[serde(default)]
+    pub until_difficulty: Option<String>,
+    /// Only where the player plays this side.
+    #[serde(default)]
+    pub player_side: Option<String>,
+}
+
+/// A force's colour: one of TA's ten, by its number there or its name ([`COLORS`]).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Color {
+    Number(u8),
+    Name(String),
+}
+
+/// The names of TA's ten player colours, in its order.
+pub const COLORS: [&str; 10] = ["blue", "red", "white", "green", "navy", "purple", "yellow", "black", "sky", "tan"];
+
+impl Color {
+    /// Its number among TA's ten; none for another number or name.
+    pub fn number(&self) -> Option<u8> {
+        match self {
+            Color::Number(n) => (usize::from(*n) < COLORS.len()).then_some(*n),
+            Color::Name(name) => COLORS.iter().position(|c| c.eq_ignore_ascii_case(name.trim())).map(|i| i as u8),
+        }
+    }
 }
 
 /// A side in a scenario: the player's or an enemy's.
@@ -175,6 +217,18 @@ pub struct MessageSpec {
 pub struct Force {
     /// "ARM", "CORE", or another side of the game data.
     pub side: String,
+    /// The player's: the sides the player may take, `side` (the one the file is written for) among
+    /// them; none: `side` alone.
+    #[serde(default)]
+    pub sides: Vec<String>,
+    /// An enemy's or an ally's: its side changes with the player's. One of the side the player
+    /// takes has the file's player's in exchange, one of the file's player's goes with the player
+    /// (see [`Scenario::played_as`]).
+    #[serde(default)]
+    pub swaps: bool,
+    /// Its colour, where the file says it (else the game gives each its own: [`Scenario::colors`]).
+    #[serde(default)]
+    pub color: Option<Color>,
     /// Where it stands (position words): its Commander, a computer player's base, the camera.
     pub start: String,
     #[serde(default)]
@@ -229,6 +283,9 @@ pub struct Placement {
     /// Only up to this difficulty ("easy", "normal"): help for the player.
     #[serde(default)]
     pub until: Option<String>,
+    /// Only where the player plays this side: placed as they are written, no counterparts.
+    #[serde(default)]
+    pub player_side: Option<String>,
 }
 
 /// A goal, in the file: `{ survive = 600 }`, `{ hold = "centre", radius = 400, seconds = 180 }`,
@@ -276,8 +333,18 @@ pub struct WaveSpec {
     /// Each repeat brings this many times the units of the one before.
     #[serde(default = "one_f")]
     pub grow: f32,
-    /// Where they appear (position words); several, split by `|`, take turns.
+    /// Where they appear (position words); several, split by `|`, take turns. (None: see
+    /// [`WaveSpec::out_of`].)
+    #[serde(default)]
     pub from: String,
+    /// The wave comes out of its force's units of this type (a gate, a factory, a hive), a share
+    /// out of each that stands when its time comes: as some of them fall, as much less of it comes.
+    #[serde(default)]
+    pub out_of: Option<String>,
+    /// The share of it (0 to 1) that still comes, `from` (or its force's start), once none of those
+    /// stands; 0, the default: none of it, until the force has built another.
+    #[serde(default)]
+    pub remnant: f32,
     /// Where they attack-move to; by default the player's forces nearest to where they
     /// appear.
     #[serde(default)]
@@ -299,6 +366,12 @@ pub struct WaveSpec {
     /// Only from this difficulty up.
     #[serde(default)]
     pub from_difficulty: Option<String>,
+    /// Only up to this difficulty.
+    #[serde(default)]
+    pub until_difficulty: Option<String>,
+    /// Only where the player plays this side: its units as they are written, no counterparts.
+    #[serde(default)]
+    pub player_side: Option<String>,
 }
 
 impl WaveSpec {
@@ -307,6 +380,11 @@ impl WaveSpec {
         // A large interval must stay in the future, never wrap back to the opening
         // seconds (or panic in a debug build).
         (self.at as u64 + repeat as u64 * self.every as u64) * 30
+    }
+
+    /// The places it takes in turn (`from`'s, split by `|`); none where `from` is not given.
+    pub fn places(&self) -> impl Iterator<Item = &str> {
+        self.from.split('|').map(str::trim).filter(|_| !self.from.trim().is_empty())
     }
 }
 
@@ -319,6 +397,12 @@ pub struct WaveUnit {
     /// Always this many, whatever the difficulty and growth (a Krogoth).
     #[serde(default)]
     pub boss: bool,
+    /// Only from this difficulty up.
+    #[serde(default)]
+    pub from_difficulty: Option<String>,
+    /// Only up to this difficulty.
+    #[serde(default)]
+    pub until_difficulty: Option<String>,
 }
 
 /// Why a file is not a scenario the game plays: its words (English, as the reader or the format
@@ -538,7 +622,44 @@ impl Scenario {
             return invalid("a scenario needs an id and something to win");
         }
         let difficulty = |word: &str| difficulty_rank(word).ok_or_else(|| Unread { message: format!("unknown scenario difficulty {word}"), line: line_naming(source, word) });
+        // (From one difficulty up to another, each where it is given.)
+        let span = |from: &Option<String>, until: &Option<String>, what: &str| {
+            let from = from.as_deref().map(difficulty).transpose()?;
+            let until = until.as_deref().map(difficulty).transpose()?;
+            if from.zip(until).is_some_and(|(from, until)| from > until) {
+                return Err(Unread { message: format!("{what}'s minimum difficulty exceeds its maximum"), line: None });
+            }
+            Ok(())
+        };
+        // The player's side, and what goes by it.
+        let sides = s.sides();
+        if !sides.iter().any(|side| side.eq_ignore_ascii_case(&s.player.side)) {
+            return invalid("the player's sides must have the side the scenario is written for among them");
+        }
+        if s.player.swaps {
+            return invalid("swaps is for enemies and allies: the player's side is chosen from sides");
+        }
+        if s.enemies.iter().chain(&s.allies).any(|force| !force.sides.is_empty()) {
+            return invalid("sides is the player's alone: an enemy's or an ally's side changes with swaps");
+        }
+        let of_player = |side: &str| {
+            if sides.iter().any(|s| s.eq_ignore_ascii_case(side)) { return Ok(()); }
+            Err(Unread { message: format!("{side} is none of the player's sides"), line: line_naming(source, side) })
+        };
+        for side in s.briefings.keys() { of_player(side)?; }
+        if s.counterparts.iter().any(|table| table.len() < 2) {
+            return invalid("a counterpart names a unit for each of two sides or more");
+        }
         for force in s.forces() {
+            if let Some(color) = &force.color
+                && color.number().is_none()
+            {
+                let (words, line) = match color {
+                    Color::Number(n) => (n.to_string(), None),
+                    Color::Name(name) => (name.clone(), line_naming(source, name)),
+                };
+                return Err(Unread { message: format!("unknown colour {words}: one of {}, or its number from 0", COLORS.join(", ")), line });
+            }
             if let Some(ai) = force.ai.as_deref()
                 && !ai.eq_ignore_ascii_case("none") && !ai.eq_ignore_ascii_case("chosen")
             { difficulty(ai)?; }
@@ -549,11 +670,8 @@ impl Scenario {
                 if placement.formation.is_none() && (placement.spacing.is_some() || placement.facing.is_some()) {
                     return invalid("spacing and facing need a formation");
                 }
-                let from = placement.from.as_deref().map(difficulty).transpose()?;
-                let until = placement.until.as_deref().map(difficulty).transpose()?;
-                if from.zip(until).is_some_and(|(from, until)| from > until) {
-                    return invalid("a placement's minimum difficulty exceeds its maximum");
-                }
+                span(&placement.from, &placement.until, "a placement")?;
+                if let Some(side) = &placement.player_side { of_player(side)?; }
             }
         }
         match &s.time {
@@ -565,7 +683,8 @@ impl Scenario {
         }
         for m in &s.messages {
             s.side_player(m.side.as_deref()).map_err(|message| Unread { message, line: None })?;
-            if let Some(word) = &m.from_difficulty { difficulty(word)?; }
+            span(&m.from_difficulty, &m.until_difficulty, "a message")?;
+            if let Some(side) = &m.player_side { of_player(side)?; }
         }
         for goal in s.victory.iter().chain(&s.defeat) {
             if let GoalSpec::Hold { radius, .. } | GoalSpec::EnemyHolds { radius, .. } | GoalSpec::Reach { radius, .. } = goal
@@ -575,7 +694,18 @@ impl Scenario {
             }
         }
         for w in &s.waves {
-            if let Some(word) = &w.from_difficulty { difficulty(word)?; }
+            span(&w.from_difficulty, &w.until_difficulty, "a wave")?;
+            for unit in &w.units { span(&unit.from_difficulty, &unit.until_difficulty, "a wave's unit")?; }
+            if let Some(side) = &w.player_side { of_player(side)?; }
+            if w.from.trim().is_empty() && w.out_of.is_none() {
+                return invalid("a wave needs a place it comes from, or units it comes out of (out_of)");
+            }
+            if !(0.0..=1.0).contains(&w.remnant) {
+                return invalid("a wave's remnant must be between 0 and 1");
+            }
+            if w.remnant > 0.0 && w.out_of.is_none() {
+                return invalid("remnant needs out_of");
+            }
             if !w.ally.is_none_or(|k| (1..=s.allies.len()).contains(&k)) {
                 return invalid("a wave for an ally the scenario hasn't");
             }
@@ -601,6 +731,167 @@ impl Scenario {
     /// The forces in player order: the player, the enemies, then the allies.
     pub fn forces(&self) -> impl Iterator<Item = &Force> {
         std::iter::once(&self.player).chain(&self.enemies).chain(&self.allies)
+    }
+
+    fn forces_mut(&mut self) -> impl Iterator<Item = &mut Force> {
+        std::iter::once(&mut self.player).chain(&mut self.enemies).chain(&mut self.allies)
+    }
+
+    /// The sides the player may take, each once, as the file lists them; the one it is written for
+    /// where it lists none.
+    pub fn sides(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for side in &self.player.sides {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(side)) { out.push(side); }
+        }
+        if out.is_empty() { out.push(&self.player.side); }
+        out
+    }
+
+    /// Each force's colour (TA's ten, by number), in player order: the file's, else the player blue,
+    /// the enemies red, green, purple, black and white, the allies sky, yellow, navy and tan. One
+    /// whose colour the file gives to another has the next that nobody has.
+    pub fn colors(&self) -> Vec<u8> {
+        const ENEMIES: [u8; 5] = [1, 3, 5, 7, 2];
+        const ALLIES: [u8; 4] = [8, 6, 4, 9];
+        let said: Vec<Option<u8>> = self.forces().map(|f| f.color.as_ref().and_then(Color::number)).collect();
+        let usual = |i: usize| match i.checked_sub(1) {
+            None => 0,
+            Some(k) if k < self.enemies.len() => ENEMIES[k % ENEMIES.len()],
+            Some(k) => ALLIES[(k - self.enemies.len()) % ALLIES.len()],
+        };
+        let mut out: Vec<Option<u8>> = said.iter().enumerate().map(|(i, c)| c.or_else(|| Some(usual(i)).filter(|u| !said.contains(&Some(*u))))).collect();
+        for i in 0..out.len() {
+            if out[i].is_none() {
+                let free = (1..COLORS.len() as u8).map(|k| (usual(i) + k) % COLORS.len() as u8).find(|c| !out.contains(&Some(*c)));
+                out[i] = free.or(Some(usual(i)));
+            }
+        }
+        out.into_iter().flatten().collect()
+    }
+
+    /// The scenario as it is played with the player on `side`, one of [`Scenario::sides`] (any other
+    /// is the file's own).
+    ///
+    /// On another side than the file's, what is the player's in it is that side's: each unit placed,
+    /// in the player's waves and in the goals about the player's own stands for its counterpart (the
+    /// file's `[[counterpart]]`, else [`crate::counterparts`]; one without any stays as it is). The
+    /// forces that swap ([`Force::swaps`]) change with it. What the file has for one side of the
+    /// player's alone (`player_side`) is there for that one as it is written, and gone for the others.
+    pub fn played_as(&self, side: &str, data: &crate::GameData) -> Scenario {
+        self.exchanged(side, data).0
+    }
+
+    /// The units that have no counterpart where the player takes `side`, though by their names they
+    /// are of the side that changes: [`Scenario::played_as`] leaves them as they are.
+    pub fn without_counterpart(&self, side: &str, data: &crate::GameData) -> Vec<String> {
+        self.exchanged(side, data).1
+    }
+
+    fn exchanged(&self, side: &str, data: &crate::GameData) -> (Scenario, Vec<String>) {
+        let written = self.player.side.as_str();
+        let side = self.sides().into_iter().find(|s| s.eq_ignore_ascii_case(side)).unwrap_or(written).to_string();
+        let mut s = self.clone();
+        let mut alone: Vec<String> = Vec::new();
+        let here = |only: &Option<String>| only.as_deref().is_none_or(|only| only.eq_ignore_ascii_case(&side));
+        if !side.eq_ignore_ascii_case(written) {
+            // Each force's side in the file, and the one it has now, where it changes.
+            let changes: Vec<Option<(&str, &str)>> = self
+                .forces()
+                .enumerate()
+                .map(|(i, force)| {
+                    if i == 0 || force.swaps && force.side.eq_ignore_ascii_case(written) {
+                        Some((force.side.as_str(), side.as_str()))
+                    } else if force.swaps && force.side.eq_ignore_ascii_case(&side) {
+                        Some((force.side.as_str(), written))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let mut change = |unit: &mut String, owner: usize| {
+                // (Words that name no unit: the Commander is its side's by itself.)
+                let word = ["commander", "everything", "army", "any"].iter().any(|word| unit.eq_ignore_ascii_case(word));
+                let Some(&Some((from, to))) = changes.get(owner).filter(|_| !word) else { return };
+                if let Some(other) = self.stands_for(data, unit, from, to) {
+                    *unit = other;
+                } else if force_side(data, from).is_some_and(|side| crate::counterparts::of_side(unit, side)) && !alone.contains(unit) {
+                    alone.push(unit.clone());
+                }
+            };
+            for (owner, force) in s.forces_mut().enumerate() {
+                for placed in force.units.iter_mut().filter(|p| p.player_side.is_none()) { change(&mut placed.unit, owner); }
+                if let Some((_, to)) = changes[owner] { force.side = to.to_string(); }
+            }
+            for (wave, as_written) in s.waves.iter_mut().zip(&self.waves).filter(|(w, _)| w.player_side.is_none()) {
+                let owner = self.wave_owner(as_written) as usize;
+                if let Some(unit) = &mut wave.out_of { change(unit, owner); }
+                for which in &mut wave.units { change(&mut which.unit, owner); }
+            }
+            // What the enemies' units have become, and those they have now.
+            let became: Vec<(String, String)> = self.enemies_units().zip(s.enemies_units()).map(|((was, _), (now, _))| (was.to_string(), now.to_string())).collect();
+            let theirs: Vec<String> = s.enemies_units().filter(|(_, only)| here(only)).map(|(unit, _)| unit.to_string()).collect();
+            let of_theirs = |unit: &str| (1..=self.enemies.len()).any(|k| changes[k].is_none() && force_side(data, &self.enemies[k - 1].side).is_some_and(|side| crate::counterparts::of_side(unit, side)));
+            for goal in s.victory.iter_mut().chain(&mut s.defeat) {
+                match goal {
+                    GoalSpec::Reach { unit: Some(unit), .. } => change(unit, 0),
+                    GoalSpec::Lose { lose } => change(lose, 0),
+                    // (Every one of a type, whichever enemy's. While one of them has it as it is written, it stays so; else
+                    // it is what has taken its place. What none has in the file they may build: it goes with the first
+                    // whose it can be, unless an enemy of its side is there as before.)
+                    GoalSpec::Destroy { destroy } if theirs.iter().any(|unit| unit.eq_ignore_ascii_case(destroy)) => {}
+                    GoalSpec::Destroy { destroy } => {
+                        if let Some((_, now)) = became.iter().find(|(was, now)| was.eq_ignore_ascii_case(destroy) && was != now) {
+                            *destroy = now.clone();
+                        } else if !of_theirs(destroy) {
+                            let written = destroy.clone();
+                            for k in 1..=self.enemies.len() {
+                                change(destroy, k);
+                                if *destroy != written { break; }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for force in s.forces_mut() { force.units.retain(|p| here(&p.player_side)); }
+        s.waves.retain(|w| here(&w.player_side));
+        s.messages.retain(|m| here(&m.player_side));
+        if let Some((_, words)) = self.briefings.iter().find(|(s, _)| s.eq_ignore_ascii_case(&side)) { s.briefing = words.clone(); }
+        (s, alone)
+    }
+
+    /// The units the enemies have in the file, placed and then with their waves, each with the side of the
+    /// player's it is there for alone, if any.
+    fn enemies_units(&self) -> impl Iterator<Item = (&str, &Option<String>)> {
+        let placed = self.enemies.iter().flat_map(|force| force.units.iter().map(|p| (p.unit.as_str(), &p.player_side)));
+        let waves = self.waves.iter().filter(|w| (1..=self.enemies.len()).contains(&(self.wave_owner(w) as usize)));
+        placed.chain(waves.flat_map(|w| w.units.iter().map(|u| (u.unit.as_str(), &w.player_side))))
+    }
+
+    /// What stands for a unit of the side `from` on the side `to` (their names, as the file has
+    /// them): the file's own counterpart, else [`crate::counterparts::counterpart`].
+    fn stands_for(&self, data: &crate::GameData, unit: &str, from: &str, to: &str) -> Option<String> {
+        let of = |table: &BTreeMap<String, String>, side: &str| table.iter().find(|(s, _)| s.eq_ignore_ascii_case(side)).map(|(_, unit)| unit.clone());
+        let own = self.counterparts.iter().filter(|table| of(table, from).is_some_and(|u| u.eq_ignore_ascii_case(unit))).find_map(|table| of(table, to));
+        own.or_else(|| crate::counterparts::counterpart(data, unit, force_side(data, from)?, force_side(data, to)?).map(|def| def.name.clone()))
+    }
+
+    /// Whose a wave is, by player number.
+    pub fn wave_owner(&self, wave: &WaveSpec) -> u8 {
+        if wave.player { 0 } else if let Some(ally) = wave.ally { self.ally_player(ally.max(1) - 1) } else { wave.enemy.unwrap_or(1) as u8 }
+    }
+
+    /// Where a wave is seen to come from (position words): where the units it comes out of are
+    /// placed; else the places it takes in turn; else its force's start.
+    pub fn wave_places<'a>(&'a self, wave: &'a WaveSpec) -> Vec<&'a str> {
+        let Some(force) = self.forces().nth(self.wave_owner(wave) as usize) else { return Vec::new() };
+        let doors = wave.out_of.iter().flat_map(|unit| force.units.iter().filter(move |p| p.unit.eq_ignore_ascii_case(unit)).map(|p| p.at.as_str()));
+        let mut out: Vec<&str> = doors.collect();
+        if out.is_empty() { out.extend(wave.places()); }
+        if out.is_empty() { out.push(&force.start); }
+        out
     }
 
     /// An ally's player number (`k` from 0).
@@ -671,9 +962,10 @@ impl Scenario {
             }
         }
         for wave in &self.waves {
-            for from in wave.from.split('|') { place(from, &mut need); }
+            for from in wave.places() { place(from, &mut need); }
             if let Some(to) = &wave.to { place(to, &mut need); }
-            let owner = if wave.player { 0 } else if let Some(ally) = wave.ally { self.ally_player(ally - 1) } else { wave.enemy.unwrap_or(1) as u8 };
+            let owner = self.wave_owner(wave);
+            if let Some(out_of) = &wave.out_of { unit(out_of, owner, &mut need); }
             for which in &wave.units { unit(&which.unit, owner, &mut need); }
         }
         for goal in self.victory.iter().chain(&self.defeat) {
@@ -769,5 +1061,233 @@ ai = "chosen"
         assert_eq!(ground.place("start 3").unwrap_err().to_string(), "\"start 3\": the map has no start position 3");
         assert_eq!(ground.place("start 1 toward start 2").unwrap_err().to_string(), "\"start 1 toward start 2\": \"toward\" needs \"by <pixels>\"");
         assert_eq!(ground.place("nowhere").unwrap_err().to_string(), "\"nowhere\": \"nowhere\" needs a second number");
+    }
+
+    /// Game data of three sides, and of units that have a counterpart by their letters, by TA's
+    /// pairs, or none.
+    fn three_sides() -> crate::GameData {
+        let mut data = crate::GameData::load(&ta_vfs::Vfs::new());
+        for (name, prefix) in [("ARM", "ARM"), ("CORE", "COR"), ("TAL", "TLL")] {
+            data.sides.push(crate::SideDef { name: name.into(), name_prefix: prefix.into(), commander: format!("{prefix}COM"), ..Default::default() });
+        }
+        for name in ["ARMCOM", "CORCOM", "TLLCOM", "ARMSOLAR", "CORSOLAR", "TLLSOLAR", "ARMPW", "CORAK", "ARMHAM", "CORTHUD", "TLLGUN", "ARMGATE", "CORGATE", "ARMFARK", "CORKROG", "ROCKPILE"] {
+            data.unit_index.insert(name.to_string(), data.units.len());
+            data.units.push(crate::UnitDef { name: name.into(), ..Default::default() });
+        }
+        data
+    }
+
+    const SIDES: &str = r#"
+id = "sides"
+title = "Sides"
+tagline = "A test."
+briefing = "For the Arm."
+map = "Coast To Coast"
+kind = "battle"
+victory = [{ destroy = "CORKROG" }, { reach = "centre", radius = 100.0, unit = "ARMHAM" }, { destroy = "army" }]
+defeat = [{ lose = "ARMGATE" }, { lose = "commander" }]
+
+[briefings]
+CORE = "For the Core."
+
+[player]
+side = "ARM"
+sides = ["CORE", "ARM", "TAL", "core"]
+start = "start 1"
+commander = true
+units = [
+    { unit = "ARMPW", at = "start 1" },
+    { unit = "armsolar", at = "start 1" },
+    { unit = "ARMHAM", at = "start 1" },
+    { unit = "ARMFARK", at = "start 1" },
+    { unit = "ROCKPILE", at = "start 1" },
+    { unit = "ARMGATE", at = "start 1", player_side = "ARM" },
+    { unit = "ARMSOLAR", at = "start 1", player_side = "CORE" },
+]
+
+[[enemy]]
+side = "CORE"
+swaps = true
+start = "start 2"
+units = [{ unit = "CORGATE", at = "start 2" }, { unit = "CORKROG", at = "start 2" }]
+
+[[enemy]]
+side = "CORE"
+start = "north"
+units = [{ unit = "CORAK", at = "north" }]
+
+[[ally]]
+side = "ARM"
+swaps = true
+start = "south"
+units = [{ unit = "ARMPW", at = "south" }]
+
+[[wave]]
+at = 30
+out_of = "CORGATE"
+units = [{ unit = "CORAK", count = 4 }, { unit = "CORTHUD" }]
+
+[[wave]]
+at = 60
+from = "north | south"
+player = true
+units = [{ unit = "ARMPW" }]
+
+[[wave]]
+at = 90
+from = "east"
+player_side = "CORE"
+units = [{ unit = "ARMPW" }]
+
+[[message]]
+at = 1
+from = "Arm Command"
+text = "Go."
+player_side = "ARM"
+
+[[message]]
+at = 1
+from = "Anyone"
+text = "Go."
+
+[[counterpart]]
+arm = "ARMHAM"
+TAL = "TLLGUN"
+"#;
+
+    /// The player's side chosen: the player's units, waves and goals stand for their counterparts
+    /// (by their letters, TA's pairs, the file's own), an enemy of the side taken has the player's
+    /// in exchange and an ally of the file's side goes with the player, where they swap; what is
+    /// for one side alone is there for it as written; the file's own side is as it is written.
+    #[test]
+    fn a_scenario_is_played_as_another_side_with_its_counterparts() {
+        let data = three_sides();
+        let file = Scenario::parse(SIDES).unwrap();
+        assert_eq!(file.sides(), ["CORE", "ARM", "TAL"], "each once, in the file's order");
+        let units = |s: &Scenario, force: usize| s.forces().nth(force).unwrap().units.iter().map(|p| p.unit.clone()).collect::<Vec<_>>();
+        let sides = |s: &Scenario| s.forces().map(|f| f.side.clone()).collect::<Vec<_>>();
+        let waves = |s: &Scenario| s.waves.iter().map(|w| w.out_of.iter().cloned().chain(w.units.iter().map(|u| u.unit.clone())).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let goals = |s: &Scenario| s.victory.iter().chain(&s.defeat).filter_map(|g| match g {
+            GoalSpec::Destroy { destroy } => Some(destroy.clone()),
+            GoalSpec::Reach { unit, .. } => unit.clone(),
+            GoalSpec::Lose { lose } => Some(lose.clone()),
+            _ => None,
+        }).collect::<Vec<_>>();
+
+        // As the Core.
+        let core = file.played_as("core", &data);
+        assert_eq!(sides(&core), ["CORE", "ARM", "CORE", "CORE"], "the first enemy has the Arm in exchange, the ally goes along, the second enemy stays");
+        assert_eq!(units(&core, 0), ["CORAK", "CORSOLAR", "CORTHUD", "ARMFARK", "ROCKPILE", "ARMSOLAR"], "what is the Core's alone as it is written");
+        assert_eq!(units(&core, 1), ["ARMGATE", "CORKROG"], "the enemy's too, where it has one");
+        assert_eq!((units(&core, 2), units(&core, 3)), (vec!["CORAK".to_string()], vec!["CORAK".to_string()]));
+        assert_eq!(waves(&core), [vec!["ARMGATE", "ARMPW", "ARMHAM"], vec!["CORAK"], vec!["ARMPW"]]);
+        assert_eq!(goals(&core), ["CORKROG", "CORTHUD", "army", "CORGATE", "commander"]);
+        assert_eq!((core.briefing.as_str(), core.messages.len()), ("For the Core.", 1));
+        assert_eq!(core.played_as("CORE", &data).forces().map(|f| f.units.len()).sum::<usize>(), 10, "the same again");
+        // (The Arm's FARK stands for no unit of this data, the Krogoth has none: told, and left.)
+        assert_eq!(file.without_counterpart("CORE", &data), ["ARMFARK", "CORKROG"]);
+
+        // As the third side: the enemies stay (neither is of it), the ally goes along.
+        let third = file.played_as("TAL", &data);
+        assert_eq!(sides(&third), ["TAL", "CORE", "CORE", "TAL"]);
+        assert_eq!(units(&third, 0), ["ARMPW", "TLLSOLAR", "TLLGUN", "ARMFARK", "ROCKPILE"], "the file's own counterpart");
+        assert_eq!(third.briefing, "For the Arm.");
+
+        // As it is written; a side it does not offer too.
+        for side in ["ARM", "GOK"] {
+            let arm = file.played_as(side, &data);
+            assert_eq!(sides(&arm), ["ARM", "CORE", "CORE", "ARM"]);
+            assert_eq!(units(&arm, 0), ["ARMPW", "armsolar", "ARMHAM", "ARMFARK", "ROCKPILE", "ARMGATE"]);
+            assert_eq!((arm.waves.len(), arm.messages.len(), arm.briefing.as_str()), (2, 2, "For the Arm."));
+        }
+        assert!(file.without_counterpart("ARM", &data).is_empty());
+
+        // (Every unit there, whichever side is taken.)
+        let ground = Ground { size: (4096.0, 4096.0), starts: vec![(500.0, 500.0), (3500.0, 3500.0)] };
+        for side in file.sides() { assert_eq!(file.played_as(side, &data).needs(&ground, &data), [], "{side}"); }
+    }
+
+    /// A goal to destroy every unit of a type is about any enemy's: it names what has taken the unit's
+    /// place with whichever of them has it, as long as none has it as it is written.
+    #[test]
+    fn a_goal_to_destroy_goes_by_the_enemy_that_has_the_unit() {
+        let data = three_sides();
+        let file = |goal: &str, first: &str, second: &str, swaps: bool| {
+            Scenario::parse(&format!(
+                "id = \"g\"\ntitle = \"G\"\ntagline = \"\"\nbriefing = \"\"\nmap = \"M\"\nkind = \"battle\"\nvictory = [{{ destroy = \"{goal}\" }}]\n\n\
+                 [player]\nside = \"ARM\"\nsides = [\"ARM\", \"CORE\"]\nstart = \"start 1\"\n\n\
+                 [[enemy]]\nside = \"CORE\"\nswaps = {swaps}\nstart = \"north\"\nunits = [{first}]\n\n[[enemy]]\nside = \"CORE\"\nswaps = true\nstart = \"south\"\nunits = [{second}]\n"
+            ))
+            .unwrap()
+        };
+        let goal = |s: &Scenario| match &s.played_as("CORE", &data).victory[0] { GoalSpec::Destroy { destroy } => destroy.clone(), _ => unreachable!() };
+        let ak = "{ unit = \"CORAK\", at = \"south\" }";
+        assert_eq!(goal(&file("CORAK", "", ak, false)), "ARMPW", "the second's, the first being as it was");
+        assert_eq!(goal(&file("corak", ak, ak, false)), "corak", "the first still has some");
+        assert_eq!(goal(&file("CORAK", ak, ak, true)), "ARMPW");
+        // None has one in the file: a unit they may build.
+        assert_eq!(goal(&file("CORTHUD", "", "", false)), "CORTHUD", "the first is the Core's still");
+        assert_eq!(goal(&file("CORTHUD", "", "", true)), "ARMHAM");
+        // With a wave, and with one that is there for one side of the player's alone.
+        let waves = |only: &str| {
+            let text = format!("{}\n[[wave]]\nat = 60\nfrom = \"south\"\nenemy = 2\n{only}units = [{{ unit = \"CORAK\" }}]\n", "");
+            let mut s = file("CORAK", "", "", false);
+            s.waves = toml::from_str::<BTreeMap<String, Vec<WaveSpec>>>(&text).unwrap().remove("wave").unwrap();
+            s
+        };
+        assert_eq!(goal(&waves("")), "ARMPW");
+        assert_eq!(goal(&waves("player_side = \"CORE\"\n")), "CORAK", "there as it is written");
+    }
+
+    /// Where a wave is seen to come from: the units it comes out of, its places, its force's start;
+    /// and whose it is.
+    #[test]
+    fn a_wave_is_seen_to_come_from_what_it_comes_out_of() {
+        let s = Scenario::parse(SIDES).unwrap();
+        assert_eq!(s.wave_places(&s.waves[0]), ["start 2"]);
+        assert_eq!(s.wave_places(&s.waves[1]), ["north", "south"]);
+        assert_eq!(s.waves.iter().map(|w| s.wave_owner(w)).collect::<Vec<_>>(), [1, 0, 1]);
+        let nowhere = Scenario::parse(&SIDES.replace("out_of = \"CORGATE\"", "out_of = \"CORGATE\"\nenemy = 2")).unwrap();
+        assert_eq!(nowhere.wave_places(&nowhere.waves[0]), ["north"], "none placed: the force's start");
+    }
+
+    /// The forces' colours: each its own by default; the file's where it says one, and who would have
+    /// had that one another that nobody has.
+    #[test]
+    fn a_force_has_the_colour_the_file_gives_it() {
+        let file = |player: &str, enemy: &str| {
+            let text = SMALL.replace("commander = true", &format!("commander = true\n{player}")).replace("ai = \"chosen\"", &format!("ai = \"chosen\"\n{enemy}\n[[enemy]]\nside = \"CORE\"\nstart = \"start 2\"\n[[ally]]\nside = \"ARM\"\nstart = \"start 1\""));
+            Scenario::parse(&text)
+        };
+        assert_eq!(file("", "").unwrap().colors(), [0, 1, 3, 8]);
+        assert_eq!(file("", "color = \"Yellow\"").unwrap().colors(), [0, 6, 3, 8]);
+        assert_eq!(file("color = 1", "").unwrap().colors(), [1, 2, 3, 8], "the first enemy gives up red");
+        assert_eq!(file("color = 1", "color = 2").unwrap().colors(), [1, 2, 3, 8]);
+        assert_eq!(file("color = 3", "color = \"sky\"").unwrap().colors(), [3, 8, 4, 9]);
+        let fault = file("", "color = \"mauve\"").unwrap_err();
+        assert!(fault.message.starts_with("unknown colour mauve: one of blue, red,") && fault.line.is_some(), "{fault:?}");
+        assert!(file("", "color = 10").is_err());
+    }
+
+    /// What does not fit together is said as the file is read.
+    #[test]
+    fn sides_waves_and_difficulties_that_do_not_fit_are_told() {
+        let fault = |from: &str, to: &str| {
+            assert_eq!(SIDES.matches(from).count(), 1, "{from}");
+            Scenario::parse(&SIDES.replace(from, to)).unwrap_err().message
+        };
+        assert_eq!(fault("sides = [\"CORE\", \"ARM\", \"TAL\", \"core\"]", "sides = [\"CORE\"]"), "the player's sides must have the side the scenario is written for among them");
+        assert_eq!(fault("commander = true", "swaps = true"), "swaps is for enemies and allies: the player's side is chosen from sides");
+        assert_eq!(fault("side = \"CORE\"\nswaps = true", "side = \"CORE\"\nsides = [\"CORE\"]"), "sides is the player's alone: an enemy's or an ally's side changes with swaps");
+        assert_eq!(fault("from = \"east\"\nplayer_side = \"CORE\"", "from = \"east\"\nplayer_side = \"GOK\""), "GOK is none of the player's sides");
+        assert_eq!(fault("CORE = \"For the Core.\"", "GOK = \"For the Gok.\""), "GOK is none of the player's sides");
+        assert_eq!(fault("TAL = \"TLLGUN\"", ""), "a counterpart names a unit for each of two sides or more");
+        assert_eq!(fault("out_of = \"CORGATE\"", ""), "a wave needs a place it comes from, or units it comes out of (out_of)");
+        assert_eq!(fault("from = \"north | south\"", "from = \"north | south\"\nremnant = 0.5"), "remnant needs out_of");
+        for share in ["1.5", "-0.1", "nan"] {
+            assert_eq!(fault("out_of = \"CORGATE\"", &format!("out_of = \"CORGATE\"\nremnant = {share}")), "a wave's remnant must be between 0 and 1");
+        }
+        assert_eq!(fault("{ unit = \"CORTHUD\" }", "{ unit = \"CORTHUD\", from_difficulty = \"hard\", until_difficulty = \"easy\" }"), "a wave's unit's minimum difficulty exceeds its maximum");
+        assert_eq!(fault("from = \"Arm Command\"", "from = \"Arm Command\"\nuntil_difficulty = \"brutal\""), "unknown scenario difficulty brutal");
     }
 }

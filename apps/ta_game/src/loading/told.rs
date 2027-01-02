@@ -76,7 +76,10 @@ impl Told {
             Some(MapInfo::from_ota(&ta_formats::tdf::parse_bytes(&ota)))
         });
         let mission = setup.mission.as_ref().and_then(|m| Some((m, ta_data::mission::Mission::load(&assets.vfs, &m.file)?)));
-        let scenario = setup.scenario.as_ref().and_then(|s| Some(crate::scenario::Scenario::parse(&s.source).ok()?.known_as(&s.id)));
+        let scenario = setup.scenario.as_ref().and_then(|s| {
+            let side = setup.players.first().map_or("", |p| &p.side);
+            Some(crate::scenario::Scenario::parse(&s.source).ok()?.known_as(&s.id).played_as(side, &assets.data))
+        });
         let map = entry.map_or(setup.map.as_str(), |m| m.title.as_str());
         let watched = matches!(showing, Showing::Replay | Showing::Highlights) || setup.local_player.is_none();
 

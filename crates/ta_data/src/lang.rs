@@ -367,7 +367,7 @@ pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
         for path in vfs.layer_list(layer, "scenarios", Some("toml")) {
             let Some(text) = read_layer_text(vfs, layer, &path) else { continue };
             let Ok(scenario) = crate::scenario::Scenario::parse(&text) else { continue };
-            for words in [&scenario.title, &scenario.tagline, &scenario.briefing] {
+            for words in [&scenario.title, &scenario.tagline, &scenario.briefing].into_iter().chain(scenario.briefings.values()) {
                 texts.add_in(words, &path, layer);
             }
             for message in &scenario.messages {
@@ -593,7 +593,7 @@ mod tests {
         const SCENARIO: &str = "id = \"hold\"\ntitle = \"Hold the Line\"\ntagline = \" Not a step back. \"\n\
             briefing = \"\"\"\nHold.\n\nThen hold again.\n\"\"\"\nmap = \"Coast To Coast\"\nkind = \"survive\"\nvictory = [{ survive = 60 }]\n\n\
             [player]\nside = \"ARM\"\nstart = \"start 1\"\ncommander = true\n\n[[enemy]]\nside = \"CORE\"\nstart = \"start 2\"\nai = \"chosen\"\n\n\
-            [[message]]\nat = 10\nfrom = \"Commander Beta\"\ntext = \"They come.\"\n";
+            [[message]]\nat = 10\nfrom = \"Commander Beta\"\ntext = \"They come.\"\n\n[briefings]\nARM = \" Hold for the Arm. \"\n";
         let game = Folder::new("kinds");
         game.put("gamedata/sidedata.tdf", "[SIDE0]{name=New Faction ;commander=NEWCOM;}")
             .put("units/newcom.fbi", "[UNITINFO]{UnitName=NEWCOM;Name= Commander ;Description=Leads the faction ;Side=New Faction;Weapon1=NEW_GUN;Weapon2=NAMELESS;\
@@ -662,6 +662,7 @@ mod tests {
         look(&scenario.title);
         look(&scenario.tagline);
         look(scenario.briefing.trim());
+        look(&scenario.played_as("ARM", &data).briefing);
         for message in &scenario.messages {
             look(&message.from);
             look(&message.text);
@@ -676,7 +677,7 @@ mod tests {
 
         let collected: BTreeSet<String> = data_texts(&vfs).into_iter().map(|t| t.text).collect();
         assert_eq!(collected, looked_up);
-        for (key, why) in [("Hold.\n\nThen hold again.", "a scenario's briefing, whole and trimmed"), ("Commander Beta", "who speaks in a transmission"), ("They come.", "a transmission"), ("Not a step back.", "a tagline, trimmed"), ("Dig in.", "a preset's description, trimmed"), ("Epic Score", "a soundtrack's name")] {
+        for (key, why) in [("Hold.\n\nThen hold again.", "a scenario's briefing, whole and trimmed"), ("Hold for the Arm.", "the briefing for a side"), ("Commander Beta", "who speaks in a transmission"), ("They come.", "a transmission"), ("Not a step back.", "a tagline, trimmed"), ("Dig in.", "a preset's description, trimmed"), ("Epic Score", "a soundtrack's name")] {
             assert!(collected.contains(key), "{why}: {key:?} in {collected:?}");
         }
         assert!(!collected.contains("Never Heard"), "a soundtrack without tracks is never shown");
