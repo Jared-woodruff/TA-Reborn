@@ -301,6 +301,12 @@ pub struct UnitDef {
     /// Whether it can be taken over (`Capturable=0`: not; Spring's name). All of TA's can, but its
     /// Commanders.
     pub capturable: bool,
+    /// How it keeps with others of its kind (`SquadSize`, `LooseOrder`, `Weave`:
+    /// [`crate::SquadDef`]). TA's come one by one, and keep clear of each other.
+    pub squad: crate::SquadDef,
+    /// How it brings wrecks back by going into them (`RaisesWrecks`: [`crate::RaiseDef`]). None of
+    /// TA's.
+    pub raises: Option<crate::RaiseDef>,
     /// A factory that moves (`MobileFactory=1`): it builds the units of its menu from its queue as a
     /// factory does, each on itself at its `BuildPiece` (a piece of its model; none: its middle)
     /// while it goes, and sets each down beside it once it is done (an aircraft takes off). None of
@@ -525,6 +531,8 @@ impl UnitDef {
             death_spawn: crate::SpawnDef::of(s, "DEATHSPAWN"),
             only_side: st("OnlySide").split(|c: char| c.is_whitespace() || c == ',').filter(|n| !n.is_empty()).map(str::to_ascii_uppercase).collect(),
             capturable: b("Capturable", true),
+            squad: crate::SquadDef::of(s),
+            raises: crate::RaiseDef::of(s),
             mobile_factory: b("MobileFactory", false),
             build_piece: st("BuildPiece"),
             launch_directions: crate::LaunchDirectionDef::of_unit(s),
@@ -776,6 +784,10 @@ mod tests {
         let nest = read("[UNITINFO]{UnitName=NEST; OnlySide=swarm, Nova; Capturable=0; [DEATHSPAWN]{ Unit=CRAWLER; Count=5; } }").unwrap();
         assert_eq!((nest.only_side.as_slice(), nest.capturable, nest.death_spawn.len()), (["SWARM".to_string(), "NOVA".to_string()].as_slice(), false, 1));
         assert!(plain.only_side.is_empty() && plain.capturable && plain.death_spawn.is_empty());
+        // One that comes by the squad and brings wrecks back; TA's do neither.
+        let crawler = read("[UNITINFO]{UnitName=CRAWLER; SquadSize=10; LooseOrder=1; Weave=20; RaisesWrecks=1; RaiseRange=160;}").unwrap();
+        assert!(crawler.squad.size == 10 && crawler.squad.loose && crawler.raises.is_some_and(|r| r.range == 160.0));
+        assert!(plain.squad == crate::SquadDef::default() && plain.raises.is_none());
         // One that builds standing; speed's shares on land and in the water; none on TA's.
         let fatboy = read("[UNITINFO]{UnitName=FATBOY; MobileFactory=1; BuildStanding=1; LandSpeedMultiplier=0.5; WaterSpeedMultiplier=1.25;}").unwrap();
         assert!(fatboy.build_standing && fatboy.land_speed == Some(0.5) && fatboy.water_speed == Some(1.25));

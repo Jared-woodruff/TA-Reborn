@@ -1490,6 +1490,19 @@ impl Effects {
         }
     }
 
+    /// The world's dust pushed out all round `foot`, by something `round` wide that rises there (none on a
+    /// world without any).
+    pub(super) fn dust_out(&mut self, foot: Vec3, round: f32, now: f32) {
+        let Some(tint) = self.ambient.dust else { return };
+        let puffs = (round * 0.5).clamp(6.0, 20.0) as u32;
+        for k in 0..puffs {
+            let (sin, cos) = ((k as f32 + self.rand()) * TAU / puffs as f32).sin_cos();
+            let way = Vec3::new(cos, 0.0, sin);
+            let out = way * (round * (0.6 + 0.5 * self.rand()));
+            self.dust_puff(foot + way * (round * 0.6), out, round * 1.3, tint, now);
+        }
+    }
+
     /// A puff of the world's dust at `at`, drifting with `vel` and the wind.
     fn dust_puff(&mut self, at: Vec3, vel: Vec3, size: f32, tint: [f32; 3], now: f32) {
         let wind = Vec3::new(self.ambient.wind_dir.x, 0.0, self.ambient.wind_dir.y) * 6.0;

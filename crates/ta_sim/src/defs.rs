@@ -362,6 +362,17 @@ pub struct UnitType {
     pub drones: Vec<crate::sim::drones::DroneSpec>,
     /// What comes out of it as it is destroyed (`[DEATHSPAWN]`, compiled: `sim/spawns.rs`).
     pub death_spawn: Vec<crate::sim::spawns::SpawnSpec>,
+    /// How many of it a factory's order makes, which count as one (`SquadSize`: `sim/squads.rs`; 1 for
+    /// every unit of TA's, and for what cannot move).
+    pub squad: u32,
+    /// The units of its side that say so too pass through each other where either moves (`LooseOrder=1`).
+    pub loose: bool,
+    /// How far its course swings to either side of its way as it goes (`Weave`, in angle units; 0: it
+    /// goes straight), and how far on in its swing each tick takes it.
+    pub weave: i32,
+    pub weave_rate: i32,
+    /// It raises a wreck by going into it (`RaisesWrecks`: `sim/raise.rs`).
+    pub raises: Option<crate::sim::raise::RaiseSpec>,
     /// A factory that moves (`MobileFactory=1`: `sim/mobile_factory.rs`), and the piece of its model
     /// it builds at (`BuildPiece`; its first piece where none is given or its model has not that).
     pub mobile_factory: bool,
@@ -898,6 +909,17 @@ pub(crate) fn launch_directions(u: &UnitDef, model: &ModelDef) -> Vec<(usize, Fx
 const AIR_CONSTRUCTOR_TURN: i32 = 240;
 
 impl UnitType {
+    /// How many of it one order makes at a builder of `maker`'s type: a squad at a factory (`SquadSize`).
+    pub fn made_at_once(&self, maker: &UnitType) -> u32 {
+        if maker.is_factory { self.squad } else { 1 }
+    }
+
+    /// Whether it brings wrecks back, with its nanolathe (`CanResurrect`) or by going into them
+    /// (`RaisesWrecks`).
+    pub fn resurrects(&self) -> bool {
+        self.def.can_resurrect || self.raises.is_some()
+    }
+
     /// The way shots leave model piece `piece` (its [`UnitType::launch_directions`]), if its file
     /// names one.
     pub fn launch_direction(&self, piece: usize) -> Option<FxVec3> {
@@ -1234,6 +1256,11 @@ impl UnitTypes {
                 teleport: u.teleport.as_ref().map(crate::sim::teleport::Teleport::of),
                 drones,
                 death_spawn: crate::sim::spawns::compile_spawns(&u.death_spawn, &u.name, data),
+                squad: if locomotion == Locomotion::Static { 1 } else { u.squad.size.clamp(1, ta_data::squad::MAX_SQUAD) },
+                loose: u.squad.loose,
+                weave: (u.squad.weave.clamp(0.0, ta_data::squad::MAX_WEAVE) * 65536.0 / 360.0).round() as i32,
+                weave_rate: crate::sim::squads::weave_rate(Fx::from_f64(u.max_velocity), radius),
+                raises: u.raises.as_ref().map(crate::sim::raise::RaiseSpec::of),
                 mobile_factory,
                 build_piece,
                 launch_directions,

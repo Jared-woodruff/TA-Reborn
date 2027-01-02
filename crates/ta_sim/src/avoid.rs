@@ -57,6 +57,8 @@ struct Body {
     r: Fx,
     /// On the ground or water, finished, alive, not carried.
     surface: bool,
+    /// Whose it is, if it goes in loose order (`LooseOrder`): through its side's that do.
+    loose: Option<u8>,
 }
 
 /// Updates each unit's steer, by slot (units not moving get none). Half the units plan each
@@ -69,9 +71,10 @@ pub fn plan(steers: &mut Vec<Steer>, units: &[Option<Unit>], types: &UnitTypes, 
         fetch_bytes(std::ptr::from_ref(u).wrapping_add(crate::sim::SOON), Unit::FIRST);
         match u {
             Some(u) if surface_unit(u, types) => {
+                let t = types.get(u.type_id);
                 // (Astern too: a driven unit backing away moves against its heading.)
                 let v = if !u.speed.is_zero() { heading_vector(u.heading).scale(u.speed) } else { FxVec3::ZERO };
-                Body { x: u.pos.x, z: u.pos.z, vx: v.x, vz: v.z, r: body(types.get(u.type_id).radius), surface: true }
+                Body { x: u.pos.x, z: u.pos.z, vx: v.x, vz: v.z, r: body(t.radius), surface: true, loose: t.loose.then_some(u.owner) }
             }
             _ => Body::default(),
         }
@@ -133,7 +136,7 @@ fn steer(u: &Unit, me: usize, bodies: &[Body], types: &UnitTypes, grid: &UnitGri
         }
         let slot = slot as usize;
         let o = bodies[slot];
-        if slot == me || !o.surface {
+        if slot == me || !o.surface || o.loose.is_some() && o.loose == bodies[me].loose {
             continue;
         }
         let clearance = r_self + o.r + margin;

@@ -199,6 +199,8 @@ impl Sim {
         let auto_switch = old.auto_switch;
         // (How a weapon brought it to its side goes with it: `combat/takeover.rs`.)
         let taken = old.taken();
+        // (As does the squad it is of, and a factory's the squad it is making: `sim/squads.rs`.)
+        let (squad, squad_made) = (old.squad(), old.squad_made());
         // (What adjacency spared those who worked on the upgrade: the new one, taken apart by its
         // side, gives back what was paid for it, not its price.)
         let saved = old.self_work().map_or(Fx::ZERO, |w| w.metal_saved);
@@ -219,14 +221,16 @@ impl Sim {
         self.carry_drones_over(id, new);
         let nt = types.get(to);
         // A factory's queue: what the new one can build (all of it, upgraded in Forged Alliance).
-        // (The unit on its pad, first in the queue, whatever it is: it is finished.)
-        let queue: std::collections::VecDeque<usize> = queue.into_iter().enumerate().filter(|&(i, q)| i == 0 && job.is_some() || nt.ai_build_options.contains(&q)).map(|(_, q)| q).collect();
+        // (What it is at, first in the queue, whatever it is: the unit on its pad, the rest of a squad.)
+        let at_it = job.is_some() || squad_made.is_some();
+        let queue: std::collections::VecDeque<usize> = queue.into_iter().enumerate().filter(|&(i, q)| i == 0 && at_it || nt.ai_build_options.contains(&q)).map(|(_, q)| q).collect();
         let products: Vec<UnitId> = yard.iter().copied().chain(job.map(|j| j.target)).collect();
         let kept_cargo: Vec<UnitId> = cargo.into_iter().filter(|&c| self.unit(c).is_some_and(|u| !u.dead && u.carried_by == Some(id))).collect();
         if let Some(u) = self.unit_mut(new) {
             u.health = (nt.max_health * share).max(Fx::ONE).min(nt.max_health);
-            if taken.is_some() {
-                u.unusual_mut().taken = taken;
+            if taken.is_some() || squad.is_some() || squad_made.is_some() {
+                let unusual = u.unusual_mut();
+                (unusual.taken, unusual.squad, unusual.squad_made) = (taken, squad, squad_made);
             }
             u.metal_saved = saved;
             u.orders = orders;

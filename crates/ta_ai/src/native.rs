@@ -466,6 +466,11 @@ fn take_snapshot(s: &mut Snapshot, sim: &Sim, eyes: Option<u8>) {
             (Some(mirror), from) => *mirror = from.map(new_unit),
             (None, from) => s.units.push(from.map(new_unit)),
         }
+        // (What a factory has still to make, unit by unit: a squad's order is that many, `SquadSize`.)
+        if let (Some(u), Some(Some(m))) = (shown.filter(|u| !u.factory_queue.is_empty()), s.units.get_mut(k)) {
+            m.factory_queue.clear();
+            m.factory_queue.extend(sim.units_to_come(u));
+        }
         if partly && let Some(Some(m)) = s.units.get_mut(k) {
             hide_unseen(m);
             // (Its cargo: the units hanging from it, in sight with it, not those stowed inside.)

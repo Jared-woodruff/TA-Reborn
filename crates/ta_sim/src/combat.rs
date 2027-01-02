@@ -2914,7 +2914,8 @@ impl Sim {
         }
         let mut p = pos;
         p.y = self.world.height_at(p.x, p.z);
-        self.add_feature(Feature::new(def_id, origin, p, heading, health));
+        let index = self.add_feature(Feature::new(def_id, origin, p, heading, health));
+        self.wreck_remembers(index, of);
         self.events.push(SimEvent::FeatureCreated { index: slot as usize, wreck_of: Some(of) });
         // Units beside the dead that the wreck falls on are thrown clear of it (they stood in it
         // for good: the crowd's pushing can't move a unit out of an obstacle). A cell or two,

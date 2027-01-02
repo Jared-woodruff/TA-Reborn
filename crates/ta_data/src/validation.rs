@@ -23,6 +23,7 @@ mod content;
 mod fates;
 mod logistics;
 mod looks;
+mod squads;
 pub mod translations;
 
 /// Bumped whenever the checks change what they report, so cached reports are made again (5:
@@ -93,8 +94,10 @@ pub mod translations;
 /// references) and the sides that alone may build it (references), told among how it plays the mod
 /// (`engine.fates`); 40: weapons that take over what they would destroy, a part of that which does nothing
 /// (`weapon.capture`), what comes out of what they took (references), and weapons that use up their unit,
-/// told among how it plays the mod (`engine.captures`).
-pub const SCHEMA_VERSION: u32 = 40;
+/// told among how it plays the mod (`engine.captures`); 41: units that come by the squad, in loose order
+/// or weaving, and those that raise wrecks by going into them, what of it does nothing (`unit.squad`,
+/// `unit.raises`), told among how it plays the mod (`engine.squads`).
+pub const SCHEMA_VERSION: u32 = 41;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -1168,6 +1171,8 @@ struct EngineFacts {
     logistics: logistics::LogisticsUses,
     /// What its units use of TA Reborn's keys for their making and their end (`validation/fates.rs`).
     fates: fates::FateUses,
+    /// What they use of its keys for units in numbers (`validation/squads.rs`).
+    squads: squads::SquadUses,
     /// Its scenarios, soundtracks and mutator presets (`validation/content.rs`).
     content: content::ContentUses,
 }
@@ -1659,6 +1664,9 @@ impl<'a> Scan<'a> {
             if self.halted { return; }
             // (Its making and its end: what comes out of it, whose it is to build.)
             self.unit_fates(path, s, &unit, &mut refs);
+            if self.halted { return; }
+            // (How it keeps with others of its kind, and the wrecks it raises.)
+            self.unit_squads(path, s, &unit);
             if self.halted { return; }
             for (name, what) in [(&unit.explode_as, en("{name} death explosion")), (&unit.self_destruct_as, en("{name} self-destruct explosion"))] { optional(&mut refs, "weapon", name, part(what, &unit.name), Severity::Warning); }
             optional(&mut refs, "feature", &unit.corpse, part(en("{name} wreckage"), &unit.name), Severity::Warning);
@@ -2200,6 +2208,9 @@ impl<'a> Scan<'a> {
         if let Some((words, how)) = Self::capture_uses(&facts.fates) {
             add("engine.captures", Support::Played, words, how);
         }
+        if let Some((words, how)) = Self::squad_uses(&facts.squads) {
+            add("engine.squads", Support::Played, words, how);
+        }
         if !facts.sides.is_empty() {
             add("engine.sides", Support::Played,
                 enf("Sides of its own: {names}.", [("names", named(&facts.sides))]),
@@ -2473,7 +2484,7 @@ mod tests {
     /// A finding's words: their English is its message, and every text in them, and what to do,
     /// is one the languages' files collect (marked `en`, or `enf`'s first argument, here).
     fn assert_words(report: &Report) {
-        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/fates.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("words.rs")].concat();
+        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/fates.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("validation/squads.rs"), include_str!("words.rs")].concat();
         let marked = |text: &str| sources.contains(&format!("en(\"{text}\")")) || sources.contains(&format!("enf(\"{text}\""));
         for issue in &report.issues {
             assert_eq!(issue.words.english(), issue.message, "{}", issue.code);
@@ -2852,6 +2863,32 @@ mod tests {
         assert_eq!(told, ["EMPTY", "HALF", "SOFT", "STUNNER"], "{text}");
         let uses = report.engine.iter().find(|u| u.code == "engine.captures").expect("told how it plays");
         assert!(uses.message.contains("take over what they would destroy: 2; that use up the unit firing them: 1"), "{}", uses.message);
+        assert_words(&report);
+    }
+
+    /// Of units in numbers, and of those that raise wrecks, what does nothing as it is given is told.
+    #[test]
+    fn units_in_numbers_are_checked() {
+        let f = Fixture::new(); f.valid("base");
+        let goes = "ObjectName=example;Side=ARM;CanMove=1;MaxVelocity=1;";
+        for (name, keys) in [
+            ("MITE", format!("{goes}SquadSize=10;LooseOrder=1;Weave=15;RaisesWrecks=1;RaiseRange=100;")),
+            ("HORDE", format!("{goes}SquadSize=100;")),
+            ("WALL", "ObjectName=example;Side=ARM;SquadSize=4;".to_string()),
+            ("GNAT", format!("{goes}CanFly=1;LooseOrder=1;")),
+            ("HALF", format!("{goes}RaiseHealth=0.5;")),
+            ("STONE", "ObjectName=example;Side=ARM;RaisesWrecks=1;".to_string()),
+            ("BOTH", format!("{goes}RaisesWrecks=1;CanResurrect=1;")),
+        ] {
+            f.put("mod", &format!("units/{}.fbi", name.to_lowercase()), format!("[UNITINFO]{{UnitName={name};{keys}}}").as_bytes());
+        }
+        let options = Options { target_layer: Some("mod".into()), ..Default::default() };
+        let report = validate(&f.vfs(&["base", "mod"]), &options, |_| true);
+        let text = report.to_text();
+        let told = |code: &str| report.issues.iter().filter(|i| i.code == code).map(|i| i.message.split(' ').next().unwrap()).collect::<Vec<_>>();
+        assert_eq!((told("unit.squad"), told("unit.raises")), (vec!["GNAT", "HORDE", "WALL"], vec!["BOTH", "HALF", "STONE"]), "{text}");
+        let uses = report.engine.iter().find(|u| u.code == "engine.squads").expect("told how it plays");
+        assert!(uses.message.contains("by the squad: 2; that go in loose order: 1; that weave as they go: 1; that raise a wreck by going into it: 2"), "{}", uses.message);
         assert_words(&report);
     }
 

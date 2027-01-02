@@ -749,6 +749,12 @@ impl GameAudio {
                     self.engine.play_at(name, t.pos.to_f32(), 0.8);
                 }
             }
+            // A wreck that stands up as a mod's unit goes into it: as a Necro raises one.
+            SimEvent::UnitRaised { id, .. } => {
+                if let Some(pos) = sim.unit(*id).map(|u| u.pos).filter(|p| seen(*p)) {
+                    self.engine.play_at("necrnan1", pos.to_f32(), 0.8);
+                }
+            }
             SimEvent::ShieldChanged { unit, up, .. } if unit_seen(*unit) => self.shield_changed(sim, *unit, *up),
             // A teleport: TA's cloak's shimmer where it goes, and its uncloaking where it comes, at
             // each end heard where it is seen.

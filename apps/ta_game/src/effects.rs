@@ -1849,6 +1849,7 @@ impl Effects {
             }
             // (Each end where the viewer sees it: `effects_teleport.rs`.)
             SimEvent::Teleported { id, from, to } => self.teleported(sim, *id, *from, *to, now),
+            SimEvent::UnitRaised { id, .. } => self.raised(sim, *id, now),
             SimEvent::Sfx { pos, kind, .. }
                 // A submarine's or an underwater plant's bubbles (256|3, TA's SFXTYPE_SUBBUBBLES).
                 if *kind == (256 | 3) => {

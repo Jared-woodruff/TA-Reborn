@@ -1283,6 +1283,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `MobileFactory`, `BuildPiece`, `BuildStanding` | A unit | [Logistics](#logistics) |
 | `[DEATHSPAWN]` (`Unit`, `Count`, `Scatter`), `OnlySide`, `Capturable` | A unit | [A unit's making and its end](#a-units-making-and-its-end) |
 | `captureonkill`, `capturehealth`, `captureexempt`, `capturecolors`, `[CAPTURESPAWN]` (`After`, `Unit`, `Count`, `Scatter`), `diesonhit` | A weapon | [Weapons that take over](#weapons-that-take-over) |
+| `SquadSize`, `LooseOrder`, `Weave`, `RaisesWrecks`, `RaiseHealth`, `RaiseRange`, `RaiseColors` | A unit | [Units in numbers](#units-in-numbers) |
 | `LandSpeedMultiplier`, `WaterSpeedMultiplier` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `BuildLineOfSight` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
@@ -1299,8 +1300,8 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 
 The mod check (MOD INFO, `ta-tools validate-mod`) reads all of them as the game does, and its report
 ("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields, the
-logistics, the keys for a unit's making and its end and the weapons that take over, and the scenarios,
-soundtracks and mutator presets it brings.
+logistics, the keys for a unit's making and its end, the weapons that take over and the units in
+numbers, and the scenarios, soundtracks and mutator presets it brings.
 
 #### Units, weapons and features
 
@@ -2982,6 +2983,65 @@ The information page (F1) tells all of it, and of a unit of yours what would com
 seconds. The mod check looks for the units that come out, and tells the other keys without `captureonkill`, one
 with `paralyzer=1` or no damage, and a `[CAPTURESPAWN]` that gives no unit.
 
+#### Units in numbers
+
+Crawlers, drones, militia: small units that are worth something only as many. These keys in a unit's
+`[UNITINFO]` let a click make a whole squad of them, let them run like a swarm, and let them raise the
+fallen. TA itself ignores them, and its own units give none.
+
+```text
+[UNITINFO]
+	{
+	UnitName=MYCRAWLER;
+	...
+	SquadSize=10;
+	LooseOrder=1;
+	Weave=15;
+	RaisesWrecks=1;
+	RaiseHealth=0.5;
+	RaiseRange=160;
+	RaiseColors=1;
+	}
+```
+
+| Key | What it does |
+| --- | --- |
+| `SquadSize` | How many an order at a factory makes, 1 to 32 (1 without the key). They count as one under the unit limit and are selected together. |
+| `LooseOrder` | `1`: units of one side that say so pass through each other on the move, and march in no formation. |
+| `Weave` | How far its course swings to either side of its way, in degrees, up to 45 (0 without the key: it goes straight). |
+| `RaisesWrecks` | `1`: it raises a wreck as the unit it was, by going into it. That uses it up. |
+| `RaiseHealth` | The share of its most health the unit raised has, 0.01 to 1 (0.5 without the key). |
+| `RaiseRange` | How near a wreck it goes for by itself, in pixels, up to 1024 (without the key: only when told). |
+| `RaiseColors` | `1`: the unit raised keeps the colours it fell in, on the battlefield. |
+
+- **A squad** (`SquadSize=10`) is made one unit after another, each for the price and in the time its file
+  gives: the build menus show what all of it costs. The order stays first in the factory's queue until the
+  last one is done. Taken off the queue, or stopped, it leaves those made so far. The next one is started
+  as soon as the one before has left the pad.
+- Under the unit limit every `SquadSize` of them take one place, whoever made them. A click on one, or a
+  box round it, selects its squad, and Shift+click adds all of it or lets it go. One that changes sides is in no squad.
+- Units of the kind that come out of another together (`[DEATHSPAWN]`, `[CAPTURESPAWN]`), or that a
+  scenario puts down or sends together, are squads too. A constructor makes one at a time, and what does not
+  move is always made one by one.
+- **Loose order** (`LooseOrder=1`) is for ground, hover and naval units. Once they stand they make room for each
+  other as any do, and to all other units they are as solid as the rest. Sent off together, each goes to its
+  place at its own speed.
+- **Weaving** (`Weave=15`), a unit swings out to one side, over to the other and back in about sixteen times
+  its radius, each in a swing of its own. It comes straight out of its factory, and straight up to where it is going.
+- **Raising wrecks.** RESURRECT sends it into a wreck, as it sends a unit with `CanResurrect`: of several
+  selected the nearest, another into the next wreck, and in an area one into each. What stands up is a
+  finished unit of its side, at no cost, which goes on with what the other was at. The unit that went in
+  is gone: no blast, no wreck, no loss.
+- It raises the whole wreck of a unit that moves, whoever lost it. A Commander's, that of a unit with
+  `Capturable=0` and a heap stay where they lie, and so does one for which the unit limit has no room.
+- With a `RaiseRange` it goes by itself for the nearest wreck its side sees, one of them to a wreck: with nothing to
+  do, on an attack-move or on patrol. Told to hold its position, or on a plain move, it leaves them alone.
+- The computer players make and use such units as any others, a squad at a time. They send none into wrecks:
+  give theirs a `RaiseRange`.
+
+The information page (F1) tells all but the weaving. The mod check tells a `SquadSize` past 32 or on what does not
+move, `LooseOrder` and `Weave` on what flies or stands, and the `Raise` keys without `RaisesWrecks`.
+
 #### What TA Reborn does not run
 
 TA Reborn runs no code from a mod: patched executables (`TotalA.exe` and the like), DLLs and
@@ -3229,6 +3289,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | Logistics: air transports with slots, teleporting, drones, factories that move | `crates/ta_data/src/transport.rs`, `teleport.rs`, `drones.rs`, `crates/ta_sim/src/sim/transport.rs`, `teleport.rs`, `drones.rs`, `mobile_factory.rs`, `speed.rs`, `crates/ta_data/src/validation/logistics.rs`, `crates/ta_ai/src/mobile.rs`, `apps/ta_game/src/effects_teleport.rs`, `apps/ta_game/src/hud/logistics.rs` |
 | A unit's making and its end: what comes out of it, sides' own units, what cannot be captured, bombs that go to their target | `crates/ta_data/src/spawn.rs`, `crates/ta_data/src/unit.rs`, `crates/ta_sim/src/sim/spawns.rs`, `crates/ta_sim/src/mission.rs` (`may_build`), `crates/ta_sim/src/combat.rs` (`update_attack_order`), `crates/ta_data/src/validation/fates.rs`, `apps/ta_game/src/hud/logistics.rs` (`fate_lines`) |
 | Weapons that take over, and those that use up their unit | `crates/ta_data/src/capture.rs`, `crates/ta_sim/src/combat/takeover.rs`, `crates/ta_sim/src/sim/spawns.rs` (`lets_out`), `crates/ta_data/src/validation/fates.rs`, `apps/ta_game/src/scene.rs` (`colour_worn`), `apps/ta_game/src/hud/abilities.rs` (`weapon_lines`) |
+| Units in numbers: squads, loose order, weaving, and wrecks raised by going into them | `crates/ta_data/src/squad.rs`, `crates/ta_sim/src/sim/squads.rs`, `crates/ta_sim/src/sim/raise.rs`, `crates/ta_sim/src/crowd.rs`, `crates/ta_sim/src/avoid.rs`, `crates/ta_data/src/validation/squads.rs`, `apps/ta_game/src/hud/squads.rs`, `apps/ta_game/src/game/raising.rs` |
 | Models' surfaces and clips (walks, deaths, buildings at work) | `crates/ta_formats/src/surface.rs`, `crates/ta_formats/src/anims.rs`, `apps/ta_game/src/scene/walk.rs`, `apps/ta_game/src/scene/work.rs`, `apps/ta_game/src/effects_remains.rs` |
 | The classic build pages, 768-pixel layouts, shared places | `apps/ta_game/src/hud_classic_art.rs` |
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_rack.rs`, `pages/mod_report.rs` |

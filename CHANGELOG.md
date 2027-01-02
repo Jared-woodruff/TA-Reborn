@@ -29,6 +29,10 @@
 - For mod makers, weapons that take over what they would destroy ([docs/MODDING.md](docs/MODDING.md), "Weapons that take
   over"): with `captureonkill=1` the last hit turns an enemy's unit to your side, worn down, in the colours it had if you
   like, and something of yours may come out of it when it falls in its turn. `diesonhit=1` uses a unit up by its own hit.
+- For mod makers, units in numbers ([docs/MODDING.md](docs/MODDING.md), "Units in numbers"): with `SquadSize=10` a click makes
+  ten of a unit, which count as one under the unit limit and are selected together. `LooseOrder` lets them run through
+  each other, `Weave` swings them from side to side as they go, and a unit with `RaisesWrecks` goes into a wreck and
+  raises it again on your side.
 - The Invader and the Roach can be sent at a target. Tell one to attack and it walks past whatever it meets on the way,
   up to that unit or place, and blows up there. On any other order they still go off at the first enemy they come near.
 

@@ -538,7 +538,7 @@ fn abilities(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim
     if d.can_capture {
         can.push(t("Captures enemy units").to_string());
     }
-    if d.can_resurrect {
+    if d.can_resurrect && ty.raises.is_none() {
         can.push(t("Raises wrecks as units").to_string());
     }
     if super::card::room_by_size(ty) {
@@ -575,6 +575,7 @@ fn abilities(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim
     // (Logistics: a transport's slots, a teleport, `logistics`.)
     can.extend(super::logistics::lines(&game.sim, ty, unit));
     can.extend(super::logistics::fate_lines(&game.sim, ty, unit.filter(|u| game.may_inspect(u.owner))));
+    can.extend(super::squads::lines(ty));
     if d.on_offable {
         can.push(t("Switches on and off").to_string());
     }

@@ -34,15 +34,18 @@ impl BuildTip {
     /// What is said of the type `kind`, which `builder` makes.
     pub fn of(sim: &ta_sim::Sim, kind: usize, builder: &ta_sim::UnitType) -> BuildTip {
         let ty = sim.types.get(kind);
+        // (What a click asks for: of a unit that comes by the squad, the squad.)
+        let squad = ty.made_at_once(builder);
+        let whole = |v: ta_sim::Fx| v.to_f32() * squad as f32;
         // How long this builder takes on its own, resources allowing.
-        let secs = if builder.worker_rate > ta_sim::Fx::ZERO { (ty.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
+        let secs = if builder.worker_rate > ta_sim::Fx::ZERO { whole(ty.build_time / builder.worker_rate) / 30.0 } else { 0.0 };
         BuildTip {
             name: crate::chat::unit_label(sim, kind),
             about: td(ty.def.description.trim()).to_string(),
-            metal: super::info::figure(ty.cost_metal.to_f32()),
-            energy: super::info::figure(ty.cost_energy.to_f32()),
+            metal: super::info::figure(whole(ty.cost_metal)),
+            energy: super::info::figure(whole(ty.cost_energy)),
             takes: super::duration(secs),
-            facts: facts(sim, ty),
+            facts: super::squads::made_line(squad).into_iter().chain(facts(sim, ty)).collect(),
             clicks: builder.is_factory.then_some(n("Click: one more  ·  Shift+click: five  ·  Right-click: fewer")),
         }
     }

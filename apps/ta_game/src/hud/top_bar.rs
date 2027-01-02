@@ -339,7 +339,8 @@ impl Hud {
             economy::figure_places(ui, store, &mut self.figure_widths[k]);
         }
         Says {
-            units: p.unit_count,
+            // (Against the limit, a squad counts as one: the hint tells how many they are.)
+            units: if game.sim.unit_limit < u32::MAX { game.sim.places(p.index) } else { p.unit_count },
             limit: (game.sim.unit_limit < u32::MAX).then_some(game.sim.unit_limit),
             secs: (game.sim.tick / 30) as u32,
             wind: game.sim.wind.to_f32().round() as i32,
@@ -363,9 +364,11 @@ impl Hud {
                     let full = says.limit.is_some_and(|limit| says.units >= limit);
                     let units = stat(ui, place, n("UNITS"), true, says.units(tier), if full { pal().bad } else { pal().text });
                     let limit = says.limit.map(|_| t("Factories and builders wait while you are at the unit limit.").to_string());
+                    let squads = game.sim.players.get(game.hud_player() as usize).map(|p| p.unit_count).filter(|&all| all > says.units).map(|all| tf("{count} units: a squad counts as one", &[("count", &all)]));
                     let rest = says.left_out(tier).filter(|_| !tier.parts().contains(&Part::Clock));
-                    if limit.is_some() || rest.is_some() {
-                        units.on_hover_text(limit.into_iter().chain(rest).collect::<Vec<_>>().join("\n"));
+                    let hint: Vec<String> = squads.into_iter().chain(limit).chain(rest).collect();
+                    if !hint.is_empty() {
+                        units.on_hover_text(hint.join("\n"));
                     }
                 }
                 Part::Clock => {

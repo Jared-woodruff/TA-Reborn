@@ -82,10 +82,14 @@ impl Sim {
         if out.is_empty() {
             return;
         }
-        // (The dead hold their places under the limit until the tick is over.)
-        let mut places = vec![0u32; self.players.len()];
+        // (The dead hold no places under the limit: they are counted until the tick is over.)
+        let mut dead: Vec<Vec<(usize, i64)>> = vec![Vec::new(); self.players.len()];
         for u in self.units.each().filter(|u| u.dead) {
-            if let Some(n) = places.get_mut(u.owner as usize) { *n += 1; }
+            let Some(kinds) = dead.get_mut(u.owner as usize) else { continue };
+            match kinds.iter_mut().find(|(t, _)| *t == u.type_id) {
+                Some((_, n)) => *n -= 1,
+                None => kinds.push((u.type_id, -1)),
+            }
         }
         let types = self.types.clone();
         // (Those already out, which the grid has not yet.)
@@ -94,17 +98,23 @@ impl Sim {
             if self.players.get(burst.owner as usize).is_none_or(|p| p.defeated) {
                 continue;
             }
+            let mut together = Vec::new();
             for kind in &burst.kinds {
                 let t = types.get(kind.unit_type);
                 for at in self.spots_round(kind.unit_type, burst.at, kind.count, &fresh) {
-                    let held = places[burst.owner as usize];
-                    if self.players[burst.owner as usize].unit_count >= self.unit_limit.saturating_add(held) {
+                    let mut more = dead[burst.owner as usize].clone();
+                    match more.iter_mut().find(|(t, _)| *t == kind.unit_type) {
+                        Some((_, n)) => *n += 1,
+                        None => more.push((kind.unit_type, 1)),
+                    }
+                    if self.places_with(burst.owner, &more) > self.unit_limit {
                         break;
                     }
                     let out_of_it = (at - burst.at).xz();
                     let heading = if out_of_it == FxVec3::ZERO { burst.heading } else { heading_of(out_of_it) };
                     let Some(id) = self.spawn_unit(kind.unit_type, burst.owner, at, heading, true) else { continue };
                     fresh.push((at, half_width(t)));
+                    together.push(id);
                     if t.locomotion == Locomotion::Air {
                         self.put_in_flight(id, None);
                     }
@@ -125,6 +135,7 @@ impl Sim {
                     }
                 }
             }
+            self.form_squads(&together);
         }
     }
 

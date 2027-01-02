@@ -850,7 +850,9 @@ impl ClassicHud {
         for &t in &u.factory_queue {
             *counts.entry(t).or_default() += 1;
         }
-        let progress = u.build.and_then(|b| game.sim.unit(b.target)).map_or(0.0, |b| b.build_progress.to_f32().clamp(0.0, 1.0));
+        // (Of a squad, how far all of it has come.)
+        let under_way = game.sim.order_under_way(u).map(|(_, _, done)| done).or_else(|| Some(game.sim.unit(u.build?.target)?.build_progress));
+        let progress = under_way.map_or(0.0, |done| done.to_f32().clamp(0.0, 1.0));
         Queue { factory: true, counts, front: u.factory_queue.front().map(|&t| (t, progress)) }
     }
 
@@ -1322,8 +1324,9 @@ impl ClassicHud {
             blit(&painter, &f[0], env.ta, gui.origin, Color32::WHITE);
         }
         let Some(p) = game.sim.players.get(game.hud_player() as usize) else { return };
-        let (kills, lost, units) = (p.stats.kills, p.stats.lost, p.unit_count);
         let limit = game.sim.unit_limit;
+        // (Against the limit, a squad counts as one.)
+        let (kills, lost, units) = (p.stats.kills, p.stats.lost, if limit < u32::MAX { game.sim.places(p.index) } else { p.unit_count });
         let allies = !game.allies().is_empty();
         for (i, g) in gui.gadgets.iter().enumerate() {
             let rect = g.rect.translate(gui.origin.to_vec2());
@@ -1428,8 +1431,8 @@ impl ClassicHud {
         let ta = env.ta;
         let secs = game.sim.tick / 30;
         let p = game.sim.players.get(game.hud_player() as usize);
-        let units = p.map_or(0, |p| p.unit_count);
         let limit = game.sim.unit_limit;
+        let units = p.map_or(0, |p| if limit < u32::MAX { game.sim.places(p.index) } else { p.unit_count });
         let mut items: Vec<(String, Color32, u8)> = vec![(format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60), pal().classic_text, 0)];
         items.push(if limit < u32::MAX {
             (tf("Units {n}/{limit}", &[("n", &units), ("limit", &limit)]), if units >= limit { Color32::from_rgb(255, 130, 90) } else { pal().classic_text }, 0)
@@ -1493,16 +1496,20 @@ impl ClassicHud {
             Some(Tip::Unit(id)) => {
                 let t = game.sim.types.get(id);
                 let (name, desc) = (at("NAME", 132.0, 452.0), at("DESCRIPTION", 132.0, 465.0));
-                text(&painter, &font, tb, name.x, name.y, Align::Left, td(&t.def.display_name), pal().classic_text);
+                // (Of a unit that comes by the squad, the squad's.)
+                let maker = game.selection.first().and_then(|&b| game.sim.unit(b)).map(|b| game.sim.unit_type(b));
+                let squad = maker.map_or(1, |b| t.made_at_once(b));
+                let called = if squad > 1 { format!("{squad} × {}", td(&t.def.display_name)) } else { td(&t.def.display_name).to_string() };
+                text(&painter, &font, tb, name.x, name.y, Align::Left, &called, pal().classic_text);
                 text(&painter, &font, tb, desc.x, desc.y, Align::Left, td(&t.def.description), pal().classic_dim);
                 // Costs where the hovered unit goes; the time with the selected builder.
                 let x = at("DAMAGEBAR2", 510.0, 463.0).x - 34.0;
-                let metal = format!("{}  ", tf("Metal {n}", &[("n", &format!("{:.0}", t.cost_metal.to_f32()))]));
+                let metal = format!("{}  ", tf("Metal {n}", &[("n", &format!("{:.0}", t.cost_metal.to_f32() * squad as f32))]));
                 text(&painter, &font, tb, x, name.y, Align::Left, &metal, self.color(env, env.st.metal));
-                text(&painter, &font, tb, x + font.width(&metal), name.y, Align::Left, &tf("Energy {n}", &[("n", &format!("{:.0}", t.cost_energy.to_f32()))]), self.color(env, env.st.energy));
-                let rate = game.selection.first().and_then(|&b| game.sim.unit(b)).map_or(Fx::ZERO, |b| game.sim.unit_type(b).worker_rate);
+                text(&painter, &font, tb, x + font.width(&metal), name.y, Align::Left, &tf("Energy {n}", &[("n", &format!("{:.0}", t.cost_energy.to_f32() * squad as f32))]), self.color(env, env.st.energy));
+                let rate = maker.map_or(Fx::ZERO, |b| b.worker_rate);
                 if rate > Fx::ZERO {
-                    let secs = (t.build_time / rate).to_f32() / 30.0;
+                    let secs = (t.build_time / rate).to_f32() * squad as f32 / 30.0;
                     text(&painter, &font, tb, x, desc.y, Align::Left, &tf("Build time {time}", &[("time", &crate::hud::duration(secs))]), pal().classic_dim);
                 }
             }

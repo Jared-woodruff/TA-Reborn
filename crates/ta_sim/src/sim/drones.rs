@@ -145,7 +145,7 @@ impl Sim {
     fn spawn_drone(&mut self, parent: UnitId, spec: &DroneSpec) -> Option<UnitId> {
         let p = self.unit(parent)?;
         let (owner, heading) = (p.owner, p.heading);
-        if self.at_unit_limit(owner) {
+        if self.no_room_for(owner, spec.unit_type) {
             return None;
         }
         let pt = self.types.get(p.type_id);
@@ -299,7 +299,7 @@ impl Sim {
         // thrown away for another kind lost meanwhile, made after it.)
         let under_way = u.drone_work.map(|(kind, _)| kind);
         let short = wanted.iter().filter(short_of).find(|w| Some(w.unit_type) == under_way).or_else(|| wanted.iter().find(short_of)).cloned();
-        let able = u.is_complete() && u.carried_by.is_none() && self.tick >= u.paralyzed_until && !self.at_unit_limit(u.owner);
+        let able = u.is_complete() && u.carried_by.is_none() && self.tick >= u.paralyzed_until && short.as_ref().is_none_or(|w| !self.no_room_for(u.owner, w.unit_type));
         let owner = u.owner;
         let work = u.drone_work;
         if let Some(u) = self.unit_mut(parent) {

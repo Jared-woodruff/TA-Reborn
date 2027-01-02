@@ -498,6 +498,9 @@ impl InHand {
         for &q in &queue {
             *queued.entry(q).or_default() += 1;
         }
+        if game.sim.unit_type(u).is_factory {
+            return InHand { queued, making: game.sim.order_under_way(u).map(|(kind, frame, done)| (kind, frame, done.to_f32())) };
+        }
         let frame = u.build.and_then(|b| game.sim.unit(b.target)).filter(|b| !b.is_complete() && queue.first() == Some(&b.type_id));
         InHand { queued, making: frame.map(|b| (b.type_id, b.id, b.build_progress.to_f32().clamp(0.0, 1.0))) }
     }
@@ -1032,7 +1035,8 @@ impl Hud {
                 self.finished.watch(u.id, in_hand.making.map(|(kind, frame, _)| (kind, frame)), |id| game.sim.unit(id).is_some_and(|f| f.is_complete()), ui.input(|i| i.time));
                 // The costs lettered in one size across the menu, every tab's (fitted picture by
                 // picture, the larger figures came out smaller than their neighbours').
-                let mut costs: Vec<(Fx, Fx)> = menu.groups.iter().flat_map(|(_, list)| list.iter()).chain(menu.upgrade.as_ref()).map(|&o| game.sim.types.get(o)).map(|k| (k.cost_metal, k.cost_energy)).collect();
+                let mut costs: Vec<(Fx, Fx)> = menu.groups.iter().flat_map(|(_, list)| list.iter()).map(|&o| super::squads::price(game.sim.types.get(o), &ty)).collect();
+                costs.extend(menu.upgrade.map(|o| game.sim.types.get(o)).map(|k| (k.cost_metal, k.cost_energy)));
                 costs.extend(ty.enhancements.iter().map(|e| (e.cost_metal, e.cost_energy)));
                 let costs: Vec<(f32, f32)> = costs.into_iter().map(|(m, e)| (m.to_f32(), e.to_f32())).collect();
                 let lettering = cost_lettering(ui.painter(), &costs, grid.tile, 10.5);
@@ -1228,7 +1232,9 @@ impl Hud {
                 filling(ui, rect, egui::Id::new(("build filling", u.id, o)), key_of(frame, o), done);
             }
             glint(ui, rect, self.finished.shine(o, ui.input(|i| i.time)));
-            cost_strip(painter, rect, kind.cost_metal.to_f32(), kind.cost_energy.to_f32(), lettering, 1.0);
+            let (metal_cost, energy_cost) = super::squads::price(kind, builder);
+            cost_strip(painter, rect, metal_cost.to_f32(), energy_cost.to_f32(), lettering, 1.0);
+            super::squads::stamp(painter, rect, kind.made_at_once(builder));
             if placing.is_some_and(|p| p == o || zones.iter().any(|&(u, _)| u == p)) {
                 chosen_frame(painter, rect);
                 painter.add(metal::lamp(rect.left_top() + EVec2::new(8.0, 8.0), 3.0, pal().good, 1.0));
@@ -1664,6 +1670,9 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
         let pct = percent(target.build_progress);
         let text = if target.is_complete() {
             tf("Repairing: {name}", &[("name", &what)])
+        } else if let Some(made) = u.squad_made() {
+            let of = sim.types.get(target.type_id).squad;
+            tf("Producing: {name}, {n} of {count}: {pct}%", &[("name", &what), ("n", &(made.done + 1).min(of)), ("count", &of), ("pct", &pct)])
         } else if ty.is_factory {
             tf("Producing: {name} {pct}%", &[("name", &what), ("pct", &pct)])
         } else {

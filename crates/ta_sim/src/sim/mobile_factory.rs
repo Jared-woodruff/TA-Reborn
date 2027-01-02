@@ -66,7 +66,7 @@ impl Sim {
         if t.build_standing {
             // (Its queue no work while its player is at the unit limit: nothing could be started
             // on it, its script left shut till there is room.)
-            let work = job.is_some() || left.is_some() || self.unit(id).is_some_and(|f| !f.factory_queue.is_empty() && !self.at_unit_limit(f.owner));
+            let work = job.is_some() || left.is_some() || self.unit(id).is_some_and(|f| f.factory_queue.front().is_some_and(|&next| !self.no_room_for(f.owner, next)));
             if self.hold_build(id, t, work) {
                 return;
             }
@@ -100,7 +100,7 @@ impl Sim {
             return;
         }
         let owner = f.owner;
-        if self.at_unit_limit(owner) {
+        if self.no_room_for(owner, type_id) {
             return;
         }
         let at = self.build_piece_place(id, t);
@@ -118,6 +118,7 @@ impl Sim {
         if let Some(f) = self.unit_mut(id) {
             f.build = Some(BuildJob { target: new, started: true });
         }
+        self.join_squad(id, new);
         self.events.push(SimEvent::NanoSpray { builder: id, target: new });
     }
 

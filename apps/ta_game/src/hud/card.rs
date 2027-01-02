@@ -391,7 +391,9 @@ impl Hud {
             if queue.is_empty() {
                 return None;
             }
-            return Some(Queue::Units { runs: runs(&queue), making: u.build.map(|b| (b.target, game.sim.unit(b.target).map_or(0.0, |b| b.build_progress.to_f32()))) });
+            // (The first order's: of a squad, how far all of it has come.)
+            let under_way = game.sim.order_under_way(u).map(|(_, frame, done)| (frame, done.to_f32()));
+            return Some(Queue::Units { runs: runs(&queue), making: under_way.or_else(|| u.build.map(|b| (b.target, game.sim.unit(b.target).map_or(0.0, |b| b.build_progress.to_f32())))) });
         }
         if !ty.is_builder || many != 1 {
             return None;

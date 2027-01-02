@@ -1177,6 +1177,7 @@ impl Minimap {
                     if crate::game::box_clears(game.order_button == ta_config::OrderButton::Left, shift, picked.is_empty()) {
                         game.selection.clear();
                     }
+                    let picked = game.sim.whole_squads(picked);
                     if picked.len() > 1 {
                         game.ui_sounds.push("SelectMultipleUnits");
                     }
