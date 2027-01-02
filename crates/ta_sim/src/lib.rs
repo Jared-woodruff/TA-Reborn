@@ -55,6 +55,6 @@ pub use sim::ferry;
 pub use sim::made_orders;
 pub use sim::{Command, Feature, Lost, Sim, SimStats};
 pub use unit::{AltFire, AltTrigger, CHARGE_TICKS, COOLDOWN_TICKS, DIRECT_CONTROL_TICKS, DirectInput, InputLayout, PULL_TICKS, with_input_layout};
-pub use unit::{Adjacency, Boost, BuildHold, Drift, GameRules, Order, Player, PlayerSetup, PlayerStats, Quarry, SelfJob, SelfWork, Sharing, Sighting, StatSample, Strafe, Target, Trail, Unit, UnitId, WeaponState, piece_world_heading, piece_world_position, piece_world_turn};
+pub use unit::{Adjacency, Boost, BuildHold, Drift, GameRules, Order, Player, PlayerSetup, PlayerStats, Quarry, SelfJob, SelfWork, Sharing, Sighting, StatSample, Strafe, Taken, Target, Trail, Unit, UnitId, WeaponState, piece_world_heading, piece_world_position, piece_world_turn};
 pub use vision::{Seen, Vision};
 pub use walls::city_building_cells;

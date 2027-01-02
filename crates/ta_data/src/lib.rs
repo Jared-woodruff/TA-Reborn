@@ -11,6 +11,7 @@ mod compatibility;
 pub use compatibility::Compatibility;
 
 pub mod adjacency;
+pub mod capture;
 pub mod counterparts;
 pub mod drones;
 pub mod effect;
@@ -47,6 +48,7 @@ use ta_vfs::Vfs;
 
 pub use adjacency::{AdjacencyAffect, AdjacencyDef};
 pub use drones::DroneDef;
+pub use capture::CaptureDef;
 pub use spawn::SpawnDef;
 pub use effect::{BurstDef, BurstDirection, BurstKind, EffectDef};
 pub use enhancement::EnhancementDef;

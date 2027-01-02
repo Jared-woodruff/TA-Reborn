@@ -333,7 +333,12 @@ impl Sim {
                     if met && !self.shielded_from(centre, p.prev_pos, Some(p.owner_player)) {
                         p.hits.push(u.id);
                         if !self.ceasefire_spares_side(p.owner_player, u.owner) {
-                            self.damage_unit(u.id, w.damage_to(u.type_id), p.owner, p.vel, Some(w.id));
+                            let (victim, dmg) = (u.id, w.damage_to(u.type_id));
+                            let spent = w.def.dies_on_hit && self.hits_an_enemy(Some(p.owner_player), &[(victim, dmg)]);
+                            self.damage_unit(victim, dmg, p.owner, p.vel, Some(Hit { weapon: w.id, player: Some(p.owner_player) }));
+                            if spent {
+                                self.used_up(p.owner);
+                            }
                         }
                     }
                 }

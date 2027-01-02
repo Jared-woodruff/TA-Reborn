@@ -1282,6 +1282,7 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `[DRONES]` (`Unit`, `Count`, `RebuildTime`, `RebuildCostMetal`, `RebuildCostEnergy`, `Piece`, `Leash`) | A unit, or an enhancement | [Logistics](#logistics) |
 | `MobileFactory`, `BuildPiece`, `BuildStanding` | A unit | [Logistics](#logistics) |
 | `[DEATHSPAWN]` (`Unit`, `Count`, `Scatter`), `OnlySide`, `Capturable` | A unit | [A unit's making and its end](#a-units-making-and-its-end) |
+| `captureonkill`, `capturehealth`, `captureexempt`, `capturecolors`, `[CAPTURESPAWN]` (`After`, `Unit`, `Count`, `Scatter`), `diesonhit` | A weapon | [Weapons that take over](#weapons-that-take-over) |
 | `LandSpeedMultiplier`, `WaterSpeedMultiplier` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `BuildLineOfSight` | A unit | [Units, weapons and features](#units-weapons-and-features) |
 | `trajectoryheight` (Spring's name) | A weapon | [Units, weapons and features](#units-weapons-and-features) |
@@ -1298,8 +1299,8 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 
 The mod check (MOD INFO, `ta-tools validate-mod`) reads all of them as the game does, and its report
 ("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields, the
-logistics and the keys for a unit's making and its end, and the scenarios, soundtracks and mutator
-presets it brings.
+logistics, the keys for a unit's making and its end and the weapons that take over, and the scenarios,
+soundtracks and mutator presets it brings.
 
 #### Units, weapons and features
 
@@ -2920,6 +2921,67 @@ flies; its blast harms aircraft too. The computer players do not build such unit
 The information page (F1) shows the first three. The mod check looks for the units that come out and
 for the sides, and tells a `[DEATHSPAWN]` that gives no unit, or the unit itself.
 
+#### Weapons that take over
+
+A parasite's bite, a hacker's beam, a boarding party: with `captureonkill=1` the hit that would have
+destroyed an enemy's unit leaves it standing, on the side that fired. Until then the weapon harms as any
+other. TA itself ignores these keys, and its own weapons give none.
+
+```text
+[MY_BITE]
+	{
+	range=40;
+	reloadtime=1;
+	...
+	captureonkill=1;
+	capturehealth=0.5;
+	captureexempt=VTOL SHIP;
+	capturecolors=1;
+	diesonhit=1;
+	[CAPTURESPAWN]
+		{
+		After=60;
+		Unit=MYCRAWLER;
+		Count=5;
+		Scatter=200;
+		}
+	[DAMAGE]
+		{
+		default=100;
+		}
+	}
+```
+
+| Key | What it does |
+| --- | --- |
+| `captureonkill` | `1`: what a hit of it would destroy changes sides instead. |
+| `capturehealth` | The share of its most health it has then, 0.01 to 1 (0.5 without the key). |
+| `captureexempt` | `Category` tokens: a unit with any of them is destroyed, as by any weapon (`VTOL SHIP`). |
+| `capturecolors` | `1`: it keeps the colours it had, on the battlefield. On the minimap and wherever it is named it is its new side's. |
+| `[CAPTURESPAWN]` | What comes out of a unit it took once that is destroyed in its turn. It is written as `[DEATHSPAWN]` is ([above](#a-units-making-and-its-end)), with **`After`**: only from so many seconds after it was taken (for all kinds in it, or a kind's own; 0 without). |
+| `diesonhit` | `1`: the unit firing it is used up by its first hit on an enemy. It goes with the others or stands alone: a unit that rams, a living shell. |
+
+- **What it takes** is what an order to capture could: an enemy's finished unit or building, with what it
+  carries and its drones. It drops its orders and its queue, and holds, returns or opens fire as the unit
+  that took it does. What cannot be captured is destroyed as ever: a Commander, what carries one, a unit
+  with `Capturable=0`. So is an unfinished one, and one that its new side has no room for under the unit
+  limit.
+- It is nobody's kill: it gives no experience and counts as captured, in a mission's goals too.
+- Every hit counts, a blast's as well: with a wide `areaofeffect` it takes all round it that it would have
+  destroyed. One of TA's paralyzers (`paralyzer=1`) destroys nothing, and takes nothing.
+- What the weapon left in it, its old colours and what is to come out of it, lasts while it stays with the
+  side that took it. Captured or given away it is its new side's through and through; taken over once more,
+  it goes by the weapon that took it last, and wears the colours it has kept.
+- A unit used up (`diesonhit`) is destroyed by its own hand, and nobody's kill: it goes up in its
+  `ExplodeAs` and leaves its `Corpse` as any unit does, so give it none to have it just vanish. A shot that
+  hits a friend, the ground or nothing costs it nothing.
+- The computer players use such weapons as any others, and reckon one that uses up its unit by a single
+  shot.
+
+The information page (F1) tells all of it, and of a unit of yours what would come out of it, and in how many
+seconds. The mod check looks for the units that come out, and tells the other keys without `captureonkill`, one
+with `paralyzer=1` or no damage, and a `[CAPTURESPAWN]` that gives no unit.
+
 #### What TA Reborn does not run
 
 TA Reborn runs no code from a mod: patched executables (`TotalA.exe` and the like), DLLs and
@@ -3166,6 +3228,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | Shields | `crates/ta_data/src/shield.rs`, `crates/ta_sim/src/defs.rs` (`Shield`), `crates/ta_sim/src/sim/shield.rs`, `crates/ta_ai/src/shields.rs`, `crates/ta_render/src/shields.rs`, `apps/ta_game/src/shields.rs`, `apps/ta_game/src/hud/shield.rs` |
 | Logistics: air transports with slots, teleporting, drones, factories that move | `crates/ta_data/src/transport.rs`, `teleport.rs`, `drones.rs`, `crates/ta_sim/src/sim/transport.rs`, `teleport.rs`, `drones.rs`, `mobile_factory.rs`, `speed.rs`, `crates/ta_data/src/validation/logistics.rs`, `crates/ta_ai/src/mobile.rs`, `apps/ta_game/src/effects_teleport.rs`, `apps/ta_game/src/hud/logistics.rs` |
 | A unit's making and its end: what comes out of it, sides' own units, what cannot be captured, bombs that go to their target | `crates/ta_data/src/spawn.rs`, `crates/ta_data/src/unit.rs`, `crates/ta_sim/src/sim/spawns.rs`, `crates/ta_sim/src/mission.rs` (`may_build`), `crates/ta_sim/src/combat.rs` (`update_attack_order`), `crates/ta_data/src/validation/fates.rs`, `apps/ta_game/src/hud/logistics.rs` (`fate_lines`) |
+| Weapons that take over, and those that use up their unit | `crates/ta_data/src/capture.rs`, `crates/ta_sim/src/combat/takeover.rs`, `crates/ta_sim/src/sim/spawns.rs` (`lets_out`), `crates/ta_data/src/validation/fates.rs`, `apps/ta_game/src/scene.rs` (`colour_worn`), `apps/ta_game/src/hud/abilities.rs` (`weapon_lines`) |
 | Models' surfaces and clips (walks, deaths, buildings at work) | `crates/ta_formats/src/surface.rs`, `crates/ta_formats/src/anims.rs`, `apps/ta_game/src/scene/walk.rs`, `apps/ta_game/src/scene/work.rs`, `apps/ta_game/src/effects_remains.rs` |
 | The classic build pages, 768-pixel layouts, shared places | `apps/ta_game/src/hud_classic_art.rs` |
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_rack.rs`, `pages/mod_report.rs` |

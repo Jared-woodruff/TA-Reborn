@@ -55,6 +55,8 @@ pub enum SimEvent {
     Intercepted { pos: FxVec3, defender: u8, attacker: u8 },
     /// A unit changed hands (captured).
     UnitCaptured { id: UnitId, from: u8, to: u8 },
+    /// A weapon that takes over what it would destroy took a unit (`captureonkill`).
+    UnitTakenOver { id: UnitId, from: u8, to: u8 },
     /// A player gave `count` units to an ally.
     UnitsGiven { from: u8, to: u8, count: u32 },
     /// A player gave an ally metal and energy (`Command::Share`, not what full stores pass on).

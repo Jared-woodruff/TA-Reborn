@@ -3412,7 +3412,7 @@ impl Sim {
     /// its old side had left it, one told to hold its fire stood by among its new friends. (What fires
     /// only when told to, a Big Bertha and its like (`noautofire`), keeps the order it had; so does a
     /// transport that loads by its fire orders.)
-    fn take_fire_order(&mut self, captured: UnitId, by: UnitId) {
+    pub(crate) fn take_fire_order(&mut self, captured: UnitId, by: UnitId) {
         let Some(fire) = self.unit(by).map(|u| u.fire_state) else { return };
         let types = self.types.clone();
         for id in self.side_group(captured) {
@@ -3438,7 +3438,7 @@ impl Sim {
     /// orders' phase, it moved and fired once more on their input) and any self-destruct
     /// countdown; passengers change sides with their transport, and a factory finishes the unit
     /// in its yard for the new owner.
-    fn change_owner(&mut self, id: UnitId, to: u8) {
+    pub(crate) fn change_owner(&mut self, id: UnitId, to: u8) {
         // Ground transports can themselves be carried: walk their contents without using
         // the call stack. Changing ownership before visiting children also breaks cycles.
         let types = self.types.clone();
@@ -3575,7 +3575,7 @@ impl Sim {
 
     /// The units that change sides together with `id` (the first): what it carries, the unit in its
     /// yard, its drones (`sim/drones.rs`), and theirs.
-    fn side_group(&self, id: UnitId) -> Vec<UnitId> {
+    pub(crate) fn side_group(&self, id: UnitId) -> Vec<UnitId> {
         let Some(u) = self.unit(id).filter(|u| !u.dead) else { return Vec::new() };
         let mut group = Vec::new();
         if u.cargo.is_empty() && u.build.is_none() && u.drones.is_empty() {
@@ -7290,6 +7290,13 @@ impl Sim {
             let (capture_work, capture_total) = u.unusual.as_ref().map_or((0, 0), |u| (u.capture_work, u.capture_total));
             mix(capture_work as i64);
             mix(capture_total as i64);
+            // (Only where a weapon took one over: a game without such weapons, TA's, sums as before.)
+            if let Some(t) = u.taken() {
+                mix(-11);
+                mix(t.weapon.map_or(-1, |w| w as i64));
+                mix(t.since as i64);
+                mix(t.colors.map_or(-1, |c| c as i64));
+            }
             mix(u.in_build_stance as i64);
             mix(u.yard_open as i64);
             mix(u.activated as i64);

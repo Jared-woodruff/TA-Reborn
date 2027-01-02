@@ -218,6 +218,9 @@ mod activation_original;
 #[path = "scenario_tests.rs"]
 mod scenarios;
 
+#[path = "takeover_tests.rs"]
+mod takeover;
+
 #[path = "upgrade_tests.rs"]
 mod upgrades;
 #[path = "enhance_tests.rs"]

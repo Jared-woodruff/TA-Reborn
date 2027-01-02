@@ -360,17 +360,23 @@ fn key_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, health: 
 pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) -> Vec<KeyFigure> {
     let plain = |caption: &'static str, value: String| KeyFigure { caption, value, color: pal().text_bright, also: None, hover: None };
     let mut out = Vec::new();
-    let (mut dps, mut range) = (0.0f32, 0.0f32);
+    let (mut dps, mut blow, mut range) = (0.0f32, 0.0f32, 0.0f32);
     for w in unit.map_or(&ty.weapons, |u| u.weapon_slots(ty)).iter().flatten().map(|&w| game.sim.weapon_types.get(w)) {
         // (Nor a range circle drawn with a weapon, TA: Escalation's: it never fires.)
         if w.command_fire || w.def.stockpile || w.paralyzer || w.def.range_ring() {
             continue;
         }
-        dps += w.default_damage.to_f32() * w.burst.max(1) as f32 * 30.0 / w.reload_ticks.max(1) as f32;
+        let damage = w.default_damage.to_f32() * w.burst.max(1) as f32;
+        // (One that uses up its unit strikes once.)
+        if w.def.dies_on_hit {
+            blow = blow.max(damage);
+        } else {
+            dps += damage * 30.0 / w.reload_ticks.max(1) as f32;
+        }
         range = range.max(w.range.to_f32());
     }
-    if dps > 0.0 {
-        out.push(plain(n("DAMAGE"), tf("{rate}/s", &[("rate", &figure(dps))])));
+    if dps > 0.0 || blow > 0.0 {
+        out.push(plain(n("DAMAGE"), if dps > 0.0 { tf("{rate}/s", &[("rate", &figure(dps))]) } else { figure(blow) }));
         out.push(plain(n("RANGE"), figure(range)));
     }
     if ty.locomotion != Locomotion::Static {
@@ -488,7 +494,7 @@ fn weapons(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::
         if game.sim.weapon_types.get(id).def.range_ring() {
             continue;
         }
-        let block = WeaponBlock::of(game.sim.weapon_types.get(id));
+        let block = WeaponBlock::of(game.sim.weapon_types.get(id), &|unit| crate::chat::unit_label(&game.sim, unit));
         match weapons.iter_mut().find(|(seen, _)| *seen == block) {
             Some((_, count)) => *count += 1,
             None => weapons.push((block, 1)),
@@ -568,7 +574,7 @@ fn abilities(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim
     can.extend(super::abilities::toggle_line(ty));
     // (Logistics: a transport's slots, a teleport, `logistics`.)
     can.extend(super::logistics::lines(&game.sim, ty, unit));
-    can.extend(super::logistics::fate_lines(&game.sim, ty));
+    can.extend(super::logistics::fate_lines(&game.sim, ty, unit.filter(|u| game.may_inspect(u.owner))));
     if d.on_offable {
         can.push(t("Switches on and off").to_string());
     }
@@ -749,7 +755,8 @@ pub(crate) fn economy_lines(ty: &UnitType) -> Vec<String> {
 }
 
 /// What a weapon's block says: its name, its damage, range and pace, the damage it does a
-/// second (none for weapons fired on command or stockpiled), and what is special about it.
+/// second (none for weapons fired on command or stockpiled; neither for one that uses up its unit,
+/// which strikes once), and what is special about it.
 #[derive(PartialEq)]
 struct WeaponBlock {
     name: String,
@@ -759,7 +766,9 @@ struct WeaponBlock {
 }
 
 impl WeaponBlock {
-    fn of(w: &WeaponType) -> WeaponBlock {
+    /// `name`: what a type of unit is called.
+    fn of(w: &WeaponType, name: &dyn Fn(usize) -> String) -> WeaponBlock {
+        let called = name;
         let name = crate::perspective::weapon_name(w);
         let shots = w.burst.max(1);
         let damage = w.default_damage.to_f32();
@@ -770,8 +779,12 @@ impl WeaponBlock {
         } else {
             tf("Range {range}", &[("range", &figure(w.range.to_f32()))])
         };
-        let figures = vec![damage_text, range, tf("Every {secs} s", &[("secs", &format!("{every:.1}"))])];
-        let per_second = (!w.command_fire && !w.def.stockpile && !w.paralyzer).then(|| damage * shots as f32 / every);
+        let once = w.def.dies_on_hit;
+        let mut figures = vec![damage_text, range];
+        if !once {
+            figures.push(tf("Every {secs} s", &[("secs", &format!("{every:.1}"))]));
+        }
+        let per_second = (!w.command_fire && !w.def.stockpile && !w.paralyzer && !once).then(|| damage * shots as f32 / every);
         let mut special = Vec::new();
         if w.paralyzer {
             special.push(t("Paralyses instead of harming"));
@@ -803,8 +816,8 @@ impl WeaponBlock {
             let text = if w.def.stockpile { n("{n} metal per missile") } else { n("{n} metal a shot") };
             special.push(tf(text, &[("n", &format!("{:.0}", w.metal_per_shot.to_f32()))]));
         }
-        // (TA Reborn's: its minimum range, its stun.)
-        special.extend(super::abilities::weapon_lines(w));
+        // (TA Reborn's: its minimum range, its stun, what it takes over, that it uses its unit up.)
+        special.extend(super::abilities::weapon_lines(w, called));
         WeaponBlock { name, figures, per_second, special }
     }
 
@@ -891,11 +904,25 @@ mod tests {
         let doc = ta_formats::tdf::parse("[ANTI]{ stockpile=1; interceptor=1; range=32000; coverage=2000; energypershot=10000; metalpershot=200; reloadtime=120; }");
         data.weapons.push(ta_data::WeaponDef::from_tdf(&doc.sections[0]));
         let weapons = ta_sim::WeaponTypes::compile(&data);
-        let block = WeaponBlock::of(weapons.get(0));
+        let block = WeaponBlock::of(weapons.get(0), &|_| String::new());
         assert!(block.special.contains(&"10000 energy per missile".to_string()));
         assert!(block.special.contains(&"200 metal per missile".to_string()));
         assert!(block.figures.contains(&"Missile defence 2000".to_string()));
         assert!(!block.figures.iter().any(|s| s.contains("32000")));
+    }
+
+    /// A weapon that uses up the unit firing it strikes once: neither its pace nor a damage a second is told.
+    #[test]
+    fn a_weapon_that_uses_up_its_unit_is_told_by_its_one_blow() {
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        for more in ["diesonhit=1;", ""] {
+            let doc = ta_formats::tdf::parse(&format!("[BITE]{{ range=40; reloadtime=0.5; {more} [DAMAGE]{{ default=900; }} }}"));
+            data.weapons.push(ta_data::WeaponDef::from_tdf(&doc.sections[0]));
+        }
+        let weapons = ta_sim::WeaponTypes::compile(&data);
+        let block = |k| WeaponBlock::of(weapons.get(k), &|_| String::new());
+        assert_eq!((block(0).figures, block(0).per_second), (vec!["Damage 900".to_string(), "Range 40".to_string()], None));
+        assert_eq!((block(1).figures.len(), block(1).per_second), (3, Some(1800.0)));
     }
 
     /// The campaigns' Galactic Gates, whose 3,000 energy a second is never asked for, are not said to use

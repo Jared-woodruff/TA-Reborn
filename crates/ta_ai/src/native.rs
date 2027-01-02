@@ -356,12 +356,16 @@ fn adjacency_affect(a: ta_data::AdjacencyAffect) -> ta_ai_api::AdjacencyAffect {
     ta_ai_api::AdjacencyAffect::ALL[a.index()]
 }
 
+/// A weapon that uses up the unit firing it (`diesonhit`), as the computer players reckon it (ticks):
+/// by what it does in ten seconds, as any other, and that is one shot of it.
+const SPENT: u32 = 300;
+
 fn weapon_type(w: &ta_sim::WeaponType) -> WeaponType {
     WeaponType {
         id: w.id,
         name: w.name.clone(),
         range: w.range,
-        reload_ticks: w.reload_ticks,
+        reload_ticks: if w.def.dies_on_hit { w.reload_ticks.max(SPENT) } else { w.reload_ticks },
         velocity: w.velocity,
         aoe_radius: w.aoe_radius,
         edge_effectiveness: w.edge_effectiveness,
