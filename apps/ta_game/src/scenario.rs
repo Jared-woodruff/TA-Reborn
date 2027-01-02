@@ -354,7 +354,7 @@ impl Scenario {
                     if !friendly && !doors.iter().any(|d| d.owner == owner && d.unit == t) {
                         doors.push(Doors { owner, unit: t, name: crate::chat::unit_label(sim, t), whole: placed as u32, standing: placed as u32 });
                     }
-                    Some(OutOf { unit: t, whole: placed.max(1), remnant: Fx::from_f32(w.remnant) })
+                    Some(OutOf { unit: t, whole: placed, remnant: Fx::from_f32(w.remnant) })
                 }
                 None => None,
             };

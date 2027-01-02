@@ -162,6 +162,9 @@ pub struct MissionRules {
     /// Attacks that arrive on schedule, soonest first (scenarios), and how many have come.
     pub waves: Vec<Wave>,
     pub waves_sent: u32,
+    /// The types of the units of the enemy's waves that came to nothing, what they come out of fallen
+    /// ([`OutOf`]): a goal to destroy every one of them waits for none of those ([`Sim::called_off`]).
+    pub called_off: Vec<usize>,
     /// Units that came with the waves: with nothing left to do they go after the human's
     /// nearest forces (bombers after what their side sees: see `Sim::hunt`).
     pub hunters: Vec<Hunter>,
@@ -329,8 +332,9 @@ pub struct Wave {
 pub struct OutOf {
     /// Their type.
     pub unit: usize,
-    /// How many of them the whole wave comes out of: with fewer standing as much less of it comes,
-    /// one of each of its kinds at the least.
+    /// How many of them the whole wave comes out of, those there as the battle begins: with fewer
+    /// standing as much less of it comes, one of each of its kinds at the least. (0: none is there yet,
+    /// its owner may build one.)
     pub whole: u16,
     /// The share of it that still comes, at the wave's `from`, once none stands (0: none of it,
     /// unless its owner has built another by then).
@@ -425,6 +429,11 @@ impl MissionRules {
                 for xp in &wave.xp { mix(xp.0); }
             }
             if let Some(out) = wave.out_of { mix(-1); mix(out.unit as i64); mix(out.whole as i64); mix(out.remnant.0); }
+        }
+        if !self.called_off.is_empty() {
+            mix(-2);
+            mix(self.called_off.len() as i64);
+            for &t in &self.called_off { mix(t as i64); }
         }
         mix(self.hunters.len() as i64);
         for hunter in &self.hunters { id(mix, hunter.id); pos(mix, hunter.mark); mix(hunter.still as i64); mix(hunter.clearing.map_or(-1, |f| f as i64)); }
@@ -540,13 +549,14 @@ impl Sim {
                 let all = self.mission.as_ref().is_some_and(|m| m.all_victory);
                 let coming = || self.wave_to_come(|w| !w.friendly
                     && enemy(w.owner) && w.units.iter().any(|&(t, n)| n > 0 && self.types.types.get(t).is_some_and(|t| t.def.is_commander))).is_some();
-                (had || all) && !coming() && !alive().any(|u| enemy(u.owner) && self.unit_type(u).def.is_commander)
+                let commander = |t: usize| self.types.types.get(t).is_some_and(|t| t.def.is_commander);
+                !coming() && !alive().any(|u| enemy(u.owner) && self.unit_type(u).def.is_commander) && (had || all || self.called_off(commander))
             }
             Objective::KillUnitType { unit, count } => deaths(&|o| enemy(o), unit) >= count as u64,
             Objective::KillAllOfType(unit) => deaths(&|o| enemy(o), unit) > 0 && !alive().any(|u| enemy(u.owner) && u.type_id == unit),
             Objective::KillAllOfTypeToCome(unit) => {
                 let to_come = || self.wave_to_come(|w| !w.friendly && w.units.iter().any(|&(t, _)| t == unit)).is_some();
-                !to_come() && deaths(&|o| enemy(o), unit) > 0 && !alive().any(|u| enemy(u.owner) && u.type_id == unit)
+                !to_come() && !alive().any(|u| enemy(u.owner) && u.type_id == unit) && (deaths(&|o| enemy(o), unit) > 0 || self.called_off(|t| t == unit))
             }
             Objective::CaptureUnitType(unit) => self.captured.contains(&(human, unit)),
             Objective::BuildUnitType(unit) => self.built.contains(&(human, unit)),
@@ -582,6 +592,18 @@ impl Sim {
     /// out of units none of which stands any more is not (see [`OutOf`]).
     pub fn next_wave(&self) -> Option<&Wave> {
         self.wave_to_come(|w| !w.friendly)
+    }
+
+    /// Whether units of the types `which` picks were to come with the enemy's waves and, where none is
+    /// to come any more, never will, none of them destroyed: what those waves come out of has fallen. (Where
+    /// it was never there, its owner may yet build it, while such a wave is left.)
+    fn called_off(&self, which: impl Fn(usize) -> bool) -> bool {
+        let Some(rules) = &self.mission else { return false };
+        let mut left = rules.waves.iter().filter(|w| !w.friendly && w.units.iter().any(|&(t, n)| n > 0 && which(t))).peekable();
+        match left.peek() {
+            None => rules.called_off.iter().any(|&t| which(t)),
+            Some(_) => left.all(|w| w.out_of.is_some_and(|out| out.whole > 0)),
+        }
     }
 
     /// The first wave of those `which` picks that would come as things stand.
@@ -651,6 +673,10 @@ impl Sim {
                     if a.at != pos && count(a.at) > count(pos) { pos = a.at; }
                 }
                 self.events.push(SimEvent::WaveArrived { owner: wave.owner, units: arrived.len() as u32, pos });
+            } else if !wave.friendly && let Some(rules) = &mut self.mission {
+                for &(t, _) in wave.units.iter().filter(|u| u.1 > 0) {
+                    if !rules.called_off.contains(&t) { rules.called_off.push(t); }
+                }
             }
             if let Some(rules) = &mut self.mission
                 && wave.hunt

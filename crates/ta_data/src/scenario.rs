@@ -793,6 +793,7 @@ impl Scenario {
         let side = self.sides().into_iter().find(|s| s.eq_ignore_ascii_case(side)).unwrap_or(written).to_string();
         let mut s = self.clone();
         let mut alone: Vec<String> = Vec::new();
+        let here = |only: &Option<String>| only.as_deref().is_none_or(|only| only.eq_ignore_ascii_case(&side));
         if !side.eq_ignore_ascii_case(written) {
             // Each force's side in the file, and the one it has now, where it changes.
             let changes: Vec<Option<(&str, &str)>> = self
@@ -827,21 +828,46 @@ impl Scenario {
                 if let Some(unit) = &mut wave.out_of { change(unit, owner); }
                 for which in &mut wave.units { change(&mut which.unit, owner); }
             }
+            // What the enemies' units have become, and those they have now.
+            let became: Vec<(String, String)> = self.enemies_units().zip(s.enemies_units()).map(|((was, _), (now, _))| (was.to_string(), now.to_string())).collect();
+            let theirs: Vec<String> = s.enemies_units().filter(|(_, only)| here(only)).map(|(unit, _)| unit.to_string()).collect();
+            let of_theirs = |unit: &str| (1..=self.enemies.len()).any(|k| changes[k].is_none() && force_side(data, &self.enemies[k - 1].side).is_some_and(|side| crate::counterparts::of_side(unit, side)));
             for goal in s.victory.iter_mut().chain(&mut s.defeat) {
                 match goal {
                     GoalSpec::Reach { unit: Some(unit), .. } => change(unit, 0),
                     GoalSpec::Lose { lose } => change(lose, 0),
-                    GoalSpec::Destroy { destroy } => change(destroy, 1),
+                    // (Every one of a type, whichever enemy's. While one of them has it as it is written, it stays so; else
+                    // it is what has taken its place. What none has in the file they may build: it goes with the first
+                    // whose it can be, unless an enemy of its side is there as before.)
+                    GoalSpec::Destroy { destroy } if theirs.iter().any(|unit| unit.eq_ignore_ascii_case(destroy)) => {}
+                    GoalSpec::Destroy { destroy } => {
+                        if let Some((_, now)) = became.iter().find(|(was, now)| was.eq_ignore_ascii_case(destroy) && was != now) {
+                            *destroy = now.clone();
+                        } else if !of_theirs(destroy) {
+                            let written = destroy.clone();
+                            for k in 1..=self.enemies.len() {
+                                change(destroy, k);
+                                if *destroy != written { break; }
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
         }
-        let here = |only: &Option<String>| only.as_deref().is_none_or(|only| only.eq_ignore_ascii_case(&side));
         for force in s.forces_mut() { force.units.retain(|p| here(&p.player_side)); }
         s.waves.retain(|w| here(&w.player_side));
         s.messages.retain(|m| here(&m.player_side));
         if let Some((_, words)) = self.briefings.iter().find(|(s, _)| s.eq_ignore_ascii_case(&side)) { s.briefing = words.clone(); }
         (s, alone)
+    }
+
+    /// The units the enemies have in the file, placed and then with their waves, each with the side of the
+    /// player's it is there for alone, if any.
+    fn enemies_units(&self) -> impl Iterator<Item = (&str, &Option<String>)> {
+        let placed = self.enemies.iter().flat_map(|force| force.units.iter().map(|p| (p.unit.as_str(), &p.player_side)));
+        let waves = self.waves.iter().filter(|w| (1..=self.enemies.len()).contains(&(self.wave_owner(w) as usize)));
+        placed.chain(waves.flat_map(|w| w.units.iter().map(|u| (u.unit.as_str(), &w.player_side))))
     }
 
     /// What stands for a unit of the side `from` on the side `to` (their names, as the file has
@@ -1179,6 +1205,38 @@ TAL = "TLLGUN"
         // (Every unit there, whichever side is taken.)
         let ground = Ground { size: (4096.0, 4096.0), starts: vec![(500.0, 500.0), (3500.0, 3500.0)] };
         for side in file.sides() { assert_eq!(file.played_as(side, &data).needs(&ground, &data), [], "{side}"); }
+    }
+
+    /// A goal to destroy every unit of a type is about any enemy's: it names what has taken the unit's
+    /// place with whichever of them has it, as long as none has it as it is written.
+    #[test]
+    fn a_goal_to_destroy_goes_by_the_enemy_that_has_the_unit() {
+        let data = three_sides();
+        let file = |goal: &str, first: &str, second: &str, swaps: bool| {
+            Scenario::parse(&format!(
+                "id = \"g\"\ntitle = \"G\"\ntagline = \"\"\nbriefing = \"\"\nmap = \"M\"\nkind = \"battle\"\nvictory = [{{ destroy = \"{goal}\" }}]\n\n\
+                 [player]\nside = \"ARM\"\nsides = [\"ARM\", \"CORE\"]\nstart = \"start 1\"\n\n\
+                 [[enemy]]\nside = \"CORE\"\nswaps = {swaps}\nstart = \"north\"\nunits = [{first}]\n\n[[enemy]]\nside = \"CORE\"\nswaps = true\nstart = \"south\"\nunits = [{second}]\n"
+            ))
+            .unwrap()
+        };
+        let goal = |s: &Scenario| match &s.played_as("CORE", &data).victory[0] { GoalSpec::Destroy { destroy } => destroy.clone(), _ => unreachable!() };
+        let ak = "{ unit = \"CORAK\", at = \"south\" }";
+        assert_eq!(goal(&file("CORAK", "", ak, false)), "ARMPW", "the second's, the first being as it was");
+        assert_eq!(goal(&file("corak", ak, ak, false)), "corak", "the first still has some");
+        assert_eq!(goal(&file("CORAK", ak, ak, true)), "ARMPW");
+        // None has one in the file: a unit they may build.
+        assert_eq!(goal(&file("CORTHUD", "", "", false)), "CORTHUD", "the first is the Core's still");
+        assert_eq!(goal(&file("CORTHUD", "", "", true)), "ARMHAM");
+        // With a wave, and with one that is there for one side of the player's alone.
+        let waves = |only: &str| {
+            let text = format!("{}\n[[wave]]\nat = 60\nfrom = \"south\"\nenemy = 2\n{only}units = [{{ unit = \"CORAK\" }}]\n", "");
+            let mut s = file("CORAK", "", "", false);
+            s.waves = toml::from_str::<BTreeMap<String, Vec<WaveSpec>>>(&text).unwrap().remove("wave").unwrap();
+            s
+        };
+        assert_eq!(goal(&waves("")), "ARMPW");
+        assert_eq!(goal(&waves("player_side = \"CORE\"\n")), "CORAK", "there as it is written");
     }
 
     /// Where a wave is seen to come from: the units it comes out of, its places, its force's start;

@@ -308,6 +308,27 @@ fn waves_out_of_buildings_shrink_as_those_fall() {
     let (came, told) = come(&mut sim, 600);
     assert_eq!((counts(&came), told), ((3, 1), vec![(4, from)]));
     assert!(came.iter().all(|(_, at)| at.within_xz(from, Fx::from_int(140))), "{came:?}");
+    // A goal to destroy every giant, those to come too: with what they come out of fallen before one has come, none is
+    // left and none ever will be; not where it was never there, which the enemy may yet build, until its last wave has passed.
+    for (whole, met_before, met_after) in [(3, true, true), (0, false, true)] {
+        let mut sim = sim.clone();
+        for id in sim.units().filter(|u| u.owner == 1).map(|u| u.id).collect::<Vec<_>>() { sim.unit_mut(id).unwrap().dead = true; }
+        let mut waves = vec![wave(700, Fx::ZERO), wave(800, Fx::ZERO)];
+        for w in &mut waves { w.out_of.as_mut().unwrap().whole = whole; }
+        sim.mission = Some(MissionRules { victory: vec![Objective::KillAllOfTypeToCome(giant)], waves, ..Default::default() });
+        let met = |sim: &Sim| !sim.mission_goals_met().0.is_empty();
+        assert_eq!(met(&sim), met_before, "{whole} at first, all gone");
+        let before = sim.checksum();
+        assert_eq!(come(&mut sim, 700).0.len(), 0);
+        assert_eq!(met(&sim), met_before);
+        assert_ne!(sim.checksum(), before);
+        assert_eq!(come(&mut sim, 800).0.len(), 0);
+        assert_eq!(met(&sim), met_after, "{whole} at first, every wave's time past");
+        // (One still standing: they are to come.)
+        sim.mission.as_mut().unwrap().waves = vec![wave(900, Fx::ZERO)];
+        sim.spawn_unit(hive, 1, FxVec3::from_ints(700, 60, 500), 0, true).unwrap();
+        assert!(!met(&sim));
+    }
     // Part of what the battle's copies are held to.
     let before = sim.checksum();
     sim.mission.as_mut().unwrap().waves[0].out_of.as_mut().unwrap().whole = 2;
