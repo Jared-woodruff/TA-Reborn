@@ -6687,7 +6687,8 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   the graphics card's (the timestamp queries' "frame" pass, taken when a new one comes), the
   simulation's ticks and their time; the memory is measured first (copying on up to 16 threads, a
   chain of random reads through 256 MB). The report (JSON, `FORMAT` and `CONTENT` 3; those of
-  earlier benchmarks are still read, and scored as they were) has each part's statistics (average, 1%
+  earlier benchmarks are still read, and scored as they were: `SCORED_BY` is written into it, the
+  reference it goes by, measured anew when what a frame draws costs much more or less) has each part's statistics (average, 1%
   and 0.1% lows, p90, p99), a timeline in quarter seconds, the levels, the effects, the war's sizes,
   the rounds, the reference pass and the computer (`Hardware::detect`, the adapter's name and driver,
   the screen's refresh rate).

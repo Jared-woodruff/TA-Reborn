@@ -1,5 +1,5 @@
 <!-- The slab: one picture of the wall, cut into plates, each a link (design/README.md). -->
-<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/hero-still.webp"><source media="(max-width: 700px)" srcset="docs/media/hero-phone.webp"><img align="top" src="docs/media/hero.webp" width="100%" alt="Total Annihilation Reborn: the name in letters cut from armour plate, a hole shot through it, the last letter still being built by nanolathes in green light. Behind it Arm tanks and kbots hold a lava field at dusk against a Krogoth. The war you remember, rebuilt plate by plate. A new engine for the game you own. Free and open source."></picture><br><a href="#get-started"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-download-phone.webp"><img align="top" src="docs/media/deck-download.webp" width="33.33%" alt="Download 1.2.0: free, for Windows, macOS and Linux"></picture></a><a href="#trailer"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-trailer-phone.webp"><img align="top" src="docs/media/deck-trailer.webp" width="33.33%" alt="Watch the trailer: filmed in the game"></picture></a><a href="docs/tour/README.md"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-tour-phone.webp"><img align="top" src="docs/media/deck-tour.webp" width="33.34%" alt="Take the tour: ten chapters, in motion"></picture></a><br><a href="#new-in-1-2"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-new-phone.webp"><img align="top" src="docs/media/deck-new.webp" width="25%" alt="New in this release"></picture></a><a href="docs/tour/mods.md"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-mods-phone.webp"><img align="top" src="docs/media/deck-mods.webp" width="25%" alt="Mods: play them, make them"></picture></a><a href="#faq"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-questions-phone.webp"><img align="top" src="docs/media/deck-questions.webp" width="25%" alt="Questions people ask"></picture></a><a href="#build"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-build-phone.webp"><img align="top" src="docs/media/deck-build.webp" width="25%" alt="Build it from source"></picture></a></p>
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/hero-still.webp"><source media="(max-width: 700px)" srcset="docs/media/hero-phone.webp"><img align="top" src="docs/media/hero.webp" width="100%" alt="Total Annihilation Reborn: the name in letters cut from armour plate, a hole shot through it, the last letter still being built by nanolathes in green light. Behind it Arm tanks and kbots hold a lava field at dusk against a Krogoth. The war you remember, rebuilt plate by plate. A new engine for the game you own. Free and open source."></picture><br><a href="#get-started"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-download-phone.webp"><img align="top" src="docs/media/deck-download.webp" width="33.33%" alt="Download 1.2.1: free, for Windows, macOS and Linux"></picture></a><a href="#trailer"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-trailer-phone.webp"><img align="top" src="docs/media/deck-trailer.webp" width="33.33%" alt="Watch the trailer: filmed in the game"></picture></a><a href="docs/tour/README.md"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-tour-phone.webp"><img align="top" src="docs/media/deck-tour.webp" width="33.34%" alt="Take the tour: ten chapters, in motion"></picture></a><br><a href="#new-in-1-2"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-new-phone.webp"><img align="top" src="docs/media/deck-new.webp" width="25%" alt="New in this release"></picture></a><a href="docs/tour/mods.md"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-mods-phone.webp"><img align="top" src="docs/media/deck-mods.webp" width="25%" alt="Mods: play them, make them"></picture></a><a href="#faq"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-questions-phone.webp"><img align="top" src="docs/media/deck-questions.webp" width="25%" alt="Questions people ask"></picture></a><a href="#build"><picture><source media="(max-width: 700px)" srcset="docs/media/deck-build-phone.webp"><img align="top" src="docs/media/deck-build.webp" width="25%" alt="Build it from source"></picture></a></p>
 
 <h1 align="center">Total Annihilation Reborn: the 1997 war, rebuilt</h1>
 
@@ -44,7 +44,37 @@ is round them, and the old view and the old panel are still there, a key and a s
 <a id="new-in-1-1-6"></a>
 <a id="new-in-1-1"></a>
 
-## New in 1.2.0
+## New in 1.2.1
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/media/new-rock.webp" alt="Two flights low over the land: along the foot of a red mesa whose ledges stand out block by block, and through a highland meadow, its grass waving in the wind under grey crags" width="100%"><br><sub><b>Rock and grass.</b> Ledges, crags and columns of stone stand out of the slopes of every world. Close to the ground grass bends in the wind, burns where shells land, and grows back</sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/media/new-orbit.webp" alt="The game opens over a world by night: a green line of light builds the game’s name in steel, and under it lie storm clouds and lit cities, missiles climbing out on trails of smoke, and warheads coming back in as streaks of fire" width="100%"><br><sub><b>The world you come in over is at war.</b> As the game opens, missiles climb out of its cities, and the warheads come down through the clouds</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/media/new-nano.webp" alt="A tank going up in the evening snow, and another at night: small green squares spray in a cone from the nozzles of the builders round it over the green lattice, a line of light runs up it, and the machine stands there in its paint, the ground green with the glow" width="100%"><br><sub><b>The nanolathe sprays as it did in 1997:</b> small green squares, in a cone that opens from the builder’s nozzle over what it builds</sub></td>
+    <td align="center" valign="top"><img src="docs/media/new-languages.webp" alt="The launcher’s Play page in one language after another: Dutch, Greek, Finnish, Czech, Hungarian and Bulgarian, each with the same battle on its great screen" width="100%"><br><sub><b>Twenty-six languages.</b> Twelve more than before, all of them with the names of units, weapons and maps, and a tutorial that speaks nineteen</sub></td>
+  </tr>
+</table>
+
+And also:
+
+- **Faster at 4K.** On an RTX 4080 at 3840 × 2160 a battle of 5,000 units runs at 225 to 265 frames a second, where
+  1.2.0 managed 127 to 168.
+- **TA's maps as they were painted.** Every pebble and crack is as sharp as in the original, and metal worlds are as
+  light, so both sides stand out on them.
+- **Your start is yours.** Starting places stay put while you set the teams, and in a multiplayer lobby everyone picks
+  their own on the map.
+- **Orders that hold.** Turrets follow what moves. Units look for a target that goes out of sight, and aircraft fly home
+  afterwards.
+- **The launcher** keeps your mods in a rack and shows your benchmark runs in columns of lamps. The Windows setup speaks
+  your language too.
+
+[CHANGELOG.md](CHANGELOG.md) has all that is new, changed or mended.
+
+<a id="new-in-1-2-0"></a>
+
+### And at New Year, in 1.2.0
 
 <table>
   <tr>
@@ -53,33 +83,18 @@ is round them, and the old view and the old panel are still there, a key and a s
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/media/new-armies.webp" alt="Two armies of thousands meet on a metal world under the stars, their front a wall of fire" width="100%"><br><sub><b>More than twice the frame rate.</b> A battle of 10,000 units ran at 100 frames a second in 1.1.6 and runs at 250 now; one of 20,000 ran at 19 and runs at 90. (Ryzen 9 5950X, RTX 4080, 1920 × 1080, High, with the fog of war and the interface.)</sub></td>
-    <td align="center" valign="top"><img src="docs/media/new-land.webp" alt="Three flights over the new land: along the banded cliffs of a red mesa, low over a beach where waves run up the sand, and over the armoured decks of a metal world with lit windows" width="100%"><br><sub><b>New land.</b> Rock in relief, waves that break on the beach, worlds of real plate, and new ground on all 29 of TA Reborn's own maps</sub></td>
-  </tr>
-  <tr>
     <td align="center" valign="top"><img src="docs/media/new-units.webp" alt="A Bulldog, a Stumpy, a Zeus, a Maverick and the Commander stand on red sand in worn olive paint over bare steel; then the Core's Goliath, Sumo and Krogoth in black, red and grey" width="100%"><br><sub><b>Units in worn paint.</b> TA's own shapes, painted anew over cold steel, scratched and sooted, with real road wheels and barrels that are round</sub></td>
-    <td align="center" valign="top"><img src="docs/media/new-experience.webp" alt="The launcher's Play page: a click on CLASSIC TA, and the battle on its great screen is seen from above in TA's own art; a click on TA REBORN, and it is back in the evening light" width="100%"><br><sub><b>CLASSIC TA or TA REBORN.</b> One switch: the game as it was in 1997, all that is new, or what you like of both</sub></td>
   </tr>
   <tr>
+    <td align="center" valign="top"><img src="docs/media/new-experience.webp" alt="The launcher's Play page: a click on CLASSIC TA, and the battle on its great screen is seen from above in TA's own art; a click on TA REBORN, and it is back in the evening light" width="100%"><br><sub><b>CLASSIC TA or TA REBORN.</b> One switch: the game as it was in 1997, all that is new, or what you like of both</sub></td>
     <td align="center" valign="top"><img src="docs/media/new-credits.webp" alt="The credits: out of a monitor in a dark room in 1997 and into the war, where TOTAL ANNIHILATION stands on the battlefield in letters of steel; sunrise from orbit; and nanolathes building the words TA Reborn in green light" width="100%"><br><sub><b>Credits, cut to a song.</b> The names of those who made the game, then and now, stand on the battlefield in letters of steel</sub></td>
-    <td align="center" valign="top"><img src="docs/media/new-benchmark.webp" alt="The benchmark: a war grows over a metal world until twenty thousand units fight in it, then the class it came to stands in armour plate and the page comes up behind it, the score climbing" width="100%"><br><sub><b>How large a battle can your computer take?</b> A war grows from 1,250 units to 20,000, and the benchmark tells you where it stops being smooth</sub></td>
   </tr>
 </table>
 
-And also:
-
-- **The Supreme Commander import** has a stage of its own, the menus in that game's look are made anew, and all
-  54 of its maps are ready in three minutes on our reference computer, where they took twelve.
-- **TA: Escalation and Total Mayhem.** Transports load and unload, amphibious tanks drive ashore, submarines
-  dive, and a battle with TA: Escalation loads in half the time.
-- **In battle.** What a unit costs and does stands at the pointer at once, factories give the units they make
-  their standing orders, and metal makers on AUTO STOP rest while the metal store is full.
-- **Halloween, Christmas and New Year** hang real things on the steel: carved pumpkins, a wreath of fir and
-  cogwheels, a board that counts down to midnight.
-- **For those who make videos and pages**, the logo, titles that take your words and the tools that film a
-  battle are in [`design/`](design/README.md).
-
-These are a few of the 223 things that are new, changed or mended in this version.
-[CHANGELOG.md](CHANGELOG.md) has them all.
+It also made all 54 of Supreme Commander's maps in three minutes instead of twelve, got TA: Escalation's and Total
+Mayhem's transports, amphibious tanks and submarines going, and hung Halloween, Christmas and New Year on the steel. For
+those who make videos and pages, the logo, titles that take your words and the tools that film a battle are in
+[`design/`](design/README.md).
 
 <a id="features"></a>
 <a id="tour"></a>
@@ -92,7 +107,7 @@ and go on from card to card.
 <table>
   <tr>
     <td width="50%" valign="top"><a id="the-battlefield"></a><a href="docs/tour/battlefield.md"><img src="docs/media/card-battlefield.webp" alt="1, The Battlefield" width="100%"></a><br><b>TA's worlds, lit as they never were.</b> Suns that rise and set, storms, surf, burning woods, lava, and twenty thousand units along one front.</td>
-    <td width="50%" valign="top"><a id="construction"></a><a href="docs/tour/construction.md"><img src="docs/media/card-construction.webp" alt="2, Construction" width="100%"></a><br><b>Everything is built in front of you.</b> A green lattice rises out of streams of light, fills in and unfolds.</td>
+    <td width="50%" valign="top"><a id="construction"></a><a href="docs/tour/construction.md"><img src="docs/media/card-construction.webp" alt="2, Construction" width="100%"></a><br><b>Everything is built in front of you.</b> A green lattice rises out of the nanolathes' spray, fills in and unfolds.</td>
   </tr>
   <tr>
     <td valign="top"><a id="perspective"></a><a href="docs/tour/perspective.md"><img src="docs/media/card-perspective.webp" alt="3, Perspective" width="100%"></a><br><b>Select a unit, press <kbd>Q</kbd>, get in.</b> Eight cockpits. Press <kbd>E</kbd> and it is yours to drive.</td>
@@ -115,7 +130,7 @@ and go on from card to card.
 <p align="center">
   <picture>
     <source media="(max-width: 700px)" srcset="docs/media/numbers-phone.png">
-    <img src="docs/media/numbers.png" alt="20,000 units in one battle · 29 new worlds · 8 cockpits to ride in · 134 achievements · 14 languages · 3 operating systems" width="100%">
+    <img src="docs/media/numbers.png" alt="20,000 units in one battle · 29 new worlds · 8 cockpits to ride in · 134 achievements · 26 languages · 3 operating systems" width="100%">
   </picture>
 </p>
 
@@ -127,17 +142,17 @@ and go on from card to card.
 [GOG](https://www.gog.com/game/total_annihilation_commander_pack) or
 [Steam](https://store.steampowered.com/app/298030/). Other copies work too.
 
-**2. Take the file for your computer.** Free, version 1.2.0:
+**2. Take the file for your computer.** Free, version 1.2.1:
 
 | Your computer | Take this | Or |
 | --- | --- | --- |
-| **Windows** 10, 11 | [the setup](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-windows-x64-setup.exe) | [portable ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-windows-x64.zip) · [ARM64 setup](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-windows-arm64-setup.exe) |
-| **Mac**, Apple Silicon | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-arm64.dmg) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-arm64.zip) |
-| **Mac**, Intel | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-x64.dmg) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-macos-x64.zip) |
-| **Steam Deck** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64.tar.gz) | [how to set it up](#steam-deck) |
-| **Ubuntu**, Debian | [the .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64-ubuntu.deb) | [ARM64 .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-arm64-ubuntu.deb) |
-| **Arch** | [the package](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64-arch.pkg.tar.zst) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-arm64-arch.pkg.tar.zst) |
-| **Other Linux** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-x64.tar.gz) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.0/TA-Reborn-1.2.0-linux-arm64.tar.gz) |
+| **Windows** 10, 11 | [the setup](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-windows-x64-setup.exe) | [portable ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-windows-x64.zip) · [ARM64 setup](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-windows-arm64-setup.exe) |
+| **Mac**, Apple Silicon | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-macos-arm64.dmg) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-macos-arm64.zip) |
+| **Mac**, Intel | [the disk image](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-macos-x64.dmg) | [app ZIP](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-macos-x64.zip) |
+| **Steam Deck** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-linux-x64.tar.gz) | [how to set it up](#steam-deck) |
+| **Ubuntu**, Debian | [the .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-linux-x64-ubuntu.deb) | [ARM64 .deb](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-linux-arm64-ubuntu.deb) |
+| **Arch** | [the package](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-linux-x64-arch.pkg.tar.zst) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-linux-arm64-arch.pkg.tar.zst) |
+| **Other Linux** | [the portable archive](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-linux-x64.tar.gz) | [ARM64](https://github.com/Jared-woodruff/TA-Reborn/releases/download/v1.2.1/TA-Reborn-1.2.1-linux-arm64.tar.gz) |
 
 **3. Press PLAY.** The launcher finds your copy by itself, checks it and sets the graphics up for your
 computer. New to TA, or rusty? The tutorial is five short lessons, spoken aloud. Want it the way it was?
@@ -363,7 +378,7 @@ release lists SHA-256 sums for its files, so you can check what you downloaded.
 <br>
 
 Play it and [report what breaks](https://github.com/Jared-woodruff/TA-Reborn/issues). Correct a
-translation: the fourteen languages are plain TOML files in `lang/` ([guide](tools/i18n/README.md)). Try
+translation: the languages are plain TOML files in `lang/` ([guide](tools/i18n/README.md)). Try
 your favourite mod and send its report. Or open a pull request, as [CONTRIBUTING.md](CONTRIBUTING.md)
 describes.
 

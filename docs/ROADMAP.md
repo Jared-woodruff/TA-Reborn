@@ -5,7 +5,7 @@ brought, [the tour](tour/README.md) shows it in moving pictures, and
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how each part works. This page keeps to three things: what
 stands, what is still open, and what is ahead.
 
-*Written for 1.1.6, December 2026.*
+*Written for 1.2.1, January 2027.*
 
 ## What stands
 
@@ -14,7 +14,7 @@ stands, what is still open, and what is ahead.
 | **The engine** | TA's rules at 30 ticks a second in fixed-point arithmetic, its unit scripts, weapons, economy and lines of sight; the same battle on every computer, so it can be copied, rewound, replayed and played in lockstep |
 | **Platforms** | Windows x64 and ARM64, macOS on Intel and Apple Silicon, Linux x64 and ARM64, the Steam Deck; each tested and packed natively for every release |
 | **The original** | Read in place from GOG's or Steam's copy (Heroic, Lutris, Wine and Proton folders too); TA's 1997 view, interface, keys, commands and cheats a setting away |
-| **The look** | HDR light, a sun that rises and sets, weather, water, burning woods, ray tracing where the card traces rays, two art styles, 3D trees and ground close up, TA's own paintings from its height |
+| **The look** | HDR light, a sun that rises and sets, weather, water, burning woods, ray tracing where the card traces rays, two art styles, cliffs of rock, 3D trees and grass close up, TA's own paintings from its height |
 | **Command** | Formations, duties, a radial menu, an interface laid out as TA's was, the strategic view, a companion screen on a second display, orders given while the battle is paused |
 | **Perspective** | Eight cockpits; any ground unit, hovercraft or ship of yours driven by hand |
 | **Ways to play** | Every campaign of the install, skirmish for ten, Conquest, thirteen scenarios, a spoken tutorial, multiplayer over a network or the internet with spectators and rejoining |

@@ -4312,7 +4312,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ai"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "rustc-hash 2.1.3",
@@ -4328,7 +4328,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ai_api"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde",
  "ta_fixed",
@@ -4336,7 +4336,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ai_host"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "sha2",
@@ -4354,7 +4354,7 @@ dependencies = [
 
 [[package]]
 name = "ta_audio"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -4373,7 +4373,7 @@ dependencies = [
 
 [[package]]
 name = "ta_config"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "image",
  "log",
@@ -4386,11 +4386,11 @@ dependencies = [
 
 [[package]]
 name = "ta_crew"
-version = "1.2.0"
+version = "1.2.1"
 
 [[package]]
 name = "ta_data"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "gif",
  "image",
@@ -4410,14 +4410,14 @@ dependencies = [
 
 [[package]]
 name = "ta_fixed"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "ta_formats"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "flate2",
  "log",
@@ -4430,7 +4430,7 @@ dependencies = [
 
 [[package]]
 name = "ta_game"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -4481,11 +4481,11 @@ dependencies = [
 
 [[package]]
 name = "ta_heap"
-version = "1.2.0"
+version = "1.2.1"
 
 [[package]]
 name = "ta_launcher"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4523,7 +4523,7 @@ dependencies = [
 
 [[package]]
 name = "ta_mapart"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "rayon",
@@ -4532,7 +4532,7 @@ dependencies = [
 
 [[package]]
 name = "ta_mp4"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "rayon",
@@ -4542,7 +4542,7 @@ dependencies = [
 
 [[package]]
 name = "ta_net"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "bincode",
  "getrandom 0.3.4",
@@ -4557,7 +4557,7 @@ dependencies = [
 
 [[package]]
 name = "ta_relief"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ta_data",
  "ta_formats",
@@ -4567,7 +4567,7 @@ dependencies = [
 
 [[package]]
 name = "ta_render"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4590,7 +4590,7 @@ dependencies = [
 
 [[package]]
 name = "ta_sim"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "rayon",
@@ -4606,7 +4606,7 @@ dependencies = [
 
 [[package]]
 name = "ta_skins"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "image",
  "serde",
@@ -4616,7 +4616,7 @@ dependencies = [
 
 [[package]]
 name = "ta_supcom"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "flacenc",
  "flate2",
@@ -4637,7 +4637,7 @@ dependencies = [
 
 [[package]]
 name = "ta_tools"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4667,7 +4667,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ui"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "egui",
  "glam",
@@ -4687,7 +4687,7 @@ dependencies = [
 
 [[package]]
 name = "ta_vfs"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "serde",
@@ -4702,7 +4702,7 @@ dependencies = [
 
 [[package]]
 name = "ta_video"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "env_logger",
  "image",

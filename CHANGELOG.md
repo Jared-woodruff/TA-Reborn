@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 — 2027-01-02
+
+The land has what it was painted with: cliffs are made of rock, and close to the ground there is
+grass, straw, ferns and flowers. Total Annihilation's own maps are as crisp as they were painted,
+metal worlds as light, and the ground takes far less of the graphics card. TA Reborn speaks twelve
+more languages, twenty-six in all, with the names of units, weapons and maps in them. The nanolathe
+sprays as it did in 1997, and the world the game opens over is at war. Starting places stay put
+while you set the teams, and in a multiplayer lobby you choose yours. Turrets follow what moves,
+units look for a target that goes out of sight, and nothing drives through lava. Games saved with
+1.2.0 can't be resumed, and 1.2.0 and 1.2.1 can't play together; replays recorded with 1.2.0 still
+play, but may turn out differently.
 
 ### Added
 - Twelve more languages: Dutch, Swedish, Danish, Norwegian, Finnish, Czech, Slovak, Hungarian,
@@ -48,6 +58,8 @@
 - The sun glitters on the sea in points of light. It drew a hard white line round every crest.
 - The ground takes far less of the graphics card's time, and looks the same. On an RTX 4080 at 4K a battle of 5,000 units
   runs at 225 to 265 frames a second, where it ran at 127 to 168.
+- The launcher's BENCHMARK scores the graphics card against what the reference computer does with this version, whose
+  ground is drawn sooner. Runs made with an earlier version keep the scores they had.
 - Starting places stay put while you set the teams, in a skirmish and in a multiplayer lobby. Every change of a
   team dealt them all out again. Who joins starts beside their allies, or as far from everybody as can be where
   they have none there yet; a match-up at a click (2 V 2, TWO TEAMS) still puts allies side by side. Where teams

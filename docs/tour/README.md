@@ -10,7 +10,7 @@ picture to picture, or pick one.
 <table>
   <tr>
     <td width="50%" valign="top"><a href="battlefield.md"><img src="../media/card-battlefield.webp" alt="1, The Battlefield" width="100%"></a><br>Suns that rise and set, storms, surf, burning woods, lava, and twenty thousand units along one front.</td>
-    <td width="50%" valign="top"><a href="construction.md"><img src="../media/card-construction.webp" alt="2, Construction" width="100%"></a><br>A green lattice rises out of streams of light, fills in and unfolds.</td>
+    <td width="50%" valign="top"><a href="construction.md"><img src="../media/card-construction.webp" alt="2, Construction" width="100%"></a><br>A green lattice rises out of the nanolathes' spray, fills in and unfolds.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><a href="perspective.md"><img src="../media/card-perspective.webp" alt="3, Perspective" width="100%"></a><br>Select a unit, press <kbd>Q</kbd>, get in. Eight cockpits, and every unit yours to drive.</td>

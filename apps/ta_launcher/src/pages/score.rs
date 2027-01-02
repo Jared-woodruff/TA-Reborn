@@ -1088,7 +1088,7 @@ mod tests {
         let stats = ta_config::benchmark::Stats { frames: 100, fps: 90.0, low1: 60.0, gpu_ms: 6.0, tick_ms: 15.0, cpu_ms: 8.0, ..Default::default() };
         let war = ta_config::benchmark::WAR.map(|units| ta_config::benchmark::WarStep { units, stats: ta_config::benchmark::Stats { units, tick_ms: 7.5 * units as f32 / 10_000.0, frame_p90: 8.0 + units as f32 / 1_000.0, ..stats } });
         Report {
-            when, format: ta_config::benchmark::FORMAT, content: ta_config::benchmark::CONTENT, width: 1920, height: 1080, reference_scale: 1.0, tested_msaa: 4, gpu_timed: true, reference: stats, war: war.to_vec(),
+            when, format: ta_config::benchmark::FORMAT, content: ta_config::benchmark::CONTENT, scored_by: ta_config::benchmark::SCORED_BY, width: 1920, height: 1080, reference_scale: 1.0, tested_msaa: 4, gpu_timed: true, reference: stats, war: war.to_vec(),
             parts: SCENES.iter().map(|scene| Part { id: scene.id.into(), stats, ..Default::default() }).collect(),
             memory: ta_config::benchmark::Memory { peak_mb: 0, bandwidth_gbs: 39.0, latency_ns: 96.0 },
             ..Default::default()

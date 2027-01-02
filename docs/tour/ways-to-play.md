@@ -55,7 +55,7 @@ sight, how units move, mutators. Once imported, Supreme Commander's four faction
 | **Campaigns** | Every campaign of your install (Arm and Core, The Core Contingency's, Battle Tactics'), with TA's own mission scripts and briefings |
 | **Conquest** | Rewards for every system held, counter-attacks to beat off, veterans carried from battle to battle, and a Commander who earns perks at each promotion |
 | **Scenarios** | Last Stand, King of the Hill, Extraction, Decapitation, Doomsday Clock, Metal Rush, Armageddon, Endless Siege, Until Dawn, Titans, Iron Rain, The Armistice and Brothers in Arms; [your own](../MODDING.md#scenarios) and mods' beside them |
-| **Tutorial** | Five short lessons, each step spoken aloud in thirteen languages |
+| **Tutorial** | Five short lessons, each step spoken aloud in nineteen languages |
 
 ## Together
 

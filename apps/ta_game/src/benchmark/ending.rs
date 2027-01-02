@@ -515,6 +515,7 @@ mod tests {
         Report {
             format: ta_config::benchmark::FORMAT,
             content: ta_config::benchmark::CONTENT,
+            scored_by: ta_config::benchmark::SCORED_BY,
             mode,
             system: System { gpu: "NVIDIA GeForce RTX 4080".into(), cpu: "AMD Ryzen 9 5950X 16-Core Processor".into(), threads: 32, ram_mb: 65_536, ..Default::default() },
             width: 1920,

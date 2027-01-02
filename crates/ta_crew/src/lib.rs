@@ -102,17 +102,7 @@ impl Crew {
     /// A crew of so many `members`, beside whoever asks; each stays `awake` for so long with nothing to do.
     /// (Fewer where the system gives no more threads; with none a pass is done by the thread that asks.)
     pub fn new(members: usize, awake: Duration) -> Crew {
-        let shared = Arc::new(Shared {
-            pass: Alone(AtomicU64::new(0)),
-            next: Alone(AtomicUsize::new(0)),
-            work: Alone(UnsafeCell::new(Work { run: &|_| {}, pieces: 0 })),
-            asked: AtomicBool::new(false),
-            failed: Mutex::new(None),
-            over: AtomicBool::new(false),
-            awake,
-            resting: Alone(AtomicUsize::new(0)),
-            members: (0..members).map(|_| Alone(Member::default())).collect(),
-        });
+        let shared = Arc::new(Shared::new(members, awake));
         let threads = (0..members)
             .map_while(|me| {
                 let shared = Arc::clone(&shared);
@@ -165,12 +155,26 @@ impl Drop for Crew {
 }
 
 impl Shared {
+    fn new(members: usize, awake: Duration) -> Shared {
+        Shared {
+            pass: Alone(AtomicU64::new(0)),
+            next: Alone(AtomicUsize::new(0)),
+            work: Alone(UnsafeCell::new(Work { run: &|_| {}, pieces: 0 })),
+            asked: AtomicBool::new(false),
+            failed: Mutex::new(None),
+            over: AtomicBool::new(false),
+            awake,
+            resting: Alone(AtomicUsize::new(0)),
+            members: (0..members).map(|_| Alone(Member::default())).collect(),
+        }
+    }
+
     /// Opens a pass. (By the thread that holds `asked`, the one before it finished.)
     fn begin(&self, work: Work) {
         // SAFETY: nobody reads it: no pass is open and no member in one, and `asked` is this thread's.
         unsafe { *self.work.0.get() = work };
         self.next.0.store(0, Relaxed);
-        // (In one order with who goes to rest: see `rest`.)
+        // (In one order with who goes to rest: see `sleep`.)
         self.pass.0.fetch_add(NEXT | OPEN, SeqCst);
         // (One is woken, who wakes two more, and so on: the asking thread has work to do.)
         self.wake(1);
@@ -245,23 +249,30 @@ impl Shared {
             }
             let now = Instant::now();
             if now - *since.get_or_insert(now) >= self.awake {
-                self.rest(me, seen);
+                self.lie_down(me);
+                self.sleep(me, seen);
                 since = None;
             }
         }
     }
 
-    fn rest(&self, me: usize, seen: u32) {
-        let rests = &self.members[me].0.rests;
-        rests.store(true, SeqCst);
+    /// Says that it rests: from here on it may be woken.
+    fn lie_down(&self, me: usize) {
+        self.members[me].0.rests.store(true, SeqCst);
         self.resting.0.fetch_add(1, SeqCst);
+    }
+
+    /// Sleeps until it is woken, unless there is a pass already.
+    fn sleep(&self, me: usize, seen: u32) {
+        let rests = &self.members[me].0.rests;
         // (In one order with `begin`, which opens a pass and then looks who rests: either it sees this one, or this
         // one sees its pass. The same with `drop`.)
         if is_new(self.pass.0.load(SeqCst), seen) || self.over.load(SeqCst) {
             if rests.swap(false, SeqCst) {
                 self.resting.0.fetch_sub(1, SeqCst);
+                return;
             }
-            return;
+            // (Somebody woke it before it slept, and counts on it: on to the others.)
         }
         while rests.load(Acquire) {
             std::thread::park();
