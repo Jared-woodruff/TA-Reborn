@@ -437,7 +437,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// while it is near where they were last aimed (`combat::aim_holds`); guns fixed to their unit fire
 /// within their weapon's Tolerance of its heading, a standing unit turning for them
 /// (`combat::bearing_within`).
-pub const SIMULATION_VERSION: u32 = 173;
+/// 174: a unit hit from out of sight fires back at what hit it, and weapons stay on a target that
+/// goes out of sight in their reach (`Sim::keeps_contact`).
+pub const SIMULATION_VERSION: u32 = 174;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

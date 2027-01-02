@@ -199,7 +199,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 184: simulation 172, targets that go out of sight looked for.
 /// 185: simulation 173, turrets that follow what they aim at, and fixed guns' bearings.
 /// 186: where each player starts is the lobby's ([`LobbySlot::start`], [`Msg::TakeStart`]).
-pub const PROTOCOL: u32 = 186;
+/// 187: simulation 174, fire into the fog of war: back at who fires out of it, and on at what goes into it.
+pub const PROTOCOL: u32 = 187;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

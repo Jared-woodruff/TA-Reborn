@@ -293,12 +293,23 @@ fn fog_state(world_pos: vec3<f32>, soft: bool) -> vec3<f32> {
     return s;
 }
 
-// Fog of war brightness at `world_pos`: 1 in the viewer's line of sight, dimmer outside it.
-fn los_light(world_pos: vec3<f32>) -> f32 {
+// What the fog of war makes of light at `world_pos` (beams, sparks, flames, flashes): how much of
+// it is left (x: all in the viewer's line of sight, less outside it), and how much of its colour is
+// gone (y, for `drained`).
+fn fog_on_light(world_pos: vec3<f32>) -> vec2<f32> {
     if (frame.los.z <= 0.0) {
-        return 1.0;
+        return vec2<f32>(1.0, 0.0);
     }
-    return fog_brightness(fog_state(world_pos, false));
+    let s = fog_state(world_pos, false);
+    return vec2<f32>(fog_brightness(s), 1.0 - s.x);
+}
+
+// Light with `share` (0..1) of its colour gone: TA shows what blows up in its fog of war in black and
+// white. (In part by its brightest channel: by its luminance alone a flame's deep orange came out
+// all but black.)
+fn drained(light: vec3<f32>, share: f32) -> vec3<f32> {
+    let grey = mix(dot(light, vec3<f32>(0.2126, 0.7152, 0.0722)), max(light.r, max(light.g, light.b)), 0.4);
+    return mix(light, grey * vec3<f32>(0.92, 0.98, 1.1), share);
 }
 
 // Light (sun or moon) that gets past the relief to `world_pos`: 0 in the shadow of a ridge, 1 in
@@ -747,8 +758,8 @@ fn fog_color_at(world_pos: vec3<f32>) -> vec3<f32> {
     return frame.fog.rgb;
 }
 
-// Fog of war on a lit colour at `world_pos` (see `fog_state`). The classic view darkens as TA
-// did (with the soft edges and the fades). With the perspective camera, what lies out of sight
+// Fog of war on a lit colour at `world_pos` (see `fog_state`). The classic view shows it in grey and
+// dimmed, as TA did (with the soft edges and the fades). With the perspective camera, what lies out of sight
 // loses more of its colour than of its light: explored ground greyer and a little dimmer (a cool
 // grey, as the moon would leave it), ground never seen dim and cooler, both under a slow mist
 // that drifts with the wind; and where a radar or sonar reaches, the shroud lifts a little (no
@@ -764,7 +775,7 @@ fn fog_of_war(color: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
         return color;
     }
     if (frame.camera_pos.w < 0.5) {
-        return color * fog_brightness(s);
+        return drained(color, 1.0 - s.x) * fog_brightness(s);
     }
     let known = max(s.y, s.x);
     let radar = s.z;

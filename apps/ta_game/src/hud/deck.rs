@@ -1620,6 +1620,8 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
         seen.or_else(|| game.memory.type_of(id)).map(|type_id| crate::chat::unit_label(sim, type_id))
     };
     let named = |id: UnitId, text: &str, unseen: &str| known(id).map_or_else(|| t(unseen).to_string(), |name| tf(text, &[("name", &name)]));
+    // (One that shows on no radar either, which its guns are still on: `Sim::keeps_contact`.)
+    let unseen = |id: UnitId, on_radar: &'static str, hidden: &'static str| if sim.unit(id).is_some_and(|o| game.seen(o) == Seen::Radar) { on_radar } else { hidden };
     if !u.is_complete() {
         return (tf("Under construction: {pct}%", &[("pct", &percent(u.build_progress))]), pal().accent);
     }
@@ -1674,7 +1676,9 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
     }
     match u.orders.front() {
         Some(Order::Move(_)) => (t("Moving").to_string(), pal().text),
-        Some(Order::Attack(Target::Unit(id)) | Order::ManualFire(Target::Unit(id))) => (named(*id, n("Attacking: {name}"), n("Attacking a radar contact")), FIGHTING),
+        Some(Order::Attack(Target::Unit(id)) | Order::ManualFire(Target::Unit(id))) => {
+            (named(*id, n("Attacking: {name}"), unseen(*id, n("Attacking a radar contact"), n("Firing into the fog"))), FIGHTING)
+        }
         Some(Order::Attack(_) | Order::ManualFire(_)) => (t("Attacking the ground").to_string(), FIGHTING),
         Some(Order::AttackType(_)) => (t("Hunting").to_string(), FIGHTING),
         Some(Order::Fight(_)) => (t("Fighting its way forward").to_string(), FIGHTING),
@@ -1703,7 +1707,7 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
         None if ty.is_factory && !u.factory_queue.is_empty() => (t("Starting the next unit").to_string(), pal().good),
         None if ty.is_factory => (t("Idle: nothing queued").to_string(), pal().steel),
         None => match u.weapons.iter().find_map(|w| w.target) {
-            Some(Target::Unit(id)) => (named(id, n("Engaging: {name}"), n("Engaging a radar contact")), FIGHTING),
+            Some(Target::Unit(id)) => (named(id, n("Engaging: {name}"), unseen(id, n("Engaging a radar contact"), n("Firing into the fog"))), FIGHTING),
             // (On duty with nothing to do: it looks again every few seconds, and says why.)
             _ if game.on_duty(u.id) => (game.duty_line(u.id).unwrap_or_else(|| t("Waiting for work").to_string()), pal().text),
             _ => (t("Idle").to_string(), pal().steel),

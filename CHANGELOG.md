@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Explosions in the fog of war, in black and white, as in 1997. What goes off on ground you have explored and don't see
+  now flares up in grey, lights the grey ground round it, and is heard at half its volume: a Big Bertha's shells landing
+  on a base your scout has left, say. Over ground none of yours has ever seen nothing shows.
+
+### Changed
+- A unit that is hit from out of the fog fires back at what hit it, if that is within its guns' reach. It sat still until
+  something of yours saw the attacker. Units told to hold their fire hold it.
+- Guns stay on a target that slips back into the fog while it is within their reach: for as long as it stands still or
+  shows on radar, and for ten seconds while it moves. They let go of it the moment it went out of sight. Something in
+  sight comes first, and STOP makes them let go. An attack order goes on as long, the unit firing from where it stands.
+- With the classic camera, ground you have explored and don't see now is grey, as it was in 1997, and no longer only darker.
+
 ## 1.2.1 — 2027-01-02
 
 The land has what it was painted with: cliffs are made of rock, and close to the ground there is

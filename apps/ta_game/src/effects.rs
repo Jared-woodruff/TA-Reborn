@@ -449,7 +449,7 @@ mod remains;
 mod teleport;
 pub use remains::Death;
 
-use particles::{Blast, Strike};
+use particles::{BURST_MARGIN, Blast, Strike};
 
 /// A sound an effect wants played: TA's `name` where it is, at `volume`; or, of a unit (`unit`:
 /// its type and the key: a wreck crashing, sinking, a building coming down), that unit's own
@@ -531,8 +531,11 @@ pub struct Effects {
     model_ids: Vec<ModelId>,
     /// Each projectile model's player colour (its owner's).
     model_teams: Vec<u32>,
-    /// Fog of war: only effects inside this player's sight are shown (None = all).
+    /// Fog of war: only effects inside this player's sight are shown, and the blasts over what they
+    /// have explored ([`how_shown`]; None = all).
     pub viewer: Option<u8>,
+    /// How the event whose effects are being made shows itself ([`Effects::happened`]).
+    shown_as: Shown,
     /// Ground rectangle in view (with a margin); particles outside it are not drawn.
     pub view: Option<(glam::Vec2, glam::Vec2)>,
     /// The perspective camera's eye (snowflakes passing close to it are kept to specks).
@@ -701,6 +704,34 @@ fn event_position(e: &SimEvent, sim: &Sim) -> Option<ta_sim::FxVec3> {
         | SimEvent::Intercepted { pos, .. } => Some(*pos),
         SimEvent::NanoSpray { builder, .. } => sim.unit(*builder).map(|u| u.pos),
         _ => None,
+    }
+}
+
+/// How an event shows itself to the viewer (see [`how_shown`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// In their sight, or without a place.
+    InSight,
+    /// Out of it, and theirs to see all the same ([`ours`]).
+    Ours,
+    /// A blast out of their sight, over ground they have explored: as in TA, it is seen going off,
+    /// in the fog of war's black and white (the shaders': `fog_on_light` in common.wgsl), but not
+    /// what it has done there.
+    InFog,
+    Not,
+}
+
+/// How `e` shows itself to `viewer` (none: everything is seen).
+pub(crate) fn how_shown(e: &SimEvent, sim: &Sim, viewer: Option<u8>) -> Shown {
+    let (Some(player), Some(pos)) = (viewer, event_position(e, sim)) else { return Shown::InSight };
+    if sim.in_sight(player, pos) {
+        Shown::InSight
+    } else if ours(e, sim, player) {
+        Shown::Ours
+    } else if matches!(e, SimEvent::Explosion { .. } | SimEvent::UnitExploded { .. } | SimEvent::Intercepted { .. }) && sim.explored(player, pos) {
+        Shown::InFog
+    } else {
+        Shown::Not
     }
 }
 
@@ -910,6 +941,7 @@ impl Effects {
             model_ids: Vec::new(),
             model_teams: Vec::new(),
             viewer: None,
+            shown_as: Shown::InSight,
             debris: Vec::new(),
             view: None,
             eye: None,
@@ -980,8 +1012,12 @@ impl Effects {
         }
     }
 
-    /// A scorch mark `size` across burnt into the ground at `at`, turned by `rotation`.
+    /// A scorch mark `size` across burnt into the ground at `at`, turned by `rotation` (none by a blast
+    /// in the fog of war: the ground there is as it was last seen).
     fn scorch(&mut self, at: Vec3, size: f32, rotation: f32, now: f32) {
+        if self.shown_as == Shown::InFog {
+            return;
+        }
         let picture = SpriteInstance::new([at.x, at.y + 0.15, at.z], self.scorch_sprite).scale(size / SCORCH_TEXELS as f32).rotation(rotation);
         self.scorches.add(Mark { picture, born: now });
     }
@@ -1107,6 +1143,8 @@ impl Effects {
     }
 
     fn light(&mut self, pos: Vec3, now: f32, life: f32, radius: f32, color: [f32; 3]) {
+        // (A blast's in the fog of war is as grey as the blast is.)
+        let color = if matches!(self.shown_as, Shown::InFog | Shown::Ours) { ta_render::drained(color) } else { color };
         self.timed_lights.push(TimedLight { pos, color, radius, start: now, life });
     }
 
@@ -1391,8 +1429,12 @@ impl Effects {
 
     /// Scorch marks fade out; burning wrecks emit flames and embers, then a thinning smoke
     /// column.
-    /// A wreck set burning: at most [`MOST_BURNING`] at once, the oldest giving way.
+    /// A wreck set burning: at most [`MOST_BURNING`] at once, the oldest giving way (and none by a
+    /// blast in the fog of war, which shows no wrecks).
     fn burn(&mut self, b: Burning) {
+        if self.shown_as == Shown::InFog {
+            return;
+        }
         if self.burning.len() >= MOST_BURNING {
             self.burning.remove(0);
         }
@@ -1632,12 +1674,23 @@ impl Effects {
         }
     }
 
-    /// An event's effects, `now` its moment; `strike`, for a shot's blast, how it struck (none
-    /// where not known).
+    /// An event's effects, as the viewer sees them ([`how_shown`]), `now` its moment; `strike`, for a
+    /// shot's blast, how it struck (none where not known).
     fn happened(&mut self, e: &SimEvent, sim: &Sim, now: f32, strike: Strike) {
-        if let (Some(player), Some(pos)) = (self.viewer, event_position(e, sim)) && !sim.in_sight(player, pos) && !ours(e, sim, player) {
+        let shown = how_shown(e, sim, self.viewer);
+        // (Those in the fog of war near the view alone: a war far off in it, on a map explored from
+        // end to end, would take particles from the battle in sight.)
+        let far = |p: ta_sim::FxVec3| !self.in_view(Vec3::from_array(p.to_f32()), BURST_MARGIN);
+        if shown == Shown::Not || shown == Shown::InFog && event_position(e, sim).is_some_and(far) {
             return;
         }
+        self.shown_as = shown;
+        self.show(e, sim, now, strike);
+        self.shown_as = Shown::InSight;
+    }
+
+    /// What [`Effects::happened`] shows of an event.
+    fn show(&mut self, e: &SimEvent, sim: &Sim, now: f32, strike: Strike) {
         match e {
             SimEvent::Explosion { weapon, pos, water, .. } => {
                 let (p, ground) = on_the_rock(sim, Vec3::from_array(pos.to_f32()));
@@ -1734,7 +1787,7 @@ impl Effects {
                 // A fire goes on burning, and the ground is scorched, where the unit stood on it: a
                 // seaplane shot down left one hanging in the air, a jammer ship one on open water.
                 // (What falls or sinks from there burns by itself: `unit_died`, `crash`.)
-                if on_the_ground(p.y, ground, sea) {
+                if on_the_ground(p.y, ground, sea) && self.shown_as != Shown::InFog {
                     // (Its wreck's fire, if `unit_died` lit one already, burns as long as this.)
                     match self.burning.iter_mut().find(|b| b.pos.distance(p) < 8.0 && (now - b.start).abs() < 1.0) {
                         Some(b) => {

@@ -1430,6 +1430,8 @@ fn ground_weapon_acquires_landed_aircraft_and_releases_on_takeoff() {
     assert!(!sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == s)));
 }
 
+/// At will a gun takes on only what its side sees, a radar contact by order alone; one it has had in sight it
+/// stays on once that is a radar contact again, as TA's do.
 #[test]
 fn fire_at_will_takes_on_only_what_its_side_sees_and_a_radar_contact_by_order() {
     let data = data_of(&[
@@ -1446,23 +1448,35 @@ fn fire_at_will_takes_on_only_what_its_side_sees_and_a_radar_contact_by_order() 
     assert_eq!(sim.seen_by(sim.unit(target).unwrap(), 0), Seen::Radar);
     let fired = |sim: &mut Sim| sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == gun));
     for _ in 0..30 { sim.step(&[]); }
-    assert!(!fired(&mut sim) && sim.unit(gun).unwrap().weapons[0].target.is_none(), "a radar contact in the fog is not fired on at will");
+    let let_go = |sim: &Sim| sim.unit(gun).unwrap().weapons[0].target.is_none();
+    assert!(!fired(&mut sim) && let_go(&sim), "a radar contact in the fog is not fired on at will");
+    // An order fires on it, and no longer once it is given up.
+    sim.step(&[Command::Order { player: 0, units: vec![gun], order: Order::Attack(Target::Unit(target)), queue: false }]);
+    for _ in 0..30 { sim.step(&[]); }
+    assert!(fired(&mut sim), "an attack order fires on a radar contact");
+    sim.step(&[Command::Order { player: 0, units: vec![gun], order: Order::Stop, queue: false }]);
+    sim.step(&[]);
+    sim.take_events();
+    for _ in 0..30 { sim.step(&[]); }
+    assert!(!fired(&mut sim) && let_go(&sim), "told to stop, it stops");
     // A spotter of ours in sight of it (out of the line of fire): fired on at will.
     let spotter = sim.spawn_unit(sim.types.id("SPOTTER").unwrap(), 0, FxVec3::from_ints(550, 0, 430), 0, true).unwrap();
     for _ in 0..30 { sim.step(&[]); }
     assert_eq!(sim.seen_by(sim.unit(target).unwrap(), 0), Seen::Visible);
     assert!(fired(&mut sim), "seen by its side, it is fired on at will");
-    // The spotter gone: a radar contact again, let go.
+    // The spotter gone: a radar contact again, and fired on still.
     sim.step(&[Command::Order { player: 0, units: vec![spotter], order: Order::Move(FxVec3::from_ints(550, 0, 900)), queue: false }]);
     for _ in 0..150 { sim.step(&[]); }
     assert_eq!(sim.seen_by(sim.unit(target).unwrap(), 0), Seen::Radar);
     sim.take_events();
     for _ in 0..30 { sim.step(&[]); }
-    assert!(!fired(&mut sim) && sim.unit(gun).unwrap().weapons[0].target.is_none(), "out of sight again, let go");
-    // An order fires on the radar contact.
-    sim.step(&[Command::Order { player: 0, units: vec![gun], order: Order::Attack(Target::Unit(target)), queue: false }]);
+    assert!(fired(&mut sim), "out of sight again, it is fired on still");
+    // (Told to hold its fire, it does.)
+    sim.step(&[Command::SetStates { player: 0, units: vec![gun], fire: Some(0), movement: None }]);
+    sim.step(&[]);
+    sim.take_events();
     for _ in 0..30 { sim.step(&[]); }
-    assert!(fired(&mut sim), "an attack order fires on a radar contact");
+    assert!(!fired(&mut sim) && let_go(&sim), "held fire holds");
 }
 
 #[test]

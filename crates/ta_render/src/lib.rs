@@ -270,7 +270,7 @@ use occlusion::{Occluder, OcclusionMap, Region};
 use post::Post;
 use reflection::Reflections;
 use sight::Sight;
-pub use sight::{FogOfWar, fog_brightness};
+pub use sight::{FogOfWar, drained, fog_brightness};
 use sky::{MapAtmosphere, SkirtMesh, SkyPipeline};
 use terrain::{GroundKind, Sea, TerrainGpu, TerrainPipeline};
 use raytrace::RayTracing;

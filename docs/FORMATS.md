@@ -376,7 +376,7 @@ recognises; TA's own files never begin with one.
   * `w n` wait n seconds; `wa [name]` wait until this unit (or the one named) is attacked; `a TYPE`
     attack the nearest enemy unit of a type ("or a unique identifier (for example 'a FRED')", TAE),
     in sight or not: TA's raiders set out across the map for a Commander, a factory or a group none
-    of them has seen (`Sim::attack_keeps`; units that cannot move still need it in sight, and one
+    of them has seen (`Sim::goes_for_unseen`; units that cannot move still need it in sight, and one
     that sits in a transport as its turn comes is passed over, as is what the unit's weapons cannot
     reach: a tank ashore for a submarine); `s` "Makes the Unit selectable even though the initial
     command list isn't completed yet, allowing the AI or player to take control of the Unit" (TAE).
@@ -1032,6 +1032,12 @@ take up to all 32 bits of a texel.
   default whatever their fire orders. The others whose files have them hold fire say
   `StandingFireOrder=0`: the bombers, the crawling bombs, the silos, the EMP launcher and the
   Sniper.
+* What a unit fires on that its side no longer sees is in none of the files. TA's guns lock on: one stays on the
+  target it took while that lives and is in its reach
+  ([Speed Demos Archive's guide](https://kb.speeddemosarchive.com/Total_Annihilation) calls it target locking), in the
+  fog of war too, and a unit that is hit fires back at what hit it, seen or not, it alone: `Sim::keeps_contact`. Explored
+  ground out of sight is grey in TA (the manual has it so), and what blows up there is seen going off, as grey as the
+  ground is: `effects::how_shown` in the game.
 * A factory's own `StandingFireOrder` and `StandingMoveOrder` are for the units it makes, whatever
   their files say (what cannot move has no other use for a move order, and guides to TA have new
   units take on the orders set at the building that makes them): `Sim::first_made_orders`. Its owner

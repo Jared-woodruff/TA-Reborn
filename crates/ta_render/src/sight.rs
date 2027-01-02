@@ -27,6 +27,14 @@ pub fn fog_brightness(sight: f32, explored: f32) -> f32 {
     known + (1.0 - known) * sight
 }
 
+/// A light's colour out of the viewer's sight: grey, as TA shows what blows up in its fog of war (as
+/// `drained` in common.wgsl).
+pub fn drained(light: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = light;
+    let grey = (0.2126 * r + 0.7152 * g + 0.0722 * b) * 0.6 + r.max(g).max(b) * 0.4;
+    [grey * 0.92, grey * 0.98, grey * 1.1]
+}
+
 /// What the passes are given of the viewer's sight.
 pub(crate) struct Sight {
     pub target: util::Target,
@@ -96,6 +104,20 @@ mod tests {
         assert!((fog_brightness(0.5, 0.0) - (0.35 + 0.65 * 0.5)).abs() < 1e-6);
         assert_eq!(fog_brightness(1.0, 0.0), 1.0);
         assert!(crate::tests::shader_source_has("fn fog_brightness(s: vec3<f32>)", "mix(mix(FOG_UNEXPLORED, FOG_EXPLORED, max(s.y, s.x)), 1.0, s.x)"), "the shader's own");
+    }
+
+    #[test]
+    fn light_out_of_sight_is_grey() {
+        // (A flame: neither as dark as its luminance makes it, nor as bright as its red.)
+        let [r, g, b] = drained([1.0, 0.3, 0.04]);
+        assert!(r < g && g < b && b - r < 0.2 * g, "a cool grey: {r} {g} {b}");
+        assert!((0.45..0.75).contains(&g), "{g}");
+        // White stays as bright as it was.
+        assert!((drained([1.0; 3])[1] - 0.98).abs() < 1e-5);
+        // (As the shaders have it.)
+        for line in ["mix(dot(light, vec3<f32>(0.2126, 0.7152, 0.0722)), max(light.r, max(light.g, light.b)), 0.4)", "mix(light, grey * vec3<f32>(0.92, 0.98, 1.1), share)"] {
+            assert!(crate::tests::shader_source_has("fn drained(light: vec3<f32>, share: f32)", line), "{line}");
+        }
     }
 
     /// Given only the rows that changed, the card has the whole of it, and the ground beyond the map its

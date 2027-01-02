@@ -80,7 +80,9 @@ fn vs_shock(in: VIn) -> VOut {
     out.world = world;
     out.centre = in.centre;
     out.dust = in.dust;
-    out.glow = in.glow;
+    // (A blast's light in the fog of war: dimmer and without its colour, as its particles' is.)
+    let fog = fog_on_light(in.centre.xyz);
+    out.glow = vec4<f32>(drained(in.glow.rgb, fog.y) * fog.x, in.glow.a);
     out.shape = in.shape;
     out.at_sea = select(0.0, 1.0, ground_height(in.centre.xz) < in.centre.y);
     return out;

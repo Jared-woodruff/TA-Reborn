@@ -62,13 +62,14 @@ struct VOut {
     // Position on the quad: -1..1 across (x) and along (y; +1 = a streak's head).
     @location(0) uv: vec2<f32>,
     // Additive: HDR colour (a fireball's: its light, and in a how much of it the pixel shows).
-    // Alpha-blended: lit colour and opacity. Both already dimmed by the fog of war and the
-    // distance haze.
+    // Alpha-blended: lit colour and opacity. Both already dimmed (and out of sight drained of
+    // colour) by the fog of war, and dimmed by the distance haze.
     @location(1) color: vec4<f32>,
     // Alpha-blended and fireballs: the haze's colour times its amount, added over the particle.
     @location(2) haze: vec3<f32>,
-    // Height above the ground, for fading out near it.
-    @location(3) above: f32,
+    // x = height above the ground, for fading out near it; y = how much of a fireball's colour the
+    // fog of war takes (its colours are the fragments')
+    @location(3) above: vec2<f32>,
     // x = look, y = billow shape (0..3; a fireball's seed, 0..255), z = height over which the
     // particle fades out towards the ground (0 = never), w = a fireball's age over its life
     @location(4) @interpolate(flat) look: vec4<f32>,
@@ -240,7 +241,7 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
     out.uv = corner;
     out.color = vec4<f32>(0.0);
     out.haze = vec3<f32>(0.0);
-    out.above = 1.0e4;
+    out.above = vec2<f32>(1.0e4, 0.0);
     out.look = vec4<f32>(0.0);
     out.world = p.pos;
     out.soot = vec3<f32>(0.0);
@@ -380,9 +381,11 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
     let anchor = frame.view_proj * vec4<f32>(head + eye * min(size * 0.6, 6.0), 1.0);
     out.clip.z = anchor.z / anchor.w * out.clip.w;
 
-    // Fog of war and distance haze: additive light simply dims; lit particles are hazed like
-    // every other surface (`apply_fog`), split so the fragments can shade billows in between.
-    let seen = los_light(world);
+    // Fog of war and distance haze: light dims, in the fog without its colours (`drained`); lit
+    // particles are hazed like every other surface (`apply_fog`), split so the fragments can shade
+    // billows in between.
+    let fog = fog_on_light(world);
+    let seen = fog.x;
     let hazed = fog_factor(world);
     var soft = 0.0;
     if (kind == KIND_SPARK && (particle_flags(p) & FLAG_COLD) != 0u) {
@@ -446,8 +449,13 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
             out.color.a = 0.75 * smoothstep(0.0, 0.08, t) * (1.0 - t) * fade * (1.0 - hazed);
         }
     }
+    if (kind == KIND_FIREBALL) {
+        out.above.y = fog.y;
+    } else {
+        out.color = vec4<f32>(drained(out.color.rgb, fog.y), out.color.a);
+    }
     if (soft > 0.0) {
-        out.above = above_ground(world);
+        out.above.x = above_ground(world);
     }
     let shape = select(f32(seed & 3u), f32(seed), kind == KIND_FIREBALL);
     out.look = vec4<f32>(f32(look), shape, soft, t);
@@ -503,7 +511,7 @@ fn ground_fade(in: VOut) -> f32 {
     if (in.look.z <= 0.0) {
         return 1.0;
     }
-    return smoothstep(0.0, in.look.z, in.above);
+    return smoothstep(0.0, in.look.z, in.above.x);
 }
 
 // An additive particle's light (rgb) and how much of what lies behind it hides (a).
@@ -516,7 +524,7 @@ fn additive_color(in: VOut) -> vec4<f32> {
     if (u32(in.look.x + 0.5) == LOOK_FIREBALL) {
         let f = fireball_look(in.uv, in.look.w, in.look.y, 2.0 / max(span, 1e-4));
         let k = f.gas * ground_fade(in) * in.color.a;
-        return vec4<f32>((f.glow * in.color.rgb + in.soot * f.soot + in.haze) * k, k);
+        return vec4<f32>((drained(f.glow * in.color.rgb, in.above.y) + in.soot * f.soot + in.haze) * k, k);
     }
     let k = coverage(in, gx, gy).x * ground_fade(in);
     return vec4<f32>(in.color.rgb * k, in.color.a * k);

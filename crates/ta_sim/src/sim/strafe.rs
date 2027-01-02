@@ -11,7 +11,8 @@
 //! from where it is, on round the way it was going or back the other way, as the game's random
 //! numbers fall. It slides along each at its top speed, turning to keep its nose on its target
 //! (`Sim::update_air`). With nothing to do and told to hold its position, it hovers where it is,
-//! turning to what it fires on, as before.
+//! turning to what it fires on, as before; and so it does while it fires on at what has gone out of
+//! its side's sight (`Sim::keeps_contact`), which it does not go round.
 
 use super::*;
 use crate::unit::{Strafe, Target};

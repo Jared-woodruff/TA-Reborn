@@ -2227,6 +2227,7 @@ impl Sim {
                 Order::Stop => {
                     u.rally.clear();
                     u.orders.clear();
+                    u.forget_unseen();
                     let producing = !u.factory_queue.is_empty();
                     u.factory_queue.clear();
                     if producing {
@@ -3200,6 +3201,7 @@ impl Sim {
                 self.stop(id);
                 if let Some(u) = self.unit_mut(id) {
                     u.orders.pop_front();
+                    u.forget_unseen();
                 }
             }
             Order::Move(_) if t.locomotion == Locomotion::Static => {
@@ -7398,6 +7400,7 @@ impl Sim {
                 mix(weapon.burst_timer as i64);
                 mix(weapon.aimed as i64);
                 target(&mut mix, weapon.target);
+                mix(weapon.contact as i64);
             }
             mix(u.paralyzed_until as i64);
             mix(u.cloak_on as i64 | (u.cloaked as i64) << 1);

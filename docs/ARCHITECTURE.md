@@ -427,15 +427,24 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   to the others and keeps choosing its own targets as with no order (`Sim::takes_order`,
   `Sim::keeps_to_own_targets`; not a command-fire weapon, nor with `+shootall`): the Skeeter
   lasers the boat it is sent at, its anti-air missiles go for the aircraft about, else the nearest
-  enemy, and it closes to its laser's reach. Fire at will (and return fire) takes on only what its
-  side sees: a radar or sonar contact in the fog of war is fired on by an order alone (players:
-  long-range guns firing at will on radar alone, never spotted, outdid their cost), but for guns
+  enemy, and it closes to its laser's reach. Fire at will takes on only what its
+  side sees: a radar or sonar contact in the fog of war is fired on by an order alone
+  (long-range guns firing at will on radar alone, at what nobody has spotted, outdo their cost), but for guns
   directed by radar (`Sim::fires_on_radar`): those a scenario sets to be directed by a spotter
   (`Unit::radar_guided`, a placement's `radar_guided = true`), and all of a player with a targeting
   facility at work (`IsTargetingUpgrade`: Core Contingency's Targeting Facility,
   `Player::radar_targeting`, set at the economy's end from the facilities finished, switched on,
   their upkeep paid and not paralysed, as radars count: `Sim::working`; its owner's units only,
-  not its allies', though they fire on what the team's radar shows). A plane's
+  not its allies', though they fire on what the team's radar shows). What a weapon has had in sight
+  it stays on out of sight too, in its reach, as TA's guns do (`Sim::keeps_contact`): as long as that stands
+  where it was or shows on radar, and through ten seconds of its moving unseen (`WeaponState::contact`, full
+  while it is seen, counted down by `Sim::note_contact`; TA's stay on it wherever it goes, ours are not led
+  by an army all the way through the fog for a glimpse of it). Return fire answers out of sight as well:
+  whoever is hit knows where the shot came from, and nobody beside them does; each hit fills the count. One in
+  sight takes its place at the next look round, Stop lets go of it (`Unit::forget_unseen`), and so does its
+  cloaking, teleporting or being carried off. An attack order on it stands as long, its unit where it is and
+  not a step nearer, and an attack-move halts for it (`Sim::fires_on_unseen`); a gunship fires on at it
+  without strafing round it. Not planes, whose runs are about where something was last seen. A plane's
   bombs also find their own targets on patrol and attack-move with fire at will
   (TA's bombers stand on hold fire, `StandingFireOrder=0`): what its side sees
   within its bombs' lead plus 160 px (`Sim::bomber_lookout`; the lead is 460 to 565 px for
@@ -443,10 +452,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (not cleared after a drop; a building through the turn out of its sight as well,
   `Sim::held_building`) and flies on along its way once the target is gone; a plain move
   bombs nothing. An attack order closes to the reach of the weapons it fires.
-  Out of sight and off radar, an attack order keeps an enemy building all the same
-  (`Sim::attack_keeps`: it stands where it was found; not a cloaked one; a unit that cannot move
+  Out of sight and off radar, an attack order goes for an enemy building all the same
+  (`Sim::goes_for_unseen`: it stands where it was found; not a cloaked one; a unit that cannot move
   keeps one within its reach), as orders to capture or reclaim one do (`Sim::target_or_building`). What
-  can move is lost (`Sim::lose_contact`): a unit that can move goes on by attack-move to where its side
+  can move, and no gun of the unit's is on any more, is lost (`Sim::lose_contact`): a unit that can move goes on by attack-move to where its side
   last saw it, never to where it is by now. The place, and the way it was going, is noted each tick for
   the target attacked (`Unit::quarry`), every eighth for those further down the queue (`Trail::sightings`:
   an area attack's, or those given with Shift, whose turn comes when whoever found them may be gone; the
@@ -513,7 +522,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   reached from no side's Commander through the build menus, don't count: Escalation's joke unit
   and mission-only units lack its `ALL`, which kept the Raptor's Starburst Missiles silent.)
   Among the
-  rest the unit that hit it in the last two seconds first. Return fire answers only an enemy
+  rest the unit that hit it in the last two seconds first. Return fire answers only an enemy, seen or not
   (a friend's shell or blast splashing it is not: in a big battle most of the shots had soon
   turned on friends), only with weapons that can hit the attacker (a bad target too), and only
   once the unit is finished; a weapon takes it on when it has no target, or
@@ -2201,12 +2210,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `fog_state` (common.wgsl): each state shaped into a soft edge and pushed about by a slow noise
   that drifts with the wind (more where a cell is between its states), so edges read as mist, not
   a polygon of cells, and applied inside `apply_fog` to every lit surface. The classic view
-  dims as TA did (in sight 1, explored a half, never seen a fifth, `fog_brightness`), softly
+  shows it in grey and dimmed, as TA did (in sight 1, explored a half, never seen a fifth, `fog_brightness`), softly
   and fading. The perspective camera drains what is out of sight towards a cool grey (explored
-  72%, never seen 90%) and dims it (60%, 27%) under a slow mist; where a radar or sonar reaches
+  by 50%, never seen by 88%) and dims it (to 46%, to 24%) under a slow mist; where a radar or sonar reaches
   the shroud lifts a little (never tinted: only what is out of sight changes colour, and what is
   in sight is the plain lit map, byte for byte what `TA_REVEAL=1` draws), a scan climbs it and
-  a thin pale line marks the edge of its range. Beams, particles and sprites take the plain brightness (`los_light`); the ground beyond
+  a thin pale line marks the edge of its range. Beams, particles and sprites take the plain brightness, and out of
+  sight their light is without colour (`fog_on_light`, `drained`): as in TA, what blows up out of sight over explored
+  ground is seen going off in black and white (`effects::how_shown`, near the view alone; the light it casts on the
+  ground as grey) and heard half as loud, and nothing of it over ground never seen. What it has done there is not told:
+  no scorch, no wreck burning, no pieces flying. The ground beyond
   the map fades into the map's mean state (`ground_beyond.y`).
   What the viewer has seen of the enemy's structures is remembered (`ta_game::fog::Memory`, once a
   tick): each one in sight is kept with its piece matrices as it stands (refreshed every
@@ -3412,9 +3425,9 @@ cleared and found again as they are written to. What nobody has needed for a sec
 system, never more than 256 MB is kept, and a computer whose memory is full gets all of it back before
 anything is refused. `TA_KEEP_BLOCKS=0` keeps nothing, to compare.
 
-The viewer's fog of war hides enemy units, effects
-and projectiles outside sight; radar contacts show as blips, and the enemy structures seen
-before stand where they were as ghosts (`fog.rs`). `scene.rs` interpolates poses
+The viewer's fog of war hides enemy units, projectiles
+and effects outside sight (but for the blasts over explored ground, in black and white); radar contacts show as blips, and
+the enemy structures seen before stand where they were as ghosts (`fog.rs`). `scene.rs` interpolates poses
 and the scripts' piece states between ticks and poses only units inside the view (its
 visuals kept by unit slot, followed after a tick and posed by the crew in big battles). What
 stands on the ground is drawn on the drawn ground (the drawn heights taken once for the whole

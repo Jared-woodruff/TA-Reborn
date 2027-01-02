@@ -1,6 +1,7 @@
 //! What becomes of an attack order whose target goes out of its side's sight and radar, without
 //! original assets: buildings are kept, what can move is looked for where it was last seen. And of what a
-//! bomber finds for itself, and flies past.
+//! bomber finds for itself, and flies past. And what guns do about what is out of sight in their reach: they
+//! stay on what they fired at, and fire back at what hits them.
 
 use super::*;
 
@@ -23,6 +24,15 @@ fn field() -> Sim {
         // (A stick of ten, the first let go to land short, as TA's are.)
         weapon_file("BOMB", "range=1280; reloadtime=6; burst=10; burstrate=0.1; dropped=1; commandfire=1; areaofeffect=128;"),
         weapon_file("GUN", "range=300; turret=1;"),
+        // (They reach much farther than they see.)
+        unit("BATTERY", "SightDistance=100; Weapon1=LONG; FootprintX=2; FootprintZ=2;"),
+        unit("ARTILLERY", "CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=2048; SightDistance=100; Weapon1=LONG; FootprintX=2; FootprintZ=2;"),
+        unit("CLOAKER", "CloakCost=1; MinCloakDistance=10; FootprintX=2; FootprintZ=2;"),
+        unit("HOPPER", "CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; SightDistance=100; CanTeleport=1; TeleportTime=2; FootprintX=2; FootprintZ=2;"),
+        // (A gunship that reaches farther than it sees, as the Rapier does.)
+        unit("WATCHER", "CanFly=1; CanMove=1; HoverAttack=1; MaxVelocity=4; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; SightDistance=350; Weapon1=ROCKET; FootprintX=1; FootprintZ=1;"),
+        weapon_file("ROCKET", "range=700; turret=1; reloadtime=1;"),
+        weapon_file("LONG", "range=900; turret=1; reloadtime=1;"),
         weapon_file("NUKE", "range=3000; stockpile=1; commandfire=1; targetable=1; reloadtime=1000;"),
     ]);
     // (A bomb is enough for a LORRY.)
@@ -420,6 +430,210 @@ fn work_on_an_enemy_building_goes_on_out_of_sight() {
     }
 }
 
+/// A target of player 1's at (1500, 1500), seen by a scout of player 0's alone, in the reach of a gun of theirs
+/// that stands at (1000, 1500) and is firing at it. And the scout is gone.
+fn firing_on(what: &str, gun: &str) -> (Sim, UnitId, UnitId) {
+    let mut sim = field();
+    let gun = put(&mut sim, gun, 0, 1000, 1500);
+    let target = put(&mut sim, what, 1, 1500, 1500);
+    let scout = put(&mut sim, "SCOUT", 0, 1500, 1850);
+    assert!(fires(&mut sim, gun, 60), "{what} is in sight");
+    sim.remove_unit(scout);
+    for _ in 0..12 { sim.step(&[]); }
+    assert_eq!(sim.seen_by(sim.unit(target).unwrap(), 0), Seen::Hidden);
+    (sim, gun, target)
+}
+
+/// What the first weapon of `gun` is on.
+fn on(sim: &Sim, gun: UnitId) -> Option<Target> {
+    sim.unit(gun).unwrap().weapons[0].target
+}
+
+/// A gun stays on what it fires at when that goes out of its side's sight, as TA's do: on what stands there for
+/// as long as it stands, in the gun's reach. What drives about unseen it is off after ten seconds of that,
+/// wherever it then is, and it takes on nothing else that it does not see.
+#[test]
+fn a_gun_stays_on_what_goes_out_of_sight() {
+    for what in ["FACTORY", "ROVER"] {
+        let (mut sim, gun, target) = firing_on(what, "BATTERY");
+        put(&mut sim, "ROVER", 1, 1300, 1700);
+        for second in 0..60 {
+            assert!(fires(&mut sim, gun, 31) && on(&sim, gun) == Some(Target::Unit(target)), "{what}: second {second}");
+        }
+    }
+    let (mut sim, gun, lorry) = firing_on("LORRY", "BATTERY");
+    told(&mut sim, lorry, &[Order::Patrol(FxVec3::from_ints(1300, 60, 1500))]);
+    let mut moving = 0;
+    while on(&sim, gun).is_some() {
+        sim.step(&[]);
+        moving += u64::from(!sim.unit(lorry).unwrap().speed.is_zero());
+        assert!(moving < 400, "a gun follows nothing through the fog for ever");
+    }
+    assert!((295..=302).contains(&moving), "for ten seconds of its moving: {moving} ticks");
+    sim.take_events();
+    assert!(!fires(&mut sim, gun, 90), "and it finds nothing that it does not see");
+}
+
+/// Out of the gun's reach it is let go, unseen, and not taken on again when it comes back unseen.
+#[test]
+fn what_leaves_a_guns_reach_out_of_sight_is_let_go() {
+    let (mut sim, gun, rover) = firing_on("ROVER", "BATTERY");
+    sim.unit_mut(rover).unwrap().pos = FxVec3::from_ints(2100, 60, 1500);
+    sim.step(&[]);
+    sim.step(&[]);
+    assert_eq!(on(&sim, gun), None);
+    sim.unit_mut(rover).unwrap().pos = FxVec3::from_ints(1500, 60, 1500);
+    assert!(!fires(&mut sim, gun, 90), "nobody has seen it come back");
+}
+
+/// What cloaks is gone for the guns at once.
+#[test]
+fn what_cloaks_is_let_go() {
+    let mut sim = field();
+    let gun = put(&mut sim, "BATTERY", 0, 1000, 1500);
+    let (target, _scout) = (put(&mut sim, "CLOAKER", 1, 1500, 1500), put(&mut sim, "SCOUT", 0, 1500, 1850));
+    assert!(fires(&mut sim, gun, 60));
+    sim.step(&[Command::SetCloak { player: 1, units: vec![target], on: true }]);
+    for _ in 0..3 { sim.step(&[]); }
+    assert!(sim.unit(target).unwrap().cloaked && on(&sim, gun).is_none());
+}
+
+/// Told to stop, a unit's guns let go of what is out of sight, and of that alone; and what teleports away from
+/// under them is not followed to where it comes out.
+#[test]
+fn guns_told_to_stop_let_go_of_what_is_out_of_sight() {
+    let (mut sim, gun, _) = firing_on("FACTORY", "BATTERY");
+    told(&mut sim, gun, &[Order::Stop]);
+    sim.step(&[]);
+    assert!(on(&sim, gun).is_none() && !fires(&mut sim, gun, 90));
+    let rover = put(&mut sim, "ROVER", 1, 1000, 1570);
+    for _ in 0..20 { sim.step(&[]); }
+    told(&mut sim, gun, &[Order::Stop]);
+    sim.step(&[]);
+    assert_eq!(on(&sim, gun), Some(Target::Unit(rover)), "in sight, it is fired on at will");
+
+    let (mut sim, gun, hopper) = firing_on("HOPPER", "BATTERY");
+    told(&mut sim, hopper, &[Order::Teleport(FxVec3::from_ints(1300, 60, 1100))]);
+    for _ in 0..240 { sim.step(&[]); }
+    assert!(place(&sim, hopper).within_xz(FxVec3::from_ints(1300, 60, 1100), Fx::from_int(40)), "{:?}", place(&sim, hopper));
+    sim.take_events();
+    assert!(on(&sim, gun).is_none() && !fires(&mut sim, gun, 90));
+}
+
+/// A gunship fires on at what drives out of its sight, from where it is: it strafes round what it sees, and not
+/// after what it does not.
+#[test]
+fn a_gunship_does_not_go_round_what_it_does_not_see() {
+    for order in [None, Some(())] {
+        let mut sim = field();
+        let (ship, lorry) = (put(&mut sim, "WATCHER", 0, 1000, 1500), put(&mut sim, "LORRY", 1, 1250, 1500));
+        sim.put_in_flight(ship, None);
+        sim.step(&[]);
+        if order.is_some() { told(&mut sim, ship, &[Order::Attack(Target::Unit(lorry))]); }
+        assert!(fires(&mut sim, ship, 90));
+        // (It goes round it, in sight.)
+        let from = place(&sim, ship);
+        for _ in 0..60 { sim.step(&[]); }
+        assert!(!place(&sim, ship).within_xz(from, Fx::from_int(40)), "{order:?}");
+        // (Out of its sight, as if behind a hill, and off.)
+        let (at, out) = (place(&sim, ship), place(&sim, lorry));
+        let away = (out - at).xz();
+        sim.unit_mut(lorry).unwrap().pos = out + away.scale(Fx::from_int(200) / away.length_xz());
+        for _ in 0..12 { sim.step(&[]); }
+        assert_eq!(sim.seen_by(sim.unit(lorry).unwrap(), 0), Seen::Hidden, "{order:?}");
+        // (It comes to rest.)
+        for _ in 0..30 { sim.step(&[]); }
+        let rest = place(&sim, ship);
+        for second in 0..20 {
+            assert!(fires(&mut sim, ship, 31), "{order:?}: second {second}");
+            assert!(place(&sim, ship).within_xz(rest, Fx::from_int(8)), "{order:?}: second {second}: from {rest:?} to {:?}", place(&sim, ship));
+        }
+    }
+}
+
+/// An enemy that comes into sight is taken on in place of the one that is out of it.
+#[test]
+fn an_enemy_in_sight_comes_before_one_that_is_out_of_it() {
+    let (mut sim, gun, _) = firing_on("FACTORY", "BATTERY");
+    let near = put(&mut sim, "ROVER", 1, 1000, 1570);
+    for _ in 0..20 { sim.step(&[]); }
+    assert_eq!(on(&sim, gun), Some(Target::Unit(near)));
+}
+
+/// A unit fires back at what hits it from out of its side's sight, as TA's do, if it may fire at all and reaches it:
+/// the unit that is hit alone, not the one beside it.
+#[test]
+fn hit_from_out_of_sight_a_unit_fires_back() {
+    for (gun, at, state, answers) in [("BATTERY", 1000, 2, true), ("BATTERY", 1000, 1, true), ("BATTERY", 1000, 0, false), ("TOWER", 1000, 2, false), ("ARTILLERY", 1000, 2, true)] {
+        let mut sim = field();
+        let (hit, beside) = (put(&mut sim, gun, 0, at, 1500), put(&mut sim, gun, 0, at, 1620));
+        sim.step(&[Command::SetStates { player: 0, units: vec![hit, beside], fire: Some(state), movement: Some(0) }]);
+        let theirs = put(&mut sim, "BATTERY", 1, 1800, 1500);
+        let spotter = put(&mut sim, "SCOUT", 1, if gun == "TOWER" { 1510 } else { 1250 }, 1180);
+        told(&mut sim, theirs, &[Order::Attack(Target::Unit(hit))]);
+        assert!(fires(&mut sim, theirs, 60), "{gun}");
+        let name = format!("{gun}, fire state {state}");
+        // (Nobody of ours sees the gun, or the one that spots for it, but the towers, which see far.)
+        assert_eq!(sim.seen_by(sim.unit(theirs).unwrap(), 0), Seen::Hidden, "{name}");
+        let (mut back, mut other) = (false, false);
+        for _ in 0..150 {
+            sim.step(&[]);
+            for e in sim.take_events() {
+                if let SimEvent::WeaponFired { unit, .. } = e {
+                    back |= unit == hit;
+                    other |= unit == beside;
+                }
+            }
+            assert!(on(&sim, hit).is_none_or(|t| t == Target::Unit(theirs)), "{name}");
+        }
+        assert_eq!((back, other), (answers, false), "{name}");
+        sim.remove_unit(spotter);
+    }
+}
+
+/// An attack order on what goes out of sight stands while the unit's guns have it in their reach and stay on it,
+/// and the unit where it is: artillery drove into the enemy's lines to look for what it was hitting. Out of their
+/// reach, or after ten seconds of driving about, it is looked for where it was last seen.
+#[test]
+fn an_attack_on_what_goes_out_of_sight_in_reach_goes_on_from_there() {
+    let (mut sim, gun, lorry) = firing_on("LORRY", "ARTILLERY");
+    let attack = Order::Attack(Target::Unit(lorry));
+    let scout = put(&mut sim, "SCOUT", 0, 1500, 1850);
+    for _ in 0..12 { sim.step(&[]); }
+    told(&mut sim, gun, std::slice::from_ref(&attack));
+    for _ in 0..12 { sim.step(&[]); }
+    sim.remove_unit(scout);
+    let (stands, seen) = (place(&sim, gun), place(&sim, lorry));
+    for second in 0..20 {
+        assert!(fires(&mut sim, gun, 31), "second {second}");
+        assert_eq!((orders(&sim, gun), place(&sim, gun)), (vec![attack.clone()], stands), "second {second}");
+    }
+    // (Away out of its reach, some 420 px on.)
+    told(&mut sim, lorry, &[Order::Move(FxVec3::from_ints(2900, 60, 1500))]);
+    let mut ticks = 0;
+    while orders(&sim, gun) == [attack.clone()] {
+        sim.step(&[]);
+        ticks += 1;
+        assert!(ticks < 400 && place(&sim, gun).within_xz(stands, Fx::from_int(4)), "{ticks} ticks, at {:?}", place(&sim, gun));
+    }
+    assert!(ticks > 150, "{ticks}");
+    assert!(matches!(orders(&sim, gun)[..], [Order::Fight(p)] if p.within_xz(seen, Fx::from_int(8))), "to where it was last seen, {seen:?}: {:?}", orders(&sim, gun));
+}
+
+/// On an attack-move a unit halts for what its guns stay on out of sight, as for what is in sight, and goes on
+/// its way once that is out of its reach.
+#[test]
+fn an_attack_move_halts_for_what_its_guns_stay_on() {
+    let (mut sim, gun, rover) = firing_on("ROVER", "ARTILLERY");
+    let to = FxVec3::from_ints(2800, 60, 1500);
+    told(&mut sim, gun, &[Order::Fight(to)]);
+    for _ in 0..90 { sim.step(&[]); }
+    assert!(place(&sim, gun).within_xz(FxVec3::from_ints(1000, 60, 1500), Fx::from_int(24)) && on(&sim, gun) == Some(Target::Unit(rover)), "{:?}", place(&sim, gun));
+    sim.unit_mut(rover).unwrap().pos = FxVec3::from_ints(2900, 60, 2900);
+    for _ in 0..90 { sim.step(&[]); }
+    assert!(place(&sim, gun).x > Fx::from_int(1100), "{:?}", place(&sim, gun));
+}
+
 /// Of two games alike but for where a target was last seen, or that it is lost, the checksums
 /// differ.
 #[test]
@@ -446,6 +660,9 @@ fn the_checksum_covers_where_a_target_was_last_seen() {
         other.unit_mut(tank).unwrap().quarry = change;
         assert_ne!(other.checksum(), sum, "{change:?}");
     }
+    let mut other = sim.clone();
+    other.unit_mut(tank).unwrap().weapons[0].contact += 1;
+    assert_ne!(other.checksum(), sum, "how long its gun stays on it out of sight");
     let aside = FxVec3::from_ints(1, 0, 0);
     let changes: [fn(&mut crate::Trail, FxVec3); 5] =
         [|t, v| t.first = v, |t, v| t.going = v, |t, v| t.post = Some(v), |t, v| t.sightings[0].at = v, |t, v| t.sightings[0].going = v];
