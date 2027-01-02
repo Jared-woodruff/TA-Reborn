@@ -24,16 +24,19 @@ pub struct ChatLine {
     /// A transmission from a computer player's persona (`chatter.rs`), not a scenario's story:
     /// the ENEMY TRANSMISSIONS setting turned off takes it off the screen.
     pub persona: bool,
+    /// What its card's screen shows where it is not the speaker's own picture (a scenario's
+    /// message's `picture`: one of the game's files, or a unit's name); else empty.
+    pub picture: String,
 }
 
 impl ChatLine {
     pub fn said(from: String, text: String, player: Option<u8>) -> ChatLine {
-        ChatLine { from, text, secs: 12.0, player, title: None, persona: false }
+        ChatLine { from, text, secs: 12.0, player, title: None, persona: false, picture: String::new() }
     }
 
     /// A scenario's transmission (its story), from `from`, `title` under the name.
     pub fn transmission(from: String, title: &'static str, text: String, player: u8) -> ChatLine {
-        ChatLine { from, text, secs: 12.0, player: Some(player), title: Some(title), persona: false }
+        ChatLine { from, text, secs: 12.0, player: Some(player), title: Some(title), persona: false, picture: String::new() }
     }
 
     /// A computer player's line, from its persona, `title` under its name.
@@ -43,7 +46,7 @@ impl ChatLine {
 
     /// The game's answer to a cheat code.
     pub fn answer(text: String) -> ChatLine {
-        ChatLine { from: String::new(), text, secs: 8.0, player: None, title: None, persona: false }
+        ChatLine { from: String::new(), text, secs: 8.0, player: None, title: None, persona: false, picture: String::new() }
     }
 }
 

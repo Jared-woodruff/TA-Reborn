@@ -133,6 +133,8 @@ pub struct Transmission {
     pub text: String,
     pub player: u8,
     pub title: &'static str,
+    /// What its card's screen shows, where the scenario says ([`MessageSpec::picture`]).
+    pub picture: String,
 }
 
 /// The scenario being played, for the HUD, the pause menu and the records.
@@ -417,7 +419,7 @@ impl Scenario {
             } else {
                 n("ALLIED COMMAND")
             };
-            run.messages.push(Transmission { tick: m.at as u64 * 30, from: m.from.clone(), text: m.text.clone(), player, title });
+            run.messages.push(Transmission { tick: m.at as u64 * 30, from: m.from.clone(), text: m.text.clone(), player, title, picture: m.picture.trim().to_string() });
         }
         run.messages.sort_by_key(|m| m.tick);
         let enemy = 1u8;

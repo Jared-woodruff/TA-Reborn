@@ -1144,7 +1144,7 @@ impl Game {
         // are told as they were set up; their personas speak on the chat, `Chatter`.)
         let personas = if setup.local_player.is_none() && setup.players.iter().all(|s| s.controller.is_computer()) {
             let seats: Vec<Option<&str>> = setup.players.iter().zip(&sim.players).map(|(s, p)| (s.name.is_empty() && matches!(s.controller, Controller::Ai(..))).then_some(p.side.as_str())).collect();
-            crate::chatter::persona_names(&seats, setup.seed)
+            crate::chatter::persona_names(&seats, setup.seed, &crate::chatter::Manners::read(&assets.vfs))
         } else {
             Vec::new()
         };
@@ -2158,7 +2158,7 @@ impl Game {
                     let mut lines = Vec::new();
                     while let Some(m) = run.messages.get(run.next_message).filter(|m| m.tick <= self.sim.tick) {
                         let words = |text| crate::scenario::words(&run.id, text).to_string();
-                        lines.push(crate::chat::ChatLine::transmission(words(&m.from), m.title, words(&m.text), m.player));
+                        lines.push(crate::chat::ChatLine { picture: m.picture.clone(), ..crate::chat::ChatLine::transmission(words(&m.from), m.title, words(&m.text), m.player) });
                         run.next_message += 1;
                     }
                     lines

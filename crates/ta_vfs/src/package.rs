@@ -410,11 +410,12 @@ pub const TA_FOLDERS: &[&str] = &[
 /// (`menus/<theme>/theme.toml`: Supreme Commander's, which the launcher makes of the player's own
 /// copy), `effects/`, a mod's particle effects (`effects/*.tdf`, ta_data's `effect`), `lang/`,
 /// its translations of the game's data (`lang/<code>.toml`, ta_data's `lang`), `scenarios/`, its
-/// scenarios (`scenarios/*.toml`, ta_data's `scenario`), and `mutators/`, its mutator presets
-/// (`mutators/*.toml`, ta_data's `mutators`). An install keeps them whole, as it does TA's
-/// ([`TA_FOLDERS`]); none plays a part in a battle's outcome beyond what its record carries (a
+/// scenarios (`scenarios/*.toml`, ta_data's `scenario`), `mutators/`, its mutator presets
+/// (`mutators/*.toml`, ta_data's `mutators`), and `chatter/`, the names and lines of its sides'
+/// computer players (`chatter/*.toml`, ta_data's `chatter`). An install keeps them whole, as it does
+/// TA's ([`TA_FOLDERS`]); none plays a part in a battle's outcome beyond what its record carries (a
 /// scenario's whole file, the mutators a preset set), so a mod's digest leaves them out.
-pub const REBORN_FOLDERS: &[&str] = &["menus", "effects", "lang", "scenarios", "mutators"];
+pub const REBORN_FOLDERS: &[&str] = &["menus", "effects", "lang", "scenarios", "mutators", "chatter"];
 
 /// Whether a folder of this name (in lower case) at a mod's top holds what the game reads: one of
 /// TA's, or one of TA Reborn's own.
@@ -3205,7 +3206,7 @@ banner = \"docs/banner.png\"
         assert!(dir.join("sounds/supcom-menus/ui_menu_mousedown.wav").is_file());
         assert!(dir.join("lang/de.toml").is_file(), "its translations installed");
         assert!(game_folder("menus") && game_folder("effects") && game_folder("lang") && game_folder("units") && !game_folder("extras"));
-        assert!(game_folder("scenarios") && game_folder("mutators"));
+        assert!(game_folder("scenarios") && game_folder("mutators") && game_folder("chatter"));
 
         // A mod of scenarios and mutator presets alone is a mod, kept whole; beside TA's content,
         // they are kept with it.

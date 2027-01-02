@@ -68,6 +68,8 @@ impl Group {
         // (A mod's scenarios and mutator presets, the battles it sets up; its soundtracks.)
         if code.starts_with("scenario.") || code.starts_with("preset.") { return Group::Battles; }
         if code.starts_with("soundtrack.") { return Group::Sounds; }
+        // (What its sides' computer players say, and how.)
+        if code.starts_with("chatter.") || code == "side.transmission" { return Group::Menus; }
         match issue.path.split('/').next().unwrap_or("") {
             "units" | "unitpics" => Group::Units,
             "weapons" => Group::Weapons,
@@ -79,6 +81,7 @@ impl Group {
             "sounds" | "music" => Group::Sounds,
             "guis" | "download" => Group::Menus,
             "scenarios" | "mutators" => Group::Battles,
+            "chatter" => Group::Menus,
             "gamedata" => match issue.path.as_str() {
                 "gamedata/sound.tdf" => Group::Sounds,
                 "gamedata/sidedata.tdf" => Group::Menus,
@@ -981,7 +984,7 @@ mod tests {
             ("reference.missing", "gamedata/sound.tdf", Group::Sounds), ("reference.missing", "gamedata/sidedata.tdf", Group::Menus),
             ("packaging.wrapped", "ta content", Group::Packaging), ("ARCHIVE_UNREADABLE", "Broken.ufo", Group::Files),
             ("DEPENDENCY", "", Group::Check), ("render.sprite_capacity", "", Group::Animations), ("format.invalid", "readme.pcx", Group::Files),
-            ("scenario.unit", "scenarios/siege.toml", Group::Battles), ("preset.mutator", "mutators/siege.toml", Group::Battles),
+            ("scenario.unit", "scenarios/siege.toml", Group::Battles), ("preset.mutator", "mutators/siege.toml", Group::Battles), ("chatter.line", "chatter/raiders.toml", Group::Menus), ("side.transmission", "gamedata/sidedata_x.tdf", Group::Menus),
             ("file.read", "scenarios/siege.toml", Group::Battles), ("soundtrack.file", "music/ashes/soundtrack.toml", Group::Sounds),
         ] {
             assert_eq!(Group::of(&issue(code, path)), group, "{code} {path}");

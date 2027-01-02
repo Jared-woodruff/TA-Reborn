@@ -338,6 +338,10 @@ pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
         for side in doc.sections.iter().filter(|s| s.name.to_ascii_uppercase().starts_with("SIDE")) {
             // (In capitals, as the game names a side: `SideDef::name`, a player's, a unit's.)
             texts.add(&side.get("name").unwrap_or("").to_ascii_uppercase(), &path);
+            // (What its transmissions' cards are headed.)
+            if let Some(card) = crate::TransmissionDef::of(side) {
+                texts.add(&card.heading, &path);
+            }
         }
     }
     for campaign in crate::mission::campaigns(vfs) {
@@ -361,8 +365,8 @@ pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
         }
     }
     // (TA Reborn's own files in the mods: each mod's scenarios and mutator presets, its own
-    // whatever a later mod's file of the same name, as the game lists them; and the soundtracks
-    // with tracks, a later mod's list of a folder in the place of an earlier one's.)
+    // whatever a later mod's file of the same name, as the game lists them; what computer players
+    // say, and the soundtracks with tracks, a later mod's file in the place of an earlier one's.)
     for layer in vfs.layers() {
         for path in vfs.layer_list(layer, "scenarios", Some("toml")) {
             let Some(text) = read_layer_text(vfs, layer, &path) else { continue };
@@ -380,6 +384,13 @@ pub fn data_texts(vfs: &Vfs) -> Vec<DataText> {
             let Ok(preset) = crate::mutators::Preset::parse(&text) else { continue };
             texts.add_in(&preset.name, &path, layer);
             texts.add_in(&preset.description, &path, layer);
+        }
+    }
+    for path in vfs.list("chatter", Some("toml"), false) {
+        let Some(bytes) = vfs.read_opt(&path) else { continue };
+        let Ok(manner) = crate::chatter::Manner::parse(&String::from_utf8_lossy(&bytes)) else { continue };
+        for words in manner.words() {
+            texts.add(words, &path);
         }
     }
     for soundtrack in crate::soundtrack::read(vfs).into_iter().filter(|s| !s.tracks.is_empty()) {

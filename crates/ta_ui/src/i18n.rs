@@ -180,10 +180,10 @@ fn reload_data(turned: bool) {
     }
 }
 
-/// A translation, kept for the program's life ([`t`] and [`td`] hand it out), once however often it
-/// is read: reading the same files again (another language and back, the mods mounted again) keeps
-/// nothing more.
-fn kept(text: &str) -> &'static str {
+/// Words of a file kept for the program's life (a translation [`t`] and [`td`] hand out, a line a mod gives
+/// its computer players), once however often they are read: reading the same files again (another
+/// language and back, the mods mounted again) keeps nothing more.
+pub fn kept(text: &str) -> &'static str {
     static KEPT: Mutex<Option<std::collections::HashSet<&'static str>>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let kept = kept.get_or_insert_with(Default::default);
@@ -249,7 +249,12 @@ pub const fn n(text: &str) -> &str {
 /// `text` in the current language with `{name}` placeholders filled in:
 /// `tf("{n} units", &[("n", &count)])`.
 pub fn tf(text: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
-    let mut out = t(text).to_string();
+    fill(t(text), args)
+}
+
+/// `text` as it is, with its `{name}` placeholders filled in.
+pub fn fill(text: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let mut out = text.to_string();
     for (name, value) in args {
         out = out.replace(&format!("{{{name}}}"), &value.to_string());
     }

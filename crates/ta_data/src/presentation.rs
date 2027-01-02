@@ -593,7 +593,14 @@ pub fn preview_stride(frames: usize, size: (u32, u32)) -> usize {
 /// A theme's picture as the HUD reads it: by its content (a PNG, a JPEG, a GIF's first frame),
 /// no more than [`THEME_PICTURE_MAX_BYTES`] nor [`THEME_PICTURE_SIDE`] a side.
 pub fn read_theme_picture(path: &Path) -> Result<image::RgbaImage, String> {
-    let bytes = read_bounded(path, THEME_PICTURE_MAX_BYTES)?;
+    decode_theme_picture(read_bounded(path, THEME_PICTURE_MAX_BYTES)?)
+}
+
+/// [`read_theme_picture`] of a file already read (one of the game's files: a transmission's).
+pub fn decode_theme_picture(bytes: Vec<u8>) -> Result<image::RgbaImage, String> {
+    if bytes.len() as u64 > THEME_PICTURE_MAX_BYTES {
+        return Err(format!("it weighs more than {} MB", THEME_PICTURE_MAX_BYTES >> 20));
+    }
     Ok(decode(bytes, THEME_PICTURE_SIDE, 64 << 20)?.to_rgba8())
 }
 

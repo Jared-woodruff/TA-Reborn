@@ -161,6 +161,8 @@ against the mod. A report kept before the check told them has none: CHECK AGAIN.
 | `engine.scenarios` | Scenarios of its own (`scenarios/*.toml`), by their titles | Played: listed on the Scenarios page under the mod's name, each known by the mod's id and its own |
 | `engine.soundtracks` | Soundtracks of its own (`music/<folder>/soundtrack.toml`), by their names | Played: offered by SOUNDTRACK, or in TA's place (`replaces_ta`); the jukebox lists each under its name |
 | `engine.presets` | Mutator presets of its own (`mutators/*.toml`), by their names | Played: on the MUTATORS tab of a skirmish and of the lobby, after TA Reborn's own, under the mod's name |
+| `engine.voices` | Names and lines of its own for computer players (`chatter/*.toml`), by the sides they are for (a file for any side's, by its path) | Played as [MODDING.md](MODDING.md#computer-players-names-and-words) tells them |
+| `engine.transmissions` | Transmission cards of their own for sides (`[TRANSMISSION]` in the side data) | Played as [MODDING.md](MODDING.md#a-sides-transmissions) tells them |
 | `engine.computer_players` | Computer players of its own (`[[computer_player]]` in its `mod.toml`), by their names | Played: offered for the computer seats of skirmishes and multiplayer battles, after TA Reborn's own, each in its sandbox, seeing what its side sees; one that stops is replaced by TA Reborn's own, on every computer alike |
 | `engine.ai_profiles` | Files for TA's own computer players (`ai/`; not a computer player's module, `ai/*.wasm`), in a mod without computer players of its own | Not used by TA Reborn's own computer players; computer players made as mods may read them |
 | `engine.ai_files` | Files under `ai/` beside the modules of the mod's own computer players | Played: its computer players read them as they ask for them, as other mods' may; the same on every computer of a battle |
@@ -341,7 +343,14 @@ original game's).
   - a mutator preset (`mutators/*.toml`): one that does not read, without a `name` or with a key
     the game does not know (`preset.unread`, an error); a mutator of no name, a value the game
     cannot read or that the MUTATORS tab does not offer, a switch not true or false
-    (`preset.mutator`), and two of one name (`preset.duplicate`): warnings.
+    (`preset.mutator`), and two of one name (`preset.duplicate`): warnings;
+  - computer players' names and lines (`chatter/*.toml`): a file that does not read, without
+    `names` or with a key the game does not know (`chatter.unread`, an error); a manner or a moment
+    there is none of, lines that are neither words nor a list of them, a blank the game does not fill
+    at that moment, a line longer than the card has room for (`chatter.line`): warnings; sides the
+    game data has not (`chatter.sides`): a note;
+  - the picture a scenario's message comes with: not there, no picture the card shows, or of no unit
+    the game data has (`scenario.picture`, a warning).
 
   A mod of them alone is not one with nothing to check, and the fingerprint covers their files
   (`validation::content_file`: the lists, and the music of a soundtrack's folder).
