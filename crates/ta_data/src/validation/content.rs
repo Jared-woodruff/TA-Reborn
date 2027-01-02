@@ -18,10 +18,10 @@ pub(super) struct ContentUses {
     presets: Vec<String>,
 }
 
-/// Whether `own` (the mod's files) holds any of them: a mod of them alone is not one the checks
-/// have nothing to read in.
+/// Whether `own` (the mod's files) holds any of them, or its computer players' words (`chatter/*.toml`,
+/// `validation/voices.rs`): a mod of them alone is not one the checks have nothing to read in.
 pub(super) fn any(own: &[&str]) -> bool {
-    own.iter().any(|p| direct(p, "scenarios", "toml") || direct(p, "mutators", "toml") || soundtrack_folder(p).is_some())
+    own.iter().any(|p| ["scenarios", "mutators", "chatter"].iter().any(|folder| direct(p, folder, "toml")) || soundtrack_folder(p).is_some())
 }
 
 /// The folder of a soundtrack's list, where `path` is one (`music/<folder>/soundtrack.toml`).
@@ -40,8 +40,8 @@ pub(super) fn in_soundtrack(vfs: &Vfs, path: &str) -> bool {
 const SCENARIO_FORMAT: &str = en("Correct it as docs/MODDING.md describes scenarios (TA Reborn's own, in its apps/ta_game/scenarios, show every key).");
 
 impl Scan<'_> {
-    /// The mod's scenarios, soundtracks and mutator presets (the target's; none where the check
-    /// is of no mod), `progress` told of each file before it is read: returning false cancels the
+    /// The mod's scenarios, soundtracks, mutator presets and computer players' words (the target's; none
+    /// where the check is of no mod), `progress` told of each file before it is read: returning false cancels the
     /// check there, as it does among the game data's files.
     pub(super) fn content(&mut self, progress: &mut dyn FnMut(Progress<'_>) -> bool) {
         let Some(target) = self.options.target_layer.clone() else { return };
@@ -50,11 +50,13 @@ impl Scan<'_> {
         self.soundtracks(&target, progress);
         if self.halted { return; }
         self.presets(&target, progress);
+        if self.halted { return; }
+        self.voices(&target, progress);
     }
 
     /// Whether the check goes on to `path`: not once it has stopped, nor where `progress` cancels
     /// it (told as among the game data's files: `validation.cancelled`).
-    fn going_on(&mut self, progress: &mut dyn FnMut(Progress<'_>) -> bool, path: &str) -> bool {
+    pub(super) fn going_on(&mut self, progress: &mut dyn FnMut(Progress<'_>) -> bool, path: &str) -> bool {
         if self.halted {
             return false;
         }
@@ -67,7 +69,7 @@ impl Scan<'_> {
 
     /// A finding about a file of the mod's (`line` from 1, where known): the mod's, whatever a
     /// later layer's file of the same name does.
-    fn content_issue(&mut self, severity: Severity, code: &str, path: &str, line: Option<usize>, words: Words, suggestion: &str) {
+    pub(super) fn content_issue(&mut self, severity: Severity, code: &str, path: &str, line: Option<usize>, words: Words, suggestion: &str) {
         let before = self.report.issues.len();
         self.issue_at(severity, code, path, line.and_then(|l| u32::try_from(l).ok()), words, suggestion);
         if self.report.issues.len() > before && let (Some(issue), Some(target)) = (self.report.issues.last_mut(), &self.options.target_layer) {
@@ -76,7 +78,7 @@ impl Scan<'_> {
     }
 
     /// A file of the layer `layer`, as text; none, told and counted, where it does not read.
-    fn layer_text(&mut self, layer: &str, path: &str) -> Option<String> {
+    pub(super) fn layer_text(&mut self, layer: &str, path: &str) -> Option<String> {
         match self.vfs.read_layer(layer, path) {
             Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
             Err(e) => {
@@ -90,7 +92,7 @@ impl Scan<'_> {
     /// One of the mod's files of them checked (`read`: whether it reads as the game reads it):
     /// counted among the files checked and the mod's own, as the files the game's data is read
     /// from are.
-    fn count_content(&mut self, read: bool) {
+    pub(super) fn count_content(&mut self, read: bool) {
         let counts = &mut self.report.counts;
         counts.files_total += 1;
         counts.files_checked += 1;
@@ -202,6 +204,8 @@ impl Scan<'_> {
                 self.content_issue(Severity::Warning, "scenario.wave", &path, scenario::line_naming(&text, out_of), words, en("Place some among its force's units, or give the wave a remnant."));
                 if self.halted { return; }
             }
+            self.message_pictures(&path, &text, &s, &data);
+            if self.halted { return; }
             // (A scenario's mutators by the simulation's names: another is passed over.)
             let table = toml::from_str::<toml::Table>(&text).ok().and_then(|mut t| t.remove("mutators"));
             if let Some(toml::Value::Table(set)) = table {

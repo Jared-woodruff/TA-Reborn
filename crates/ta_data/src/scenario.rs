@@ -179,6 +179,10 @@ pub struct MessageSpec {
     /// file's order).
     #[serde(default)]
     pub side: Option<String>,
+    /// What its card's screen shows: a picture among the game's files, or a unit's name (none: the
+    /// Commander of whose link it is). See [`crate::transmission`].
+    #[serde(default)]
+    pub picture: String,
     /// Only from this difficulty up.
     #[serde(default)]
     pub from_difficulty: Option<String>,

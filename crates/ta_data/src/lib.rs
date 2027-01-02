@@ -12,6 +12,7 @@ pub use compatibility::Compatibility;
 
 pub mod adjacency;
 pub mod capture;
+pub mod chatter;
 pub mod counterparts;
 pub mod drones;
 pub mod effect;
@@ -27,6 +28,7 @@ pub mod mission;
 pub mod mutators;
 pub mod teleport;
 pub mod toggle;
+pub mod transmission;
 pub mod transport;
 pub mod unit;
 pub mod weapon;
@@ -60,6 +62,7 @@ pub use map::MapInfo;
 pub use shield::ShieldDef;
 pub use teleport::TeleportDef;
 pub use toggle::ToggleDef;
+pub use transmission::TransmissionDef;
 pub use transport::TransportSlotDef;
 pub use unit::{ExitDef, UnitDef};
 pub use weapon::{MAX_TRAJECTORY_HEIGHT, RenderType, STRATEGIC_CLASS, WeaponDef, WeaponLook};
@@ -123,6 +126,9 @@ pub struct SideDef {
     /// `commanderattacked`, `nuclearlaunch`); empty where not given (a sound add-on's
     /// `ALERTS_<side>` then, else none: TA's sides keep their sounds).
     pub alerts: String,
+    /// How its computer players' transmissions look (TA Reborn's section, `[TRANSMISSION]`); none: its
+    /// Commander, lit in the player's colour.
+    pub transmission: Option<TransmissionDef>,
 }
 
 impl SideDef {
@@ -350,6 +356,7 @@ impl GameData {
                     logo_gaf: s.get_str("logogaf", "").trim().to_string(),
                     logo: s.get_str("logo", "").trim().to_string(),
                     alerts: s.get_str("alerts", "").trim().to_string(),
+                    transmission: TransmissionDef::of(s),
                 });
             }
         }

@@ -25,6 +25,7 @@ mod logistics;
 mod looks;
 mod squads;
 pub mod translations;
+mod voices;
 
 /// Bumped whenever the checks change what they report, so cached reports are made again (5:
 /// WAV music not misplaced, a replaced definition's findings not the replacing mod's, a folder of
@@ -96,8 +97,10 @@ pub mod translations;
 /// (`weapon.capture`), what comes out of what they took (references), and weapons that use up their unit,
 /// told among how it plays the mod (`engine.captures`); 41: units that come by the squad, in loose order
 /// or weaving, and those that raise wrecks by going into them, what of it does nothing (`unit.squad`,
-/// `unit.raises`), told among how it plays the mod (`engine.squads`).
-pub const SCHEMA_VERSION: u32 = 41;
+/// `unit.raises`), told among how it plays the mod (`engine.squads`); 42: the names and lines of its
+/// computer players (`chatter.*`), its sides' transmission cards (`side.transmission`, their pictures
+/// references) and the pictures its scenarios' messages come with (`scenario.picture`).
+pub const SCHEMA_VERSION: u32 = 42;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -538,13 +541,14 @@ pub fn validate(vfs: &Vfs, options: &Options, mut progress: impl FnMut(Progress<
 /// content fingerprint must cover.
 pub fn checked_file(name: &str) -> bool { known(name) }
 
-/// Whether the checks of a mod's scenarios, soundtracks and mutator presets (`validation/content.rs`)
-/// read a file of this (lower-case) name, in a folder of this (lower-case) name, itself in
-/// `above` (lower-case): `scenarios/*.toml`, `mutators/*.toml`, and a soundtrack's folder's list and
-/// music (`music/<folder>/`). With [`checked_file`], what a content fingerprint must cover.
+/// Whether the checks of a mod's scenarios, soundtracks, mutator presets and computer players' words
+/// (`validation/content.rs`, `validation/voices.rs`) read a file of this (lower-case) name, in a folder
+/// of this (lower-case) name, itself in `above` (lower-case): `scenarios/*.toml`, `mutators/*.toml`,
+/// `chatter/*.toml`, and a soundtrack's folder's list and music (`music/<folder>/`). With
+/// [`checked_file`], what a content fingerprint must cover.
 pub fn content_file(above: &str, folder: &str, name: &str) -> bool {
     let extension = name.rsplit_once('.').map_or("", |(_, e)| e);
-    extension == "toml" && matches!(folder, "scenarios" | "mutators")
+    extension == "toml" && matches!(folder, "scenarios" | "mutators" | "chatter")
         || above == "music" && (name == crate::soundtrack::LIST || crate::soundtrack::FORMATS.contains(&extension))
 }
 
@@ -1175,6 +1179,8 @@ struct EngineFacts {
     squads: squads::SquadUses,
     /// Its scenarios, soundtracks and mutator presets (`validation/content.rs`).
     content: content::ContentUses,
+    /// What its computer players say, and how (`validation/voices.rs`).
+    voices: voices::VoiceUses,
 }
 
 /// A program or a library of one (a patched `TotalA.exe`, a DLL).
@@ -1841,6 +1847,7 @@ impl<'a> Scan<'a> {
                     }
                     // (Its announcer's alerts, TA Reborn's key: a sound category.)
                     optional(&mut refs, "sounds", s.get("alerts").unwrap_or(""), part(en("{name} alerts"), name), Severity::Warning);
+                    self.side_transmission(path, s, name, &mut refs);
                     // (The first of a name is the one a unit's `side` names; another of it is
                     // kept apart, under its file and place, and checked as well.)
                     let first = self.report.issues.len();
@@ -2223,6 +2230,7 @@ impl<'a> Scan<'a> {
                 en("Played from the campaign screen, with TA's own."));
         }
         Self::content_uses(&facts.content, &mut add, &named);
+        Self::voice_uses(&facts.voices, &mut add, &named);
         // (The modules of computer players of its own are no such files: `computers::check`.)
         let profiles = files.iter().filter(|p| p.starts_with("ai/") && !p.ends_with(".wasm")).count();
         if profiles > 0 {
@@ -2484,7 +2492,7 @@ mod tests {
     /// A finding's words: their English is its message, and every text in them, and what to do,
     /// is one the languages' files collect (marked `en`, or `enf`'s first argument, here).
     fn assert_words(report: &Report) {
-        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/fates.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("validation/squads.rs"), include_str!("words.rs")].concat();
+        let sources = [include_str!("validation.rs"), include_str!("validation/abilities.rs"), include_str!("validation/content.rs"), include_str!("validation/fates.rs"), include_str!("validation/logistics.rs"), include_str!("validation/looks.rs"), include_str!("validation/squads.rs"), include_str!("validation/voices.rs"), include_str!("words.rs")].concat();
         let marked = |text: &str| sources.contains(&format!("en(\"{text}\")")) || sources.contains(&format!("enf(\"{text}\""));
         for issue in &report.issues {
             assert_eq!(issue.words.english(), issue.message, "{}", issue.code);
@@ -2890,6 +2898,52 @@ mod tests {
         let uses = report.engine.iter().find(|u| u.code == "engine.squads").expect("told how it plays");
         assert!(uses.message.contains("by the squad: 2; that go in loose order: 1; that weave as they go: 1; that raise a wreck by going into it: 2"), "{}", uses.message);
         assert_words(&report);
+    }
+
+    /// What a mod's computer players say, how their sides' transmissions look and what a scenario's messages
+    /// show are read as the game reads them, and what it would read otherwise than written is told.
+    #[test]
+    fn names_lines_and_transmission_cards_are_checked() {
+        let f = Fixture::new(); f.valid("base");
+        f.put("base", "maps/field.ota", b"[GlobalHeader]{missionname=Test Field;numplayers=2;[Schema 0]{Type=Network 1;[specials]{[special0]{specialwhat=StartPos1;XPos=500;ZPos=500;}[special1]{specialwhat=StartPos2;XPos=1500;ZPos=1500;}}}}");
+        f.put("base", "maps/field.tnt", b"");
+        f.put("mod", "chatter/raiders.toml", "sides = [\"RAIDERS\", \"arm\"]\ntitle = \"WARLORD\"\nnames = [\"Old Jack\"]\n[lines]\ngreeting = [\"{name} here.\"]\nidle = []\n");
+        f.put("mod", "chatter/anyone.toml", "names = [\"X\"]\nlike = \"polite\"\n[lines]\ngreeting = \"Hello, {unit}.\"\nfarewell = \"Bye.\"\nhello = 5\n");
+        f.put("mod", "chatter/broken.toml", "title = \"NOBODY\"\nnames = []\n");
+        let pcx = ta_formats::pcx::write_rgb(2, 2, &[9; 12]);
+        f.put("mod", "bitmaps/chief.pcx", &pcx);
+        f.put("mod", "bitmaps/words.png", b"no picture");
+        f.put("mod", "gamedata/sidedata_raid.tdf", "[SIDE0]{name=RAIDERS;commander=EXAMPLE;[TRANSMISSION]{Picture=bitmaps/chief.pcx;Color=1 0.5 0;Heading=STOLEN FREQUENCY;}}\n[SIDE1]{name=GHOSTS;commander=EXAMPLE;[TRANSMISSION]{Picture=NOBODY;Frame=bitmaps/gone.png;Color=red;}}\n[SIDE2]{name=MIMES;commander=EXAMPLE;[TRANSMISSION]{Picture=EXAMPLE;Frame=bitmaps/words.png;}}\n[SIDE3]{name=MUTES;commander=EXAMPLE;[TRANSMISSION]{}}");
+        let message = |picture: &str| format!("\n[[message]]\nat = 5\nfrom = \"Chief\"\ntext = \"Now.\"\npicture = \"{picture}\"\n");
+        f.put("mod", "scenarios/raid.toml", scenario("raid", &[message("bitmaps/chief.pcx"), message("example"), message("bitmaps/gone.png"), message("NOSUCH")].concat()));
+        let options = Options { target_layer: Some("mod".into()), ..Default::default() };
+        let report = validate(&f.vfs(&["base", "mod"]), &options, |_| true);
+        let text = report.to_text();
+        let told = |code: &str, path: &str| report.issues.iter().filter(|i| i.code == code && i.path == path).map(|i| (i.line, i.severity)).collect::<Vec<_>>();
+        assert!(!report.issues.iter().any(|i| i.path == "chatter/raiders.toml"), "{text}");
+        assert_eq!(told("chatter.unread", "chatter/broken.toml"), [(Some(2), Severity::Error)], "{text}");
+        let mut lines = told("chatter.line", "chatter/anyone.toml");
+        lines.sort_unstable_by_key(|(line, _)| *line);
+        assert_eq!(lines, [Some(2), Some(4), Some(5), Some(6)].map(|line| (line, Severity::Warning)), "{text}");
+        // The cards: a colour of one word, a picture that is none, a section with nothing in it; what is
+        // not there is a reference's.
+        let cards: Vec<&str> = report.issues.iter().filter(|i| i.code == "side.transmission").map(|i| i.message.as_str()).collect();
+        assert!(cards.len() == 3 && cards.iter().any(|m| m.contains("GHOSTS's transmissions' Color=red")) && cards.iter().any(|m| m.contains("bitmaps/words.png does not read")) && cards.iter().any(|m| m.contains("MUTES's [TRANSMISSION] gives nothing")), "{text}");
+        for missing in ["GHOSTS transmission picture", "GHOSTS transmission frame"] {
+            assert!(report.issues.iter().any(|i| i.message.contains(missing) && i.severity == Severity::Warning), "{missing}: {text}");
+        }
+        assert!(!report.issues.iter().any(|i| i.message.contains("RAIDERS transmission") || i.message.contains("MIMES transmission")), "{text}");
+        assert_eq!(told("scenario.picture", "scenarios/raid.toml").len(), 2, "{text}");
+        let says = |code: &str| report.engine.iter().find(|e| e.code == code).map_or("", |e| e.message.as_str());
+        assert!(says("engine.voices").contains("RAIDERS") && says("engine.voices").contains("ARM") && says("engine.voices").contains("chatter/anyone.toml"), "{}", says("engine.voices"));
+        assert!(says("engine.transmissions").contains("RAIDERS") && !says("engine.transmissions").contains("MUTES"), "{}", says("engine.transmissions"));
+        assert_words(&report);
+        // A mod of words alone has something to check, a side the game has not a note.
+        let alone = Fixture::new(); alone.valid("base");
+        alone.put("words", "chatter/talon.toml", "sides = [\"TALON\"]\nnames = [\"X\"]\n");
+        let report = validate(&alone.vfs(&["base", "words"]), &Options { target_layer: Some("words".into()), ..Default::default() }, |_| true);
+        assert!(!report.empty && report.issues.iter().any(|i| i.code == "chatter.sides" && i.severity == Severity::Info), "{}", report.to_text());
+        assert_eq!(report.counts.own.as_ref().map(|own| (own.files, own.failed)), Some((1, 0)), "{}", report.to_text());
     }
 
     #[test]

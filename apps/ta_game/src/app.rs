@@ -2424,7 +2424,7 @@ impl State {
         }
         if screen == Screen::Playing {
             game.speed = lifecycle::starting_speed(settings.gameplay.speed, setup.local_player, benchmark.is_some() || staged.is_some());
-            meet_the_enemy(&mut game, &settings, crate::profile_progress::ordinary_run(&args));
+            meet_the_enemy(&mut game, &assets.vfs, &settings, crate::profile_progress::ordinary_run(&args));
         }
 
         let loaded_stage = benchmark.as_ref().map(|b| b.stage()).or(staged)
@@ -3896,7 +3896,7 @@ impl State {
                 if self.game.net.is_none() && self.game.playback.is_none() && setup.local_player.is_some() {
                     self.game.speed = self.settings.gameplay.speed.clamp(0.25, 10.0);
                 }
-                meet_the_enemy(&mut self.game, &self.settings, self.profile_eligible);
+                meet_the_enemy(&mut self.game, &self.assets.vfs, &self.settings, self.profile_eligible);
                 self.screen = Screen::Playing;
                 self.in_game_menu = false;
                 // (Not the camera the menu's film had: see `battle_camera`.)
@@ -8726,8 +8726,8 @@ fn leave_question(ctx: &egui::Context, game: &mut Game, assets: &Assets, leave: 
 /// players, who talk (not in campaign missions, which tell their own story), remembering the
 /// player from battles before where this run keeps records (`remember`). With the ENEMY
 /// TRANSMISSIONS setting off they are there all the same, muted, so that turning it on in the
-/// battle lets them talk.
-fn meet_the_enemy(game: &mut Game, settings: &ta_config::Config, remember: bool) {
+/// battle lets them talk. Those of a mod's sides speak as the mod has them (`vfs`).
+fn meet_the_enemy(game: &mut Game, vfs: &ta_vfs::Vfs, settings: &ta_config::Config, remember: bool) {
     game.player_name = settings.gameplay.player_name.clone();
     game.enemy_transmissions = settings.gameplay.ai_chatter;
     let setup = &game.setup;
@@ -8738,12 +8738,13 @@ fn meet_the_enemy(game: &mut Game, settings: &ta_config::Config, remember: bool)
         Some(me) if setup.mission.is_none() => {
             // (Captures: `TA_RIVALS=won|lost` makes every persona a rival the player beat last
             // time, or lost to; such a record is never kept.)
+            let manners = crate::chatter::Manners::read(vfs);
             let rivals = match std::env::var("TA_RIVALS").ok().as_deref() {
-                Some(r @ ("won" | "lost")) => crate::chatter::every_rival(r == "won"),
+                Some(r @ ("won" | "lost")) => crate::chatter::every_rival(r == "won", &manners),
                 _ if remember => crate::rivals::Rivals::load(),
                 _ => crate::rivals::Rivals::default(),
             };
-            crate::chatter::Chatter::new(&game.sim, me, &computers, setup.seed, rivals, remember && std::env::var("TA_RIVALS").is_err(), !settings.gameplay.ai_chatter)
+            crate::chatter::Chatter::new(&game.sim, me, &computers, setup.seed, &manners, rivals, remember && std::env::var("TA_RIVALS").is_err(), !settings.gameplay.ai_chatter)
         }
         _ => None,
     };

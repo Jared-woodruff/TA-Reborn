@@ -33,6 +33,10 @@
   ten of a unit, which count as one under the unit limit and are selected together. `LooseOrder` lets them run through
   each other, `Weave` swings them from side to side as they go, and a unit with `RaisesWrecks` goes into a wreck and
   raises it again on your side.
+- For mod makers, sides that speak for themselves ([docs/MODDING.md](docs/MODDING.md), "Computer players' names and
+  words"): a file gives the computer players of your side their names, their title and what they say at forty-five
+  moments of a battle, in every language you translate it into; and `[TRANSMISSION]` in the side data gives their card a
+  picture, a light, a frame and a heading of its own. A scenario's messages can come with a picture of who is speaking.
 - The Invader and the Roach can be sent at a target. Tell one to attack and it walks past whatever it meets on the way,
   up to that unit or place, and blows up there. On any other order they still go off at the first enemy they come near.
 

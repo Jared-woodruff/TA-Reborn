@@ -5,12 +5,14 @@
 //! established; one card at a time, the next waiting its turn. The lines stay on the chat (its
 //! history); the card is how they arrive. The ENEMY TRANSMISSIONS setting turned off takes the
 //! computer players' cards off the screen at once ([`Hud::hush_transmissions`]); a scenario's
-//! story comes in all the same.
+//! story comes in all the same. A mod's side may have a card of its own: another picture, light,
+//! frame and heading (`[TRANSMISSION]` in its side data, `ta_data::transmission`).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use egui::{Color32, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2 as EVec2, pos2, vec2};
-use ta_ui::i18n::t;
+use egui::{Color32, Pos2, Rect, Shape, Stroke, StrokeKind, TextureHandle, TextureId, Vec2 as EVec2, pos2, vec2};
+use ta_data::{TransmissionDef, transmission};
+use ta_ui::i18n::{t, td};
 use ta_vfs::Vfs;
 
 use super::{Hud};
@@ -36,12 +38,25 @@ const WIDTH: f32 = 400.0;
 const BESIDE: f32 = 14.0;
 const PAD: f32 = 10.0;
 const SCREEN: f32 = 88.0;
+/// How far a side's own frame reaches out round its screen.
+const ROUND: f32 = 8.0;
 
-/// The transmissions: those waiting, and the card shown.
+/// The transmissions: those waiting, the card shown, and the mods' pictures shown on them so far, by
+/// their paths (none for one that does not read).
 #[derive(Default)]
 pub(super) struct Comms {
     queue: VecDeque<ChatLine>,
     shown: Option<Shown>,
+    pictures: HashMap<String, Option<TextureHandle>>,
+}
+
+/// How a card looks: what its screen shows, and the part of it; the light it is lit in; a frame of a
+/// side's own over the screen; its heading.
+struct Look<'a> {
+    picture: Option<(TextureId, Rect)>,
+    colour: Color32,
+    frame: Option<TextureId>,
+    heading: &'a str,
 }
 
 /// The card shown: whose (player, name, title), its words (none while the link is made), when
@@ -55,6 +70,8 @@ struct Shown {
     began: f64,
     speaks: f64,
     persona: bool,
+    /// What its screen shows, where the line says (`ChatLine::picture`).
+    picture: String,
 }
 
 impl Shown {
@@ -76,6 +93,19 @@ impl Comms {
         if self.shown.as_ref().is_some_and(|s| s.persona) {
             self.shown = None;
         }
+    }
+
+    /// The picture `path` of the game's files, as a texture: read the once.
+    fn picture(&mut self, ctx: &egui::Context, vfs: &Vfs, path: &str) -> Option<TextureHandle> {
+        self.pictures
+            .entry(path.to_string())
+            .or_insert_with(|| {
+                let image = vfs.read(path).map_err(|e| e.to_string()).and_then(|bytes| transmission::decode(path, bytes));
+                let image = image.map_err(|e| log::warn!("a transmission's picture, {path}: {e}")).ok()?;
+                let pixels = egui::ColorImage::from_rgba_premultiplied([image.width() as usize, image.height() as usize], image.as_raw());
+                Some(ctx.load_texture(format!("transmission-{path}"), pixels, egui::TextureOptions::LINEAR))
+            })
+            .clone()
     }
 }
 
@@ -114,18 +144,21 @@ impl Hud {
                     s.words = Some(line.text);
                     s.speaks = now.max(s.began + LINK);
                     s.persona = line.persona;
+                    s.picture = line.picture;
                 }
                 None => {
-                    self.comms.shown = Some(Shown { player, name: line.from, title: line.title.unwrap_or(""), words: Some(line.text), began: now, speaks: now + LINK, persona: line.persona });
+                    self.comms.shown = Some(Shown { player, name: line.from, title: line.title.unwrap_or(""), words: Some(line.text), began: now, speaks: now + LINK, persona: line.persona, picture: line.picture });
                 }
             }
         }
         // Someone "typing": the link comes up.
         if self.comms.shown.is_none() && let Some(t) = typing.first() {
-            self.comms.shown = Some(Shown { player: t.player, name: t.name.clone(), title: t.title, words: None, began: now, speaks: now + LINK, persona: true });
+            self.comms.shown = Some(Shown { player: t.player, name: t.name.clone(), title: t.title, words: None, began: now, speaks: now + LINK, persona: true, picture: String::new() });
         }
-        let Some(player) = self.comms.shown.as_ref().map(|s| s.player) else { return };
-        let pic = self.portrait(ctx, vfs, game, player, SCREEN);
+        let Some((player, picture)) = self.comms.shown.as_ref().map(|s| (s.player, s.picture.clone())) else { return };
+        let side = game.sim.players.get(player as usize).map(|p| p.side.clone()).unwrap_or_default();
+        let own = crate::setup::resolve_side(&game.sim.data, &side).1.and_then(|s| s.transmission.clone()).unwrap_or_default();
+        let look = self.card_look(ctx, vfs, game, player, &picture, &own);
         let Some(shown) = &self.comms.shown else { return };
         ctx.request_repaint();
         // Where: the top left of the battlefield, under a goals or lesson panel up in that
@@ -147,14 +180,51 @@ impl Hud {
         let slide = if still { 0.0 } else { (1.0 - ease) * (width + 30.0) + (1.0 - leave) * 24.0 };
         let opacity = if still { enter.min(leave) } else { leave.min(0.35 + 0.65 * ease) };
         let at = pos2(free.left() + BESIDE - slide, top);
-        let side = game.sim.players.get(shown.player as usize).map(|p| p.side.to_uppercase()).unwrap_or_default();
-        let colour = game.sim.players.get(shown.player as usize).map_or(pal().accent, |p| crate::palette::team_color(p.color));
+        let side = side.to_uppercase();
         egui::Area::new(egui::Id::new("transmission")).order(egui::Order::Middle).fixed_pos(at).interactable(false).show(ctx, |ui| {
             ui.set_width(width);
             ui.multiply_opacity(opacity);
-            card(ui, shown, width, now, still, pic, &side, colour);
+            card(ui, shown, width, now, still, &look, &side);
         });
     }
+
+    /// How a card of `player`'s looks: the line's own picture (`picture`) before their side's, and that
+    /// before their Commander's; their side's light, frame and heading (`own`), else their colour and the
+    /// interface's.
+    fn card_look<'a>(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, player: u8, picture: &str, own: &'a TransmissionDef) -> Look<'a> {
+        let mut shown = None;
+        for wanted in [picture, own.picture.as_str()].into_iter().filter(|p| !p.is_empty()) {
+            if shown.is_some() {
+                break;
+            }
+            shown = if transmission::is_file(wanted) {
+                self.comms.picture(ctx, vfs, wanted).map(|t| (t.id(), square_of(t.size_vec2())))
+            } else {
+                game.sim.types.id(&wanted.to_ascii_uppercase()).and_then(|id| self.unit_pic_of(ctx, vfs, game, id, SCREEN, player)).map(shoulders)
+            };
+        }
+        let picture = shown.or_else(|| self.portrait(ctx, vfs, game, player, SCREEN).map(shoulders));
+        let frame = (!own.frame.is_empty()).then(|| self.comms.picture(ctx, vfs, &own.frame)).flatten().map(|t| t.id());
+        let colour = match own.color {
+            Some(rgb) => {
+                let [r, g, b] = rgb.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                Color32::from_rgb(r, g, b)
+            }
+            None => game.sim.players.get(player as usize).map_or(pal().accent, |p| crate::palette::team_color(p.color)),
+        };
+        Look { picture, colour, frame, heading: if own.heading.is_empty() { t("INCOMING TRANSMISSION") } else { td(&own.heading) } }
+    }
+}
+
+/// A unit's picture on a card's screen: a portrait from the shoulders up; TA's own picture whole.
+fn shoulders(pic: super::UnitPic) -> (TextureId, Rect) {
+    (pic.id, if pic.portrait { Rect::from_min_max(pos2(0.12, 0.02), pos2(0.88, 0.78)) } else { Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)) })
+}
+
+/// The middle of a picture of `size` that fills the screen, which is square.
+fn square_of(size: EVec2) -> Rect {
+    let short = size.x.min(size.y).max(1.0);
+    Rect::from_center_size(pos2(0.5, 0.5), vec2(short / size.x.max(1.0), short / size.y.max(1.0)))
 }
 
 /// How wide a transmission's card is in a battlefield `free` points wide, and how far into it that reaches.
@@ -167,8 +237,8 @@ pub(super) fn reach(free: f32) -> f32 {
 }
 
 /// The card: plate, screen, header, name and title, the words typed so far, the voice's trace.
-#[allow(clippy::too_many_arguments)]
-fn card(ui: &mut egui::Ui, shown: &Shown, width: f32, now: f64, still: bool, pic: Option<super::UnitPic>, side: &str, colour: Color32) {
+fn card(ui: &mut egui::Ui, shown: &Shown, width: f32, now: f64, still: bool, look: &Look, side: &str) {
+    let colour = look.colour;
     let readable = colour.lerp_to_gamma(Color32::WHITE, 0.38);
     let text_x = PAD + 4.0 + SCREEN + 12.0;
     let text_w = width - text_x - PAD;
@@ -180,9 +250,10 @@ fn card(ui: &mut egui::Ui, shown: &Shown, width: f32, now: f64, still: bool, pic
     let typing = shown.words.is_some() && !still && now >= shown.speaks && now < shown.typed();
     let linking = shown.words.is_none() || now < shown.speaks;
     let typed: String = words.chars().take(shown_chars).collect();
-    let header = painter.layout_no_wrap(t("INCOMING TRANSMISSION").to_string(), strong(10.5), pal().accent);
+    // (A side's own heading may be long: it ends short of the lamp.)
+    let header = painter.layout(look.heading.to_string(), strong(10.5), pal().accent, text_w - 14.0);
     let name = painter.layout(shown.name.clone(), strong(19.0), readable, text_w);
-    let title = if side.is_empty() { t(shown.title).to_string() } else { format!("{} · {side}", t(shown.title)) };
+    let title = [t(shown.title), side].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
     let title = painter.layout(title, strong(10.5), pal().steel, text_w);
     const TRACE: f32 = 12.0;
     let text_h = header.size().y + 3.0 + name.size().y + title.size().y + 6.0 + full.size().y + 6.0 + TRACE;
@@ -194,7 +265,7 @@ fn card(ui: &mut egui::Ui, shown: &Shown, width: f32, now: f64, still: bool, pic
     painter.rect_stroke(rect, 0.0, Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
     painter.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(4.0, rect.height() - 12.0)), 0.0, colour);
     let screen = Rect::from_min_size(rect.min + vec2(PAD + 4.0, PAD), vec2(SCREEN, SCREEN));
-    self::screen(&painter, screen, now, still, pic, colour, linking, typing);
+    self::screen(&painter, screen, now, still, look, linking, typing);
     // The words' side.
     let x = rect.min.x + text_x;
     let mut y = rect.min.y + PAD;
@@ -225,17 +296,15 @@ fn card(ui: &mut egui::Ui, shown: &Shown, width: f32, now: f64, still: bool, pic
 
 /// The little screen: the Commander, lit in the speaker's colour, under scan lines and the
 /// refresh's passing band; static while the link is made; a glitch now and then; the signal's
-/// bars; brackets at its corners.
-#[allow(clippy::too_many_arguments)]
-fn screen(painter: &egui::Painter, rect: Rect, now: f64, still: bool, pic: Option<super::UnitPic>, colour: Color32, linking: bool, typing: bool) {
+/// bars; brackets at its corners, or a side's own frame over it all.
+fn screen(painter: &egui::Painter, rect: Rect, now: f64, still: bool, look: &Look, linking: bool, typing: bool) {
+    let colour = look.colour;
     let p = painter.with_clip_rect(rect);
     p.add(ta_ui::metal::vgrad(rect, colour.lerp_to_gamma(Color32::BLACK, 0.72), Color32::from_rgb(4, 8, 10)));
     let flicker = if still { 1.0 } else { 0.9 + 0.1 * ((now * 23.0).sin() * (now * 7.3).sin()) as f32 };
     let tint = Color32::WHITE.lerp_to_gamma(colour, 0.2).gamma_multiply(flicker);
-    if let Some(pic) = pic {
-        // A portrait from the shoulders up; TA's own picture whole.
-        let uv = if pic.portrait { Rect::from_min_max(pos2(0.12, 0.02), pos2(0.88, 0.78)) } else { Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)) };
-        p.image(pic.id, rect.shrink(2.0), uv, tint);
+    if let Some((picture, uv)) = look.picture {
+        p.image(picture, rect.shrink(2.0), uv, tint);
         // A glitch: a slice of the picture thrown aside for a moment, now and then.
         let cycle = (now / 3.7).fract();
         if !still && !linking && cycle < 0.03 {
@@ -244,7 +313,7 @@ fn screen(painter: &egui::Painter, rect: Rect, now: f64, still: bool, pic: Optio
             let slice = Rect::from_min_max(pos2(rect.min.x, rect.min.y + rect.height() * band), pos2(rect.max.x, rect.min.y + rect.height() * (band + 0.08)));
             let suv = Rect::from_min_max(pos2(uv.min.x, uv.min.y + uv.height() * band), pos2(uv.max.x, uv.min.y + uv.height() * (band + 0.08)));
             let dx = if hash(k + 1).is_multiple_of(2) { 4.0 } else { -4.0 };
-            p.image(pic.id, slice.translate(vec2(dx, 0.0)), suv, tint.gamma_multiply(0.9));
+            p.image(picture, slice.translate(vec2(dx, 0.0)), suv, tint.gamma_multiply(0.9));
         }
     }
     // Scan lines, and the band of the refresh passing down.
@@ -283,7 +352,11 @@ fn screen(painter: &egui::Painter, rect: Rect, now: f64, still: bool, pic: Optio
     if typing && !still {
         p.rect_filled(Rect::from_min_size(pos2(rect.min.x + 5.0, rect.max.y - 8.0), vec2(4.0, 4.0)), 0.0, pal().good.gamma_multiply(if (now * 4.0).fract() < 0.5 { 1.0 } else { 0.3 }));
     }
-    // Brackets at the corners, and the frame.
+    // A side's own frame, or brackets at the corners and a thin one.
+    if let Some(frame) = look.frame {
+        painter.image(frame, rect.expand(ROUND), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        return;
+    }
     let c = colour.lerp_to_gamma(Color32::WHITE, 0.25);
     let l = 10.0;
     for (corner, dx, dy) in [(rect.left_top(), 1.0, 1.0), (rect.right_top(), -1.0, 1.0), (rect.left_bottom(), 1.0, -1.0), (rect.right_bottom(), -1.0, -1.0)] {
@@ -324,7 +397,15 @@ mod tests {
     use super::*;
 
     fn shown(words: Option<&str>) -> Shown {
-        Shown { player: 1, name: "Cortex Theta".into(), title: "MACHINE INTELLIGENCE", words: words.map(str::to_string), began: 10.0, speaks: 10.0 + LINK, persona: true }
+        Shown { player: 1, name: "Cortex Theta".into(), title: "MACHINE INTELLIGENCE", words: words.map(str::to_string), began: 10.0, speaks: 10.0 + LINK, persona: true, picture: String::new() }
+    }
+
+    /// A picture wider or higher than it is broad shows its middle, as broad as the screen is high.
+    #[test]
+    fn a_picture_fills_the_screen_with_its_middle() {
+        assert_eq!(square_of(vec2(64.0, 64.0)), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
+        assert_eq!(square_of(vec2(400.0, 100.0)), Rect::from_min_max(pos2(0.375, 0.0), pos2(0.625, 1.0)));
+        assert_eq!(square_of(vec2(50.0, 100.0)), Rect::from_min_max(pos2(0.0, 0.25), pos2(1.0, 0.75)));
     }
 
     /// The words take their time to come and stay long enough to read, less with another
@@ -345,15 +426,15 @@ mod tests {
     fn hushed_the_computer_players_cards_go_and_a_scenarios_stay() {
         let taunt = || ChatLine::persona("Cortex Theta".into(), "MACHINE INTELLIGENCE", "Resistance is futile.".into(), 1);
         let story = || ChatLine::transmission("Arm Command".into(), "", "Hold the ridge.".into(), 0);
-        let mut comms = Comms { queue: [taunt(), story(), taunt()].into_iter().collect(), shown: Some(shown(Some("Target acquired."))) };
+        let mut comms = Comms { queue: [taunt(), story(), taunt()].into_iter().collect(), shown: Some(shown(Some("Target acquired."))), pictures: Default::default() };
         comms.hush();
         assert!(comms.shown.is_none(), "the card shown goes");
         assert_eq!(comms.queue.iter().map(|l| l.from.as_str()).collect::<Vec<_>>(), ["Arm Command"], "the story waits its turn");
         // A link being made is a computer player's; a scenario's card shown stays.
-        let mut comms = Comms { queue: Default::default(), shown: Some(shown(None)) };
+        let mut comms = Comms { queue: Default::default(), shown: Some(shown(None)), pictures: Default::default() };
         comms.hush();
         assert!(comms.shown.is_none());
-        let mut comms = Comms { queue: Default::default(), shown: Some(Shown { persona: false, ..shown(Some("Hold the ridge.")) }) };
+        let mut comms = Comms { queue: Default::default(), shown: Some(Shown { persona: false, ..shown(Some("Hold the ridge.")) }), pictures: Default::default() };
         comms.hush();
         assert!(comms.shown.is_some());
     }

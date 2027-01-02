@@ -138,7 +138,7 @@ What the installer does with a package or a folder:
   be unpacked, install 7-Zip from 7-zip.org and try again: some RAR files need it, and on Linux it
   (or `bsdtar`) is needed for any package.
 - It finds the content: the folder of a `mod.toml` that stands beside TA's folders (or TA
-  Reborn's own: `menus/`, `effects/`, `lang/`, `scenarios/`, `mutators/`) or archives; else the folder holding the largest TA archive (recognised
+  Reborn's own: `menus/`, `effects/`, `lang/`, `scenarios/`, `mutators/`, `chatter/`) or archives; else the folder holding the largest TA archive (recognised
   by its contents, whatever its extension); else the shallowest folder holding TA's folders; else
   the folder of a `mod.toml` with an interface theme, pictures or archives it replaces of its own
   (a mod that brings only those).
@@ -597,6 +597,7 @@ Paths are read in any case.
 | `music/` | Music tracks; a soundtrack of the mod's own in a folder of its own, `music/<folder>/` with its `soundtrack.toml` ([soundtracks](#soundtracks)) | A track named as the install names its own (`music/7.mp3` in GOG's copy) replaces it |
 | `scenarios/` | `*.toml` scenarios ([scenarios](#scenarios)) | Top level only; each mod's own, whatever a later mod's file of the same name |
 | `mutators/` | `*.toml` mutator presets ([mutator presets](#mutator-presets)) | Top level only; each mod's own, whatever a later mod's file of the same name |
+| `chatter/` | `*.toml` names and lines for the computer players of the mod's sides ([their words](#computer-players-names-and-words)) | Top level only |
 | `palettes/`, `fonts/`, `bitmaps/` | The palette, fonts, interface pictures | |
 | `lang/` | `<code>.toml`: the game's text in other languages ([translations](#translations)) | Top level only; from a mod folder, not an archive |
 
@@ -886,7 +887,9 @@ name = "Deutsch"
   briefing a paragraph (a line of its file) at a time, TA's colour marks and all. A
   [scenario](#scenarios)'s `title`, `tagline` and `briefing` (the whole briefing, one key) and
   each transmission's `from` and `text`; a [mutator preset](#mutator-presets)'s `name` and
-  `description`; a [soundtrack](#soundtracks)'s `name` (one with tracks). A side's `name`
+  `description`; a [soundtrack](#soundtracks)'s `name` (one with tracks); the `title` and every
+  line of [computer players' words](#computer-players-names-and-words), their blanks (`{unit}`)
+  kept, and the `Heading` of a side's [transmissions](#a-sides-transmissions). A side's `name`
   is in capitals, as the game shows sides (`NEW FACTION`, whatever its side data's case), and so
   is a unit's `Side` where no side data names it. Spaces before and after are left out.
   `ta-tools i18n mod` writes every key in this form.
@@ -1297,11 +1300,14 @@ for any mod to use; the sections below tell them in full (older ones: [Adjacency
 | `sides`, `swaps`, `[[counterpart]]`, `player_side`, `[briefings]` (the player's choice of sides); `out_of`, `remnant` (waves out of buildings); `from_difficulty`, `until_difficulty`; `color` | A scenario's file | [A choice of sides](#a-choice-of-sides), [Waves out of buildings](#waves-out-of-buildings) |
 | `music/<folder>/soundtrack.toml` (`name`, `sides`, `replaces_ta`, `[[track]]` with `file` and `part`) | The mod's files | [Soundtracks](#soundtracks) |
 | `mutators/*.toml` (`name`, `description`, `[mutators]`) | The mod's files | [Mutator presets](#mutator-presets) |
+| `chatter/*.toml` (`names`, `sides`, `title`, `like`, `[lines]`) | The mod's files | [Computer players' names and words](#computer-players-names-and-words) |
+| `[TRANSMISSION]` (`Picture`, `Frame`, `Color`, `Heading`); `picture` | A side; a scenario's message | [A side's transmissions](#a-sides-transmissions) |
 
 The mod check (MOD INFO, `ta-tools validate-mod`) reads all of them as the game does, and its report
 ("How TA Reborn plays what it uses") lists what a mod uses of the abilities, the shields, the
 logistics, the keys for a unit's making and its end, the weapons that take over and the units in
-numbers, and the scenarios, soundtracks and mutator presets it brings.
+numbers, and the scenarios, soundtracks, mutator presets, computer players' words and transmission
+cards it brings.
 
 #### Units, weapons and features
 
@@ -1488,6 +1494,43 @@ for a name beginning ARM, Core's for one beginning COR), else TA's plain square 
 colour (`32xlogos`). The Supreme Commander factions name theirs in their mod's own GAF
 (`logogaf=supcomlogos; logo=UEF32Lt;`).
 
+##### A side's transmissions
+
+What a computer player says ([its words](#computer-players-names-and-words)), and what a scenario's
+messages say on a side's link, comes in on a card at the top left of the battlefield: the side's
+Commander on a little screen, lit in the player's colour, the words beside it. A `[TRANSMISSION]` in
+a side's section gives its card another look:
+
+```text
+[SIDE0]
+{
+    name=RAIDERS;
+    commander=RAIDBOSS;
+    [TRANSMISSION]
+    {
+        Picture=bitmaps/raiders_chief.png;
+        Frame=bitmaps/raiders_frame.png;
+        Color=1 0.45 0.1;
+        Heading=STOLEN FREQUENCY;
+    }
+}
+```
+
+- **`Picture`** is what the screen shows: a PNG, a JPEG, a GIF (its first frame) or a PCX, by its path
+  from the top of the mod, its middle filling the square screen; or a unit's `UnitName`, for that
+  unit's portrait. The scan lines, the static and the light fall on it as on any other.
+- **`Frame`** is a picture laid over the screen and a little round it, its middle clear, in place of
+  the brackets at the screen's corners: of 104 parts a side, the screen has the middle 88 (in a frame
+  of 416 × 416 pixels, the middle 352 × 352).
+- **`Color`** lights the card in place of the player's colour: red, green and blue, 0 to 1.
+- **`Heading`** stands in place of INCOMING TRANSMISSION, translated as the mod's `lang/` has it.
+
+Each may be left out. Pictures of up to 16 MB and 2048 pixels a side are read; one of 400 pixels has
+all the card can show. A scenario's message may come with a picture of its own, for a speaker who is no
+Commander: `picture` in its `[[message]]`, as `Picture` is given. The check tells of pictures that are
+missing or do not read, and of a colour that is not three numbers (`side.transmission`,
+`scenario.picture`).
+
 #### Sounds
 
 A unit's `SoundCategory` names a section of the **sound tables**: TA's `gamedata/sound.tdf`, and
@@ -1659,6 +1702,7 @@ no_air = true
   one in the mod's `maps/`. **Its units and sides** are the game data's with the mod, by name.
 - **Its words** (title, tagline, briefing, transmissions) are shown as the file gives them, or
   in the player's language where a mod's `lang/` translates them ([Translations](#translations)).
+  A message may come with a `picture` of its speaker ([a side's transmissions](#a-sides-transmissions)).
 - **What is kept.** A scenario's results (won at each difficulty, the best time) are kept under
   its id, so a mod's never mixes with one of TA Reborn's. The achievements for winning a
   scenario count a mod's as any other. A saved game or a replay keeps the whole file: it plays
@@ -1845,6 +1889,79 @@ no_air = true     # and no_naval, no_nukes, no_artillery, no_experimentals
 - **Checking them.** The mod check reads each as the game does: a file that does not read (no
   `name`, a key it does not know), a mutator of no name, a value the game cannot take or the tab
   does not offer, a switch not true or false, and two presets of one name (`preset.*`).
+
+#### Computer players' names and words
+
+In a skirmish, a scenario or a Conquest battle the enemy's computer players talk: they greet the
+player, answer the chat and remark on how the battle goes, each under a name and a title. TA
+Reborn's own speak in three manners, by their sides. A mod gives those of its sides names and lines
+of their own, a way of speaking to a file, `chatter/<any name>.toml`:
+
+```toml
+sides = ["RAIDERS"]       # whose computer players speak so
+title = "WARLORD"         # what stands under their names
+names = ["Old Jack", "Redhand", "The Widow"]
+like = "brash"            # whose lines stand in for those left out
+
+[lines]
+greeting = ["Nice land you have there. Had.", "{name} sends regards. And tanks."]
+lost_unit = "That {unit} was borrowed anyway."
+idle = []                 # silence
+```
+
+- **`names`** is the one key a file must have. A name the player has met comes back in another
+  battle now and then, for a rematch. With more computer players than names, one comes again with a
+  number (Redhand 2).
+- **`sides`** are named as the side data names them, in any case. The computer players of a side
+  some file names speak as that file has them; where several files name it, two of them in one
+  battle speak in two ways. A file without `sides` is one more way for the computer players of every
+  side no file names, beside TA Reborn's own.
+- **`like`** is one of TA Reborn's manners: `proud` (an Arm officer), `cold` (a Core intelligence)
+  or `brash` (a mercenary: what a file without the key falls back on). With `none` nothing is said at
+  a moment the file leaves out.
+- **`[lines]`** gives each moment a line, or a list one of which is drawn, none twice before all
+  have been said. A moment given an empty list is let pass in silence. Keep a line under 200
+  characters: it is read off a small card in the heat of a battle.
+- **Blanks** in braces are filled in: `{name}`, the speaker's own name, in every line, and those the
+  moments below have of their own.
+
+| Moment | When | Its blanks |
+| --- | --- | --- |
+| `greeting` | The battle begins | |
+| `rematch_won`, `rematch_lost` | It begins against a player met before, who won the last battle, or lost it | |
+| `first_contact` | It and the player first destroy something of each other's | |
+| `killed_unit`, `lost_unit` | It destroyed a costly unit (700 metal or more) of the player's, or lost one to them | `{unit}` |
+| `killed_experimental`, `lost_experimental` | The same of a unit of 4,000 metal or more | `{unit}` |
+| `took_building`, `lost_building` | It destroyed a building of the player's, or lost a factory or another costly one to them | |
+| `battle_won`, `battle_lost` | Ten units or more fell on one side within twenty seconds | |
+| `captured` | The player captured a unit of its | `{unit}` |
+| `experimental`, `enemy_experimental` | It finished a unit of 4,000 metal or more, or the player did | `{unit}` |
+| `nuke_launched`, `nuke_incoming` | It launched a strategic missile, or the player did | |
+| `outnumber`, `outnumbered` | Its army is twice the player's, or the player's twice its own | |
+| `stalling` | The player's metal or energy has run dry | |
+| `commander_hit` | The player's Commander is badly hurt, under its fire | |
+| `killed_commander`, `lost_commander` | The player's Commander fell, or its own | |
+| `last_stand` | Its factories are gone, and it fights on | |
+| `milestone` | 10, 20, 30, 45, 60 or 90 minutes have gone by | `{minutes}` |
+| `idle` | Nobody has said anything for three minutes | |
+| `cheat` | The player cheated | |
+| `won`, `defeated` | It won the battle, or was defeated | |
+| `hello`, `good_game`, `taunted`, `surrender`, `truce`, `compliment`, `sorry`, `help` | The player wrote that on the chat: a greeting, a "good game", a taunt, their giving up, the offer of a truce, praise, an apology, a cry for help | `{units}`, how many units it has |
+| `ask_who`, `ask_where`, `ask_building`, `ask_how_many` | The player asked who it is, where, what it is building, how many units it has | `{units}` |
+| `ask_how_winning`, `ask_how_losing` | The player asked how it is doing: it has destroyed more than it has lost, or not | `{units}` |
+| `question`, `chat` | The player asked something else, or said something else | `{units}` |
+
+- **Words alone.** Nothing of it plays a part in a battle, and it keeps nobody out of a multiplayer
+  game, a saved game or a replay. A player who turns ENEMY TRANSMISSIONS off hears none of it. A
+  [computer player](#computer-players-of-a-mods-own) of a mod's that has lines of its own speaks for
+  itself, whatever its side; in a mission of a campaign nobody does.
+- **In the player's language** where the mod's `lang/` translates the title and the lines
+  ([Translations](#translations)). Names stay as they are.
+- **Trying it.** `TA_RIVALS=won|lost` makes every persona one the player has met, for the
+  rematches. The check reads the files as the game does: one that does not read (no `names`, a key
+  it does not know: `chatter.unread`, an error); a moment or a manner there is none of, lines that
+  are no words, a blank the game does not fill there, a line too long for the card (`chatter.line`);
+  and sides the game data has not (`chatter.sides`, a note).
 
 #### Models with surfaces of their own
 
@@ -3295,6 +3412,7 @@ names the mod's folder (an absolute path, with its `mod.toml`):
 | The catalogue, installs, the MODS page | `apps/ta_launcher/src/catalogue.rs`, `getmods.rs`, `modlist.rs`, `mod_library.rs`, `pages/mods.rs`, `pages/mod_order.rs`, `pages/mod_rack.rs`, `pages/mod_report.rs` |
 | The mods of saved games and replays | `crates/ta_config/src/records/mods.rs` |
 | Translations: reading a mod's `lang/`, the data's texts, showing them (`td`), the check, the launcher's mod words, `ta-tools i18n mod` | `crates/ta_data/src/lang.rs`, `crates/ta_ui/src/i18n.rs`, `crates/ta_data/src/validation/translations.rs`, `apps/ta_launcher/src/mod_words.rs`, `apps/ta_tools/src/i18n.rs` |
+| Computer players' names and words, a side's transmission card: their formats, who speaks how, the card, their check | `crates/ta_data/src/chatter.rs`, `crates/ta_data/src/transmission.rs`, `apps/ta_game/src/chatter.rs` (`Manners`, `draw`), `apps/ta_game/src/hud/comms.rs`, `crates/ta_data/src/validation/voices.rs` |
 | Scenarios, soundtracks and mutator presets: their formats, the game's lists, their check | `crates/ta_data/src/scenario.rs`, `soundtrack.rs`, `mutators.rs`, `crates/ta_data/src/validation/content.rs`, `apps/ta_game/src/scenario.rs` (`catalogue`), `apps/ta_game/src/audio.rs` (`apply_soundtrack`), `apps/ta_game/src/menu.rs` (`read_mod_presets`) |
 | Computer players of a mod's own: the manifest's, the seats, the sandbox, their check, `ta-tools ai` and `soak --ai`, the kit | `crates/ta_vfs/src/mods.rs` (`ComputerPlayer`), `apps/ta_game/src/mod_ai.rs`, `apps/ta_game/src/menu.rs`, `apps/ta_game/src/lobby/page.rs`, `crates/ta_ai_host/`, `crates/ta_ai_api/`, `crates/ta_data/src/validation/computers.rs`, `apps/ta_tools/src/ai.rs`, `apps/ta_tools/src/soak.rs`, `sdk/` |
 | `ta-tools` | `apps/ta_tools/src/main.rs` |

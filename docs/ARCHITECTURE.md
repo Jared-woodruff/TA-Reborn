@@ -4662,7 +4662,11 @@ TOOLTIPS), its words made for the picture pointed at alone.
   words begin, a glitch now and then, the signal's bars), their name in their colour, title and
   side, the words typed out at 42 a second and held to be read, the voice's trace under them.
   While a line is "typed" (`Chatter::typing`) the card shows the link being made; one card at
-  a time, the rest queued (`Game::transmissions`). The chat keeps the lines in its history but
+  a time, the rest queued (`Game::transmissions`). A mod's sides may speak in a way of their own
+  (`chatter/*.toml`, `ta_data::chatter`: names, a title, lines by the moments' keys; `Manners::read`
+  as the battle is set up, `draw` gives each computer player the way heard least so far of those its
+  side may have) and come in on a card of their own (`[TRANSMISSION]` in the side data,
+  `ta_data::transmission`). The chat keeps the lines in its history but
   not on the screen's log (`ChatLine::title`). The setting off mutes them at once, mid-battle
   too (`Chatter::set_muted`: nothing is queued or said, though they go on watching the battle,
   so turned on again they take it up from there with no late greeting), and takes their cards

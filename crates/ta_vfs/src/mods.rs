@@ -1461,8 +1461,8 @@ pub fn content_digests(m: &ModInfo) -> std::io::Result<([u8; 16], [u8; 16])> {
 /// an archive at its top, or a file in one of TA's folders or in one its manifest renames to
 /// one of them; never what file managers leave beside them ([`crate::is_leftover`]). TA Reborn's own
 /// folders ([`crate::package::REBORN_FOLDERS`]: a menu theme's `menus/`, a mod's particle
-/// `effects/`, its translations' `lang/`, its `scenarios/` and mutator presets' `mutators/`) are
-/// left out: they play no part in a battle's outcome beyond what its record carries, and the
+/// `effects/`, its translations' `lang/`, its `scenarios/`, mutator presets' `mutators/` and computer
+/// players' `chatter/`) are left out: they play no part in a battle's outcome beyond what its record carries, and the
 /// records made before a mod had them keep its digest.
 fn read_by_game(relative: &str, renames: &BTreeMap<String, String>) -> bool {
     let name = relative.rsplit('/').next().unwrap_or(relative);
