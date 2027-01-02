@@ -14,6 +14,8 @@
   shows on radar, and for ten seconds while it moves. They let go of it the moment it went out of sight. Something in
   sight comes first, and STOP makes them let go. An attack order goes on as long, the unit firing from where it stands.
 - With the classic camera, ground you have explored and don't see now is grey, as it was in 1997, and no longer only darker.
+- Christmas ends with December and New Year with 1 January, where SEASONAL THEME (Settings, INTERFACE) goes by the date.
+  Christmas came back on 2 January for five days more.
 
 ## 1.2.1 — 2027-01-02
 

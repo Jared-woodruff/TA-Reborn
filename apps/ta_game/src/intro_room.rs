@@ -443,11 +443,8 @@ pub fn season(settings: &ta_config::Launcher) -> Season {
 
 /// The room's season on a day (1-based month and day).
 fn season_on(settings: &ta_config::Launcher, month: u16, day: u16) -> Season {
-    use ta_config::SeasonalTheme;
     use ta_ui::seasonal::Celebration;
     match ta_ui::seasonal::on(settings, month, day) {
-        // The launcher keeps its Christmas on to 6 January; the room's, as asked, is December's.
-        Some(Celebration::Christmas) if month == 1 && settings.seasonal_theme == SeasonalTheme::Automatic => Season::Normal,
         Some(Celebration::Christmas) => Season::Christmas,
         Some(Celebration::NewYear) => Season::NewYear,
         // (Halloween has no room of its own.)
@@ -665,7 +662,6 @@ mod tests {
             (12, 30, Season::Christmas),
             (12, 31, Season::NewYear),
             (1, 1, Season::NewYear),
-            // The launcher's Christmas runs to 6 January; the room's is December's.
             (1, 2, Season::Normal),
             (1, 3, Season::Normal),
             (1, 6, Season::Normal),
