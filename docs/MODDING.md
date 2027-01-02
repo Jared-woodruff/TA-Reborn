@@ -1720,7 +1720,8 @@ NOVA = "NOVASCOUT"
   without a counterpart stays what it is, and the mod check says so (`scenario.counterpart`).
 - **Who changes with the player.** An enemy or ally with `swaps = true`: one that has the side the
   player takes gets the file's in exchange, and an ally on the file's side goes along with the
-  player. Without it a force keeps its side whatever the player picks.
+  player. Without it a force keeps its side whatever the player picks. A goal to `destroy` a type of
+  unit goes along with the enemy that has it, unless another still has it as the file says.
 - **For one side alone.** A placed unit, a wave or a transmission with `player_side` is there on that
   side only, just as it is written: nothing in it is exchanged. So a side can have a force quite its
   own.
@@ -1761,8 +1762,10 @@ units = [
   of each kind at the least. More of them than were placed bring no more. One still being built sends
   nothing yet.
 - **When none stands** nothing comes, and the goals that wait for the waves to come
-  (`destroy = "everything"`, `"army"`) wait no longer. Give `remnant` a share from 0 to 1 and that
-  much of each wave still comes, at the wave's `from` (its force's start where it has none).
+  (`destroy = "everything"`, `"army"`, a type of unit) wait no longer: one to destroy every unit of a
+  type is met without any of them, where the waves alone were to bring them and all they come out of
+  has fallen. Give `remnant` a share from 0 to 1 and that much of each wave still comes, at the wave's
+  `from` (its force's start where it has none).
 - **On the screen.** The goals' panel counts how many stand, and says so once no more waves can come.
   The map on the Scenarios page points from where they are placed.
 - It works for reinforcements too (`player = true`, `ally = 1`): out of the units of the player's or
